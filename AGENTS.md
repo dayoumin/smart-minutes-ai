@@ -9,17 +9,22 @@
 - For exploratory work where the user says "루프를 돌리자", gives a rough goal, or asks to decide which P2 findings matter now, use the project skill `.agents/skills/lmo-audio-iterative-dev-loop`. Keep the loop bounded: smallest useful slice, narrow verification, big/small review only when useful, then fix only blockers and current-goal P2s.
 - Treat P2 findings as triage items, not automatic work. Fix P2s that affect the current user flow, release/runtime reliability, saved data, or test confidence. Defer or ignore speculative P2s, and record useful deferred items in `todo.md` or `roadmap.md`.
 
-<!-- BEGIN:release-rules v2 · 정본: playbook/stack/release-flow.md -->
+<!-- BEGIN:release-rules v5 · 정본: playbook/stack/release-flow.md -->
 ## 브랜치·배포 공통 규칙
 1. 장기 브랜치는 `main` 하나다. 작업 브랜치·worktree는 짧게 쓰고 병합 후 지운다.
-2. 검증(저장소 지침이 정한 검사, 없으면 타입 검사와 관련 테스트)을 마친 작업은 AI가 `main`에 직접 push한다. 단, push 전 hook이 실제로 도는 환경(`git config core.hooksPath`가 저장소 hook 폴더를 가리키고 pre-push가 있음)이어야 하고, `git revert`로 다 되돌아가지 않는 변경(DB·데이터 스크립트, 인증·권한·비밀값, 사용자 기록, 배포·빌드·CI, AI 지침·hook)은 사용자 확인 후 push한다. 조건이 안 되면 커밋까지만 하고 묻는다. `--no-verify`·force-push는 쓰지 않는다.
+2. 검증(9번의 변경 영향 기준과 저장소 지침이 정한 검사)을 마친 변경은 사용자가 요청할 때 커밋한다. 커밋은 독립적으로 설명·검증·되돌릴 수 있는 기능·버그 수정·리팩토링 단위로 묶는다. 작업 종료나 다른 작업으로 전환하기 전에는 미커밋 작업 묶음과 미푸시 커밋 수를 요약한다. `main` push는 사용자가 요청할 때만 하고, AI가 먼저 push를 묻거나 권하지 않는다(보고에는 push하지 않았다는 것과 앞선 커밋 수만 적는다). push할 때는 push 전 hook이 실제로 도는 환경(`git config core.hooksPath`가 저장소 hook 폴더를 가리키고 pre-push가 있음)이어야 하고, `git revert`로 다 되돌아가지 않는 변경(DB·데이터 스크립트, 인증·권한·비밀값, 사용자 기록, 배포·빌드·CI, AI 지침·hook)은 요청을 받았어도 위험과 검증 결과를 알리고 확인 후 push한다. 조건이 안 되면 push하지 않고 알린다. `--no-verify`·force-push는 쓰지 않는다.
 3. push는 운영 트래픽·데이터를 바꾸지 않는다. 미리 빌드해 트래픽 없는 버전으로 올리는 것까지만 된다.
 4. 배포·롤백·DB 구조 변경·비밀값 변경은 사용자가 요청할 때만 `pnpm release`로 한다. `pnpm release`가 없으면 그 저장소 배포 문서의 기존 경로를 쓰고, 그것도 없으면 묻는다. 맨 `wrangler deploy`·`wrangler secret put`과 대시보드 직접 변경은 하지 않는다.
 5. 클라우드 세션은 4의 작업을 실행하지 않고, PC에서 실행할 명령과 대상 SHA만 안내한다. Cloudflare 토큰을 저장소·`.env*`·`.dev.vars`·클라우드 작업 공간에 두거나 요청하지 않는다.
 6. DB migration은 추가만 하고 새 버전 승격 전에 적용한다. 삭제·이름 변경은 다음 릴리스에서, Durable Object 생성·삭제·이름 변경은 단독 릴리스로 한다. 원격 데이터 쓰기는 승인된 예약 작업이나 사용자가 요청한 스크립트로, 복원 지점을 남긴 뒤에만 한다.
 7. 운영 릴리스와 롤백마다 annotated 태그 `prod-YYYY-MM-DD.N`(UTC 날짜)을 남긴다. 데스크톱 앱은 `vX.Y.Z`(설치 파일 버전)를 쓴다.
-8. GitHub Actions는 push·pull_request 때 돌지 않는다. 예약 데이터 작업과 수동 실행만 둔다.
+8. GitHub Actions는 승인된 데이터 작업과 프로젝트에서 정한 월 1회 전체 회귀 검사 예약, 수동 검사에 사용한다. `push`·`pull_request` 트리거는 두지 않는다.
+9. push는 실제 전송 범위의 변경과 의존 영향에 관련된 검사만 한다. 일반 문서 전용이면 diff·링크·형식 등 문서 검증만 하고 앱 테스트·빌드는 생략한다. AI 지침·프롬프트·설정·검사·자동화는 일반 문서로 보지 않는다. 영향 판정이 불명확하면 안전한 기본·공통 계약 검사를 유지하고 범위를 확인한다. push 단계의 필수 검사가 실패·미확인이면 검증이 완료될 때까지 push를 보류한다.
+10. 배포 전에는 대상 커밋·산출물과 실행 환경의 필수 전체 검사(적용되는 모든 push 검사 그룹, 빌드·통합·필요한 실행/설치·데이터 보존 검사)를 통과한다. 전체 목록·명령·증거는 프로젝트가 관리한다. 생략 옵션을 쓴 결과는 부분 검증이며, 선택 기능·다른 배포 대상·무제한 성능 실험을 새 필수 조건으로 늘리지 않는다. push 통과만으로 배포 검증을 대신하지 않는다.
 <!-- END:release-rules -->
+
+- 요청과 앞선 대화로도 배포 대상이 불분명하면 실행 전에 한 번 확인한다. 공용 릴리스 지침(playbook/stack/release-flow.md §4)과 이 저장소에서 정한 배포 경로를 따른다.
+- 배포·롤백 작업을 시작할 때에는 첫 실행 명령 전에 `D:\Projects\playbook\stack\release-flow.md`의 **공용 릴리스 지침 차이 점검**을 따른다.
 
 이 저장소 메모: Windows에서는 `git config core.hooksPath .githooks`로 pre-push hook을 활성화한다. `scripts/check_pre_push.ps1`은 실제 push 대상과 HEAD 일치를 먼저 확인하고, 원격 tip 이후 모든 전송 커밋·최종 상태의 변경 경로를 모아 영향별 최소 검사를 선택한다. 일반 문서만이면 앱 검사를 생략한다. 일반 프론트 소스는 타입·Node 계약 검사, 확인된 독립 백엔드 모듈은 빠른 Python 검사만 실행한다. 공통 계약·설정·미분류 코드는 양쪽을 유지하며, hook·AI 지침·검사기 변경은 hook 자체 회귀도 추가한다. 신규 ref·범위 판정 실패·실행 권한·링크는 보수적으로 양쪽과 hook 회귀를 실행한다. 구체적 경로표와 문서 허용 범위는 `docs/release-checklist.md` 6절을 따른다. 코드 검사 전에는 미커밋·미추적 소스가 있으면 멈추며, 자동 최소 검사가 변경 영역의 추가 전용 검증을 대신하지 않는다. 전체 빌드·브라우저·실모델 검사는 별도다. PowerShell이 없는 클라우드 세션에서는 커밋까지만 하며, hook·AI 지침 등 규칙 2의 확인 대상 변경은 hook 통과 뒤에도 사용자 확인 후 push한다. 웹 Worker `barorok`에는 `pnpm release`가 없어 규칙 4의 기존 경로(`corepack pnpm --dir deploy/cloudflare run deploy`, `docs/web-local-engine-followup-plan.md`)를 임시로 쓴다. 규칙 7의 `vX.Y.Z`는 버전이 붙는 유일한 설치 파일인 웹 연결용 설치 엔진(`Barorok-Local-Engine-Setup-<engineVersion>.exe`)의 `engineVersion` 그대로다(예: `v0.1.10-beta-20261021`). 포터블 데스크톱(`lmo_audio`)은 버전 없이 `release-manifest.json`의 commit으로 식별하므로 태그를 따로 만들지 않는다. `tauri.conf.json`의 `0.1.0`은 릴리스 버전이 아니다. 상세 순서는 `docs/release-checklist.md` 7절, 후속은 `todo.md`의 「브랜치·배포 공통 규칙 v2 적용 후속」.
 

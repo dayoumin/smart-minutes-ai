@@ -460,8 +460,49 @@ const run = async () => {
     });
     assert.equal(await restoreFailure.getAttribute('role'), 'alert');
     assert.equal(await restoreFailure.getAttribute('aria-live'), 'assertive');
-    await page.waitForTimeout(6000); // an ordinary toast closes after 5s
-    assert.equal(await restoreFailure.count(), 1, 'a toast-only failure stays past the ordinary toast life');
+    // 되돌리기 comes back beside the failure (8s life) so the restore can be tried again.
+    const retry = page.locator('.meeting-history-toast-stack').getByRole('button', { name: '되돌리기', exact: true });
+    await retry.waitFor({ timeout: 2000 });
+    const stackBoxes = await page.locator('.app-toast-stack .operation-toast').evaluateAll(nodes => nodes.map(node => {
+      const { top, bottom } = node.getBoundingClientRect();
+      return { top, bottom };
+    }));
+    assert.equal(stackBoxes.length, 2, 'the failure and 되돌리기 are both in the shared stack');
+    assert.ok(stackBoxes[1].top >= stackBoxes[0].bottom, `toasts stack without overlap: ${JSON.stringify(stackBoxes)}`);
+    assert.equal(await page.locator('body > .operation-toast').count(), 0, 'no toast floats in a fixed layer of its own');
+    assert.equal(await contextSelect.inputValue(), 'general', 'a failed restore leaves the selection as it was');
+    await retry.click();
+    await page.getByText('정리 맥락을 복원했습니다.', { exact: true }).waitFor({ timeout: 10000 });
+    assert.equal(await restoreFailure.count(), 0, 'the success replaces the failure toast');
+    assert.equal(await retry.count(), 0, 'a restore that worked leaves no 되돌리기');
+    assert.notEqual(await contextSelect.inputValue(), 'general', 'the retried restore selects the template again');
+
+    // Left alone, the failure outlives both the ordinary 5s toast and the 8s 되돌리기 beside it.
+    await page.getByRole('button', { name: '정리 기준 관리', exact: true }).click();
+    await page.getByRole('menuitem', { name: '삭제', exact: true }).click();
+    await page.getByRole('dialog', { name: '정리 맥락 삭제' }).getByRole('button', { name: '삭제', exact: true }).click();
+    await retry.waitFor({ timeout: 10000 });
+    await page.evaluate(() => {
+      window.__realSetItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = () => { throw new DOMException('quota', 'QuotaExceededError'); };
+    });
+    await retry.click();
+    await restoreFailure.waitFor({ timeout: 10000 });
+    await page.evaluate(() => {
+      Storage.prototype.setItem = window.__realSetItem;
+      delete window.__realSetItem;
+    });
+    await page.waitForTimeout(8500);
+    assert.equal(await restoreFailure.count(), 1, 'a toast-only failure stays until it is closed');
+    assert.equal(await retry.count(), 0, '되돌리기 keeps its own 8s life');
+    // The detail screen's toast waits behind Settings instead of floating over the window, then is back.
+    assert.equal(await restoreFailure.isVisible(), true);
+    await page.getByRole('complementary').getByRole('button', { name: '설정', exact: true }).click();
+    await page.getByRole('dialog', { name: '설정', exact: true }).waitFor({ timeout: 10000 });
+    assert.equal(await restoreFailure.isVisible(), false, 'no detail toast over the Settings window');
+    await page.getByRole('button', { name: '설정 닫기', exact: true }).click();
+    await page.getByRole('dialog', { name: '설정', exact: true }).waitFor({ state: 'detached', timeout: 10000 });
+    assert.equal(await restoreFailure.isVisible(), true, 'the failure is still there after Settings closes');
     await restoreFailure.getByRole('button', { name: '작업 알림 닫기', exact: true }).click();
     assert.equal(await restoreFailure.count(), 0, 'the failure toast closes when asked');
     assert.equal(await contextSelect.inputValue(), 'general', 'a failed restore leaves the selection as it was');

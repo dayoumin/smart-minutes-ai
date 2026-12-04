@@ -31,7 +31,7 @@ import {
     upsertAnalysisResumeDraft,
 } from './analysisResumeDrafts';
 import type { LeaveGuard } from './appView';
-import { Button, IconButton, Input, ProgressBar, StatusBanner, AppToast, AppToastMessage, AppToastTone, useAppDialog } from './components/common';
+import { Button, IconButton, Input, ProgressBar, StatusBanner, AppToast, AppToastMessage, AppToastTone, getAppToastHost, useAppDialog } from './components/common';
 import { DesktopInstallDownload } from './DesktopInstallDownload';
 import { TermGlossaryDialog } from './TermGlossaryDialog';
 import type { MeetingRecord } from './meetingRepository';
@@ -2969,7 +2969,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         || storedErrorMessage === fileDurationLimitError
         ? ''
         : storedErrorMessage;
-    const operationToastTarget = analysisToastTarget ?? document.body;
     const operationToastNode = operationToast && (
         <AppToast
             message={operationToast.message}
@@ -2982,8 +2981,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
     return (
         <div className={`writer-shell ${showInputForm ? 'writer-shell-input' : ''}`} data-settings-focus-scope>
             {/* App hides this writer surface while the analysis meeting view is shown, so its toasts would render
-                unseen: during that view they join the detail screen's toast stack, otherwise they go to the page. */}
-            {operationToastNode && createPortal(operationToastNode, operationToastTarget)}
+                unseen: during that view they join the detail screen's toasts, otherwise they go straight to the shared stack. */}
+            {operationToastNode && createPortal(operationToastNode, analysisToastTarget ?? getAppToastHost())}
             {editingGlossary !== undefined && (
                 <TermGlossaryDialog glossary={editingGlossary ?? undefined} onClose={closeGlossaryEditor}
                     onSave={handleSaveGlossary} onDelete={handleDeleteGlossary} />

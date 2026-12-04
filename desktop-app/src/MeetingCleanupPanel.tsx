@@ -4,7 +4,7 @@ import { ChevronLeft } from 'lucide-react';
 import { listAnalysisResumeDrafts } from './analysisResumeDrafts';
 import { isTauriRuntime } from './apiBase';
 import { LOCAL_ENGINE_NAME, withJosa } from './brand';
-import { AppToast, useAppDialog, type AppToastMessage } from './components/common';
+import { AppToast, getAppToastHost, useAppDialog, type AppToastMessage } from './components/common';
 import {
     deleteMeetingsWithAnalysis,
     deleteStoredAnalyses,
@@ -423,7 +423,7 @@ export const MeetingCleanupPanel: React.FC<MeetingCleanupPanelProps> = ({ onBack
             </div>
             {toast && createPortal(
                 <AppToast message={toast.message} tone={toast.tone} closeLabel="정리 알림 닫기" onClose={() => setToast(null)} />,
-                document.body,
+                getAppToastHost(),
             )}
         </section>
     );

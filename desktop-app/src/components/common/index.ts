@@ -25,6 +25,8 @@ export type { ProgressBarProps } from './ProgressBar';
 /** 토스트: 저장·중지 같은 일시 알림, 화면을 밀지 않음 (새 회의록, 회의 상세) */
 export { AppToast } from './AppToast';
 export type { AppToastMessage, AppToastTone } from './AppToast';
+/** 화면 수준 토스트가 함께 쌓이는 하나의 고정 묶음 (사이드바, 회의 상세, 새 회의록, 기록 정리) */
+export { getAppToastHost } from './appToastHost';
 
 /** 앱 확인·이름 입력 창: window.confirm/prompt 대신 쓰는 모달, 포커스 가둠·복귀 (삭제, 되돌리기, 이름 변경, 이동 확인) */
 export { AppDialogProvider } from './AppDialog';

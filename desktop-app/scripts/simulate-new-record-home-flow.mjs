@@ -889,6 +889,10 @@ const runEngineDownDeleteScene = async browser => {
     // The refusal is an error toast that stays until closed, not a browser alert.
     const storageToast = page.locator('.operation-toast.status-error').filter({ hasText: '기억하지 못해 회의록을 삭제하지 않았습니다' });
     await storageToast.waitFor({ timeout: 10000 });
+    // Every page-level toast shares one stack, so a sidebar toast cannot cover a detail toast in the same corner.
+    assert.equal(await page.locator('.app-toast-stack').count(), 1);
+    assert.equal(await page.locator('.app-toast-stack .operation-toast.status-error').filter({ hasText: '기억하지 못해 회의록을 삭제하지 않았습니다' }).count(), 1);
+    assert.equal(await page.locator('body > .operation-toast').count(), 0, 'no toast floats in a fixed layer of its own');
     assert.deepEqual(dialogs.map(dialog => dialog.type), ['confirm', 'confirm']);
     await storageToast.getByRole('button', { name: '알림 닫기' }).click();
     assert.deepEqual(await readMeetingIds(page), ['engine-down-blocked', 'engine-down-keep']);

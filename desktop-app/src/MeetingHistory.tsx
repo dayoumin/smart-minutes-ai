@@ -1,7 +1,8 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AudioLines, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Copy, Edit3, FileAudio, ListChecks, Loader2, MoreVertical, Pause, Play, Plus, Save, Search, Square, Tags, Target, Trash2, Users, X } from 'lucide-react';
 import type { LeaveGuard } from './appView';
-import { Button, IconButton, Input, StatusBanner, ProgressBar, AppToast, AppToastMessage, AppToastTone, useAppDialog } from './components/common';
+import { Button, IconButton, Input, StatusBanner, ProgressBar, AppToast, AppToastMessage, AppToastTone, getAppToastHost, useAppDialog } from './components/common';
 import { getAllMeetings, getMeetingById, MeetingRecord, MeetingSegment, MeetingSpeakerContextSummary, MeetingTopicSection, modifyMeeting, updateMeeting } from './meetingRepository';
 import { isTauriRuntime, openSavedFileLocation } from './apiBase';
 import { localEngineClient } from './localEngineClient';
@@ -63,6 +64,8 @@ interface MeetingHistoryProps {
     analysisStatusRef?: React.Ref<HTMLDivElement>;
     /** Slot at the end of the toast stack where the hidden writer places its toasts during the analysis view. */
     analysisToastRef?: React.Ref<HTMLDivElement>;
+    /** App keeps this surface mounted but hidden on other screens; its toasts live in the shared stack and must hide with it. */
+    surfaceHidden?: boolean;
     selectedMeetingId?: string | null;
     detailOpenRequest?: MeetingDetailOpenRequest | null;
     onCreateMeeting?: () => void;
@@ -1021,6 +1024,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     analysisRunning = false,
     analysisStatusRef,
     analysisToastRef,
+    surfaceHidden = false,
     selectedMeetingId,
     detailOpenRequest,
     onCreateMeeting,
@@ -1863,6 +1867,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             showOperationToast('보고 양식을 복원했습니다.', 'success');
         } catch {
             showOperationToast('복원하지 못했습니다. 잠시 후 다시 시도해 주세요.', 'error');
+            // Saving a template again overwrites the same id, so 되돌리기 comes back as the way to retry.
+            setTemplateUndoToast(current => current ?? target);
         }
     };
 
@@ -4068,8 +4074,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     {loadErrorMessage}
                 </StatusBanner>
             )}
-            {(noticeToast || operationToast || templateUndoToast || analysisToastRef) && (
-                <div className="meeting-history-toast-stack">
+            {/* Portaled into the one shared stack so a sidebar or cleanup toast lines up with these instead of covering them. */}
+            {(noticeToast || operationToast || templateUndoToast || analysisToastRef) && createPortal(
+                <div className={`meeting-history-toast-stack ${surfaceHidden ? 'hidden' : ''}`}>
                     {noticeToast && (
                         <AppToast
                             message={noticeToast.message}
@@ -4099,7 +4106,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     )}
                     {/* The writer's own toasts join this stack instead of covering it from a second fixed layer. */}
                     {analysisToastRef && <div ref={analysisToastRef} className="contents" />}
-                </div>
+                </div>,
+                getAppToastHost(),
             )}
 
             <article className="app-panel meeting-detail-frame">

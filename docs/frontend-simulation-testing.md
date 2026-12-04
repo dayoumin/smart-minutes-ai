@@ -1,5 +1,16 @@
 # Frontend Simulation Testing
 
+## UI 점검 0·1단계와 알림 한 줄 쌓기 — 2026-12-04
+
+사이드바 넘침·초점 고리·알림 유지 시간(0·1단계, `d072c925`)과 그 후속(화면 알림을 `body > .app-toast-stack` 한 곳에 쌓기, 정리 맥락 복원 실패 시 `되돌리기` 다시 표시, 좁은 창 `메뉴` 버튼 이름에 맞춘 시뮬레이션 수정)을 함께 확인했다.
+
+- Windows, `COREPACK_HOME=D:\Projects\LMO_audio\.cache\corepack`, `PLAYWRIGHT_BROWSERS_PATH=D:\Projects\LMO_audio\.cache\ms-playwright`, Vite 개발 서버(`APP_URL=http://127.0.0.1:5196/`)와 모의 API. `tsc --noEmit`, 변경 파일 ESLint, `git diff --check` 통과.
+- 시뮬레이션 9회 모두 통과: `simulate-template-selection-flow`, `simulate-new-record-home-flow`(기본 24항목, `NEW_RECORD_HOME_SCENARIO=sidebar-recovery` 3항목), `simulate-meeting-detail-layout`(6), `simulate-analysis-stop-flow`(19), `simulate-meeting-cleanup-flow`(9), `simulate-meeting-archive-flow`(4), `simulate-report-ui`(1440·1024), `simulate-sidebar-collapse`(3). `simulate-report-ui`와 `simulate-analysis-stop-flow`는 좁은 창에서 없어진 `새 회의록`·`메뉴 펼치기` 이름을 기다려 이번 변경 전부터 실패하던 것을 고쳤다.
+- `simulate-template-selection-flow`에 추가한 확인: 복원 실패 알림은 `role="alert"`로 8.5초 뒤에도 남고, `되돌리기`가 같은 묶음에 다시 나타나 바로 재시도하면 복원된다. 두 알림은 세로로 겹치지 않고 `body` 바로 아래에 따로 뜨는 알림이 없다. 설정 창이 열린 동안에는 상세 화면 알림이 숨고 닫으면 다시 보인다.
+- `capture-ui-audit.mjs` 60장면 실패 0·레이아웃 문제 0, `storybook:build` 후 `storybook:check` 26개 통과(실제 API 유출 0). 근거는 `.tmp/ui-review-20261204/`의 `after-fix/`, `sim/r5-*.log`, `capture-full-3.log`, `storybook-check.log`.
+- 독립 검토에서 P0/P1 없음. P2 1건(상세 화면 알림이 좁은 창 메뉴·설정 창 위로 뜸)과 P3 4건을 반영한 뒤 위 검사를 다시 돌렸다. 알림 묶음 폭이 24rem으로 통일된 것은 따로 화면 비교하지 않았다.
+- Vite와 모의 API의 브라우저 검사다. 운영 HTTPS, 설치형 로컬 엔진, Tauri 데스크톱 EXE에서는 확인하지 않았다.
+
 ## 요약 모델 조작 위치·키보드 선택 — 2026-11-19
 
 `Settings.tsx`의 요약 모델 받기·중지·이어받기를 같은 32px `TooltipIconButton`으로 유지한다. 이어받기는 재개 아이콘과 도움말·접근성 이름으로 구분한다. 실제 엔진은 중지 요청에 `active=true/status=cancelling`을 먼저 반환하므로 Storybook fixture도 중지 중→중지됨 단계를 거친다. 중지 중에는 `aria-disabled`와 클릭 실행 차단을 함께 써 초점을 유지하고 중복 요청을 막는다.

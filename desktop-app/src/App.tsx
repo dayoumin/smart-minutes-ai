@@ -456,6 +456,7 @@ export const App: React.FC = () => {
                         analysisRunning={activeTab === 'minutes' && Boolean(analysisMeetingView?.running)}
                         analysisStatusRef={activeTab === 'minutes' && analysisMeetingView ? setAnalysisStatusTarget : undefined}
                         analysisToastRef={activeTab === 'minutes' && analysisMeetingView ? setAnalysisToastTarget : undefined}
+                        surfaceHidden={!(activeTab === 'history' || activeTab === 'minutes' && Boolean(analysisMeetingView))}
                         detailOpenRequest={activeTab === 'history' ? meetingDetailOpenRequest : null}
                         onOpenSettings={() => openSettings('models')}
                         onCreateMeeting={handleCreateMeeting}

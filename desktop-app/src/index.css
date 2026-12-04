@@ -3739,12 +3739,25 @@
     color: var(--status-current-fg);
   }
 
-  .meeting-history-toast-stack {
+  /* Every page-level toast portals here (getAppToastHost), so toasts from different surfaces stack instead of overlapping. */
+  .app-toast-stack {
     @apply fixed right-6 top-6 z-50 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2;
+    pointer-events: none;
   }
 
-  .meeting-history-toast-stack .operation-toast {
+  .meeting-history-toast-stack {
+    display: contents;
+  }
+
+  /* The detail screen is inert or covered behind the open 앱 메뉴 drawer, Settings and the update window, and so are
+     its toasts: they wait out of sight instead of floating over the window or being clicked past its backdrop. */
+  body:has(.barorok-navigation[data-mode="overlay"], .settings-backdrop, .local-engine-pairing-backdrop) .meeting-history-toast-stack {
+    display: none;
+  }
+
+  .app-toast-stack .operation-toast {
     @apply static w-full max-w-none;
+    pointer-events: auto;
   }
 
   /* Settings warnings float inside the dialog so they never cover its header controls or push rows down. */

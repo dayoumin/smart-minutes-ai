@@ -23,7 +23,7 @@ import { deleteMeetingWithAnalysis } from './meetingDeletion';
 import { isTauriRuntime } from './apiBase';
 import { toUserFacingError } from './apiError';
 import { BRAND_NAME, LOCAL_ENGINE_NAME, withJosa } from './brand';
-import { AppToast, ProgressBar, useAppDialog, type AppToastMessage } from './components/common';
+import { AppToast, ProgressBar, getAppToastHost, useAppDialog, type AppToastMessage } from './components/common';
 import { SidebarRecordMoveMenu } from './SidebarRecordMoveMenu';
 import { formatAnalysisDuration, formatTranscriptReadyEstimate, getTranscriptReadyProgressPercent } from './analysisTimeEstimate';
 import type { SidebarMode } from './useSidebarCollapse';
@@ -1430,7 +1430,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                     closeLabel="알림 닫기"
                     onClose={() => setSidebarToast(null)}
                 />,
-                document.body,
+                getAppToastHost(),
             )}
         </aside>
     );

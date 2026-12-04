@@ -1337,7 +1337,7 @@ const runDetailContinuityScenario = async (browser, fixture, background = false,
     if (!background) {
       assert.equal(await page.evaluate(() => window.__continuityFrame === document.querySelector('.meeting-detail-frame')), true, 'completion keeps the same detail element');
       assertSameAnchors(preparing, await anchors(), 'completed');
-      const expandMenu = page.getByRole('button', { name: '메뉴 펼치기', exact: true });
+      const expandMenu = page.getByRole('button', { name: '메뉴', exact: true });
       const collapsed = await expandMenu.isVisible();
       if (collapsed) await expandMenu.click();
       await page.locator('.sidebar-record-row-active').getByRole('button', { name: title, exact: true }).waitFor();
@@ -1518,7 +1518,7 @@ const runDiarizationContinuityScenario = async (browser, width) => {
 };
 
 const selectSidebarMeeting = async (page, title) => {
-  const expand = page.getByRole('button', { name: '메뉴 펼치기', exact: true });
+  const expand = page.getByRole('button', { name: '메뉴', exact: true });
   if (await expand.isVisible()) await expand.click();
   await page.locator('.sidebar-record-row').getByRole('button', { name: title, exact: true }).click();
 };

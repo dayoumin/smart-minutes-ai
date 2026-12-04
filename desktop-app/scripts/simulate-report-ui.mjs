@@ -55,7 +55,7 @@ const readRecord = (page, id) => page.evaluate(key => new Promise((resolve, reje
 }), id);
 
 const openReport = async (page, meeting) => {
-  const expand = page.getByRole('button', { name: '메뉴 펼치기', exact: true });
+  const expand = page.getByRole('button', { name: '메뉴', exact: true });
   if (await expand.isVisible()) await expand.click();
   await page.locator('.barorok-navigation').getByText(meeting.title, { exact: true }).click();
   await page.locator('.meeting-detail-shell').getByRole('heading', { name: meeting.title, exact: true }).waitFor();
@@ -176,7 +176,8 @@ const run = async (browser, width) => {
   });
   try {
     await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor();
+    // Below 1200px the navigation is a top bar without 새 회의록; 메뉴 opens the drawer.
+    await page.locator('.barorok-navigation').getByRole('button', { name: /^(새 회의록|메뉴)$/ }).first().waitFor();
     await putRecords(page, [fresh, existing, archived, refresh, failure]);
     await openReport(page, fresh);
     await shot(page, width, 'initial');

@@ -14,6 +14,16 @@ export const Transient: Story = {
     name: '짧은 결과 · 모양만 확인',
     render: () => <AppToast message="복사했습니다." onClose={fn()} />,
 };
+export const FailedAction: Story = {
+    name: '동작 실패 · 닫을 때까지 유지',
+    parameters: { docs: { description: { story: '알림으로만 전하는 실패는 닫을 때까지 두고 `alert`로 알립니다. 수명은 화면이 맡으며, 여기서는 모양과 역할만 확인합니다.' } } },
+    render: () => <AppToast tone="error" message="저장 폴더를 열지 못했습니다." onClose={fn()} />,
+};
+export const RepeatedFailure: Story = {
+    name: '줄에 남는 실패 · 한 번만 알림',
+    parameters: { docs: { description: { story: '같은 실패가 탭의 상태 줄이나 처리 상태에 계속 보이면 알림은 한 번만 띄우고 스스로 닫습니다. 그 줄이 이미 `alert`이므로 알림은 `status`로 둡니다.' } } },
+    render: () => <AppToast tone="error" announce="status" message="참석자 구분을 마치지 못했습니다." onClose={fn()} />,
+};
 export const Recovery: Story = {
     name: '지속 오류 · 다음 행동',
     render: () => <StatusBanner tone="error" action={<Button variant="outline" onClick={fn()}>다시 시도</Button>}>받지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.</StatusBanner>,

@@ -1168,11 +1168,13 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         });
     }, []);
 
-    const showOperationToast = React.useCallback((message: string, tone: AppToastTone = 'neutral') => {
+    // echo: the failure also stays on a tab line or under 처리 상태, so the toast only points at it once.
+    const showOperationToast = React.useCallback((message: string, tone: AppToastTone = 'neutral', options: { echo?: boolean } = {}) => {
         setOperationToast({
             id: getCurrentTimeMs(),
             message,
             tone,
+            echo: options.echo,
         });
     }, []);
 
@@ -1207,7 +1209,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         setDetailError(message ? { place, message, tone, reason } : null);
         // A long generation can finish while another tab is open; its line is out of sight, so say it once in a toast.
         if (message && place !== 'meeting' && detailTabRef.current !== place) {
-            showOperationToast(message, tone === 'error' ? 'error' : 'warning');
+            showOperationToast(message, tone === 'error' ? 'error' : 'warning', { echo: true });
         }
     }, [showOperationToast]);
     const clearDetailError = React.useCallback(() => setDetailError(null), []);
@@ -1495,7 +1497,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     if (diarizationFailureToastKeyRef.current !== failureKey) {
                         diarizationFailureToastKeyRef.current = failureKey;
                         // Short toast for someone scrolled away; the cause stays beside 처리 상태.
-                        showOperationToast('참석자 구분을 마치지 못했습니다.', 'error');
+                        showOperationToast('참석자 구분을 마치지 못했습니다.', 'error', { echo: true });
                         if (selectedMeetingRef.current?.jobId === jobId) {
                             showDetailError('meeting', toUserFacingError(
                                 payload.message,
@@ -1531,7 +1533,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     }, [noticeToast]);
 
     useEffect(() => {
-        if (!operationToast) return undefined;
+        // A failure the toast alone reports stays until closed (docs/design.md, 포커스와 표면 규칙). An echo of a
+        // failure that stays on its own line is said once (상세의 오류는 일어난 자리에 둔다), like every other tone.
+        if (!operationToast || (operationToast.tone === 'error' && !operationToast.echo)) return undefined;
         const timerId = window.setTimeout(() => {
             setOperationToast(current => (current?.id === operationToast.id ? null : current));
         }, 5000);
@@ -2265,7 +2269,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     message,
                     status: 'failed',
                 }));
-                showOperationToast('참석자 구분을 마치지 못했습니다.', 'error');
+                // The reason is saved under 처리 상태 or shown on the line below it.
+                showOperationToast('참석자 구분을 마치지 못했습니다.', 'error', { echo: true });
             }
             const skipReasonByDetail: Record<string, string> = {
                 audio_required_for_diarization: 'source_not_preserved',
@@ -4077,6 +4082,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                         <AppToast
                             message={operationToast.message}
                             tone={operationToast.tone}
+                            announce={operationToast.echo ? 'status' : undefined}
                             closeLabel="작업 알림 닫기"
                             onClose={() => setOperationToast(null)}
                         />
@@ -4333,7 +4339,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                             </>
                                             ))}
                                             </div>
-                                            {!analysisRunning && !showDiarizationProgress && diarizationStatusTitle && (
+                                            {/* The analysis failure card above already says why 참석자 구분 stopped; the generic failure line would repeat it until 결과 보기 releases this slot. */}
+                                            {!analysisRunning && !showDiarizationProgress && diarizationStatusTitle && !(analysisLocked && selectedMeeting.analysisStatus === 'diarization_failed') && (
                                                 <div className="status-note meeting-diarization-guidance" role="status">
                                                     {diarizationStatusTitle}
                                                     {selectedMeeting.diarizationSkipReason === 'model_not_ready' && onOpenSettings && <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={onOpenSettings}>모델 준비</Button>}
@@ -5206,6 +5213,13 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                                 <span>{renderSearchText(isUnassignedSpeaker(segment.speaker) ? '참석자 미확인' : segment.displaySpeaker || segment.speaker || '참석자')}</span>
                                                             </div>
                                                             <div className="script-badge-row">
+                                                                {/* The red edge alone is a colour-only signal; name what to check. It opens to its reason like the review marks beside it, so keyboard and touch reach it too. */}
+                                                                {warning && (
+                                                                    <details className="script-review-details">
+                                                                        <summary className="script-badge">인식 확인 필요</summary>
+                                                                        <p className="script-review-note">영문으로 인식된 부분이 많습니다. 실제 발언과 같은지 확인해 주세요.</p>
+                                                                    </details>
+                                                                )}
                                                                 <TranscriptReviewBadges key={`${selectedMeeting.id}:${segment.start}:${index}`} issues={reviewIssues} audioAvailable={Boolean(audioSourceUrl)} onListen={(start, end) => {
                                                                     const audio = reviewAudioRef.current;
                                                                     if (!audio) return;
@@ -5241,7 +5255,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                         </div>
                                     ) : (
                                         <InlineStateNote>
-                                            {isFiltering ? '검색과 일치하는 대화록이 없습니다. 검색어를 바꾸거나 지워 주세요.' : analysisRunning ? '대화록을 만들고 있습니다.' : '대화록 내용이 없습니다. 새 회의록에서 음성 파일을 다시 분석해 주세요.'}
+                                            {/* While a stopped or failed analysis still owns 처리 상태, its card names the cause and the next step; do not send the user elsewhere. */}
+                                            {isFiltering ? '검색과 일치하는 대화록이 없습니다. 검색어를 바꾸거나 지워 주세요.' : analysisRunning ? '대화록을 만들고 있습니다.' : analysisLocked ? '분석을 마치지 못해 대화록이 없습니다. 처리 상태의 안내를 확인해 주세요.' : '대화록 내용이 없습니다. 새 회의록에서 음성 파일을 다시 분석해 주세요.'}
                                         </InlineStateNote>
                                     )}
                                 </section>

@@ -883,7 +883,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
     }, [hasWriterCloseRisk]);
 
     useEffect(() => {
-        if (!operationToast) return undefined;
+        // A failed action stays until the user closes it (docs/design.md, 포커스와 표면 규칙); other tones close on their own.
+        if (!operationToast || operationToast.tone === 'error') return undefined;
         const timerId = window.setTimeout(() => {
             setOperationToast(current => (current?.id === operationToast.id ? null : current));
         }, 5000);

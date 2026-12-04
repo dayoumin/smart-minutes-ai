@@ -554,7 +554,7 @@
   }
 
   .settings-disclosure:focus-visible {
-    outline: 2px solid var(--border-focus);
+    outline: 2px solid var(--focus-ring-color);
     outline-offset: 2px;
   }
 
@@ -587,7 +587,7 @@
   .settings-model-icon:not(:disabled):not([aria-disabled="true"]), .settings-model-choice input:not(:checked):not(:disabled) { border-color: var(--brand-primary); }
   .settings-model-delete:not(:disabled) { border-color: var(--status-error-fg); }
   .settings-model-icon:is(:disabled, [aria-disabled="true"]) { opacity: 1; cursor: not-allowed; color: var(--text-subtle); border-color: var(--text-subtle); background: color-mix(in srgb, var(--text-muted) 6%, var(--bg-page)); }
-  .settings-model-icon:focus-visible, .settings-model-choice input:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+  .settings-model-icon:focus-visible, .settings-model-choice input:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 2px; }
   .settings-model-icon:not(:disabled):not([aria-disabled="true"]):hover, .settings-model-choice input:not(:checked):not(:disabled):hover { background: var(--brand-primary-soft); }
   .settings-model-choice { display: inline-flex; position: relative; width: 32px; height: 32px; flex-shrink: 0; }
   .settings-model-choice input { appearance: none; cursor: pointer; margin: 0; }
@@ -843,9 +843,11 @@
     transform: translateX(16px);
   }
 
+  /* The soft ring alone is 1.2:1 on white and a checked switch already has the brand border,
+     so the switch uses the solid 2px outline that buttons use. */
   .settings-switch:focus-visible {
-    box-shadow: 0 0 0 3px var(--focus-ring-soft);
-    outline: none;
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
   }
 
   @media (max-width: 639px) {
@@ -1070,12 +1072,18 @@
   }
 
   /* Fixed status area above settings: analysis progress and unfinished drafts. */
+  /* minmax(0,1fr): an implicit grid column grows to its longest nowrap title and pushes
+     the cards past the menu edge; a zero minimum lets titles truncate instead. */
   .sidebar-status-dock {
-    @apply mt-2 grid gap-2 empty:hidden;
+    @apply mt-2 grid grid-cols-[minmax(0,1fr)] gap-2 empty:hidden;
   }
 
   .sidebar-status-dock-list {
-    @apply mt-2 grid max-h-[40vh] gap-1.5 overflow-y-auto;
+    @apply mt-2 grid max-h-[40vh] grid-cols-[minmax(0,1fr)] gap-1.5 overflow-y-auto;
+  }
+
+  .sidebar-resume-draft-button .status-pill {
+    @apply shrink-0 whitespace-nowrap;
   }
 
   .sidebar-section-action {
@@ -1088,12 +1096,14 @@
     color: var(--color-foreground);
   }
 
+  /* Same zero-minimum column as the status dock: a long record title inside an open folder
+     must truncate, not widen the list and scroll the whole menu sideways. */
   .sidebar-folder-list {
-    @apply mb-2 grid gap-0.5;
+    @apply mb-2 grid grid-cols-[minmax(0,1fr)] gap-0.5;
   }
 
   .sidebar-content-scroll {
-    @apply min-h-0 flex-1 overflow-y-auto pr-1;
+    @apply min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1;
   }
 
   .sidebar-folder-records {
@@ -1471,6 +1481,16 @@
     @apply rounded-none border-0 bg-transparent shadow-none;
   }
 
+  /* Document surfaces break Korean between words, not syllables. keep-all alone lets an unspaced
+     string (a file-name title) overflow, so overflow-wrap:anywhere stays as the last resort; it also
+     keeps the min-content width at one glyph, as before, so flex rows shrink the way they did. */
+  .meeting-detail-title,
+  .meeting-meta-value,
+  .detail-work-surface {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
   /* Title row only: one hairline closes the header, then info panel and tabs share the width below it. */
   .meeting-detail-overview {
     @apply mb-3 border-0 border-b border-solid border-border bg-transparent px-0 pb-4 pt-0;
@@ -1495,7 +1515,9 @@
   }
 
   .meeting-detail-title {
-    @apply break-words text-[1.875rem] font-bold leading-10 tracking-[-0.02em] text-foreground;
+    @apply text-[1.875rem] font-bold leading-10 tracking-[-0.02em] text-foreground;
+    /* No single syllable alone on the second line of a long title. */
+    text-wrap: balance;
   }
 
   .meeting-meta-list {
@@ -1898,7 +1920,8 @@
   }
 
   .summary-block {
-    @apply rounded-[var(--radius-card)] border-l-4 border-primary/30 bg-primary/5 px-4 py-3 text-sm font-medium leading-relaxed text-foreground whitespace-pre-wrap break-words;
+    @apply rounded-[var(--radius-card)] border-l-4 border-primary/30 bg-primary/5 px-4 py-3 text-sm font-medium leading-relaxed text-foreground whitespace-pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .writer-shell {
@@ -3418,7 +3441,9 @@
   .detail-report-result-section p,
   .detail-report-content,
   .detail-result-copy {
-    @apply whitespace-pre-line break-words text-[15px] leading-7 text-foreground;
+    @apply whitespace-pre-line text-[15px] leading-7 text-foreground;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
   }
 
   .context-template-modal-backdrop {
@@ -3672,12 +3697,16 @@
     flex-shrink: 1;
   }
 
+  /* anywhere, not break-words: with the surface's keep-all a card's minimum width is its longest
+     unspaced word, and only anywhere lets the card shrink below that instead of widening its grid. */
   .detail-section-panel {
-    @apply rounded-[var(--radius-card)] border border-border bg-background p-4 break-words;
+    @apply rounded-[var(--radius-card)] border border-border bg-background p-4;
+    overflow-wrap: anywhere;
   }
 
   .detail-subtle-card {
-    @apply rounded-[var(--radius-card)] border border-border bg-background p-4 break-words;
+    @apply rounded-[var(--radius-card)] border border-border bg-background p-4;
+    overflow-wrap: anywhere;
   }
 
   .detail-list {
@@ -3685,7 +3714,9 @@
   }
 
   .detail-inline-note {
-    @apply rounded-[var(--radius-card)] border border-border/70 bg-surface px-3 py-2 text-sm leading-relaxed text-muted-foreground break-words;
+    @apply rounded-[var(--radius-card)] border border-border/70 bg-surface px-3 py-2 text-sm leading-relaxed text-muted-foreground;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
   }
 
   .search-highlight {
@@ -3775,7 +3806,8 @@
   }
 
   .detail-micro-card {
-    @apply rounded-[var(--radius-card)] border border-border bg-background p-2 text-xs break-words;
+    @apply rounded-[var(--radius-card)] border border-border bg-background p-2 text-xs;
+    overflow-wrap: anywhere;
   }
 
   .empty-state {
@@ -4317,6 +4349,7 @@
   .script-review-details[open] { flex-basis: 100%; }
   .script-review-list { @apply mt-2 grid gap-3 rounded-md border border-border bg-background p-2 text-xs leading-5; }
   .script-review-list li { @apply grid min-w-0 gap-1; overflow-wrap: anywhere; }
+  .script-review-note { @apply m-0 mt-2 rounded-md border border-border bg-background p-2 text-xs leading-5 text-foreground; }
   .script-review-range { @apply font-mono tabular-nums; }
   .script-review-listen { @apply w-fit rounded px-1 py-0.5 text-xs font-medium underline underline-offset-2; color: var(--brand-primary); }
   .script-review-listen:disabled { @apply cursor-not-allowed opacity-50; }

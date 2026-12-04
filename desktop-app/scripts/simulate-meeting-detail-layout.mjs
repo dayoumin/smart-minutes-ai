@@ -143,8 +143,13 @@ const narrowMeeting = {
   jobId: 'layout-narrow-job',
 };
 
+// Below 1200px the navigation is a top bar: 새 회의록 is not on it, and 메뉴 opens the drawer
+// (the button was 메뉴 펼치기 before a1307b8).
+const waitForShell = (page, timeout = 30000) => page.locator('.barorok-navigation')
+  .getByRole('button', { name: /^(새 회의록|메뉴)$/ }).first().waitFor({ timeout });
+
 const openMeeting = async (page, title) => {
-  const expand = page.getByRole('button', { name: '메뉴 펼치기', exact: true });
+  const expand = page.getByRole('button', { name: '메뉴', exact: true });
   if (await expand.isVisible()) await expand.click();
   await page.locator('.barorok-navigation').getByText(title, { exact: true }).click();
   await page.locator('.meeting-detail-shell').getByRole('heading', { name: title }).waitFor({ timeout: 10000 });
@@ -156,7 +161,7 @@ const runTopicChipScenario = async (browser, width) => {
   await installBaseRoutes(page);
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor({ timeout: 10000 });
+    await waitForShell(page, 10000);
     await putMeetings(page, [{ ...topicMeeting, topicSections: topicMeeting.topicSections.map(section => ({
       ...section, summary: section.summary.repeat(300),
     })) }]);
@@ -201,7 +206,7 @@ const runNarrowMetaScenario = async browser => {
   await installBaseRoutes(page);
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor({ timeout: 10000 });
+    await waitForShell(page, 10000);
     await putMeetings(page, [narrowMeeting]);
     await openMeeting(page, narrowMeeting.title);
     await page.locator('.meeting-status-grid').waitFor();
@@ -247,7 +252,7 @@ const runTranscriptRowScenario = async browser => {
   await installBaseRoutes(page);
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor({ timeout: 10000 });
+    await waitForShell(page, 10000);
     await putMeetings(page, [{ ...topicMeeting, id: 'layout-row-meeting', title: '대화록 행 확인' }]);
     await openMeeting(page, '대화록 행 확인');
     await page.locator('.script-row').first().waitFor();
@@ -280,7 +285,7 @@ const runAudioRowScenario = async browser => {
   });
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor({ timeout: 10000 });
+    await waitForShell(page, 10000);
     const outputs = job => ({ job_id: job, json: `/api/outputs/${job}/json`, txt: `/api/outputs/${job}/txt` });
     // diarizationApplied keeps the participant guidance line (DT-11), which follows a missing audio file, out of this check.
     await putMeetings(page, [
@@ -331,7 +336,7 @@ const runErrorPlacementScenario = async browser => {
   });
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor({ timeout: 10000 });
+    await waitForShell(page, 10000);
     const job = 'layout-error-job';
     await putMeetings(page, [{
       ...baseMeeting,
@@ -390,9 +395,16 @@ const runErrorPlacementScenario = async browser => {
     await organizeStatus.getByText('전체 요약을 정리하는 중입니다.', { exact: true }).waitFor({ timeout: 10000 });
     await page.getByRole('tab', { name: '대화록', exact: true }).click();
     releaseSummary();
-    await page.locator('.meeting-history-toast-stack').getByText('전체 요약을 만들지 못했습니다. 잠시 뒤 다시 정리해 주세요.', { exact: true }).waitFor({ timeout: 10000 });
+    const failureEcho = page.locator('.meeting-history-toast-stack .operation-toast').filter({ hasText: '전체 요약을 만들지 못했습니다. 잠시 뒤 다시 정리해 주세요.' });
+    await failureEcho.waitFor({ timeout: 10000 });
+    // The tab line is the alert; its echo is polite and closes on its own, so it cannot outlive a retry.
+    assert.equal(await failureEcho.getAttribute('role'), 'status', 'the echo of a line failure is not a second alert');
+    assert.equal(await failureEcho.getAttribute('aria-live'), 'polite');
     await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
     await organizeStatus.getByText('전체 요약을 만들지 못했습니다. 잠시 뒤 다시 정리해 주세요.', { exact: true }).waitFor({ timeout: 10000 });
+    assert.equal(await failureEcho.count(), 1, 'the echo is still up right after the tab change');
+    await failureEcho.waitFor({ state: 'detached', timeout: 8000 });
+    assert.equal(await organizeStatus.getByText('전체 요약을 만들지 못했습니다. 잠시 뒤 다시 정리해 주세요.', { exact: true }).count(), 1, 'the line keeps the failure after its echo closes');
     console.log('ok - detail errors stay in their tab line and nothing above them moves');
   } finally {
     releaseSummary();
@@ -432,7 +444,7 @@ const runTranscriptReviewScenario = async (browser, width) => {
     segments: raw, displaySegments: [{ ...raw[0], reviewVersion: undefined, reviewIssues: undefined, shortSpeakerOverlap: true }, ...raw.slice(1)] };
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor();
+    await waitForShell(page);
     await putMeetings(page, [meeting, { ...meeting, id: 'review-B', title: '확인 구간 B' }]);
     await openMeeting(page, meeting.title);
     const uncertain = page.locator('.script-row').filter({ hasText: '경계 확인 발언' });
@@ -484,7 +496,7 @@ const runColumnsScenario = async (browser, { width, height }) => {
   }));
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor({ timeout: 10000 });
+    await waitForShell(page, 10000);
     await putMeetings(page, [{
       ...baseMeeting,
       id: 'layout-columns-meeting',
@@ -552,7 +564,7 @@ const runSummaryReviewScenario = async (browser, width) => {
   const empty = { ...baseMeeting, id: 'summary-review-empty', title: '정리 전 회의록', summary: '', generationStatus: {} };
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor();
+    await waitForShell(page);
     await putMeetings(page, [meeting, empty]);
     await openMeeting(page, meeting.title);
     const openOrganize = () => page.getByRole('tab', { name: '기록 정리', exact: true }).click();
@@ -619,7 +631,7 @@ const runProductionDetailScenario = async (browser, width) => {
   };
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor();
+    await waitForShell(page);
     await putMeetings(page, [meeting]);
     await openMeeting(page, meeting.title);
     await page.locator('.script-row').first().waitFor();

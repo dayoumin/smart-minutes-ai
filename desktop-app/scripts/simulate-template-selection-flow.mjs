@@ -445,6 +445,27 @@ const run = async () => {
     assert.equal(await contextSelect.inputValue(), 'general');
     assert.equal(await page.getByLabel('선택한 정리 기준 설명').count(), 0);
 
+    // A restore that fails has no line of its own: its toast is an alert and stays until it is closed.
+    await page.getByText('정리 맥락을 삭제했습니다.', { exact: true }).waitFor({ timeout: 10000 });
+    await page.evaluate(() => {
+      window.__realSetItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = () => { throw new DOMException('quota', 'QuotaExceededError'); };
+    });
+    await page.getByRole('button', { name: '되돌리기', exact: true }).click();
+    const restoreFailure = page.locator('.meeting-history-toast-stack .operation-toast').filter({ hasText: '복원하지 못했습니다. 잠시 후 다시 시도해 주세요.' });
+    await restoreFailure.waitFor({ timeout: 10000 });
+    await page.evaluate(() => {
+      Storage.prototype.setItem = window.__realSetItem;
+      delete window.__realSetItem;
+    });
+    assert.equal(await restoreFailure.getAttribute('role'), 'alert');
+    assert.equal(await restoreFailure.getAttribute('aria-live'), 'assertive');
+    await page.waitForTimeout(6000); // an ordinary toast closes after 5s
+    assert.equal(await restoreFailure.count(), 1, 'a toast-only failure stays past the ordinary toast life');
+    await restoreFailure.getByRole('button', { name: '작업 알림 닫기', exact: true }).click();
+    assert.equal(await restoreFailure.count(), 0, 'the failure toast closes when asked');
+    assert.equal(await contextSelect.inputValue(), 'general', 'a failed restore leaves the selection as it was');
+
     await contextSelect.selectOption('lmo-review');
     await page.waitForFunction(async ({ meetingId }) => {
       const request = indexedDB.open('MeetingHistoryDB', 2);

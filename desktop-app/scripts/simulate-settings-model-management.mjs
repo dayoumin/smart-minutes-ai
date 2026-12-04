@@ -1114,6 +1114,11 @@ const run = async () => {
       await modelsPanel.getByRole('button', { name: 'AI 모델 사용 준비 이어받기', exact: true }).waitFor();
       assert.equal(await summaryPanel.getByText('legacy long message', { exact: true }).count(), 0);
       await captureSettings('settings-runtime-paused');
+      // A restarted engine can recover progress from disk without an in-memory cancellation status.
+      state.runtimeStatusOverride = { ...state.runtimeStatusOverride, status: 'idle', message: '' };
+      await refreshModelsOnFocus(page, state);
+      await modelsPanel.getByRole('button', { name: 'AI 모델 사용 준비 이어받기', exact: true }).waitFor();
+      await modelsPanel.getByRole('progressbar', { name: 'AI 모델 사용 준비 진행률', exact: true }).waitFor();
       state.runtimeStatusOverride = { ...state.runtimeStatusOverride, can_resume: false, status: 'idle', downloaded_bytes: 0, progress_percent: null };
       await refreshModelsOnFocus(page, state);
       await modelsPanel.getByRole('button', { name: 'AI 모델 사용 준비', exact: true }).waitFor();

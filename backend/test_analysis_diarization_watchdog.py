@@ -177,11 +177,11 @@ class DiarizationWatchdogTest(unittest.IsolatedAsyncioTestCase):
         release = threading.Event()
         seen = {}
         captured = []
-        create_task = asyncio.create_task
+        start_worker = self.registry.start_worker
 
-        def capture_task(coro, *args, **kwargs):
-            task = create_task(coro, *args, **kwargs)
-            if coro.__qualname__.endswith("stream_real_analysis.<locals>.worker"):
+        def capture_task(*args, **kwargs):
+            task = start_worker(*args, **kwargs)
+            if task is not None:
                 captured.append(task)
             return task
 
@@ -191,7 +191,7 @@ class DiarizationWatchdogTest(unittest.IsolatedAsyncioTestCase):
             release.wait(2)
             raise AnalysisCancelledError("native returned after cancellation")
 
-        with patch.object(main, "process_audio_pipeline", side_effect=pipeline), patch.object(main.asyncio, "create_task", side_effect=capture_task):
+        with patch.object(main, "process_audio_pipeline", side_effect=pipeline), patch.object(self.registry, "start_worker", side_effect=capture_task):
             stream = self.stream(job_id)
             try:
                 async for event in stream:

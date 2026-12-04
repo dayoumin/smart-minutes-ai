@@ -406,6 +406,83 @@ export const updateMeeting = async (meeting: MeetingRecord): Promise<void> => {
     await modifyMeeting(meeting.id, () => meeting);
 };
 
+// Recovery, cancellation and edits from another window must see each other's committed writes.
+const changeStoredAnalysisMeetings = async (
+    record: Pick<MeetingRecord, 'id' | 'jobId'>,
+    change: (matches: MeetingRecord[]) => { updates?: MeetingRecord[]; deletions?: string[] },
+): Promise<string | undefined> => {
+    const db = await initDB();
+    return new Promise((resolve, reject) => {
+        const transaction = db.transaction([STORE_NAME, FOLDER_STORE_NAME], 'readwrite');
+        const store = transaction.objectStore(STORE_NAME);
+        const folders = transaction.objectStore(FOLDER_STORE_NAME).getAllKeys();
+        const records = store.getAll();
+        let savedId: string | undefined;
+        let changeError: unknown;
+
+        records.onsuccess = () => {
+            try {
+                const folderIds = new Set(folders.result);
+                const matches = (records.result as StoredMeetingRecord[])
+                    .filter(item => item.id === record.id || Boolean(record.jobId && item.jobId === record.jobId))
+                    .map(normalizeMeetingRecord)
+                    .map(item => item.folderId && !folderIds.has(item.folderId) ? { ...item, folderId: undefined } : item);
+                const { updates = [], deletions = [] } = change(matches);
+                const now = new Date().toISOString();
+                for (const next of updates) {
+                    store.put({
+                        ...next,
+                        createdAt: next.createdAt ?? now,
+                        updatedAt: matches.length > 0 ? now : next.updatedAt ?? now,
+                    });
+                }
+                for (const id of deletions) store.delete(id);
+                savedId = updates[0]?.id;
+            } catch (error) {
+                changeError = error;
+                transaction.abort();
+            }
+        };
+        transaction.oncomplete = () => {
+            db.close();
+            resolve(savedId);
+        };
+        transaction.onabort = () => {
+            db.close();
+            reject(changeError ?? transaction.error);
+        };
+    });
+};
+
+export const mergeStoredAnalysisMeeting = (
+    record: Pick<MeetingRecord, 'id' | 'jobId'>,
+    merge: (matches: MeetingRecord[]) => MeetingRecord | undefined,
+): Promise<string | undefined> => changeStoredAnalysisMeetings(record, matches => {
+    const next = merge(matches);
+    if (!next) return {};
+    return {
+        updates: [next],
+        deletions: matches.filter(match => match.id !== next.id).map(match => match.id),
+    };
+});
+
+export const cancelStoredAnalysisMeetings = async (
+    jobId: string,
+    keep: (meeting: MeetingRecord) => boolean,
+): Promise<void> => {
+    await changeStoredAnalysisMeetings({ id: jobId, jobId }, matches => {
+        const updates: MeetingRecord[] = [];
+        const deletions: string[] = [];
+        for (const meeting of matches) {
+            if (!keep(meeting)) deletions.push(meeting.id);
+            else if (meeting.analysisStatus === 'diarization_in_progress') {
+                updates.push({ ...meeting, analysisStatus: 'diarization_stopped' });
+            }
+        }
+        return { updates, deletions };
+    });
+};
+
 export const updateMeetingPinned = async (meetingId: string, pinned: boolean): Promise<void> => {
     const db = await initDB();
     return new Promise((resolve, reject) => {
@@ -443,24 +520,30 @@ export const updateMeetingPinned = async (meetingId: string, pinned: boolean): P
     });
 };
 
-export const deleteMeeting = async (id: string): Promise<void> => {
+export const deleteMeeting = async (id: string, expectedJobId?: string): Promise<void> => {
     const db = await initDB();
     return new Promise((resolve, reject) => {
         const transaction = db.transaction(STORE_NAME, 'readwrite');
         const store = transaction.objectStore(STORE_NAME);
-        const request = store.delete(id);
-        request.onerror = () => transaction.abort();
+        if (expectedJobId === undefined) {
+            store.delete(id);
+        } else {
+            const record = store.get(id);
+            record.onsuccess = () => {
+                if (record.result?.jobId === expectedJobId) store.delete(id);
+            };
+        }
         transaction.oncomplete = () => {
             db.close();
             resolve();
         };
         transaction.onerror = () => {
             db.close();
-            reject(transaction.error ?? request.error);
+            reject(transaction.error);
         };
         transaction.onabort = () => {
             db.close();
-            reject(transaction.error ?? request.error);
+            reject(transaction.error);
         };
     });
 };

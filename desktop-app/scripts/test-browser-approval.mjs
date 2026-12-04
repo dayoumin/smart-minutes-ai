@@ -8,6 +8,11 @@ import { LocalEngineSessionCredentialStore, parseLocalEnginePairingStart, parseL
 const reply = (data, status = 200) => new Response(JSON.stringify(data), { status });
 const grant = () => ({ session_token: 'test-short-session-token-long-enough', expires_at: 300, capabilities: ['analysis'] });
 const challenge = () => ({ pairing_id: 'test-browser-connection-challenge', expires_in_seconds: 120, mode: 'browser-connection' });
+const deferred = () => {
+    let resolve;
+    const promise = new Promise(done => { resolve = done; });
+    return { promise, resolve };
+};
 const storage = () => {
     const data = new Map();
     return { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key) };
@@ -20,20 +25,21 @@ const fixture = (respond, saved = storage(), probe = { pairing_available: true }
     const client = createLocalEngineClient({
         resolveBaseUrl: async () => 'http://127.0.0.1:17863',
         resolveRequestHeaders: async () => credentials.requestHeaders(),
+        captureAuthorizationRecovery: authorization => coordinator.captureAuthorizationRecovery(authorization),
         fetch: async (input, init) => {
             const path = new URL(input).pathname;
             const body = init.body ? JSON.parse(init.body) : null;
             calls.push({ path, body, authorization: new Headers(init.headers).get('Authorization'), signal: init.signal });
             if (path === '/api/probe') return typeof probe === 'function' ? probe() : reply(probe);
             if (path === '/api/pair/forget') return reply({ revoked: true });
-            return respond(path, body);
+            return respond(path, body, new Headers(init.headers).get('Authorization'));
         },
     });
     const coordinator = new LocalEngineConnectionCoordinator(client, credentials, {
         onProbe: () => {}, onTransport: () => {}, onAuthorization: value => states.push(value),
         onPairingState: value => states.push(value.phase),
     }, { probe: value => value, pairingStart: parseLocalEnginePairingStart, sessionCredential: parseLocalEngineSessionCredential }, undefined, browser);
-    return { coordinator, credentials, browser, calls, states, saved };
+    return { client, coordinator, credentials, browser, calls, states, saved };
 };
 
 const requestTimeouts = context => {
@@ -153,6 +159,80 @@ test('engine restart recovers an invalid short session using remembered approval
     assert.equal(await f.coordinator.renewSession(), true);
     assert.ok(f.states.includes('authenticated'));
     assert.ok(!f.calls.some(call => call.path === '/api/pair/start'));
+});
+
+test('overlapping discovery and session-expiry checks restore remembered approval only once', async () => {
+    const restoring = deferred();
+    const release = deferred();
+    const f = fixture(async path => {
+        assert.equal(path, '/api/pair/restore');
+        restoring.resolve();
+        await release.promise;
+        return reply(grant());
+    });
+    f.browser.replace('b'.repeat(43));
+    const first = f.coordinator.restoreRememberedBrowser();
+    await restoring.promise;
+    const second = f.coordinator.restoreRememberedBrowser();
+    release.resolve();
+
+    assert.deepEqual(await Promise.all([first, second]), [true, true]);
+    assert.equal(f.calls.filter(call => call.path === '/api/pair/restore').length, 1);
+    assert.equal(f.states.at(-1), 'connected');
+});
+
+test('requests can join a renewal while remembered approval is being restored', async () => {
+    const restoring = deferred();
+    const release = deferred();
+    const restoredToken = 'restored-session-token-long-enough';
+    const f = fixture(async (path, _body, authorization) => {
+        if (path === '/api/session/renew') return reply({}, 401);
+        if (path === '/api/pair/restore') {
+            restoring.resolve();
+            await release.promise;
+            return reply({ ...grant(), session_token: restoredToken });
+        }
+        assert.equal(path, '/api/health');
+        return authorization === `Bearer ${restoredToken}` ? reply({ ok: true })
+            : new Response('{}', { status: 401, headers: { 'WWW-Authenticate': 'Bearer' } });
+    });
+    f.browser.replace('b'.repeat(43));
+    f.credentials.replace(grant());
+    const first = f.client.request('/api/health');
+    await restoring.promise;
+    const second = f.client.request('/api/health');
+    const backgroundRestore = f.coordinator.restoreRememberedBrowser();
+    await new Promise(resolve => setImmediate(resolve));
+    release.resolve();
+
+    assert.deepEqual((await Promise.all([first, second])).map(response => response.status), [200, 200]);
+    assert.equal(await backgroundRestore, true);
+    assert.equal(f.calls.filter(call => call.path === '/api/session/renew').length, 1);
+    assert.equal(f.calls.filter(call => call.path === '/api/pair/restore').length, 1);
+    assert.equal(f.states.at(-1), 'connected');
+});
+
+test('a late renewal restore cannot undo explicit disconnect state', async () => {
+    const restoring = deferred();
+    const release = deferred();
+    const f = fixture(async path => {
+        if (path === '/api/session/renew') return reply({}, 401);
+        assert.equal(path, '/api/pair/restore');
+        restoring.resolve();
+        await release.promise;
+        return reply({}, 401);
+    });
+    f.browser.replace('b'.repeat(43));
+    f.credentials.replace(grant());
+    const renewal = f.coordinator.renewSession();
+    await restoring.promise;
+    assert.equal(await f.coordinator.revokeSession(), true);
+    release.resolve();
+
+    assert.equal(await renewal, false);
+    assert.equal(f.states.at(-1), 'revoked');
+    assert.equal(f.credentials.current(), null);
+    assert.equal(f.browser.current(), null);
 });
 
 test('disconnect during approval prevents a late response from reconnecting and cancels its server grant', async () => {

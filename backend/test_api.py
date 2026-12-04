@@ -3508,6 +3508,7 @@ class AnalyzeApiTest(unittest.TestCase):
         fake_config = {
             "paths": {
                 "temp_dir": os.path.join(work_dir, "temp"),
+                "output_dir": os.path.join(work_dir, "outputs"),
                 "stt_model": "../models/faster-whisper-large-v3",
                 "qwen_aligner_model": "../models/Qwen3-ForcedAligner-0.6B",
             },
@@ -3871,6 +3872,68 @@ class AnalyzeApiTest(unittest.TestCase):
             self.assertEqual(payload["candidates"][0]["job_id"], "resume_match")
             self.assertEqual(payload["candidates"][0]["completed_chunk_count"], 2)
             self.assertTrue(payload["candidates"][0]["last_progress"]["transcript_ready"])
+
+    def test_duplicate_source_is_blocked_before_first_checkpoint(self) -> None:
+        with tempfile.TemporaryDirectory() as work_dir:
+            config = main.normalize_app_config({"paths": {"temp_dir": work_dir, "output_dir": work_dir}})
+            audio = _pcm_wav_fixture()
+            source = {"source_filename": " early.wav", "source_size": len(audio), "source_last_modified": 1234}
+            form = {"title": "회의", "date": "2026-11-20", "file_size": str(len(audio)), "file_last_modified": "1234"}
+            files = {"file": (source["source_filename"], audio, "audio/wav")}
+            observed = {}
+
+            def inspect_pending_admission(_terms, _model_path):
+                for name, terms in (("legacy", {}), ("same_terms", {"stt_hotwords": ["EFSA"]})):
+                    observed[name] = self.client.post("/api/analyze/resume-candidates", json={**source, **terms}).json()
+                observed["draft"] = self.client.post("/api/analyze/draft-statuses", json={"job_ids": ["first"]}).json()
+                observed["duplicate"] = self.client.post("/api/analyze", data={**form, "job_id": "duplicate"}, files=files)
+                observed["other"] = self.client.post("/api/analyze/resume-candidates", json={
+                    **source, "source_last_modified": 5678,
+                }).json()
+                observed["different_filename"] = self.client.post("/api/analyze/resume-candidates", json={
+                    **source, "source_filename": "early.wav",
+                }).json()
+
+            async def stream(_title, _date, _participants, _file, job_id, **options):
+                try:
+                    if job_id == "first":
+                        observed["before_first_chunk"] = await main.analyze_resume_candidates({**source, "stt_hotwords": ["BioHub"]})
+                    yield main.sse_event("[DONE]", event="done")
+                finally:
+                    main.ANALYSIS_JOBS.remove(job_id, options["prepared_cancel_event"])
+
+            with (
+                patch("main.load_config", return_value=config),
+                patch("main.validate_media_duration"),
+                patch("main.validate_stt_hotword_budget", side_effect=inspect_pending_admission),
+                patch("main.stream_real_analysis", new=stream),
+            ):
+                first = self.client.post("/api/analyze", data={
+                    **form, "job_id": "first", "stt_hotwords": '["EFSA"]',
+                }, files=files)
+                after = self.client.post("/api/analyze/resume-candidates", json=source).json()
+                retry = self.client.post("/api/analyze", data={**form, "job_id": "retry"}, files=files)
+
+            self.assertEqual(first.status_code, 200, first.text)
+            for name, same_terms in (("legacy", False), ("same_terms", True), ("before_first_chunk", False)):
+                with self.subTest(name=name):
+                    payload = observed[name]
+                    self.assertIsNone(payload["recommended_job_id"])
+                    self.assertEqual(len(payload["candidates"]), 1)
+                    candidate = payload["candidates"][0]
+                    self.assertEqual(candidate["job_id"], "first")
+                    self.assertTrue(candidate["active"])
+                    self.assertEqual(candidate["completed_chunk_count"], 0)
+                    self.assertEqual(candidate["stt_hotwords_match"], same_terms)
+            self.assertEqual(observed["draft"]["drafts"][0]["status"], "active")
+            duplicate = observed["duplicate"]
+            self.assertEqual(duplicate.status_code, 409, duplicate.text)
+            self.assertEqual(duplicate.json()["detail"]["code"], "analysis_source_active")
+            self.assertFalse(Path(build_job_checkpoint_paths(work_dir, "duplicate").root_dir).exists())
+            self.assertEqual(observed["other"]["candidates"], [])
+            self.assertEqual(observed["different_filename"]["candidates"], [])
+            self.assertEqual(after["candidates"], [])
+            self.assertEqual(retry.status_code, 200, retry.text)
 
     def test_hotword_mismatch_rejects_both_same_job_entry_paths_before_upload(self) -> None:
         with tempfile.TemporaryDirectory() as work_dir:
@@ -6079,6 +6142,29 @@ class AnalyzeApiTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()["detail"], "analysis_job_active")
+
+    def test_delete_outputs_waits_until_generation_for_that_job_finishes(self) -> None:
+        with tempfile.TemporaryDirectory() as output_dir, tempfile.TemporaryDirectory() as temp_dir:
+            job_id = "unit_active_generation_delete"
+            result = Path(output_dir, f"{job_id}_result.json")
+            result.write_text("{}", encoding="utf-8")
+            config = {"paths": {"output_dir": output_dir, "temp_dir": temp_dir}}
+            with main.GENERATION_STATUS_LOCK:
+                generation_key = main._admit_generation(job_id, "summary")
+            try:
+                with patch.object(main, "load_config", return_value=config):
+                    response = self.client.delete(f"/api/outputs/{job_id}")
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertEqual(response.json()["detail"], "analysis_job_active")
+                self.assertEqual(result.read_text(encoding="utf-8"), "{}")
+            finally:
+                with main.GENERATION_STATUS_LOCK:
+                    main._end_generation(generation_key)
+
+            with patch.object(main, "load_config", return_value=config):
+                retried = self.client.delete(f"/api/outputs/{job_id}")
+            self.assertEqual(retried.status_code, 200, retried.text)
+            self.assertFalse(result.exists())
 
     def test_delete_analysis_draft_removes_resume_artifacts_without_outputs(self) -> None:
         output_dir = os.path.join(BACKEND_DIR, "outputs")

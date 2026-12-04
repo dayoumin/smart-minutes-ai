@@ -103,6 +103,14 @@ export const getResumeDraftKey = (value: AnalysisResumeDraftFileKey): string => 
     `${value.sourceFilename}::${value.sourceSize}::${value.sourceLastModified}`
 );
 
+export const canRetireMatchingResumeDraft = (
+    draft: AnalysisResumeDraft, source: AnalysisResumeDraftFileKey, sttHotwords?: string[],
+): boolean => (
+    draft.status !== 'active'
+    && getResumeDraftKey(draft) === getResumeDraftKey(source)
+    && sameSttHotwords(draft.sttHotwords, sttHotwords)
+);
+
 export const listAnalysisResumeDrafts = (): AnalysisResumeDraft[] => (
     readDrafts().sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
 );
@@ -233,7 +241,7 @@ export const upsertAnalysisResumeDraft = (draft: AnalysisResumeDraft): boolean =
 export const removeAnalysisResumeDraft = (jobId: string): boolean => {
     const drafts = readDrafts();
     const next = drafts.filter(item => item.jobId !== jobId);
-    if (next.length === drafts.length) return true;
+    if (next.length === drafts.length) return flushPendingAnalysisResumeDraftPersistence();
     return writeDrafts(next);
 };
 
@@ -306,8 +314,7 @@ export const markAnalysisResumeDraftsForKeyUnavailable = (
     const drafts = readDrafts();
     let draftsChanged = false;
     const next = drafts.map(draft => {
-        if (getResumeDraftKey(draft) !== draftKey || draft.jobId === options.exceptJobId
-            || !sameSttHotwords(draft.sttHotwords, options.sttHotwords)) return draft;
+        if (draft.jobId === options.exceptJobId || !canRetireMatchingResumeDraft(draft, value, options.sttHotwords)) return draft;
         draftsChanged = true;
         return {
             ...draft,

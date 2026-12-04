@@ -21,6 +21,7 @@
     "test:meeting-archive-flow": "node scripts/simulate-meeting-archive-flow.mjs",
     "test:folder-recovery": "node scripts/simulate-folder-recovery.mjs",
     "test:meeting-cleanup-flow": "node scripts/simulate-meeting-cleanup-flow.mjs",
+    "test:meeting-deletion-policy": "node --experimental-strip-types --test scripts/test-meeting-deletion-policy.mjs",
     "test:meeting-detail-layout": "node scripts/simulate-meeting-detail-layout.mjs",
     "test:organize-ui": "node scripts/simulate-organize-ui.mjs",
     "test:organized-content": "node --experimental-strip-types scripts/test-organized-content.mjs",

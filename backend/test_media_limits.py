@@ -15,6 +15,7 @@ from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 from starlette.datastructures import UploadFile
+from starlette.requests import ClientDisconnect
 
 import main
 import media_limits
@@ -362,6 +363,44 @@ class AnalysisDurationBoundaryTest(unittest.TestCase):
             asyncio.run(exercise())
         pipeline.assert_not_called()
 
+    def test_disconnect_before_sse_body_releases_admission_and_preserves_files(self):
+        async def exercise(job_id, spec_version):
+            paths, upload, checkpoint = self.seed(job_id)
+            response = await main.analyze_meeting(
+                title="response disconnect test", date="2026-10-18", mode="real", job_id=job_id,
+                file=UploadFile(filename="sample.mp4", file=BytesIO(upload.read_bytes())),
+                file_size=upload.stat().st_size, file_last_modified=int(spec_version.replace('.', '')), resume_requested=True,
+                report_template="{}", context_template="{}", selected_term_glossary_ids="[]", term_glossaries="[]",
+            )
+            protected = [Path(paths.state_path), upload, checkpoint]
+            before = [path.read_bytes() for path in protected]
+            self.assertTrue(self.registry.has(job_id))
+
+            async def receive():
+                return {"type": "http.disconnect"}
+
+            async def send(message):
+                self.assertEqual(message["type"], "http.response.start")
+                if spec_version == "2.4":
+                    raise OSError("Client went away before the SSE response started")
+                await asyncio.Future()
+
+            scope = {"type": "http", "asgi": {"spec_version": spec_version}}
+            if spec_version == "2.4":
+                with self.assertRaises(ClientDisconnect):
+                    await response(scope, receive, send)
+            else:
+                await response(scope, receive, send)
+
+            self.assertFalse(self.registry.has(job_id))
+            self.assertEqual([path.read_bytes() for path in protected], before)
+
+        with patch.object(main, "validate_media_duration", return_value=1), patch.object(main, "process_audio_pipeline") as pipeline:
+            for spec_version in ("2.4", "2.0"):
+                with self.subTest(spec_version=spec_version):
+                    asyncio.run(exercise(f"disconnect_before_sse_{spec_version.replace('.', '_')}", spec_version))
+        pipeline.assert_not_called()
+
     def test_admission_claim_and_cancel_snapshot_respect_phase_and_event_ownership(self):
         job_id = "duration_admission_ownership"
         first = self.registry.create(job_id, admission_pending=True)
@@ -374,13 +413,57 @@ class AnalysisDurationBoundaryTest(unittest.TestCase):
         current = self.registry.create(job_id, admission_pending=True)
         self.assertFalse(self.registry.claim_admission(job_id, first))
         self.assertTrue(self.registry.claim_admission(job_id, current))
-        self.assertEqual(self.registry.cancel_with_admission(job_id, "cancel"), (True, False))
-        self.assertTrue(current.is_set())
-        self.assertEqual(self.registry.get_action(job_id), "cancel")
-        self.registry.remove(job_id, first)
-        self.assertTrue(self.registry.has(job_id))
-        self.registry.remove(job_id, current)
+        self.assertFalse(self.registry.claim_admission(job_id, current))
+
+        async def exercise_worker():
+            async def worker():
+                self.assertTrue(self.registry.has(job_id))
+                self.registry.release_after_cleanup(job_id, current, lambda: None, None)
+
+            self.assertIsNone(self.registry.start_worker(job_id, first, worker))
+            task = self.registry.start_worker(job_id, current, worker)
+            self.assertIsNotNone(task)
+            self.assertIsNone(self.registry.start_worker(job_id, current, worker))
+            self.registry.release_unstarted(job_id, current)
+            self.assertTrue(self.registry.has(job_id))
+            self.assertEqual(self.registry.cancel_with_admission(job_id, "cancel"), (True, False))
+            self.assertTrue(current.is_set())
+            self.assertEqual(self.registry.get_action(job_id), "cancel")
+            self.registry.remove(job_id, first)
+            self.assertTrue(self.registry.has(job_id))
+            await task
+
+        asyncio.run(exercise_worker())
         self.assertEqual(self.registry.cancel_with_admission(job_id), (False, False))
+
+    def test_worker_scheduling_failure_releases_own_reservation(self):
+        job_id = "worker_scheduling_failure"
+        event = self.registry.create(job_id)
+
+        async def worker():
+            self.fail("Worker must not run when scheduling fails")
+
+        with patch("analysis_jobs.asyncio.create_task", side_effect=RuntimeError("unavailable")):
+            with self.assertRaisesRegex(RuntimeError, "unavailable"):
+                self.registry.start_worker(job_id, event, worker)
+        self.assertFalse(self.registry.has(job_id))
+
+    def test_worker_cancelled_before_entering_releases_own_reservation(self):
+        job_id = "worker_cancelled_before_entry"
+
+        async def exercise():
+            event = self.registry.create(job_id)
+
+            async def worker():
+                self.fail("Worker must not run after cancellation before entry")
+
+            task = self.registry.start_worker(job_id, event, worker)
+            self.assertIsNotNone(task)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            self.assertFalse(self.registry.has(job_id))
+
+        asyncio.run(exercise())
 
 
 if __name__ == "__main__":

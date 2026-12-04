@@ -1,6 +1,15 @@
 import { isAnalysisJobClaimed, queueAnalysisJobMutation } from './analysisJobRuntime';
-import { listAnalysisResumeDrafts } from './analysisResumeDrafts';
+import { getAnalysisResumeDraft, removeAnalysisResumeDraft } from './analysisResumeDrafts';
 import { localEngineClient } from './localEngineClient';
+import {
+    clearMeetingDeletionIntent,
+    listMeetingDeletionIntents,
+    readMeetingDeletionIntent,
+    storeMeetingDeletionIntent,
+    type MeetingDeletionIntent,
+} from './meetingDeletionIntents';
+import { decideMeetingDeletionAfterResponse, type MeetingDeletionAttempt } from './meetingDeletionPolicy';
+import { withMeetingOutputLock } from './meetingOutputMutation';
 import { deleteMeeting, getAllMeetings, type MeetingRecord } from './meetingRepository';
 
 // Engine copies of deleted meetings that still have to be deleted. A record deleted while the engine did not
@@ -53,8 +62,66 @@ export type MeetingDeletionResult =
     | 'analysis-active'
     /** Kept: the engine answered but could not delete its copy. */
     | 'engine-failed'
-    /** Kept: the engine did not answer and this browser could not remember the cleanup. */
-    | 'cleanup-not-remembered';
+    /** Kept: this browser could not remember the deletion before touching the engine. */
+    | 'cleanup-not-remembered'
+    /** A durable intent remains so deletion can be finished after a storage failure or restart. */
+    | 'record-cleanup-pending';
+
+const queueMeetingDeletion = <T,>(jobId: string, busy: () => T, operation: () => Promise<T>): Promise<T> => (
+    queueAnalysisJobMutation(jobId, () => withMeetingOutputLock(jobId, 'exclusive', busy, operation))
+);
+
+const continueMeetingDeletion = async (
+    intent: MeetingDeletionIntent,
+    options: { attempt: MeetingDeletionAttempt; engineUnreachable?: boolean } = { attempt: 'recovery' },
+): Promise<MeetingDeletionResult> => {
+    const { jobId, recordId, phase } = intent;
+    if (isAnalysisJobClaimed(jobId)) return 'analysis-active';
+    const records = await getAllMeetings().catch(() => null);
+    if (!records) return 'record-cleanup-pending';
+    const original = records.find(record => record.id === recordId);
+    const anotherRecord = records.some(record => record.id !== recordId && (record.id === jobId || record.jobId === jobId));
+    const draft = getAnalysisResumeDraft(jobId);
+    if (anotherRecord || (original && (original.jobId !== jobId || phase === 'output-only'))
+        || (phase === 'output-only' && draft && draft.status !== 'completed' && draft.status !== 'unavailable')) {
+        clearMeetingDeletionIntent(jobId);
+        return 'engine-failed';
+    }
+
+    let engineDeleted = phase === 'record';
+    if (!engineDeleted) {
+        const response = options.engineUnreachable ? null : await localEngineClient.request(`/api/outputs/${encodeURIComponent(jobId)}`, {
+            method: 'DELETE',
+            timeoutMs: MEETING_CLEANUP_REQUEST_TIMEOUT_MS,
+        }).catch(() => null);
+        const decision = decideMeetingDeletionAfterResponse(response?.status, options.attempt);
+        if (decision === 'delete-record') {
+            engineDeleted = true;
+            storeMeetingDeletionIntent({ ...intent, phase: 'record' });
+        } else if (decision === 'wait') {
+            return 'record-cleanup-pending';
+        } else if (decision === 'keep-record' || decision === 'keep-intent') {
+            if (decision === 'keep-record' && original) clearMeetingDeletionIntent(jobId);
+            const detail = await response?.json().catch(() => null) as { detail?: string } | null | undefined;
+            if (response?.status === 409 && detail?.detail === 'analysis_job_active') return 'analysis-active';
+            return decision === 'keep-intent' && options.attempt !== 'recovery' ? 'record-cleanup-pending' : 'engine-failed';
+        }
+    }
+
+    if (!removeAnalysisResumeDraft(jobId)) return 'record-cleanup-pending';
+    try {
+        if (original) await deleteMeeting(recordId, jobId);
+    } catch {
+        return 'record-cleanup-pending';
+    }
+    if (engineDeleted) {
+        clearMeetingDeletionIntent(jobId);
+        removePendingMeetingOutputCleanup(jobId);
+        return 'deleted';
+    }
+    storeMeetingDeletionIntent({ ...intent, phase: 'output-only' });
+    return 'deleted-engine-later';
+};
 
 /** Deletes a meeting record and its analysis on this PC, so the record never outlives a copy nobody can find. */
 export const deleteMeetingWithAnalysis = async (
@@ -63,29 +130,20 @@ export const deleteMeetingWithAnalysis = async (
     options: { engineUnreachable?: boolean } = {},
 ): Promise<MeetingDeletionResult> => {
     const jobId = record.jobId;
-    if (jobId) {
-        const response = options.engineUnreachable ? null : await localEngineClient.request(`/api/outputs/${encodeURIComponent(jobId)}`, {
-            method: 'DELETE',
-            timeoutMs: MEETING_CLEANUP_REQUEST_TIMEOUT_MS,
-        }).catch(() => null);
-        if (!response) {
-            if (!queuePendingMeetingOutputCleanup(jobId)) return 'cleanup-not-remembered';
-            try {
-                await deleteMeeting(record.id);
-            } catch (error) {
-                // The record is still here, so its analysis must stay too.
-                removePendingMeetingOutputCleanup(jobId);
-                throw error;
-            }
-            return 'deleted-engine-later';
-        }
-        if (!response.ok && response.status !== 404) {
-            const detail = await response.json().catch(() => null) as { detail?: string } | null;
-            return response.status === 409 && detail?.detail === 'analysis_job_active' ? 'analysis-active' : 'engine-failed';
-        }
+    if (!jobId) {
+        await deleteMeeting(record.id);
+        return 'deleted';
     }
-    await deleteMeeting(record.id);
-    return 'deleted';
+    return queueMeetingDeletion<MeetingDeletionResult>(jobId, () => 'analysis-active', async () => {
+        if (isAnalysisJobClaimed(jobId)) return 'analysis-active';
+        const pending = readMeetingDeletionIntent(jobId);
+        if (pending && pending.recordId !== record.id) return 'engine-failed';
+        const intent: MeetingDeletionIntent = pending?.phase === 'record'
+            ? pending : { jobId, recordId: record.id, phase: 'engine' };
+        if (!storeMeetingDeletionIntent(intent)) return 'cleanup-not-remembered';
+        const attempt: MeetingDeletionAttempt = pending && pending.phase !== 'output-only' ? 'user-retry' : 'first';
+        return continueMeetingDeletion(intent, { ...options, attempt });
+    });
 };
 
 export interface MeetingDeletionSummary {
@@ -196,21 +254,31 @@ export const deleteStoredAnalyses = async (jobIds: string[]): Promise<StoredAnal
  * draft uses again (the same file resumed under the same job) leaves the queue: its files are no longer leftovers.
  */
 export const flushPendingMeetingOutputCleanups = async (): Promise<void> => {
-    const queued = listPendingMeetingOutputCleanups();
-    if (queued.length === 0) return;
-    // Without the records this browser cannot tell which jobs are in use again, so it waits for the next try.
-    const records = await getAllMeetings().catch(() => null);
-    if (!records) return;
-    const usedJobIds = new Set(records.flatMap(record => (record.jobId ? [record.id, record.jobId] : [record.id])));
-    for (const draft of listAnalysisResumeDrafts()) usedJobIds.add(draft.jobId);
-    for (const jobId of queued) {
-        if (usedJobIds.has(jobId)) {
-            removePendingMeetingOutputCleanup(jobId);
-            continue;
-        }
-        if (isAnalysisJobClaimed(jobId)) continue;
-        const outcome = await queueAnalysisJobMutation(jobId, async () => {
-            if (isAnalysisJobClaimed(jobId)) return 'skipped';
+    const intents = listMeetingDeletionIntents();
+    // An offline engine must not delay cleanup that only needs IndexedDB.
+    const ordered = [...intents.filter(intent => intent.phase === 'record'), ...intents.filter(intent => intent.phase !== 'record')];
+    for (const { jobId, phase } of ordered) {
+        const result = await queueMeetingDeletion<MeetingDeletionResult | undefined>(jobId, () => undefined, async () => {
+            const intent = readMeetingDeletionIntent(jobId);
+            if (!intent) return undefined;
+            return continueMeetingDeletion(intent);
+        });
+        if (result === 'deleted') window.dispatchEvent(new Event('meetings:updated'));
+        if (result === 'record-cleanup-pending' && phase !== 'record') break;
+    }
+    for (const jobId of listPendingMeetingOutputCleanups()) {
+        const outcome = await queueMeetingDeletion<'skipped' | 'answered' | 'unreachable' | 'records-unavailable'>(jobId, () => 'skipped', async () => {
+            if (isAnalysisJobClaimed(jobId) || readMeetingDeletionIntent(jobId)
+                || !listPendingMeetingOutputCleanups().includes(jobId)) return 'skipped';
+            // Another recovery or deletion can finish while a preceding cleanup is waiting for the engine.
+            const records = await getAllMeetings().catch(() => null);
+            if (!records) return 'records-unavailable';
+            const draft = getAnalysisResumeDraft(jobId);
+            if (records.some(record => record.id === jobId || record.jobId === jobId)
+                || (draft && draft.status !== 'completed' && draft.status !== 'unavailable')) {
+                removePendingMeetingOutputCleanup(jobId);
+                return 'skipped';
+            }
             const response = await localEngineClient.request(`/api/outputs/${encodeURIComponent(jobId)}`, {
                 method: 'DELETE',
                 timeoutMs: MEETING_CLEANUP_REQUEST_TIMEOUT_MS,
@@ -220,6 +288,6 @@ export const flushPendingMeetingOutputCleanups = async (): Promise<void> => {
             return 'answered';
         });
         // Every remaining item would get the same no-answer or refusal; try again on the next sync.
-        if (outcome === 'unreachable') break;
+        if (outcome === 'unreachable' || outcome === 'records-unavailable') break;
     }
 };

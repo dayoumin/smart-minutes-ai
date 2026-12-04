@@ -106,6 +106,7 @@ export class LocalEngineConnectionCoordinator {
     private readonly parsers: LocalEngineConnectionCoordinatorParsers;
     private completePairingInFlight: Promise<boolean> | null = null;
     private renewSessionInFlight: Promise<boolean> | null = null;
+    private browserRestoreInFlight: { operationId: number; promise: Promise<boolean> } | null = null;
     private currentChallenge: LocalEnginePairingStart | null = null;
     private readonly protectedActivities = new Set<() => void>();
     private protectedActivityTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
@@ -280,9 +281,20 @@ export class LocalEngineConnectionCoordinator {
     async restoreRememberedBrowser(): Promise<boolean> {
         const token = this.browserCredentials.current();
         if (!token || this.authorizationIntentPending) return false;
+        // Renewal already falls back to the same remembered approval when needed.
+        if (this.renewSessionInFlight) return this.renewSessionInFlight.catch(() => false);
+        const current = this.browserRestoreInFlight;
+        if (current && this.isLatestAuthorization(current.operationId)) return current.promise;
+
         const operationId = this.beginAuthorizationOperation();
-        try { return await this.restoreBrowser(operationId, token); }
-        catch { return false; } // Preserve remembered approval across temporary engine/network outages.
+        const promise = this.restoreBrowser(operationId, token).catch(() => false);
+        const restore = { operationId, promise };
+        this.browserRestoreInFlight = restore;
+        try {
+            return await promise;
+        } finally {
+            if (this.browserRestoreInFlight === restore) this.browserRestoreInFlight = null;
+        }
     }
 
     shouldRestoreBrowser(): boolean {
@@ -581,13 +593,14 @@ export class LocalEngineConnectionCoordinator {
                 { method: 'POST', timeoutMs: 5000 },
             );
             if (response.status === 401) {
-                if (this.isLatestAuthorization(operationId)) {
-                    this.credentials.clear();
-                    const saved = this.browserCredentials.current();
-                    if (saved && await this.restoreBrowser(operationId, saved)) return true;
-                    this.callbacks.onAuthorization('expired');
-                    this.callbacks.onPairingState({ phase: 'expired', challenge: null });
-                }
+                if (!this.isLatestAuthorization(operationId)) return false;
+                const saved = this.browserCredentials.current();
+                // Requests using the current credential can share this recovery while the engine verifies approval.
+                if (saved && await this.restoreBrowser(operationId, saved)) return true;
+                if (!this.isLatestAuthorization(operationId)) return false;
+                this.credentials.clear();
+                this.callbacks.onAuthorization('expired');
+                this.callbacks.onPairingState({ phase: 'expired', challenge: null });
                 return false;
             }
             if (!response.ok) throw await responseError(response, 'session');

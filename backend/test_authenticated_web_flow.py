@@ -316,7 +316,7 @@ class AuthenticatedWebFlowTest(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/outputs/{JOB_ID}/json", headers=self._headers(tokens["export"])).status_code, 200)
         self.assertEqual(self.client.post(f"/api/outputs/{JOB_ID}/sync-record", headers=self._headers(tokens["meeting-storage"]), json=self._record()).status_code, 200)
         self.assertEqual(self.client.get("/api/settings", headers=self._headers(tokens["model-management"])).status_code, 200)
-        self.assertEqual(self._analyze(self._headers(tokens["analysis"])).status_code, 200)
+        self.assertEqual(self._analyze(self._headers(tokens["analysis"]), "new-authorized-upload").status_code, 200)
         self.assertEqual(self.pipeline.call_count, 1)
 
     def test_revoke_blocks_new_work_until_repairing_without_replaying_analysis(self) -> None:

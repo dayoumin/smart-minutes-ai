@@ -56,14 +56,15 @@ const keptSentence = (summary: MeetingDeletionSummary, desktop: boolean): string
     const counts = new Map<string, number>();
     for (const item of summary.kept) counts.set(item.reason, (counts.get(item.reason) ?? 0) + 1);
     const reasons = [
-        counts.get('analysis-active') ? `분석이 진행 중인 ${counts.get('analysis-active')}개` : '',
+        counts.get('analysis-active') ? `작업이 진행 중인 ${counts.get('analysis-active')}개` : '',
         counts.get('engine-failed') ? `이 PC의 분석 파일을 지우지 못한 ${counts.get('engine-failed')}개` : '',
         counts.get('cleanup-not-remembered') ? `나중에 지울 분석 파일을 기억하지 못한 ${counts.get('cleanup-not-remembered')}개` : '',
+        counts.get('record-cleanup-pending') ? `삭제를 이어서 처리할 ${counts.get('record-cleanup-pending')}개` : '',
         counts.get('record-failed') ? `${desktop ? '앱' : '브라우저'}에서 지우지 못한 ${counts.get('record-failed')}개` : '',
     ].filter(Boolean);
     const lead = summary.deletedIds.length > 0 ? `${summary.deletedIds.length}개를 삭제했습니다. ` : '';
     const next = counts.get('analysis-active') && reasons.length === 1
-        ? '분석을 중단한 뒤 다시 삭제해 주세요.'
+        ? '작업이 끝난 뒤 다시 삭제해 주세요.'
         : '잠시 후 다시 삭제해 주세요.';
     const later = summary.deferredCount > 0 ? ` ${engineLaterSentence()}` : '';
     return `${lead}${reasons.join(', ')}는 남겼습니다. ${next}${later}`;

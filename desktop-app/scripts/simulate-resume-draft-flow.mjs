@@ -1169,13 +1169,14 @@ const runResumeCancelKeepsUserResultScenario = async (browser) => {
     }
 };
 
-const runResumeDraftScenario = async (browser, fixtureUpload) => {
+const runResumeDraftScenario = async (browser, fixtureUpload, blockStart = false) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 960 } });
   const page = await context.newPage();
   const appDialogs = await installAppDialogs(page);
   page.on('pageerror', error => console.error('resume draft scenario page error:', error));
   let analyzeRequestSnapshot = null;
   let resumeCandidatesCalled = false;
+  const draftStatus = blockStart ? 'stopped' : 'cancelled';
 
   const drafts = [{
     jobId: 'draft-job-001',
@@ -1187,10 +1188,10 @@ const runResumeDraftScenario = async (browser, fixtureUpload) => {
     sourceFilename: 'resume-draft-target.mp4',
     sourceSize: fixtureUpload.size,
     sourceLastModified: fixtureUpload.lastModified,
-    status: 'cancelled',
+    status: draftStatus,
     createdAt: '2026-05-13T09:30:00.000Z',
     updatedAt: '2026-05-13T09:45:00.000Z',
-    stage: 'cancelled',
+    stage: draftStatus,
     lastMessage: 'Transcribing chunk 2/4...',
     lastProgress: 45,
   }, {
@@ -1222,15 +1223,15 @@ const runResumeDraftScenario = async (browser, fixtureUpload) => {
       drafts: [
         {
           job_id: 'draft-job-001',
-          status: 'cancelled',
-          stage: 'cancelled',
+          status: draftStatus,
+          stage: draftStatus,
           updated_at: '2026-05-13T09:45:00.000Z',
           resume_supported: true,
           completed_chunk_count: 2,
           last_progress: {
             message: 'Transcribing chunk 2/4...',
             progress: 45,
-            status: 'cancelled',
+            status: draftStatus,
           },
         },
         {
@@ -1330,7 +1331,27 @@ const runResumeDraftScenario = async (browser, fixtureUpload) => {
     await expectValue(page, '#meeting-title', '중단된 회의');
     await page.locator('.writer-action-row[data-state="ready"]').waitFor({ timeout: 10000 });
     assert.equal(await page.locator('.writer-panel').getByRole('button', { name: '이어하기', exact: true }).getAttribute('aria-disabled'), null);
+    if (blockStart) {
+      await page.evaluate(async () => {
+        const { queueAnalysisJobMutation } = await import('/src/analysisJobRuntime.ts');
+        const heldMutation = new Promise(resolve => { window.__finishHeldMutation = resolve; });
+        void queueAnalysisJobMutation('draft-job-001', () => heldMutation);
+      });
+    }
     await page.locator('.writer-panel').getByRole('button', { name: '이어하기', exact: true }).click();
+    if (blockStart) {
+      await page.getByText('분석 기록을 정리하고 있습니다. 잠시 후 다시 시도해 주세요.', { exact: true }).waitFor({ timeout: 10000 });
+      const draft = await page.evaluate(async () => {
+        const { getAnalysisResumeDraft } = await import('/src/analysisResumeDrafts.ts');
+        return getAnalysisResumeDraft('draft-job-001');
+      });
+      assert.equal(resumeCandidatesCalled, true);
+      assert.equal(analyzeRequestSnapshot, null);
+      assert.equal(draft.status, 'stopped');
+      assert.equal(draft.errorMessage, undefined);
+      console.log('ok - a held mutation blocks resume without marking the stopped draft failed');
+      return;
+    }
     await page.getByText('이전 음성 인식 진행분 3개 구간을 재사용했습니다.').waitFor({ timeout: 10000 });
     assert.equal(resumeCandidatesCalled, true);
     assert.match(analyzeRequestSnapshot ?? '', /name="job_id"\r\n\r\ndraft-job-001/);
@@ -1351,6 +1372,7 @@ const runResumeDraftScenario = async (browser, fixtureUpload) => {
     console.error('body:', (await page.locator('body').innerText()).slice(0, 4000));
     throw error;
   } finally {
+    if (blockStart) await page.evaluate(() => window.__finishHeldMutation?.()).catch(() => undefined);
     await context.close();
   }
 };
@@ -1883,7 +1905,7 @@ const runSuppressedResumeCandidateScenario = async (browser, fixtureUpload) => {
   }
 };
 
-const runSuppressedActiveCandidateBlocksFreshStartScenario = async (browser, fixtureUpload) => {
+const runSuppressedActiveCandidateBlocksFreshStartScenario = async (browser, fixtureUpload, rejectAtAdmission = false) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 960 } });
   const page = await context.newPage();
   let analyzeCalled = false;
@@ -1899,18 +1921,18 @@ const runSuppressedActiveCandidateBlocksFreshStartScenario = async (browser, fix
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({
-      recommended_job_id: 'suppressed-active-job',
-      candidates: [{
+      recommended_job_id: null,
+      candidates: rejectAtAdmission ? [] : [{
         job_id: 'suppressed-active-job',
-        stage: 'transcribing',
+        stage: 'uploading',
         updated_at: '2026-05-14T12:00:00.000Z',
-        resume_supported: true,
+        resume_supported: false,
         active: true,
-        chunk_count: 4,
-        completed_chunk_count: 2,
+        chunk_count: 0,
+        completed_chunk_count: 0,
         last_progress: {
-          message: 'Transcribing chunk 2/4...',
-          progress: 50,
+          message: '업로드 파일을 확인하고 있습니다.',
+          progress: 0,
           status: 'processing',
         },
       }],
@@ -1918,7 +1940,7 @@ const runSuppressedActiveCandidateBlocksFreshStartScenario = async (browser, fix
   }));
   await page.route('**/api/analyze', route => {
     analyzeCalled = true;
-    return route.abort();
+    return route.fulfill({ status: 409, json: { detail: { code: 'analysis_source_active' } } });
   });
 
   try {
@@ -1928,8 +1950,9 @@ const runSuppressedActiveCandidateBlocksFreshStartScenario = async (browser, fix
     await page.setInputFiles('#meeting-file-input', fixtureUpload.path);
     await page.getByRole('button', { name: '분석 시작' }).click();
     await page.getByText('같은 파일의 분석이 이미 진행 중입니다. 완료되거나 취소된 뒤 다시 시도해 주세요.').waitFor({ timeout: 10000 });
-    assert.equal(analyzeCalled, false);
-    console.log('ok - suppressed active candidate blocks fresh start scenario');
+    assert.equal(analyzeCalled, rejectAtAdmission);
+    await expectLocalStorageJson(page, 'analysisResumeDrafts', []);
+    console.log(`ok - duplicate source rejected ${rejectAtAdmission ? 'at admission without a failed draft' : 'before first checkpoint'}`);
   } catch (error) {
     console.error(error);
     console.error('body:', (await page.locator('body').innerText()).slice(0, 4000));
@@ -2598,11 +2621,12 @@ const runPendingCancelledCleanupKeepsGlobalLockScenario = async (browser, fixtur
   }
 };
 
-const runCompletedJobPreservesSameFileActiveJobScenario = async (browser, fixtureUpload) => {
+const runCompletedJobPreservesSameFileActiveJobScenario = async (browser, fixtureUpload, previousCheckpoint = false) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const completedDraft = createRecoveryDraft('same-file-completed-job', '완료된 분석', fixtureUpload);
   const activeDraft = createRecoveryDraft('same-file-active-job', '계속 진행 중인 분석', fixtureUpload, {
     updatedAt: '2026-08-13T09:06:00.000Z',
+    status: 'active',
   });
   await context.addInitScript(values => {
     window.localStorage.setItem('analysisResumeDrafts', JSON.stringify(values));
@@ -2623,8 +2647,8 @@ const runCompletedJobPreservesSameFileActiveJobScenario = async (browser, fixtur
       },
       {
         job_id: activeDraft.jobId,
-        status: 'active',
-        stage: 'transcribing',
+        status: previousCheckpoint ? 'stopped' : 'active',
+        stage: previousCheckpoint ? 'stopped' : 'transcribing',
         active: true,
         resume_supported: true,
         completed_chunk_count: 1,
@@ -2659,9 +2683,98 @@ const runCompletedJobPreservesSameFileActiveJobScenario = async (browser, fixtur
     ));
     assert.equal(statuses[completedDraft.jobId], 'completed');
     assert.equal(statuses[activeDraft.jobId], 'active');
+    const activeAfterWriterCompletion = await page.evaluate(async ({ completedDraft, activeJobId }) => {
+      const { markAnalysisResumeDraftsForKeyUnavailable, getAnalysisResumeDraft } = await import('/src/analysisResumeDrafts.ts');
+      markAnalysisResumeDraftsForKeyUnavailable(completedDraft, 'completed', { exceptJobId: completedDraft.jobId });
+      return getAnalysisResumeDraft(activeJobId)?.status;
+    }, { completedDraft, activeJobId: activeDraft.jobId });
+    assert.equal(activeAfterWriterCompletion, 'active', 'foreground completion also preserves another active analysis');
     assert.equal(await page.getByRole('button', { name: '새 회의록', exact: true }).isDisabled(), true);
     console.log('ok - completed job preserves same-file active job scenario');
   } finally {
+    await context.close();
+  }
+};
+
+const runStaleRecoveryResponseScenario = async (browser, fixture, delayedResponse) => {
+  const context = await browser.newContext();
+  const draft = createRecoveryDraft('cross-tab-restarted-job', '이전 분석', fixture, {
+    status: 'stopped', stage: 'stopped', resumeEligible: true, completedChunkCount: 1,
+  });
+  const currentDraft = {
+    ...draft, title: '다른 탭에서 시작한 분석', status: 'active', stage: 'transcribing',
+    updatedAt: '2026-12-04T00:00:00.000Z',
+  };
+  const page = await context.newPage();
+  const otherTab = await context.newPage();
+  let releaseResponse;
+  const heldResponse = new Promise(resolve => { releaseResponse = resolve; });
+  let replyIsOld = true;
+  let resultRequests = 0;
+  const resultDelayed = delayedResponse === 'result';
+  const delayedUrl = resultDelayed ? '**/api/analyze/*/recoverable-result' : '**/api/analyze/draft-statuses';
+  await page.addInitScript(value => {
+    window.localStorage.setItem('analysisResumeDrafts', JSON.stringify([value]));
+  }, draft);
+  await installBaseRoutes(page);
+  await page.route('**/api/analyze/draft-statuses', async route => {
+    const old = replyIsOld;
+    if (old && !resultDelayed) await heldResponse;
+    return route.fulfill({ status: 200, json: { drafts: [{
+      job_id: draft.jobId,
+      status: old ? (resultDelayed ? 'stopped' : delayedResponse) : 'active',
+      stage: old ? 'stopped' : 'transcribing',
+      resume_supported: true,
+      completed_chunk_count: 1,
+      last_progress: { progress: 40, transcript_ready: old && resultDelayed },
+    }] } });
+  });
+  await page.route('**/api/analyze/*/recoverable-result', async route => {
+    resultRequests += 1;
+    await heldResponse;
+    return route.fulfill({ status: 200, json: {
+      job_id: draft.jobId,
+      source_file: fixture.name,
+      partial: true,
+      segments: [{ start: '00:00', end: '00:01', speaker: '', text: '이전 분석의 대화록' }],
+    } });
+  });
+  const fixtureUrl = new URL('/__resume-test-writer', APP_URL).toString();
+  await otherTab.route(fixtureUrl, route => route.fulfill({ contentType: 'text/html', body: '<title>Second tab</title>' }));
+
+  try {
+    await otherTab.goto(fixtureUrl);
+    const request = page.waitForRequest(delayedUrl);
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    await request;
+    await otherTab.evaluate(async ({ value, seedMeeting }) => {
+      const { upsertAnalysisResumeDraft } = await import('/src/analysisResumeDrafts.ts');
+      upsertAnalysisResumeDraft(value);
+      if (seedMeeting) {
+        const { addMeeting } = await import('/src/meetingRepository.ts');
+        await addMeeting({ id: value.jobId, jobId: value.jobId, title: value.title, date: value.date, participants: '',
+          summary: '', segments: [], analysisStatus: 'diarization_in_progress' });
+      }
+    }, { value: currentDraft, seedMeeting: delayedResponse === 'cancelled' });
+    replyIsOld = false;
+    releaseResponse();
+    const actual = await page.evaluate(async jobId => {
+      const { getAnalysisResumeSnapshot } = await import('/src/analysisResumeState.ts');
+      const { getAnalysisResumeDraft } = await import('/src/analysisResumeDrafts.ts');
+      const { getMeetingById } = await import('/src/meetingRepository.ts');
+      const until = Date.now() + 10_000;
+      while (getAnalysisResumeSnapshot().syncStatus !== 'ready' && Date.now() < until) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      const latest = getAnalysisResumeDraft(jobId);
+      return { sync: getAnalysisResumeSnapshot().syncStatus, status: latest?.status, title: latest?.title,
+        meeting: Boolean(await getMeetingById(jobId)) };
+    }, draft.jobId);
+    assert.deepEqual(actual, { sync: 'ready', status: 'active', title: currentDraft.title, meeting: delayedResponse === 'cancelled' });
+    assert.equal(resultRequests, resultDelayed ? 1 : 0);
+    console.log(`ok - stale ${delayedResponse} response cannot undo an analysis restarted in another tab`);
+  } finally {
+    releaseResponse();
     await context.close();
   }
 };
@@ -2823,6 +2936,73 @@ const expectNoText = async (page, text) => {
   await page.waitForFunction(nextText => !document.body?.innerText.includes(nextText), text);
 };
 
+const runConcurrentRecordEditScenario = async (browser, operation) => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await installBaseRoutes(page);
+  try {
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    const saved = await page.evaluate(async operation => {
+      const { deleteMeetingRecordForJob, upsertMeetingRecord } = await import('/src/analysisMeetingPersistence.ts');
+      const { addMeeting, getMeetingById } = await import('/src/meetingRepository.ts');
+      const original = {
+        id: operation === 'cancel' ? 'same-analysis-job' : 'record-edited-during-recovery',
+        jobId: 'same-analysis-job',
+        title: '기존 회의',
+        date: '2026-05-13 09:30',
+        participants: '',
+        summary: '복구 전 요약',
+        segments: [{ start: '00:00', end: '00:02', speaker: 'SPEAKER_00', text: '처음 기록한 대화록' }],
+        speakerLabels: { SPEAKER_00: '이전 참석자 이름' },
+        analysisStatus: 'diarization_in_progress',
+      };
+      await addMeeting(original);
+
+      // Queue a browser edit immediately ahead of the operation's write transaction.
+      const startTransaction = IDBDatabase.prototype.transaction;
+      let editQueued = false;
+      IDBDatabase.prototype.transaction = function (stores, mode, options) {
+        if (!editQueued && mode === 'readwrite') {
+          editQueued = true;
+          const store = startTransaction.call(this, 'meetings', 'readwrite').objectStore('meetings');
+          const request = store.get(original.id);
+          request.onsuccess = () => store.put({
+            ...request.result,
+            speakerLabels: {},
+            editedDisplaySegments: [{ ...original.segments[0], text: '동시에 고친 대화록' }],
+            transcriptEditMeta: { edited: true, editedAt: new Date().toISOString() },
+          });
+        }
+        return startTransaction.call(this, stores, mode, options);
+      };
+      try {
+        if (operation === 'cancel') {
+          await deleteMeetingRecordForJob(original.jobId);
+        } else {
+          await upsertMeetingRecord({
+            ...original,
+            id: original.jobId,
+            summary: '복구된 최종 요약',
+            speakerLabels: {},
+            analysisStatus: 'completed',
+          });
+        }
+      } finally {
+        IDBDatabase.prototype.transaction = startTransaction;
+      }
+      return getMeetingById(original.id);
+    }, operation);
+    assert.ok(saved, 'An edit committed before the write must keep the meeting.');
+    assert.equal(saved.analysisStatus, operation === 'cancel' ? 'diarization_stopped' : 'completed');
+    assert.equal(saved.summary, operation === 'cancel' ? '복구 전 요약' : '복구된 최종 요약');
+    assert.deepEqual(saved.speakerLabels, {}, 'The operation must preserve an explicit label clear committed before its write.');
+    assert.equal(saved.editedDisplaySegments[0].text, '동시에 고친 대화록');
+    console.log(`ok - a concurrent browser edit survives ${operation}`);
+  } finally {
+    await context.close();
+  }
+};
+
 const run = async () => {
   const requestedScenarios = new Set(process.argv.slice(2).filter(argument => argument !== '--'));
   const scenarios = [
@@ -2839,11 +3019,17 @@ const run = async () => {
     ['edited-transcript-skips-outdated-note', runEditedTranscriptSkipsOutdatedNoteScenario],
     ['resume-cancel-keeps-user-result', runResumeCancelKeepsUserResultScenario],
     ['resume-draft', runResumeDraftScenario],
+    ['resume-claim-conflict', (browser, fixtureUpload) => runResumeDraftScenario(browser, fixtureUpload, true)],
     ['active-draft-backend-sync', runActiveDraftBackendSyncScenario],
+    ['concurrent-record-edit', browser => runConcurrentRecordEditScenario(browser, 'recovery')],
+    ['concurrent-cancellation-edit', browser => runConcurrentRecordEditScenario(browser, 'cancel')],
     ['remote-terminal-transcript-recovery', runRemoteTerminalTranscriptRecoveryScenario],
     ['invalid-resume-draft', runInvalidResumeDraftScenario],
     ['suppressed-resume-candidate', runSuppressedResumeCandidateScenario],
     ['suppressed-active-candidate-blocks-fresh-start', runSuppressedActiveCandidateBlocksFreshStartScenario],
+    ['duplicate-source-admission-preserves-drafts', (browser, fixture) => (
+      runSuppressedActiveCandidateBlocksFreshStartScenario(browser, fixture, true)
+    )],
     ['selected-resume-fresh-start', runSelectedResumeFreshStartScenario],
     ['active-draft-delete-after-backend-error', runActiveDraftDeleteAfterBackendErrorScenario],
     ['local-only-delete-retries-pending-cleanup', runLocalOnlyDeleteRetriesPendingCleanupScenario],
@@ -2853,6 +3039,10 @@ const run = async () => {
     ['cancelled-draft-immediate-delete', runCancelledDraftImmediateDeleteScenario],
     ['pending-cancelled-cleanup-keeps-global-lock', runPendingCancelledCleanupKeepsGlobalLockScenario],
     ['completed-job-preserves-same-file-active-job', runCompletedJobPreservesSameFileActiveJobScenario],
+    ['active-resume-preserves-previous-checkpoint', (browser, fixture) => runCompletedJobPreservesSameFileActiveJobScenario(browser, fixture, true)],
+    ['stale-missing-after-restart', (browser, fixture) => runStaleRecoveryResponseScenario(browser, fixture, 'missing')],
+    ['stale-cancel-after-restart', (browser, fixture) => runStaleRecoveryResponseScenario(browser, fixture, 'cancelled')],
+    ['stale-result-after-restart', (browser, fixture) => runStaleRecoveryResponseScenario(browser, fixture, 'result')],
     ['completed-import-failure-is-bounded', runCompletedImportFailureIsBoundedScenario],
     ['cleanup-local-removal-failure-retries', runCleanupLocalRemovalFailureRetriesScenario],
   ];

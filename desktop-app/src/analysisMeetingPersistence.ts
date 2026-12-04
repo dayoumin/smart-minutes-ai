@@ -1,15 +1,13 @@
 import type { AnalysisResumeDraft } from './analysisResumeDrafts';
 import {
-    addMeeting,
-    deleteMeeting,
-    getAllMeetings,
+    cancelStoredAnalysisMeetings,
+    mergeStoredAnalysisMeeting,
     MeetingGenerationStatus,
     MeetingParticipantSummary,
     MeetingRecord,
     MeetingSegment,
     MeetingSpeakerContextSummary,
     MeetingTopicSection,
-    updateMeeting,
 } from './meetingRepository';
 import {
     DEFAULT_CONTEXT_TEMPLATE_ID,
@@ -168,12 +166,7 @@ const preferKeptList = <T,>(
     preserve && hasItems(kept) ? kept : incoming
 );
 
-export const upsertMeetingRecord = async (record: MeetingRecord): Promise<string> => {
-    const meetings = await getAllMeetings();
-    const matches = meetings.filter(meeting => (
-        meeting.id === record.id
-        || Boolean(record.jobId && meeting.jobId === record.jobId)
-    ));
+const mergeRecoveredMeeting = (record: MeetingRecord, matches: MeetingRecord[]): MeetingRecord => {
     const byMostRecentlyUpdated = (latest: MeetingRecord | undefined, meeting: MeetingRecord): MeetingRecord => {
         if (!latest) return meeting;
         const latestUpdatedAt = Date.parse(latest.updatedAt || latest.createdAt || latest.date) || 0;
@@ -292,7 +285,7 @@ export const upsertMeetingRecord = async (record: MeetingRecord): Promise<string
                     speakerContextOutdated: false,
                 }
                 : baseTranscriptEditMeta;
-        await updateMeeting({
+        return {
             ...incomingRecord,
             summary: keepSummary && contentSource ? contentSource.summary : incomingRecord.summary,
             topicSections: keptTopicSections,
@@ -321,40 +314,29 @@ export const upsertMeetingRecord = async (record: MeetingRecord): Promise<string
             transcriptEditMeta,
             confirmedMinutes: userEdited.confirmedMinutes ?? existing.confirmedMinutes,
             meetingReport: userEdited.meetingReport ?? existing.meetingReport,
-        });
-        await Promise.all(
-            matches
-                .filter(meeting => meeting.id !== existing.id)
-                .map(meeting => deleteMeeting(meeting.id)),
-        );
-        return existing.id;
+        };
     }
-    await addMeeting(record);
-    return record.id;
+    return record;
+};
+
+export const upsertMeetingRecord = async (record: MeetingRecord): Promise<string> => {
+    const savedId = await mergeStoredAnalysisMeeting(record, matches => mergeRecoveredMeeting(record, matches));
+    return savedId ?? record.id;
 };
 
 export const deleteMeetingRecordForJob = async (jobId: string): Promise<void> => {
-    const meetings = await getAllMeetings();
-    const matches = meetings.filter(meeting => meeting.id === jobId || meeting.jobId === jobId);
-    const deletions = matches.filter(meeting => !isKeptAnalysisMeeting(meeting));
-    const inProgressKept = matches.filter(meeting => (
-        isKeptAnalysisMeeting(meeting)
-        && meeting.analysisStatus === 'diarization_in_progress'
-    ));
-    await Promise.all(deletions.map(meeting => deleteMeeting(meeting.id)));
-    await Promise.all(inProgressKept.map(meeting => updateMeeting({
-        ...meeting,
-        analysisStatus: 'diarization_stopped',
-    })));
+    await cancelStoredAnalysisMeetings(jobId, isKeptAnalysisMeeting);
 };
 
 export const updateMeetingAnalysisStatus = async (
     jobId: string,
     analysisStatus: NonNullable<MeetingRecord['analysisStatus']>,
 ): Promise<void> => {
-    const meeting = (await getAllMeetings()).find(item => item.id === jobId || item.jobId === jobId);
-    if (!meeting) return;
-    const meetingId = await upsertMeetingRecord({ ...meeting, analysisStatus });
+    const meetingId = await mergeStoredAnalysisMeeting({ id: jobId, jobId }, matches => {
+        const meeting = matches[0];
+        return meeting ? mergeRecoveredMeeting({ ...meeting, analysisStatus }, matches) : undefined;
+    });
+    if (!meetingId) return;
     window.dispatchEvent(new CustomEvent('meetings:updated', {
         detail: { id: meetingId, openHistory: false },
     }));
@@ -427,6 +409,7 @@ export interface DraftStatusPayload {
     drafts?: Array<{
         job_id: string;
         status: 'active' | 'cancelled' | 'failed' | 'completed' | 'stopped' | 'missing';
+        active?: boolean;
         stage?: string;
         updated_at?: string;
         resume_supported?: boolean;

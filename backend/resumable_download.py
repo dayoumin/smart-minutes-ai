@@ -8,10 +8,10 @@ import urllib.request
 from pathlib import Path
 
 
-def partial_size(part: Path, url: str, sha256: str, expected_bytes: int) -> int:
+def partial_size(part: Path, url: str, sha256: str, expected_bytes: int, *, data_path: Path | None = None) -> int:
     try:
         identity = json.loads(part.with_suffix(part.suffix + ".json").read_text(encoding="utf-8"))
-        size = part.stat().st_size
+        size = (data_path or part).stat().st_size
         if identity == {"url": url, "sha256": sha256, "expected_bytes": expected_bytes} and 0 < size <= expected_bytes:
             return size
     except (OSError, ValueError):

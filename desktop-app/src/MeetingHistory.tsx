@@ -5,6 +5,7 @@ import { Button, IconButton, Input, StatusBanner, ProgressBar, AppToast, AppToas
 import { getAllMeetings, getMeetingById, MeetingRecord, MeetingSegment, MeetingSpeakerContextSummary, MeetingTopicSection, modifyMeeting, updateMeeting } from './meetingRepository';
 import { isTauriRuntime, openSavedFileLocation } from './apiBase';
 import { localEngineClient } from './localEngineClient';
+import { requestMeetingOutputMutation } from './meetingOutputMutation';
 import { useLocalEngineConnection } from './LocalEngineConnectionContext';
 import { useMeetingAudioPlayback } from './useMeetingAudioPlayback';
 import { readWithDesktopStartupRecovery } from './desktopStartupRead';
@@ -2031,14 +2032,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
 
     const syncMeetingOutputRecord = async (meetingId: string, jobId?: string | null): Promise<SyncOutputRecordResponse | null> => {
         if (!jobId) return null;
-        const latestMeeting = await getMeetingById(meetingId);
-        if (!latestMeeting) return null;
-
-        const response = await localEngineClient.request(`/api/outputs/${encodeURIComponent(jobId)}/sync-record`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(latestMeeting),
-        });
+        const response = await requestMeetingOutputMutation(meetingId, jobId, 'sync-record');
         if (!response.ok) {
             throw new Error(await getGenerationErrorMessage(response, '저장한 내용을 분석 원본과 동기화하지 못했습니다.'));
         }
@@ -2207,12 +2201,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             });
             diarizationFocusIntentRef.current = 'stop';
             setGeneratingKind('diarization');
-            const response = await localEngineClient.request(`/api/outputs/${encodeURIComponent(targetJobId)}/generate-diarization`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(targetMeeting),
-                signal: abortController.signal,
-            });
+            const response = await requestMeetingOutputMutation(
+                targetMeeting.id, targetJobId, 'generate-diarization', targetMeeting, abortController.signal,
+            );
             if (!response.ok) {
                 const errorInfo = await getGenerationErrorInfo(response, '참석자 구분을 실행하지 못했습니다.');
                 const requestError = new Error(errorInfo.message) as GenerationRequestError;
@@ -2428,11 +2419,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             setGeneratingKind('summary');
             startGenerationClock(targetMeeting.id, 'summary');
             setLocalGenerationStatus(targetMeeting.id, 'summary', 'generating');
-            const response = await localEngineClient.request(`/api/outputs/${encodeURIComponent(targetJobId)}/generate-summary`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(targetMeeting),
-            });
+            const response = await requestMeetingOutputMutation(targetMeeting.id, targetJobId, 'generate-summary', targetMeeting);
             if (!response.ok) throw await readGenerationResponseError(response, `${summaryFailedMessage} ${ORGANIZE_RETRY_STEP}`);
 
             const data = await response.json() as GenerateSummaryResponse;
@@ -2685,11 +2672,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             setGeneratingKind('topicSections');
             startGenerationClock(targetMeeting.id, 'topicSections');
             setLocalGenerationStatus(targetMeeting.id, 'topicSections', 'generating');
-            const response = await localEngineClient.request(`/api/outputs/${encodeURIComponent(targetJobId)}/generate-topic-sections`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(targetMeeting),
-            });
+            const response = await requestMeetingOutputMutation(targetMeeting.id, targetJobId, 'generate-topic-sections', targetMeeting);
             if (!response.ok) throw await readGenerationResponseError(response, `주제별 정리를 만들지 못했습니다. ${ORGANIZE_RETRY_STEP}`);
 
             const data = await response.json() as GenerateTopicSectionsResponse;
@@ -2789,13 +2772,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             setGeneratingKind('topicSections');
             startGenerationClock(targetMeeting.id, 'topicSections');
             setLocalGenerationStatus(targetMeeting.id, 'topicSections', 'generating');
-            const response = await localEngineClient.request(`/api/outputs/${encodeURIComponent(targetJobId)}/generate-topic-section`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    ...targetMeeting,
-                    topicTitle,
-                }),
+            const response = await requestMeetingOutputMutation(targetMeeting.id, targetJobId, 'generate-topic-section', {
+                ...targetMeeting,
+                topicTitle,
             });
             if (!response.ok) throw await readGenerationResponseError(response, `추가 주제 정리를 만들지 못했습니다. ${ORGANIZE_RETRY_STEP}`);
 
@@ -2888,11 +2867,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             setGeneratingKind('speakerContextSummaries');
             startGenerationClock(targetMeeting.id, 'speakerContextSummaries');
             setLocalGenerationStatus(targetMeeting.id, 'speakerContextSummaries', 'generating');
-            const response = await localEngineClient.request(`/api/outputs/${encodeURIComponent(targetJobId)}/generate-speaker-context`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(targetMeeting),
-            });
+            const response = await requestMeetingOutputMutation(targetMeeting.id, targetJobId, 'generate-speaker-context', targetMeeting);
             if (!response.ok) throw await readGenerationResponseError(response, `참석자별 정리를 만들지 못했습니다. ${ORGANIZE_RETRY_STEP}`);
 
             const data = await response.json() as GenerateSpeakerContextResponse;
@@ -2990,11 +2965,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             setGeneratingKind('meetingReport');
             startGenerationClock(targetMeeting.id, 'meetingReport');
             setLocalGenerationStatus(targetMeeting.id, 'meetingReport', 'generating');
-            const response = await localEngineClient.request(`/api/outputs/${encodeURIComponent(targetJobId)}/generate-report`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(targetMeeting),
-            });
+            const response = await requestMeetingOutputMutation(targetMeeting.id, targetJobId, 'generate-report', targetMeeting);
             if (!response.ok) throw await readGenerationResponseError(response, '보고서를 만들지 못했습니다. 잠시 뒤 다시 생성해 주세요.');
 
             const data = await response.json() as GenerateReportResponse;

@@ -611,8 +611,10 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
     const analysisSttHotwordsRef = useRef<string[] | undefined>(undefined);
     const selectedGlossary = termGlossaries.find(glossary => glossary.id === selectedGlossaryId);
     const keyTermChips = useMemo(() => normalizeMeetingKeyTerms([...glossaryTerms, ...keyTerms]), [glossaryTerms, keyTerms]);
+    // A trailing comma can become a numeric separator as the user types, but it is not part of a committed term.
+    const pendingKeyTerm = keyTermDraft.replace(/,\s*$/, '').trim();
     // A term typed but not yet turned into a chip still counts when the analysis starts.
-    const submittedKeyTerms = useMemo(() => normalizeMeetingKeyTerms([...keyTermChips, keyTermDraft]), [keyTermDraft, keyTermChips]);
+    const submittedKeyTerms = useMemo(() => normalizeMeetingKeyTerms([...keyTermChips, pendingKeyTerm]), [pendingKeyTerm, keyTermChips]);
     const keyTermGlossaries = useMemo(() => buildMeetingKeyTermsGlossaries(submittedKeyTerms), [submittedKeyTerms]);
     const keyTermsIssue = meetingKeyTermsError(submittedKeyTerms);
     const participantCount = countParticipantNames(participants);
@@ -662,7 +664,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         window.requestAnimationFrame(() => glossarySelectRef.current?.focus());
     };
     const commitKeyTermDraft = () => {
-        if (keyTermDraft.trim()) addKeyTerms([keyTermDraft]);
+        if (pendingKeyTerm) addKeyTerms([pendingKeyTerm]);
         setKeyTermDraft('');
     };
     const [selectedReportTemplateId, setSelectedReportTemplateId] = useState(DEFAULT_REPORT_TEMPLATE_ID);
@@ -2071,13 +2073,13 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                 setStatusMessage(resumeRequested ? '이전 음성 인식 진행분 재사용을 시도합니다.' : '');
             }
             if (analysisCancelledRef.current) return;
+            if (!claimAnalysisJob(analysisJobId)) {
+                throw new Error('분석 기록을 정리하고 있습니다. 잠시 후 다시 시도해 주세요.');
+            }
             analysisSttHotwordsRef.current = hotwords;
             analysisJobIdRef.current = analysisJobId;
             setAnalysisViewMeeting(current => current ? { ...current, id: analysisJobId } : current);
             analysisResumeDraftIdRef.current = analysisJobId;
-            if (!claimAnalysisJob(analysisJobId)) {
-                throw new Error('분석 기록을 정리하고 있습니다. 잠시 후 다시 시도해 주세요.');
-            }
             analysisResumeDraftBeforeRequestRef.current = getAnalysisResumeDraft(analysisJobId);
             const recoverySaved = saveResumeDraft('active', {
                 jobId: analysisJobId,
@@ -2128,6 +2130,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                 admissionRejected = errorInfo.code === 'duration_limit_exceeded'
                     || errorInfo.code === 'media_duration_unavailable'
                     || errorInfo.code === 'invalid_stt_hotwords'
+                    || errorInfo.code === 'analysis_source_active'
                     || errorInfo.code === 'stt_hotwords_mismatch';
                 // Keep legacy string details while also accepting structured backend error codes.
                 throw new EngineError(errorInfo.detail || errorInfo.message, errorInfo.code);
@@ -2406,7 +2409,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                     {
                         status: 'completed',
                         errorMessage: completedDraftMessage,
-                        exceptJobId: null,
+                        exceptJobId: completedJobId,
                         sttHotwords: hotwords,
                     },
                 );

@@ -1,5 +1,8 @@
 import asyncio
 import io
+import json
+import stat
+import sys
 import tempfile
 import types
 import unittest
@@ -138,8 +141,119 @@ class RuntimeBundleUpdateTest(unittest.TestCase):
 
 
 class RuntimeUpdateApiTest(unittest.TestCase):
+    def test_first_runtime_download_status_and_target_survive_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            primary = root / "primary" / "ollama"
+            fallback = root / "fallback" / "ollama"
+            part = fallback / ".download" / "ollama-windows-amd64.zip.part"
+            part.parent.mkdir(parents=True)
+            part.write_bytes(b"first half")
+            identity = {
+                "url": main.OLLAMA_RUNTIME_DOWNLOAD_URL,
+                "sha256": main.OLLAMA_RUNTIME_SHA256,
+                "expected_bytes": 20,
+            }
+            metadata = part.with_suffix(".part.json")
+            metadata.write_text(json.dumps(identity), encoding="utf-8")
+
+            with (
+                patch.object(main, "OLLAMA_RUNTIME_DOWNLOAD_STATUS", {}),
+                patch.object(main, "OLLAMA_RUNTIME_EXPECTED_BYTES", 20),
+                patch.object(main, "_ollama_runtime_target_candidates", return_value=[primary, fallback]),
+                patch.object(main, "find_embedded_ollama_executable", return_value=""),
+                patch.object(main, "_ollama_runtime_download_preflight", return_value=""),
+            ):
+                status = asyncio.run(main.get_ollama_runtime_download_status())
+                self.assertTrue(status.get("can_resume"))
+                self.assertEqual(status["target_path"], str(fallback))
+                self.assertEqual(status["downloaded_bytes"], 10)
+                self.assertEqual(status["progress_percent"], 50)
+                self.assertEqual(main._resolve_ollama_runtime_download_target(), (fallback, ""))
+                self.assertEqual(part.read_bytes(), b"first half")
+
+                # A pre-upgrade download may still have the original archive filename.
+                legacy_archive = part.with_suffix("")
+                part.rename(legacy_archive)
+                metadata.write_text(json.dumps({**identity, "expected_bytes": 10}), encoding="utf-8")
+                with patch.object(main, "OLLAMA_RUNTIME_EXPECTED_BYTES", 10):
+                    status = asyncio.run(main.get_ollama_runtime_download_status())
+                    self.assertTrue(status["can_resume"])
+                    self.assertEqual(status["progress_percent"], 100)
+                    self.assertFalse(part.exists(), "status must not rename a user's cache")
+                    self.assertEqual(legacy_archive.read_bytes(), b"first half")
+                    self.assertEqual(main._resolve_ollama_runtime_download_target(), (fallback, ""))
+                    self.assertEqual(part.read_bytes(), b"first half")
+
+                # Stale metadata must not reappear as a resumable current download.
+                metadata.write_text(json.dumps({**identity, "sha256": "0" * 64}), encoding="utf-8")
+                status = asyncio.run(main.get_ollama_runtime_download_status())
+                self.assertFalse(status.get("can_resume"))
+                self.assertEqual(main._resolve_ollama_runtime_download_target(), (primary, ""))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows read-only file attributes")
+    def test_read_only_download_cache_does_not_block_writable_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            protected = root / "protected" / "ollama"
+            writable = root / "writable" / "ollama"
+            part = protected / ".download" / "ollama-windows-amd64.zip.part"
+            part.parent.mkdir(parents=True)
+            part.write_bytes(b"first half")
+            metadata = part.with_suffix(".part.json")
+            metadata.write_text(json.dumps({
+                "url": main.OLLAMA_RUNTIME_DOWNLOAD_URL,
+                "sha256": main.OLLAMA_RUNTIME_SHA256,
+                "expected_bytes": 20,
+            }), encoding="utf-8")
+
+            with (
+                patch.object(main, "OLLAMA_RUNTIME_DOWNLOAD_STATUS", {}),
+                patch.object(main, "OLLAMA_RUNTIME_EXPECTED_BYTES", 20),
+                patch.object(main, "find_embedded_ollama_executable", return_value=""),
+                patch.object(main, "_ollama_runtime_target_candidates", return_value=[protected, writable]),
+                patch.object(main.shutil, "disk_usage", return_value=types.SimpleNamespace(free=1 << 40)),
+            ):
+                for path in (part, metadata):
+                    with self.subTest(path=path.name):
+                        path.chmod(stat.S_IREAD)
+                        try:
+                            status = asyncio.run(main.get_ollama_runtime_download_status())
+                            self.assertFalse(status["can_resume"])
+                            self.assertEqual(main._resolve_ollama_runtime_download_target(), (writable, ""))
+                            self.assertEqual(part.read_bytes(), b"first half")
+                        finally:
+                            path.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+    def test_shared_download_cache_file_is_not_changed_or_selected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shared = root / "retained-archive.bin"
+            shared.write_bytes(b"keep these bytes")
+            linked_target = root / "linked" / "ollama"
+            fallback = root / "fresh" / "ollama"
+            part = linked_target / ".download" / "ollama-windows-amd64.zip.part"
+            part.parent.mkdir(parents=True)
+            part.hardlink_to(shared)
+            part.with_suffix(".part.json").write_text(json.dumps({
+                "url": main.OLLAMA_RUNTIME_DOWNLOAD_URL,
+                "sha256": main.OLLAMA_RUNTIME_SHA256,
+                "expected_bytes": 32,
+            }), encoding="utf-8")
+
+            with (
+                patch.object(main, "OLLAMA_RUNTIME_DOWNLOAD_STATUS", {}),
+                patch.object(main, "OLLAMA_RUNTIME_EXPECTED_BYTES", 32),
+                patch.object(main, "find_embedded_ollama_executable", return_value=""),
+                patch.object(main, "_ollama_runtime_target_candidates", return_value=[linked_target, fallback]),
+                patch.object(main, "_ollama_runtime_download_preflight", return_value=""),
+            ):
+                self.assertFalse(asyncio.run(main.get_ollama_runtime_download_status())["can_resume"])
+                self.assertEqual(main._resolve_ollama_runtime_download_target(), (fallback, ""))
+                self.assertEqual(shared.read_bytes(), b"keep these bytes")
+                self.assertTrue(shared.samefile(part))
+
     def test_runtime_space_credits_only_resumable_first_install_bytes(self):
-        import json
 
         from web_local_engine_download_sizes import (
             DOWNLOAD_FREE_SPACE_BUFFER_BYTES,
@@ -149,7 +263,9 @@ class RuntimeUpdateApiTest(unittest.TestCase):
         required = SUMMARY_RUNTIME_ARCHIVE_BYTES + SUMMARY_RUNTIME_INSTALLED_BYTES + DOWNLOAD_FREE_SPACE_BUFFER_BYTES
         with tempfile.TemporaryDirectory() as temp_dir, patch.object(
             main, "OLLAMA_RUNTIME_EXPECTED_BYTES", SUMMARY_RUNTIME_ARCHIVE_BYTES
-        ), patch.object(main.shutil, "disk_usage") as disk_usage:
+        ), patch.object(main.shutil, "disk_usage") as disk_usage, patch.object(
+            main, "_ollama_runtime_target_candidates", side_effect=lambda: [Path(temp_dir)],
+        ):
             target = Path(temp_dir)
             disk_usage.return_value.free = required
             self.assertEqual(main._ollama_runtime_download_preflight(target), "")
@@ -162,7 +278,10 @@ class RuntimeUpdateApiTest(unittest.TestCase):
             identity = dict(url=main.OLLAMA_RUNTIME_DOWNLOAD_URL, sha256=main.OLLAMA_RUNTIME_SHA256,
                             expected_bytes=SUMMARY_RUNTIME_ARCHIVE_BYTES)
             metadata.write_text(json.dumps(identity), encoding="utf-8")
-            self.assertEqual(main._ollama_runtime_download_preflight(target), "")
+            with patch.object(main.tempfile, "NamedTemporaryFile", wraps=tempfile.NamedTemporaryFile) as create_probe:
+                self.assertEqual(main._ollama_runtime_download_preflight(target), "")
+                self.assertEqual([call.kwargs["dir"] for call in create_probe.call_args_list], [target, part.parent])
+                self.assertEqual(list(target.rglob(".download-check-*")), [])
             self.assertIn("저장 공간이 부족", main._ollama_runtime_download_preflight(target, update=True))
             metadata.write_text(json.dumps(dict(identity, sha256="changed")), encoding="utf-8")
             self.assertIn("저장 공간이 부족", main._ollama_runtime_download_preflight(target))

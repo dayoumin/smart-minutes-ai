@@ -315,9 +315,13 @@ const runLongTermScene = async browser => {
     await assertLongTermFits(page);
     console.log('ok - the 40-character term and its delete action fit the information column');
     const termInput = page.getByLabel('주요 용어 (선택)');
-    await termInput.pressSequentially('1,000');
-    await termInput.press('Enter');
     const chips = page.locator('.writer-term-chip');
+    await termInput.pressSequentially('A2,');
+    await termInput.press('Enter');
+    assert.deepEqual(await chips.allTextContents(), ['A2'], 'Enter commits a term without its trailing separator');
+    await page.getByRole('button', { name: 'A2 용어 삭제', exact: true }).click();
+    await termInput.pressSequentially('1,000,');
+    await termInput.press('Tab');
     assert.deepEqual(await chips.allTextContents(), ['1,000']);
 
     const addGlossary = page.getByRole('button', { name: '새 용어집', exact: true });
@@ -840,7 +844,11 @@ const runEngineDownDeleteScene = async browser => {
     }
     throw new Error(`timed out waiting for ${label}`);
   };
-  const pendingCleanups = () => page.evaluate(() => JSON.parse(window.localStorage.getItem('pendingMeetingOutputCleanups') ?? '[]'));
+  const pendingCleanups = () => page.evaluate(async () => {
+    const { listMeetingDeletionIntents } = await import('/src/meetingDeletionIntents.ts');
+    return [...JSON.parse(window.localStorage.getItem('pendingMeetingOutputCleanups') ?? '[]'),
+      ...listMeetingDeletionIntents().map(intent => intent.jobId)];
+  });
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor({ timeout: 10000 });
@@ -872,7 +880,7 @@ const runEngineDownDeleteScene = async browser => {
     await page.evaluate(() => {
       const setItem = Storage.prototype.setItem;
       Storage.prototype.setItem = function setItemUnlessCleanup(key, value) {
-        if (key === 'pendingMeetingOutputCleanups') throw new DOMException('blocked', 'QuotaExceededError');
+        if (key.startsWith('meetingDeletionIntent:')) throw new DOMException('blocked', 'QuotaExceededError');
         return setItem.call(this, key, value);
       };
       window.__restoreSetItem = () => { Storage.prototype.setItem = setItem; };
@@ -1017,6 +1025,10 @@ const run = async () => {
     }
     if (process.env.NEW_RECORD_HOME_SCENARIO === 'term-overflow') {
       await runLongTermScene(browser);
+      return;
+    }
+    if (process.env.NEW_RECORD_HOME_SCENARIO === 'engine-down-delete') {
+      await runEngineDownDeleteScene(browser);
       return;
     }
     if (process.env.NEW_RECORD_HOME_SCENARIO === 'i-layout') {

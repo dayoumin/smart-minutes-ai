@@ -803,15 +803,17 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
             return;
         }
         const result = await deleteMeetingWithAnalysis(record);
-        if (result === 'analysis-active' || result === 'engine-failed' || result === 'cleanup-not-remembered') {
+        if (result === 'analysis-active' || result === 'engine-failed'
+            || result === 'cleanup-not-remembered' || result === 'record-cleanup-pending') {
             focusRecordMenuTrigger(record.id);
             setSidebarToast({
                 id: nextSidebarToastId(),
                 tone: 'error',
                 message: {
-                    'analysis-active': '아직 분석이 진행 중인 회의록입니다. 분석을 중단한 뒤 삭제해 주세요.',
+                    'analysis-active': '이 회의록에서 작업이 진행 중입니다. 작업이 끝난 뒤 다시 삭제해 주세요.',
                     'engine-failed': '이 PC의 분석 결과를 삭제하지 못했습니다. 잠시 후 다시 시도해 주세요.',
-                    'cleanup-not-remembered': `이 PC의 분석 결과를 나중에 지울 수 있도록 기억하지 못해 회의록을 삭제하지 않았습니다. ${isTauriRuntime() ? '앱' : '브라우저'} 저장 공간을 확인한 뒤 다시 삭제해 주세요.`,
+                    'cleanup-not-remembered': `삭제 요청을 기억하지 못해 회의록을 삭제하지 않았습니다. ${isTauriRuntime() ? '앱' : '브라우저'} 저장 공간을 확인한 뒤 다시 삭제해 주세요.`,
+                    'record-cleanup-pending': '회의록 삭제를 마치지 못했습니다. 삭제 요청을 저장했으며 다시 확인할 때 이어서 처리합니다.',
                 }[result],
             });
             return;

@@ -27,8 +27,9 @@ from xml.etree import ElementTree
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse, JSONResponse
+from starlette.types import Receive, Scope, Send
 
-from analysis_jobs import AnalysisCancelledError, AnalysisJobRegistry
+from analysis_jobs import AnalysisCancelledError, AnalysisJobRegistry, AnalysisSourceActiveError, AnalysisSourceKey
 from update_activity import UpdateActivityMiddleware, UpdateRequestActivity
 from resumable_download import download_pinned_file, partial_size
 from windows_process_job import start_owned_process
@@ -532,6 +533,17 @@ def _normalize_resume_last_modified(value: int | None) -> int | None:
         return None
 
 
+def _analysis_source_key(
+    filename: str | None, size: int | None, last_modified: int | None,
+) -> AnalysisSourceKey | None:
+    filename = filename or ""
+    size = _normalize_resume_file_size(size)
+    last_modified = _normalize_resume_last_modified(last_modified)
+    if not filename.strip() or size is None or size <= 0 or last_modified is None or last_modified < 0:
+        return None
+    return filename, size, last_modified
+
+
 def _stt_execution_fingerprint(model_path: str, device: str, chunk_seconds: int) -> str:
     payload = json.dumps(
         {
@@ -637,10 +649,10 @@ def _last_progress_snapshot(progress_payload: dict, state: dict | None = None) -
     return snapshot
 
 
-def _build_resume_candidate_payload(job_id: str, state: dict) -> dict:
+def _build_resume_candidate_payload(job_id: str, state: dict, hotwords_fingerprint: str | None = None) -> dict:
     progress_payload = state.get("last_progress") or {}
     completed_chunk_count = len(state.get("completed_chunk_indices") or [])
-    return {
+    candidate = {
         "job_id": job_id,
         "stage": state.get("stage") or "unknown",
         "updated_at": state.get("updated_at"),
@@ -651,6 +663,9 @@ def _build_resume_candidate_payload(job_id: str, state: dict) -> dict:
         "completed_chunk_count": completed_chunk_count,
         "last_progress": _last_progress_snapshot(progress_payload, state),
     }
+    if hotwords_fingerprint is not None:
+        candidate["stt_hotwords_match"] = state.get("stt_hotwords_fingerprint", "") == hotwords_fingerprint
+    return candidate
 
 
 def _find_resume_candidates(
@@ -663,18 +678,31 @@ def _find_resume_candidates(
 ) -> list[dict]:
     temp_dir = resolve_config_path(config["paths"]["temp_dir"])
     jobs_root = os.path.join(os.path.abspath(temp_dir), "jobs")
+    candidates: list[dict] = []
+    active = ANALYSIS_JOBS.active_source(_analysis_source_key(source_filename, source_size, source_last_modified))
+    active_job_id = None
+    if active is not None:
+        active_job_id, active_fingerprint = active
+        paths = build_job_checkpoint_paths(temp_dir, active_job_id)
+        state = _load_job_state(paths) or {"stage": "uploading"}
+        candidate = _build_resume_candidate_payload(
+            active_job_id, {**state, "stt_hotwords_fingerprint": active_fingerprint}, hotwords_fingerprint,
+        )
+        # The source reservation is authoritative even before a checkpoint exists.
+        candidate["active"] = True
+        candidates.append(candidate)
     if not os.path.isdir(jobs_root):
-        return []
+        return candidates
 
     expected_size = _normalize_resume_file_size(source_size)
     expected_last_modified = _normalize_resume_last_modified(source_last_modified)
     compatible_config_fingerprints = _analysis_compatible_config_fingerprints(config)
-    candidates: list[dict] = []
-
     for entry in os.scandir(jobs_root):
         if not entry.is_dir():
             continue
         job_id = entry.name
+        if job_id == active_job_id:
+            continue
         checkpoint_paths = build_job_checkpoint_paths(temp_dir, job_id)
         state = _load_job_state(checkpoint_paths)
         if not state:
@@ -697,10 +725,7 @@ def _find_resume_candidates(
             and _normalize_resume_last_modified(state.get("source_last_modified")) != expected_last_modified
         ):
             continue
-        candidate = _build_resume_candidate_payload(job_id, state)
-        if hotwords_fingerprint is not None:
-            candidate["stt_hotwords_match"] = state.get("stt_hotwords_fingerprint", "") == hotwords_fingerprint
-        candidates.append(candidate)
+        candidates.append(_build_resume_candidate_payload(job_id, state, hotwords_fingerprint))
 
     candidates.sort(
         key=lambda item: (
@@ -1557,6 +1582,35 @@ def _ollama_runtime_default_target() -> Path:
     return candidates[0] if candidates else Path(BASE_DIR) / "runtime" / "ollama"
 
 
+def _check_ollama_runtime_partial_write_access(part: Path, data_path: Path) -> None:
+    for path in (data_path, part.with_suffix(part.suffix + ".json")):
+        if path.exists():
+            # Opening without truncation detects Windows permissions and sharing locks.
+            with path.open("r+b"):
+                pass
+
+
+def _ollama_runtime_download_targets() -> list[tuple[Path, int]]:
+    targets = []
+    for target in _ollama_runtime_target_candidates():
+        part = target / ".download" / "ollama-windows-amd64.zip.part"
+        downloaded_bytes = 0
+        try:
+            # Older builds only renamed the bytes, leaving their identity beside the .part path.
+            data_path = part if part.exists() else part.with_suffix("")
+            if data_path.is_file():
+                _check_first_runtime_install_folder(target)
+                _check_ollama_runtime_partial_write_access(part, data_path)
+                downloaded_bytes = partial_size(
+                    part, OLLAMA_RUNTIME_DOWNLOAD_URL, OLLAMA_RUNTIME_SHA256, OLLAMA_RUNTIME_EXPECTED_BYTES,
+                    data_path=data_path,
+                )
+        except (OSError, RuntimeInstallFolderConflict):
+            pass
+        targets.append((target, downloaded_bytes))
+    return sorted(targets, key=lambda candidate: candidate[1], reverse=True)
+
+
 def _ollama_runtime_download_progress(
     downloaded_bytes: int,
     expected_bytes: int,
@@ -1626,24 +1680,32 @@ def _ollama_runtime_snapshot() -> dict:
             "update_required": False,
         }
 
+    targets = _ollama_runtime_download_targets()
+    target_path, downloaded_bytes = targets[0] if targets else (_ollama_runtime_default_target(), 0)
+    progress_percent = None
+    if downloaded_bytes:
+        progress_percent = _ollama_runtime_download_progress(
+            downloaded_bytes, OLLAMA_RUNTIME_EXPECTED_BYTES, None, False,
+        )["progress_percent"]
     return {
         "key": OLLAMA_RUNTIME_DOWNLOAD_KEY,
         "available": False,
         "active": False,
         "status": "idle",
         "message": "",
-        "target_path": str(_ollama_runtime_default_target()),
+        "target_path": str(target_path),
         "executable_path": "",
         "download_url": OLLAMA_RUNTIME_DOWNLOAD_URL,
         "started_at": "",
         "updated_at": "",
         "error": "",
-        "downloaded_bytes": 0,
+        "downloaded_bytes": downloaded_bytes,
         "expected_bytes": OLLAMA_RUNTIME_EXPECTED_BYTES,
-        "progress_percent": None,
+        "progress_percent": progress_percent,
         "eta_seconds": None,
         "cancel_requested": False,
         "update_required": False,
+        "can_resume": bool(downloaded_bytes),
     }
 
 
@@ -1702,20 +1764,21 @@ def _ollama_runtime_download_preflight(target_path: Path, *, update: bool = Fals
         logging.exception("Failed to create summary runtime download directory")
         return "요약 프로그램 저장 폴더를 만들지 못했습니다. 저장 위치 권한을 확인해 주세요"
 
-    probe_path: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(prefix=".download-check-", dir=target_path, delete=False) as handle:
-            probe_path = Path(handle.name)
-            handle.write(b"ok")
+        probe_dirs = [target_path]
+        if not update:
+            download_dir = target_path / ".download"
+            if download_dir.is_dir():
+                _check_first_runtime_install_folder(target_path)
+                part = download_dir / "ollama-windows-amd64.zip.part"
+                _check_ollama_runtime_partial_write_access(part, part)
+                probe_dirs.append(download_dir)
+        for probe_dir in probe_dirs:
+            with tempfile.NamedTemporaryFile(prefix=".download-check-", dir=probe_dir) as handle:
+                handle.write(b"ok")
     except OSError:
         logging.exception("Failed to write summary runtime download probe")
         return "요약 프로그램 저장 폴더에 파일을 쓸 수 없습니다. 저장 위치 권한을 확인해 주세요"
-    finally:
-        if probe_path:
-            try:
-                probe_path.unlink(missing_ok=True)
-            except OSError:
-                pass
 
     try:
         required_free_bytes = (
@@ -1740,7 +1803,8 @@ def _ollama_runtime_download_preflight(target_path: Path, *, update: bool = Fals
 
 def _resolve_ollama_runtime_download_target() -> tuple[Path, str]:
     errors: list[str] = []
-    for target_path in _ollama_runtime_target_candidates():
+    targets = _ollama_runtime_download_targets()
+    for target_path, _ in targets:
         try:
             # A stopped extraction can occupy the space that preflight needs.
             _prepare_first_runtime_download_cache(target_path)
@@ -1752,7 +1816,7 @@ def _resolve_ollama_runtime_download_target() -> tuple[Path, str]:
         if not error:
             return target_path, ""
         errors.append(f"{target_path}: {error}")
-    fallback = _ollama_runtime_default_target()
+    fallback = targets[0][0] if targets else _ollama_runtime_default_target()
     detail = " / ".join(errors)
     return fallback, f"요약 프로그램을 저장할 위치를 준비하지 못했습니다. {detail}"
 
@@ -1782,7 +1846,11 @@ def _check_first_runtime_install_folder(target: Path) -> None:
         for cached in download.iterdir():
             if cached == download / "extracted" and cached.is_dir():
                 continue
-            if cached.name not in (archive, archive + ".part", archive + ".part.json") or not cached.is_file():
+            if (
+                cached.name not in (archive, archive + ".part", archive + ".part.json")
+                or not cached.is_file()
+                or cached.lstat().st_nlink > 1
+            ):
                 raise RuntimeInstallFolderConflict(target)
 
 
@@ -3187,11 +3255,15 @@ def _raise_if_active_analysis_job(job_id: str) -> None:
 @app.delete("/api/outputs/{job_id}")
 async def delete_outputs(job_id: str) -> dict:
     job_id = _validate_job_id(job_id)
-    _raise_if_active_analysis_job(job_id)
-    try:
-        return {"job_id": job_id, "deleted": _delete_job_artifacts(job_id)}
-    except OSError as error:
-        raise HTTPException(status_code=500, detail="output_delete_failed") from error
+    # A generator keeps a copy of the result and can write it back after inference.
+    with GENERATION_STATUS_LOCK:
+        _raise_if_active_analysis_job(job_id)
+        if any(active_job_id == job_id for active_job_id, _kind in ACTIVE_GENERATIONS):
+            raise HTTPException(status_code=409, detail="analysis_job_active")
+        try:
+            return {"job_id": job_id, "deleted": _delete_job_artifacts(job_id)}
+        except OSError as error:
+            raise HTTPException(status_code=500, detail="output_delete_failed") from error
 
 
 def _path_size_bytes(path: str) -> int:
@@ -6290,6 +6362,25 @@ def _check_analysis_hotword_ownership(config: dict, job_id: str, fingerprint: st
         })
 
 
+class _AnalysisStreamingResponse(StreamingResponse):
+    def __init__(self, content: AsyncIterator[str], job_id: str, cancel_event: threading.Event) -> None:
+        super().__init__(content, media_type="text/event-stream", headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        })
+        self.job_id = job_id
+        self.cancel_event = cancel_event
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # A disconnect can prevent Starlette from starting the response iterator.
+            # Once its worker is scheduled, only that worker may release the entry.
+            ANALYSIS_JOBS.release_unstarted(self.job_id, self.cancel_event)
+
+
 @app.post("/api/analyze")
 async def analyze_meeting(
     title: str = Form(...),
@@ -6325,16 +6416,24 @@ async def analyze_meeting(
 
     if mode == "real":
         analysis_job_id = _validate_job_id(job_id) if job_id else datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        hotwords_fingerprint = stt_hotwords_fingerprint(hotwords)
+        source = _analysis_source_key(file.filename, file.size if file.size is not None else file_size, file_last_modified)
         try:
             with OLLAMA_MAINTENANCE_LOCK:
                 _raise_if_runtime_updating()
-                cancel_event = ANALYSIS_JOBS.create(analysis_job_id, admission_pending=True)
+                cancel_event = ANALYSIS_JOBS.create(
+                    analysis_job_id, admission_pending=True, source=source, hotwords_fingerprint=hotwords_fingerprint,
+                )
+        except AnalysisSourceActiveError as exc:
+            raise HTTPException(409, detail={
+                "code": "analysis_source_active",
+                "message": "같은 파일의 분석이 이미 진행 중입니다. 완료되거나 취소된 뒤 다시 시도해 주세요.",
+            }) from exc
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         upload_started = False
         try:
             config = load_config()
-            hotwords_fingerprint = stt_hotwords_fingerprint(hotwords)
             _check_analysis_hotword_ownership(config, analysis_job_id, hotwords_fingerprint)
             if hotwords:
                 model_path = resolve_model_path(BASE_DIR, get_model_spec("stt_faster_whisper"))
@@ -6399,7 +6498,7 @@ async def analyze_meeting(
         except BaseException:
             ANALYSIS_JOBS.remove(analysis_job_id, cancel_event)
             raise
-        return StreamingResponse(
+        return _AnalysisStreamingResponse(
             stream_real_analysis(
                 title,
                 date,
@@ -6419,12 +6518,8 @@ async def analyze_meeting(
                 source_filename=file.filename,
                 prepared_cancel_event=cancel_event,
             ),
-            media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache",
-                "Connection": "keep-alive",
-                "X-Accel-Buffering": "no",
-            },
+            analysis_job_id,
+            cancel_event,
         )
 
     async def event_generator() -> AsyncIterator[str]:
@@ -6514,8 +6609,8 @@ async def analyze_meeting(
 
 @app.post("/api/analyze/resume-candidates")
 async def analyze_resume_candidates(payload: dict = Body(...)) -> dict:
-    source_filename = str(payload.get("source_filename") or "").strip()
-    if not source_filename:
+    source_filename = str(payload.get("source_filename") or "")
+    if not source_filename.strip():
         raise HTTPException(status_code=400, detail="source_filename is required")
 
     config = load_config()
@@ -6533,7 +6628,7 @@ async def analyze_resume_candidates(payload: dict = Body(...)) -> dict:
         candidates = [item for item in candidates if item["stt_hotwords_match"] or item["active"]]
     return {
         "candidates": candidates,
-        "recommended_job_id": next((item["job_id"] for item in candidates if item["stt_hotwords_match"]), None),
+        "recommended_job_id": next((item["job_id"] for item in candidates if item["stt_hotwords_match"] and not item["active"]), None),
     }
 
 
@@ -6556,7 +6651,7 @@ async def analyze_draft_statuses(payload: dict = Body(...)) -> dict:
             continue
         checkpoint_paths = build_job_checkpoint_paths(temp_dir, job_id)
         state = _load_job_state(checkpoint_paths)
-        if not state:
+        if not state and not ANALYSIS_JOBS.has(job_id):
             drafts.append({"job_id": job_id, "status": "missing"})
             continue
         drafts.append(_build_analysis_draft_status(job_id, state))
@@ -6682,9 +6777,7 @@ async def save_analysis_upload(
         if cancel_event is not None and cancel_event.is_set():
             raise AnalysisCancelledError("분석이 취소되었습니다.")
 
-    def remove_staged(_future=None):
-        if _future is not None and not _future.cancelled():
-            _future.exception()  # Consume a failed probe after its async waiter was cancelled.
+    def remove_staged():
         try:
             os.remove(staged_path)
         except FileNotFoundError:
@@ -6717,21 +6810,13 @@ async def save_analysis_upload(
         if cancel_event is not None and not ANALYSIS_JOBS.claim_admission(job_id, cancel_event):
             raise AnalysisCancelledError("분석이 취소되었습니다.")
         os.replace(staged_path, upload_path)
-    except BaseException as exc:
-        cleanup = remove_staged
-        if isinstance(exc, asyncio.CancelledError) and cancel_event is not None:
+    except asyncio.CancelledError:
+        if cancel_event is not None:
             cancel_event.set()
-
-            def cleanup(_future=None):
-                try:
-                    remove_staged(_future)
-                finally:
-                    ANALYSIS_JOBS.remove(job_id, cancel_event)
-
-        if probe_future is not None and not probe_future.done():
-            probe_future.add_done_callback(cleanup)
-        else:
-            cleanup()
+        ANALYSIS_JOBS.release_after_cleanup(job_id, cancel_event, remove_staged, probe_future)
+        raise
+    except BaseException:
+        remove_staged()
         raise
 
     return upload_path
@@ -6898,10 +6983,8 @@ async def stream_real_analysis(
         pipeline_future: asyncio.Future | None = None
         worker_cancelled = False
 
-        def cleanup_owned_worker(_future=None) -> None:
+        def cleanup_owned_worker() -> None:
             try:
-                if _future is not None and not _future.cancelled():
-                    _future.exception()
                 if worker_cancelled:
                     finish_cancelled_worker("분석이 취소되었습니다.")
                 if upload_path:
@@ -6910,8 +6993,6 @@ async def stream_real_analysis(
                         os.remove(upload_path)
             except Exception:
                 logging.exception("Failed to clean up uploaded analysis file")
-            finally:
-                ANALYSIS_JOBS.remove(job_id, cancel_event)
         try:
             raise_if_cancelled()
             upload_path = await save_upload()
@@ -7048,12 +7129,12 @@ async def stream_real_analysis(
             })
             await queue.put("[DONE]")
         finally:
-            if pipeline_future is not None and not pipeline_future.done():
-                pipeline_future.add_done_callback(cleanup_owned_worker)
-            else:
-                cleanup_owned_worker()
+            ANALYSIS_JOBS.release_after_cleanup(job_id, cancel_event, cleanup_owned_worker, pipeline_future)
 
-    task = asyncio.create_task(worker())
+    task = ANALYSIS_JOBS.start_worker(job_id, cancel_event, worker)
+    if task is None:
+        yield sse_event("[DONE]", event="done")
+        return
 
     try:
         while True:

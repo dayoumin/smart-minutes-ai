@@ -175,7 +175,11 @@ const installEngine = async page => {
   return engine;
 };
 
-const pendingCleanups = page => page.evaluate(() => JSON.parse(window.localStorage.getItem('pendingMeetingOutputCleanups') ?? '[]'));
+const pendingCleanups = page => page.evaluate(async () => {
+  const { listMeetingDeletionIntents } = await import('/src/meetingDeletionIntents.ts');
+  return [...JSON.parse(window.localStorage.getItem('pendingMeetingOutputCleanups') ?? '[]'),
+    ...listMeetingDeletionIntents().map(intent => intent.jobId)];
+});
 
 const runCleanupScene = async browser => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
@@ -242,7 +246,7 @@ const runCleanupScene = async browser => {
     assert.equal(dialogs.length, 1);
     assert.match(dialogs[0].message, /^회의록 3개를 삭제할까요\?/);
     assert.equal(await settings.locator('.meeting-cleanup-kept').textContent(),
-      '2개를 삭제했습니다. 분석이 진행 중인 1개는 남겼습니다. 분석을 중단한 뒤 다시 삭제해 주세요.');
+      '2개를 삭제했습니다. 작업이 진행 중인 1개는 남겼습니다. 작업이 끝난 뒤 다시 삭제해 주세요.');
     assert.deepEqual(await readMeetingIds(page), ['cleanup-active', 'cleanup-recent']);
     assert.deepEqual(engine.deleted, ['cleanup-old-job'], 'only the deleted record with an analysis asked the engine');
     assert.equal(await rows.count(), 1, 'the kept record stays listed');
@@ -399,11 +403,292 @@ const runNoCleanupEntryScene = async browser => {
   }
 };
 
+const runQueuedCleanupPreservesRecoveredRecord = async browser => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await installEngine(page);
+  const deletedJobs = [];
+  let finishFirstDelete;
+  const firstDeleteResponse = new Promise(resolve => { finishFirstDelete = resolve; });
+  await page.route('**/api/outputs/*', async route => {
+    const request = route.request();
+    if (request.method() !== 'DELETE') return route.fallback();
+    const jobId = new URL(request.url()).pathname.split('/').at(-1);
+    deletedJobs.push(jobId);
+    if (jobId === 'first-cleanup') await firstDeleteResponse;
+    return route.fulfill({ status: 200, json: { job_id: jobId, deleted: [] } });
+  });
+
+  try {
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    const firstDelete = page.waitForRequest(request => request.method() === 'DELETE'
+      && new URL(request.url()).pathname === '/api/outputs/first-cleanup');
+    const cleanup = page.evaluate(async () => {
+      const { queuePendingMeetingOutputCleanup, flushPendingMeetingOutputCleanups } = await import('/src/meetingDeletion.ts');
+      queuePendingMeetingOutputCleanup('first-cleanup');
+      queuePendingMeetingOutputCleanup('recovered-cleanup');
+      await flushPendingMeetingOutputCleanups();
+    });
+    await firstDelete;
+    await putMeeting(page, { ...meetingAt('recovered-meeting', '복구된 회의', Date.now()), jobId: 'recovered-cleanup' });
+    finishFirstDelete();
+    await cleanup;
+    assert.deepEqual(deletedJobs, ['first-cleanup'], 'A queued cleanup must recheck references after an earlier deletion waits.');
+    assert.deepEqual(await readMeetingIds(page), ['recovered-meeting']);
+    assert.deepEqual(await pendingCleanups(page), []);
+    console.log('ok - queued cleanup preserves an analysis used by a newly recovered record');
+
+    await putMeeting(page, { ...meetingAt('finished-meeting', '완료된 회의', Date.now()), jobId: 'finished-job' });
+    const removed = await page.evaluate(async () => {
+      const { deleteMeetingWithAnalysis, flushPendingMeetingOutputCleanups } = await import('/src/meetingDeletion.ts');
+      const { getAnalysisResumeDraft } = await import('/src/analysisResumeDrafts.ts');
+      const completedAt = new Date().toISOString();
+      localStorage.setItem('analysisResumeDrafts', JSON.stringify([{
+        jobId: 'finished-job', title: '완료된 회의', date: completedAt, participants: '', status: 'completed',
+        sourceFilename: 'finished.wav', sourceSize: 1000, sourceLastModified: 123,
+        createdAt: completedAt, updatedAt: completedAt,
+      }]));
+      const result = await deleteMeetingWithAnalysis({ id: 'finished-meeting', jobId: 'finished-job' }, { engineUnreachable: true });
+      await flushPendingMeetingOutputCleanups();
+      return { result, draftStillExists: Boolean(getAnalysisResumeDraft('finished-job')) };
+    });
+    assert.deepEqual(removed, { result: 'deleted-engine-later', draftStillExists: false });
+    assert.deepEqual(await readMeetingIds(page), ['recovered-meeting']);
+    assert.deepEqual(deletedJobs, ['first-cleanup', 'finished-job'], 'An old completed draft must not leave a deleted meeting’s engine copy behind.');
+    assert.deepEqual(await pendingCleanups(page), []);
+    console.log('ok - deleting a completed meeting offline removes the old draft and retries its engine cleanup');
+  } finally {
+    finishFirstDelete();
+    await context.close();
+  }
+};
+
+const runDeletionAcrossReload = async (browser, loseEngineResponse) => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await installEngine(page);
+  const id = 'meeting-to-delete';
+  const jobId = 'engine-copy-to-delete';
+  const requests = [];
+  await page.route('**/api/outputs/offline-output', route => route.abort('connectionrefused'));
+  await page.route(`**/api/outputs/${jobId}`, route => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    const status = (loseEngineResponse ? ['lost', 500, 409, 404] : [200])[requests.length] ?? 404;
+    requests.push(status);
+    if (status === 'lost') return route.abort('connectionreset');
+    return route.fulfill({ status, json: status === 409 ? { detail: 'analysis_job_active' } : {} });
+  });
+  try {
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    await putMeeting(page, { ...meetingAt(id, '삭제할 회의', Date.now()), jobId });
+    await putMeeting(page, { ...meetingAt('unrelated-meeting', '보존할 회의', Date.now()), jobId: 'unrelated-job' });
+    const result = await page.evaluate(async ({ id, jobId, loseEngineResponse }) => {
+      const { deleteMeetingWithAnalysis } = await import('/src/meetingDeletion.ts');
+      const { storeMeetingDeletionIntent } = await import('/src/meetingDeletionIntents.ts');
+      if (!loseEngineResponse) {
+        storeMeetingDeletionIntent({ jobId: 'offline-output', recordId: 'offline-meeting', phase: 'output-only' });
+      }
+      const originalDelete = IDBObjectStore.prototype.delete;
+      IDBObjectStore.prototype.delete = function (key) {
+        if (this.name === 'meetings' && key === id) {
+          this.transaction.abort();
+          return undefined;
+        }
+        return originalDelete.call(this, key);
+      };
+      return deleteMeetingWithAnalysis({ id, jobId });
+    }, { id, jobId, loseEngineResponse });
+    assert.equal(result, 'record-cleanup-pending');
+    assert.deepEqual(await readMeetingIds(page), [id, 'unrelated-meeting']);
+    assert.deepEqual(await pendingCleanups(page), loseEngineResponse ? [jobId] : ['offline-output', jobId]);
+
+    const firstRetry = loseEngineResponse ? page.waitForResponse(response => (
+      response.request().method() === 'DELETE' && response.url().endsWith(`/api/outputs/${jobId}`) && response.status() === 500
+    )) : null;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    if (firstRetry) {
+      await firstRetry;
+      const waitForDeletionLock = () => page.evaluate(jobId => navigator.locks.request(`meeting-output:${jobId}`, () => {}), jobId);
+      const retry = () => page.evaluate(async () => {
+        const { flushPendingMeetingOutputCleanups } = await import('/src/meetingDeletion.ts');
+        await flushPendingMeetingOutputCleanups();
+      });
+      await waitForDeletionLock();
+      assert.deepEqual(await pendingCleanups(page), [jobId], 'a server error after an unconfirmed DELETE must preserve its intent');
+      assert.deepEqual(await readMeetingIds(page), [id, 'unrelated-meeting']);
+      await retry();
+      assert.deepEqual(await pendingCleanups(page), [jobId], 'temporary analysis ownership must not discard the interrupted deletion');
+      await retry();
+    }
+    await page.waitForFunction(jobId => !localStorage.getItem(`meetingDeletionIntent:${jobId}`), jobId);
+    assert.deepEqual(await readMeetingIds(page), ['unrelated-meeting']);
+    assert.deepEqual(await pendingCleanups(page), loseEngineResponse ? [] : ['offline-output']);
+    assert.deepEqual(requests, loseEngineResponse ? ['lost', 500, 409, 404] : [200]);
+    console.log(`ok - deletion resumes after reload with ${loseEngineResponse ? 'a lost engine response' : 'a saved engine acknowledgement'}`);
+  } finally {
+    await context.close();
+  }
+};
+
+const runEngineMutationAndDeletionInTwoTabs = async browser => {
+  const context = await browser.newContext();
+  const editing = await context.newPage();
+  const deleting = await context.newPage();
+  const editorEngine = await installEngine(editing);
+  const deletionEngine = await installEngine(deleting);
+  const record = { ...meetingAt('two-tab-record', '두 탭 회의', Date.now()), jobId: 'two-tab-job' };
+  let releaseSync;
+  const heldSync = new Promise(resolve => { releaseSync = resolve; });
+  await editing.route('**/api/outputs/two-tab-job/*', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    editorEngine.deleted.push('unexpected-write-after-delete');
+    await heldSync;
+    return route.fulfill({ status: 200, json: {} });
+  });
+  try {
+    await editing.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    await deleting.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    await putMeeting(editing, record);
+    const syncSent = editing.waitForRequest('**/api/outputs/two-tab-job/sync-record');
+    const sync = editing.evaluate(async record => {
+      const { requestMeetingOutputMutation } = await import('/src/meetingOutputMutation.ts');
+      return (await requestMeetingOutputMutation(record.id, record.jobId, 'sync-record')).status;
+    }, record);
+    await syncSent;
+    const deleteRecord = () => deleting.evaluate(async record => {
+      const { deleteMeetingWithAnalysis } = await import('/src/meetingDeletion.ts');
+      return deleteMeetingWithAnalysis(record);
+    }, record);
+    assert.equal(await deleteRecord(), 'analysis-active');
+    assert.deepEqual(deletionEngine.deleted, []);
+    releaseSync();
+    assert.equal(await sync, 200);
+    assert.equal(await deleteRecord(), 'deleted');
+    assert.deepEqual(deletionEngine.deleted, [record.jobId]);
+    const stale = await editing.evaluate(async record => {
+      const { requestMeetingOutputMutation } = await import('/src/meetingOutputMutation.ts');
+      return (await requestMeetingOutputMutation(record.id, record.jobId, 'generate-summary', record)).status;
+    }, record);
+    assert.equal(stale, 409);
+    assert.equal(editorEngine.deleted.length, 1, 'only the initial sync can reach the engine');
+    console.log('ok - another tab cannot delete a syncing record or recreate its outputs after deletion');
+  } finally {
+    releaseSync();
+    await context.close();
+  }
+};
+
+const runInitialEngineFailure = async browser => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await installEngine(page);
+  const requests = [];
+  await page.route('**/api/outputs/*', route => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    const status = new URL(route.request().url()).pathname.endsWith('-busy') ? 409 : requests.includes(500) ? 404 : 500;
+    requests.push(status);
+    const detail = status === 409 ? 'analysis_job_active' : status === 500 ? 'output_delete_failed' : 'output_not_found';
+    return route.fulfill({ status, json: { detail } });
+  });
+  try {
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    await putMeeting(page, { ...meetingAt('delete-busy', '진행 중인 회의', Date.now()), jobId: 'delete-busy' });
+    await putMeeting(page, { ...meetingAt('delete-error', '파일 오류가 난 회의', Date.now()), jobId: 'delete-error' });
+    const results = await page.evaluate(async () => {
+      const { deleteMeetingWithAnalysis } = await import('/src/meetingDeletion.ts');
+      const busy = await deleteMeetingWithAnalysis({ id: 'delete-busy', jobId: 'delete-busy' });
+      const error = await deleteMeetingWithAnalysis({ id: 'delete-error', jobId: 'delete-error' });
+      return [busy, error];
+    });
+    assert.deepEqual(results, ['analysis-active', 'record-cleanup-pending']);
+    assert.deepEqual(await readMeetingIds(page), ['delete-busy', 'delete-error']);
+    assert.deepEqual(await pendingCleanups(page), ['delete-error']);
+    await page.evaluate(async () => {
+      const { flushPendingMeetingOutputCleanups } = await import('/src/meetingDeletion.ts');
+      await flushPendingMeetingOutputCleanups();
+    });
+    assert.deepEqual(await readMeetingIds(page), ['delete-busy']);
+    assert.deepEqual(await pendingCleanups(page), []);
+    assert.deepEqual(requests, [409, 500, 404]);
+    console.log('ok - first 409 keeps the record; first 500 keeps the record and retries possible partial deletion');
+  } finally {
+    await context.close();
+  }
+};
+
+const runDraftPersistenceFailure = async browser => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const engine = await installEngine(page);
+  const record = { ...meetingAt('draft-persistence-record', '삭제할 회의', Date.now()), jobId: 'draft-persistence-job' };
+  try {
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    await putMeeting(page, record);
+    const attempts = await page.evaluate(async record => {
+      const { deleteMeetingWithAnalysis } = await import('/src/meetingDeletion.ts');
+      localStorage.setItem('analysisResumeDrafts', JSON.stringify([{
+        jobId: record.jobId, title: record.title, date: record.date, participants: '', status: 'stopped',
+        sourceFilename: 'resume.wav', sourceSize: 1000, sourceLastModified: 123,
+        createdAt: record.createdAt, updatedAt: record.updatedAt,
+      }]));
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === 'analysisResumeDrafts') throw new DOMException('failed draft write', 'QuotaExceededError');
+        return setItem.call(this, key, value);
+      };
+      return [await deleteMeetingWithAnalysis(record), await deleteMeetingWithAnalysis(record)];
+    }, record);
+    assert.deepEqual(attempts, ['record-cleanup-pending', 'record-cleanup-pending']);
+    assert.deepEqual(await readMeetingIds(page), [record.id]);
+    assert.deepEqual(await pendingCleanups(page), [record.jobId]);
+    assert.deepEqual(engine.deleted, [record.jobId]);
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(jobId => !localStorage.getItem(`meetingDeletionIntent:${jobId}`), record.jobId);
+    assert.deepEqual(await readMeetingIds(page), []);
+    assert.deepEqual(engine.deleted, [record.jobId], 'the acknowledged engine deletion is not sent again');
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('analysisResumeDrafts') ?? '[]')), []);
+    console.log('ok - repeated draft storage failures keep deletion pending until browser storage recovers');
+  } finally {
+    await context.close();
+  }
+};
+
+const runReassignedDeletionTarget = async browser => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const engine = await installEngine(page);
+  const record = { ...meetingAt('reassigned-record', '보존할 회의', Date.now()), jobId: 'new-analysis-job' };
+  try {
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    await putMeeting(page, record);
+    await page.evaluate(async recordId => {
+      const { storeMeetingDeletionIntent } = await import('/src/meetingDeletionIntents.ts');
+      const { flushPendingMeetingOutputCleanups } = await import('/src/meetingDeletion.ts');
+      storeMeetingDeletionIntent({ recordId, jobId: 'old-analysis-job', phase: 'engine' });
+      await flushPendingMeetingOutputCleanups();
+    }, record.id);
+    assert.deepEqual(await readMeetingIds(page), [record.id]);
+    assert.deepEqual(await pendingCleanups(page), []);
+    assert.deepEqual(engine.deleted, []);
+    console.log('ok - a pending deletion cannot delete a browser record now linked to another analysis');
+  } finally {
+    await context.close();
+  }
+};
+
 const run = async () => {
   const server = await startServer();
   const browser = await chromium.launch({ headless: true });
   try {
     await runNoCleanupEntryScene(browser);
+    await runQueuedCleanupPreservesRecoveredRecord(browser);
+    await runDeletionAcrossReload(browser, false);
+    await runDeletionAcrossReload(browser, true);
+    await runInitialEngineFailure(browser);
+    await runEngineMutationAndDeletionInTwoTabs(browser);
+    await runDraftPersistenceFailure(browser);
+    await runReassignedDeletionTarget(browser);
     if (process.env.SIMULATE_MEETING_CLEANUP_PANEL === '1') {
       await runCleanupScene(browser);
       await runUnresponsiveDeleteScenes(browser);

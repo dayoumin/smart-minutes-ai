@@ -3,10 +3,10 @@ import {
     AnalysisResumeDraft,
     AnalysisResumeDraftStatus,
     ANALYSIS_RESUME_DRAFTS_UPDATED_EVENT,
+    canRetireMatchingResumeDraft,
     flushPendingAnalysisResumeDraftPersistence,
     getAnalysisResumeDraft,
     hasPendingAnalysisResumeDraftPersistence,
-    getResumeDraftKey,
     listAnalysisResumeDrafts,
     listPendingAnalysisDraftCleanups,
     listPendingCancelledAnalysisCleanups,
@@ -14,7 +14,6 @@ import {
     removeAnalysisResumeDraft,
     removePendingAnalysisDraftCleanup,
     removePendingCancelledAnalysisCleanup,
-    sameSttHotwords,
     upsertAnalysisResumeDraft,
 } from './analysisResumeDrafts';
 import { ANALYSIS_RECOVERY_SYNC_REQUESTED_EVENT, setAnalysisResumeSyncState } from './analysisResumeState';
@@ -22,6 +21,7 @@ import { ANALYSIS_JOB_CLAIMS_UPDATED_EVENT, isAnalysisJobClaimed, queueAnalysisJ
 import { writeFrontendLog } from './apiBase';
 import { localEngineClient } from './localEngineClient';
 import { flushPendingMeetingOutputCleanups, listPendingMeetingOutputCleanups } from './meetingDeletion';
+import { listMeetingDeletionIntents, readMeetingDeletionIntent } from './meetingDeletionIntents';
 import {
     AnalyzeResult,
     deleteMeetingRecordForJob,
@@ -33,6 +33,9 @@ import {
 
 const ANALYSIS_MODE = import.meta.env.VITE_ANALYSIS_MODE ?? 'real';
 const ACTIVE_SYNC_INTERVAL_MS = 10_000;
+const isRecoveryBlocked = (jobId: string): boolean => (
+    isAnalysisJobClaimed(jobId) || Boolean(readMeetingDeletionIntent(jobId))
+);
 
 const dispatchMeetingsUpdated = (id: string): void => {
     window.dispatchEvent(new CustomEvent('meetings:updated', {
@@ -59,6 +62,17 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                 ownDraftWriteDepthRef.current -= 1;
             }
         };
+        const currentDraftForReply = (observed: AnalysisResumeDraft): AnalysisResumeDraft | null => {
+            if (isRecoveryBlocked(observed.jobId)) return null;
+            const latest = getAnalysisResumeDraft(observed.jobId);
+            if (!latest || latest.status === 'completed' || latest.status === 'unavailable') return null;
+            // Another tab can resume the job while this tab waits for an earlier engine response.
+            if (JSON.stringify(latest) !== JSON.stringify(observed)) {
+                syncQueuedRef.current = true;
+                return null;
+            }
+            return latest;
+        };
         const syncRecovery = async (): Promise<void> => {
             if (syncInFlightRef.current) {
                 syncQueuedRef.current = true;
@@ -81,8 +95,7 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                     return;
                 }
 
-                // Records already deleted from this browser; only their copy on this PC is left. Not awaited, so
-                // an engine that does not answer never holds back the drafts below or the home screen's list.
+                // Retry both sides of a confirmed deletion without delaying the rest of recovery.
                 if (!outputCleanupInFlightRef.current) {
                     outputCleanupInFlightRef.current = true;
                     void flushPendingMeetingOutputCleanups()
@@ -95,8 +108,8 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                     ...listPendingAnalysisDraftCleanups(),
                     ...pendingCancelledJobIds,
                 ])];
-                const unclaimedPendingJobIds = pendingJobIds.filter(jobId => !isAnalysisJobClaimed(jobId));
-                const unclaimedDrafts = localDrafts.filter(draft => !isAnalysisJobClaimed(draft.jobId));
+                const unclaimedPendingJobIds = pendingJobIds.filter(jobId => !isRecoveryBlocked(jobId));
+                const unclaimedDrafts = localDrafts.filter(draft => !isRecoveryBlocked(draft.jobId));
 
                 if (unclaimedPendingJobIds.length === 0 && unclaimedDrafts.length === 0) {
                     setAnalysisResumeSyncState('ready', {
@@ -109,7 +122,7 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                 for (const jobId of draftsPersisted ? unclaimedPendingJobIds : []) {
                     try {
                         await queueAnalysisJobMutation(jobId, async () => {
-                            if (isAnalysisJobClaimed(jobId)) return;
+                            if (isRecoveryBlocked(jobId)) return;
                             const response = await localEngineClient.request(`/api/analyze/drafts/${encodeURIComponent(jobId)}`, {
                                 method: 'DELETE',
                             });
@@ -128,8 +141,9 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                     }
                 }
 
-                localDrafts = listAnalysisResumeDrafts().filter(draft => !isAnalysisJobClaimed(draft.jobId));
+                localDrafts = listAnalysisResumeDrafts().filter(draft => !isRecoveryBlocked(draft.jobId));
                 if (localDrafts.length > 0) {
+                    const requestedDrafts = new Map(localDrafts.map(draft => [draft.jobId, draft]));
                     const response = await localEngineClient.request('/api/analyze/draft-statuses', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
@@ -145,13 +159,12 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                     const now = new Date().toISOString();
 
                     for (const draft of localDrafts) {
-                        if (isAnalysisJobClaimed(draft.jobId)) continue;
-                        const currentDraft = getAnalysisResumeDraft(draft.jobId);
-                        if (!currentDraft || currentDraft.status === 'completed' || currentDraft.status === 'unavailable') {
-                            continue;
-                        }
+                        const currentDraft = currentDraftForReply(draft);
+                        if (!currentDraft) continue;
 
-                        const remote = remoteDrafts.find(item => item.job_id === draft.jobId);
+                        const remote = remoteDraftByJobId.get(draft.jobId);
+                        // A resumed upload may still expose the previous run's terminal checkpoint.
+                        if (remote?.active === true && remote.status !== 'active') continue;
                         if (!remote || remote.status === 'missing') {
                             writeOwnDrafts(() => markAnalysisResumeDraftUnavailable(draft.jobId, 'no-checkpoint', {
                                 errorMessage: '재사용 가능한 체크포인트를 찾지 못했습니다.',
@@ -172,7 +185,7 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                         if (remoteExplicitCancellation) {
                             try {
                                 await queueAnalysisJobMutation(draft.jobId, async () => {
-                                    if (isAnalysisJobClaimed(draft.jobId)) return;
+                                    if (!currentDraftForReply(currentDraft)) return;
                                     await deleteMeetingRecordForJob(draft.jobId);
                                     dispatchMeetingsUpdated(draft.jobId);
                                 });
@@ -202,11 +215,7 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                                                 : currentDraft.status,
                                 };
                                 const savedMeetingId = await queueAnalysisJobMutation(draft.jobId, async () => {
-                                    if (isAnalysisJobClaimed(draft.jobId)) return null;
-                                    const latestDraft = getAnalysisResumeDraft(draft.jobId);
-                                    if (!latestDraft || latestDraft.status === 'completed' || latestDraft.status === 'unavailable') {
-                                        return null;
-                                    }
+                                    if (!currentDraftForReply(currentDraft)) return null;
                                     return upsertMeetingRecord(meetingRecordFromSavedAnalysis(savedResult, recoveryDraft));
                                 });
                                 if (savedMeetingId) {
@@ -215,9 +224,8 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                                 }
                             } catch (error) {
                                 await writeFrontendLog(`analysis recovery import error ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
+                                if (!currentDraftForReply(currentDraft)) continue;
                                 if (remote.status === 'completed') {
-                                    // Removed elsewhere while this sync awaited the engine: do not write it back.
-                                    if (!getAnalysisResumeDraft(draft.jobId)) continue;
                                     const recoveryStateSaved = writeOwnDrafts(() => upsertAnalysisResumeDraft({
                                         ...currentDraft,
                                         stage: 'recovering-result',
@@ -234,7 +242,7 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                                     await queueAnalysisJobMutation(
                                         draft.jobId,
                                         async () => {
-                                            if (isAnalysisJobClaimed(draft.jobId)) return;
+                                            if (!currentDraftForReply(currentDraft)) return;
                                             await updateMeetingAnalysisStatus(
                                                 draft.jobId,
                                                 remote.status === 'failed' ? 'diarization_failed' : 'diarization_stopped',
@@ -245,22 +253,18 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                             }
                         }
 
+                        if (!currentDraftForReply(currentDraft)) continue;
                         if (remote.status === 'completed') {
                             if (!completedResultImported) continue;
-                            const completedDraftKey = getResumeDraftKey(currentDraft);
                             const completedCandidates = listAnalysisResumeDrafts()
-                                .filter(candidate => (
-                                    getResumeDraftKey(candidate) === completedDraftKey
-                                    && sameSttHotwords(candidate.sttHotwords, currentDraft.sttHotwords)
-                                    && !isAnalysisJobClaimed(candidate.jobId)
-                                    && (
-                                        candidate.jobId === draft.jobId
-                                        || Boolean(
-                                            remoteDraftByJobId.get(candidate.jobId)
-                                            && remoteDraftByJobId.get(candidate.jobId)?.status !== 'active',
-                                        )
-                                    )
-                                ));
+                                .filter(candidate => {
+                                    if (candidate.jobId === draft.jobId) return true;
+                                    const siblingRemote = remoteDraftByJobId.get(candidate.jobId);
+                                    const siblingRequested = requestedDrafts.get(candidate.jobId);
+                                    return canRetireMatchingResumeDraft(candidate, currentDraft, currentDraft.sttHotwords)
+                                        && siblingRemote !== undefined && siblingRemote.status !== 'active' && siblingRemote.active !== true
+                                        && siblingRequested !== undefined && currentDraftForReply(siblingRequested) !== null;
+                                });
                             let completedStateSaved = true;
                             completedCandidates.forEach(candidate => {
                                 completedStateSaved = writeOwnDrafts(() => markAnalysisResumeDraftUnavailable(candidate.jobId, 'completed', {
@@ -309,10 +313,6 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                             resumeUnavailableReason: resumeEligible ? undefined : currentDraft.resumeUnavailableReason,
                             completedChunkCount: Number(remote.completed_chunk_count || 0),
                         };
-                        // The draft may have been removed (cancelled or deleted in another window) while this
-                        // sync awaited the engine. Writing the stale copy back would resurrect it, and the next
-                        // sync would import its result as a meeting again.
-                        if (!getAnalysisResumeDraft(draft.jobId)) continue;
                         if (
                             nextDraft.status !== currentDraft.status
                             || nextDraft.updatedAt !== currentDraft.updatedAt
@@ -363,6 +363,7 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                 || listPendingAnalysisDraftCleanups().length > 0
                 || listPendingCancelledAnalysisCleanups().length > 0
                 || listPendingMeetingOutputCleanups().length > 0
+                || listMeetingDeletionIntents().length > 0
             ) {
                 void syncRecovery();
             }

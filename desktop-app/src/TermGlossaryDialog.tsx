@@ -23,7 +23,11 @@ export function TermGlossaryDialog({ glossary, onClose, onSave, onDelete }: Term
     const dialogRef = useRef<HTMLDialogElement>(null);
     const addedTermRef = useRef<HTMLInputElement>(null);
     const addButtonRef = useRef<HTMLButtonElement>(null);
+    const deleteTriggerRef = useRef<HTMLButtonElement>(null);
+    const cancelDeleteRef = useRef<HTMLButtonElement>(null);
     const focusAddedTerm = useRef(false);
+    const focusAddButton = useRef(false);
+    const focusAfterDeleteToggle = useRef(false);
     const [id] = useState(() => glossary && !glossary.builtIn ? glossary.id : crypto.randomUUID());
     const [name, setName] = useState(() => glossary?.builtIn ? `${glossary.name} 복사본` : glossary?.name ?? '');
     const [entries, setEntries] = useState<TermGlossaryEntry[]>(() => glossary?.entries ?? []);
@@ -33,15 +37,40 @@ export function TermGlossaryDialog({ glossary, onClose, onSave, onDelete }: Term
 
     useEffect(() => {
         const dialog = dialogRef.current;
+        const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         dialog?.showModal();
-        return () => dialog?.close();
+        return () => {
+            dialog?.close();
+            // React runs this cleanup after the dialog has left the page, so close() can no longer
+            // restore focus itself. Return it to the opener unless the parent already moved it.
+            const active = document.activeElement;
+            if (opener?.isConnected && (!active || active === document.body || dialog?.contains(active))) {
+                opener.focus();
+            }
+        };
     }, []);
 
     useEffect(() => {
-        if (!focusAddedTerm.current) return;
-        focusAddedTerm.current = false;
-        addedTermRef.current?.focus();
+        if (focusAddedTerm.current) {
+            focusAddedTerm.current = false;
+            addedTermRef.current?.focus();
+        } else if (focusAddButton.current) {
+            // Focus after the re-render: with a full list the add button is still disabled at click time.
+            focusAddButton.current = false;
+            addButtonRef.current?.focus();
+        }
     }, [entries.length]);
+
+    useEffect(() => {
+        if (!focusAfterDeleteToggle.current) return;
+        focusAfterDeleteToggle.current = false;
+        (confirmDelete ? cancelDeleteRef : deleteTriggerRef).current?.focus();
+    }, [confirmDelete]);
+
+    const toggleDeleteConfirmation = (next: boolean) => {
+        focusAfterDeleteToggle.current = true;
+        setConfirmDelete(next);
+    };
 
     const addTerm = () => {
         focusAddedTerm.current = true;
@@ -115,8 +144,8 @@ export function TermGlossaryDialog({ glossary, onClose, onSave, onDelete }: Term
                                 }} />
                             <IconButton variant="ghost" aria-label={`용어 ${index + 1} 삭제`} icon={<X size={16} />}
                                 onClick={() => {
+                                    focusAddButton.current = true;
                                     setEntries(current => current.filter(item => item.id !== entry.id));
-                                    addButtonRef.current?.focus();
                                     setError('');
                                 }} />
                         </div>
@@ -128,13 +157,13 @@ export function TermGlossaryDialog({ glossary, onClose, onSave, onDelete }: Term
                 {confirmDelete && (
                     <div className="glossary-delete-confirm">
                         <p>이 용어집을 삭제할까요?</p>
-                        <Button variant="outline" type="button" onClick={() => setConfirmDelete(false)}>삭제 취소</Button>
+                        <Button ref={cancelDeleteRef} variant="outline" type="button" onClick={() => toggleDeleteConfirmation(false)}>삭제 취소</Button>
                         <Button variant="outline" type="button" onClick={removeGlossary}>용어집 삭제 확인</Button>
                     </div>
                 )}
                 <div className="app-dialog-actions">
                     {glossary && !glossary.builtIn && !confirmDelete && (
-                        <Button className="glossary-delete-trigger" variant="ghost" type="button" onClick={() => setConfirmDelete(true)}>
+                        <Button ref={deleteTriggerRef} className="glossary-delete-trigger" variant="ghost" type="button" onClick={() => toggleDeleteConfirmation(true)}>
                             <Trash2 size={16} aria-hidden="true" />삭제
                         </Button>
                     )}

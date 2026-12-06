@@ -2,7 +2,7 @@
 import { AudioLines, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Copy, Edit3, FileAudio, ListChecks, Loader2, MoreVertical, Pause, Play, Plus, Save, Search, Square, Tags, Target, Trash2, Users, X } from 'lucide-react';
 import type { LeaveGuard } from './appView';
 import { Button, IconButton, Input, StatusBanner, ProgressBar, AppToast, AppToastMessage, AppToastTone, useAppDialog } from './components/common';
-import { getAllMeetings, getMeetingById, MeetingRecord, MeetingSegment, MeetingSpeakerContextSummary, MeetingTopicSection, modifyMeeting, updateMeeting } from './meetingRepository';
+import { getAllMeetings, getMeetingById, MeetingRecord, MeetingSegment, MeetingSpeakerContextSummary, MeetingTopicSection, modifyMeeting } from './meetingRepository';
 import { isTauriRuntime, openSavedFileLocation } from './apiBase';
 import { localEngineClient } from './localEngineClient';
 import { requestMeetingOutputMutation } from './meetingOutputMutation';
@@ -1438,8 +1438,12 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     : payload.status === 'completed'
                         ? 'completed'
                         : 'diarization_stopped';
-                const reconciledMeeting = { ...latestMeeting, analysisStatus: nextAnalysisStatus };
-                await updateMeeting(reconciledMeeting);
+                // Change only the status inside the transaction so results saved after the read survive.
+                const reconciledMeeting = await modifyMeeting(selectedMeeting.id, latest => (
+                    latest.analysisStatus === 'diarization_in_progress'
+                        ? { ...latest, analysisStatus: nextAnalysisStatus }
+                        : latest
+                ));
                 if (cancelled) return;
                 selectedMeetingRef.current = reconciledMeeting;
                 setSelectedMeeting(current => current?.id === reconciledMeeting.id ? reconciledMeeting : current);

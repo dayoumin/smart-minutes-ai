@@ -386,15 +386,25 @@ interface GlossaryLike {
     entries?: Array<{ canonical: string; active?: boolean }>;
 }
 
+// Pasted web or word-processor text can carry invisible control/format characters (e.g. U+200B).
+// backend/stt_hotwords.py removes the same categories, so both sides agree on the term.
+const INVISIBLE_TERM_CHARACTERS = /[\p{Cc}\p{Cf}]/gu;
+const UNSUPPORTED_TERM_CHARACTERS = /[\p{Co}\p{Cn}\p{Cs}]/u;
+
 /** Normalizes entries that have already been separated by the input control. */
 export const normalizeMeetingKeyTerms = (terms: string[]): string[] => {
-    return [...new Set(terms.map(term => term.replace(/\s+/g, ' ').trim()).filter(Boolean))];
+    return [...new Set(terms
+        .map(term => term.replace(/\s+/g, ' ').replace(INVISIBLE_TERM_CHARACTERS, '').replace(/ {2,}/g, ' ').trim())
+        .filter(Boolean))];
 };
 
 export const meetingKeyTermsError = (terms: string[]): string | null => {
     if (terms.length > MAX_MEETING_KEY_TERMS) return `주요 용어는 최대 ${MAX_MEETING_KEY_TERMS}개까지 적용할 수 있습니다.`;
     if (terms.some(term => [...term].length > MAX_MEETING_KEY_TERM_LENGTH)) {
         return `주요 용어는 한 항목에 ${MAX_MEETING_KEY_TERM_LENGTH}자까지 입력할 수 있습니다.`;
+    }
+    if (terms.some(term => UNSUPPORTED_TERM_CHARACTERS.test(term))) {
+        return '주요 용어에 입력할 수 없는 문자가 있습니다. 해당 용어를 다시 입력해 주세요.';
     }
     return null;
 };

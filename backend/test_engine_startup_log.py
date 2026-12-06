@@ -74,6 +74,21 @@ class EngineStartupLogTest(unittest.TestCase):
         self.assertIn("data log folder unwritable", text)
         self.assertIn("start mode=serve", text)
 
+    def test_existing_but_unwritable_log_falls_back_to_temp(self):
+        for argv in ([], ["--preflight-json", "out.json"]):
+            with self.subTest(argv=argv[:1]), tempfile.TemporaryDirectory() as root:
+                path = Path(root) / "logs" / "engine-startup.log"
+                # A directory where the log file should be: the folder exists but the file cannot be opened.
+                path.mkdir(parents=True)
+                environ = {engine_startup_log.OVERRIDE_ENV: str(path), "TEMP": root}
+                log = engine_startup_log.begin(argv, environ)
+                log.finish(0)
+                fallback = Path(root) / engine_startup_log.FALLBACK_LOG_NAME
+                text = fallback.read_text(encoding="utf-8")
+                self.assertEqual(log.path, fallback)
+                self.assertIn("data log file unwritable", text)
+                self.assertIn("exit code=0", text)
+
     def test_check_modes_never_create_user_data(self):
         # Installer and payload checks require that check commands leave no engine data behind.
         for argv in (["--preflight-json", "out.json"], ["--installer-target-preflight-json", "a", "b"]):

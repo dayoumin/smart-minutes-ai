@@ -1,6 +1,19 @@
 import hashlib
 import json
+import re
+import unicodedata
 from pathlib import Path
+
+# Mirrors normalizeMeetingKeyTerms in desktop-app/src/meetingKnowledge.ts: JavaScript's \s set,
+# then removal of invisible control/format characters (pasted U+200B etc.), then one space.
+_JS_WHITESPACE = re.compile("[\t\n\v\f\r    -     　﻿]+")
+_REPEATED_SPACES = re.compile(" {2,}")
+
+
+def _normalize_term(item: str) -> str:
+    term = _JS_WHITESPACE.sub(" ", item)
+    term = "".join(ch for ch in term if unicodedata.category(ch) not in ("Cc", "Cf"))
+    return _REPEATED_SPACES.sub(" ", term).strip(" ")
 
 
 def normalize_stt_hotwords(value: object) -> list[str]:
@@ -10,9 +23,11 @@ def normalize_stt_hotwords(value: object) -> list[str]:
     for item in value:
         if not isinstance(item, str):
             raise ValueError("주요 용어는 글자로 입력해 주세요.")
-        term = " ".join(item.split())
-        if len(term) > 40 or (term and not term.isprintable()):
-            raise ValueError("주요 용어는 한 항목에 일반 문자 40자까지 입력할 수 있습니다.")
+        term = _normalize_term(item)
+        if len(term) > 40:
+            raise ValueError("주요 용어는 한 항목에 40자까지 입력할 수 있습니다.")
+        if term and not term.isprintable():
+            raise ValueError("주요 용어에 입력할 수 없는 문자가 있습니다. 해당 용어를 다시 입력해 주세요.")
         if term and term not in terms:
             terms.append(term)
     return terms

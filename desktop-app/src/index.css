@@ -585,7 +585,8 @@
   .settings-model-icon, .settings-model-choice input { display: inline-flex; width: 32px; height: 32px; align-items: center; justify-content: center; border: 1px solid var(--border-default); border-radius: var(--radius-control); color: var(--brand-primary); background: var(--bg-page); }
   .settings-model-delete { color: var(--status-error-fg); }
   .settings-model-icon:not(:disabled):not([aria-disabled="true"]), .settings-model-choice input:not(:checked):not(:disabled) { border-color: var(--brand-primary); }
-  .settings-model-delete:not(:disabled) { border-color: var(--status-error-fg); }
+  /* Match the brand-border rule above so the later delete rule still wins. */
+  .settings-model-delete:not(:disabled):not([aria-disabled="true"]) { border-color: var(--status-error-fg); }
   .settings-model-icon:is(:disabled, [aria-disabled="true"]) { opacity: 1; cursor: not-allowed; color: var(--text-subtle); border-color: var(--text-subtle); background: color-mix(in srgb, var(--text-muted) 6%, var(--bg-page)); }
   .settings-model-icon:focus-visible, .settings-model-choice input:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
   .settings-model-icon:not(:disabled):not([aria-disabled="true"]):hover, .settings-model-choice input:not(:checked):not(:disabled):hover { background: var(--brand-primary-soft); }

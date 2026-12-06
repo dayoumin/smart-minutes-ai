@@ -161,6 +161,16 @@ def begin(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Engi
             return EngineStartupLog(None)
         # A stop command on a PC without engine data must not create it.
         path = fallback_log_path(environ)
+    fallback = fallback_log_path(environ)
+    if path != fallback:
+        # An existing folder can still refuse writes (ACL, Controlled Folder Access, read-only),
+        # and write() swallows that error, so probe once and use TEMP instead of logging nothing.
+        try:
+            with path.open("a", encoding="utf-8"):
+                pass
+        except OSError as error:
+            notes.append(f"data log file unwritable: {path} ({type(error).__name__}: {error})")
+            path = fallback
     notes.append(_rotate(path))
     log = EngineStartupLog(path)
     for note in notes:

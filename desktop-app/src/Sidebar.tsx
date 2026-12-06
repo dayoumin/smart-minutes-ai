@@ -9,14 +9,13 @@ import {
     deleteMeetingFolder,
     getAllMeetingFolders,
     getAllMeetings,
-    getMeetingById,
     MeetingFolder,
     MeetingRecord,
+    modifyMeeting,
     moveMeetingToFolder,
     reorderMeetingFolders,
     renameMeetingFolder,
     updateMeetingFolderPinned,
-    updateMeeting,
     updateMeetingPinned,
 } from './meetingRepository';
 import { deleteMeetingWithAnalysis } from './meetingDeletion';
@@ -550,10 +549,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
         focusRecordMenuTrigger(record.id);
         if (!nextTitle || nextTitle === record.title) return;
         try {
-            // Results saved while the dialog was open must survive, so rename the stored record, not the menu's copy.
-            const latest = await getMeetingById(record.id);
-            if (!latest) throw new Error('수정할 회의록을 찾을 수 없습니다.');
-            await updateMeeting({ ...latest, title: nextTitle });
+            // Results saved while the dialog was open must survive, so rename inside the stored record's transaction.
+            await modifyMeeting(record.id, latest => ({ ...latest, title: nextTitle }));
         } catch (error) {
             showSidebarError(error, '회의록 이름을 바꾸지 못했습니다.');
             return;

@@ -218,6 +218,8 @@ interface ModelsPayload {
     errors?: string[];
     selected_stt_device?: string;
     stt_hotwords_supported?: boolean;
+    /** The engine offers /api/analyze/stt-hotwords/check, so terms can be checked before uploading. */
+    stt_hotwords_check_supported?: boolean;
     stt_device_status?: { gpu_usable?: boolean; gpu_reason?: string };
     diarization_generate_during_analysis?: boolean;
 }
@@ -618,7 +620,20 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
     // A term typed but not yet turned into a chip still counts when the analysis starts.
     const submittedKeyTerms = useMemo(() => normalizeMeetingKeyTerms([...keyTermChips, pendingKeyTerm]), [pendingKeyTerm, keyTermChips]);
     const keyTermGlossaries = useMemo(() => buildMeetingKeyTermsGlossaries(submittedKeyTerms), [submittedKeyTerms]);
-    const keyTermsIssue = meetingKeyTermsError(submittedKeyTerms);
+    // The engine's rejection stays on the term field until the terms change (N3-WR-1). It only explains: the next
+    // start asks the engine again, since a cause outside the list (a missing tokenizer, a model being replaced) can
+    // be fixed without touching the terms.
+    const [engineKeyTermsIssue, setEngineKeyTermsIssue] = useState<{ terms: string; message: string } | null>(null);
+    const submittedKeyTermsKey = submittedKeyTerms.join('\u0000');
+    const localKeyTermsIssue = meetingKeyTermsError(submittedKeyTerms);
+    const keyTermsIssue = localKeyTermsIssue
+        || (engineKeyTermsIssue?.terms === submittedKeyTermsKey ? engineKeyTermsIssue.message : '');
+    const engineKeyTermsFocusPendingRef = useRef(false);
+    const showEngineKeyTermsIssue = (terms: string[], message: string) => {
+        setEngineKeyTermsIssue({ terms: terms.join('\u0000'), message });
+        setOptionalInfoOpen(true);
+        engineKeyTermsFocusPendingRef.current = true;
+    };
     const participantCount = countParticipantNames(participants);
     const optionalInfoSummary = [
         participantCount > 0 ? `참석자 ${participantCount}명` : '',
@@ -1825,11 +1840,12 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             if (firstMissing) document.getElementById(firstMissing.focusId)?.focus();
             return;
         }
-        if (keyTermsIssue) {
+        if (localKeyTermsIssue) {
             setOptionalInfoOpen(true);
             window.requestAnimationFrame(() => keyTermInputRef.current?.focus());
             return;
         }
+        setEngineKeyTermsIssue(null);
 
         analysisInFlightRef.current = true;
         const initialAnalysisId = crypto.randomUUID();
@@ -1912,6 +1928,27 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                 });
                 if (!confirmed || analysisCancelledRef.current) return;
                 hotwords = [];
+            }
+            // Ask the engine about the token budget before uploading anything: short Korean terms can exceed it well
+            // under the 30-item cap, and a rejected admission would only repeat on 다시 시도 (N3-WR-1).
+            const termsFromInput = !(selectedResumeDraft && !resumeTermsChanged);
+            if (ANALYSIS_MODE === 'real' && termsFromInput && hotwords.length > 0
+                && modelsReady.models?.stt_hotwords_check_supported === true) {
+                const checkResponse = await requestWithinPreparationTimeout('/api/analyze/stt-hotwords/check', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ stt_hotwords: hotwords }),
+                    signal: analysisAbortControllerRef.current?.signal,
+                }).catch(() => null);
+                if (analysisCancelledRef.current) return;
+                if (checkResponse?.status === 422) {
+                    const checkError = await readApiErrorInfo(checkResponse, '주요 용어를 적용할 수 없습니다.');
+                    if (checkError.code === 'invalid_stt_hotwords') {
+                        showEngineKeyTermsIssue(hotwords, checkError.engineMessage ?? checkError.message);
+                        return;
+                    }
+                }
+                // Any other answer (or none) leaves the decision to admission, which applies the same check.
             }
             let analysisJobId: string = initialAnalysisId;
             let resumeRequested = false;
@@ -2134,8 +2171,10 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                     || errorInfo.code === 'invalid_stt_hotwords'
                     || errorInfo.code === 'analysis_source_active'
                     || errorInfo.code === 'stt_hotwords_mismatch';
-                // Keep legacy string details while also accepting structured backend error codes.
-                throw new EngineError(errorInfo.detail || errorInfo.message, errorInfo.code);
+                // Keep legacy string details while also accepting structured backend error codes. A key-term rejection
+                // keeps the engine's own sentence (how far over the budget), shown on the term field below.
+                const termsSentence = errorInfo.code === 'invalid_stt_hotwords' ? errorInfo.engineMessage : undefined;
+                throw new EngineError(termsSentence ?? errorInfo.detail ?? errorInfo.message, errorInfo.code);
             }
 
             const reader = response.body?.getReader();
@@ -2513,6 +2552,19 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                 && (failure.cause === 'gpu' || /cuda|cublas|cudnn|gpu/i.test(rawFailureText));
             await writeFrontendLog(`analysis failed ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
             const failedJobId = analysisResumeDraftIdRef.current;
+            if (admissionRejected && error instanceof EngineError && error.code === 'invalid_stt_hotwords') {
+                // The terms, not the analysis, need fixing (an engine without the pre-check, or a race): keep the form
+                // as it was and point at the term field instead of a failure card whose 다시 시도 repeats it (N3-WR-1).
+                if (failedJobId) restoreUnadmittedAnalysis(failedJobId);
+                const rejectedTerms = analysisSttHotwordsRef.current ?? submittedKeyTerms;
+                showEngineKeyTermsIssue(rejectedTerms, error.message === 'invalid_stt_hotwords' ? message : error.message);
+                setErrorMessage('');
+                setRawStatusMessage('');
+                updateAnalysisEtaSeconds(null);
+                setStatusMessage('');
+                setProgress(0);
+                return;
+            }
             if (admissionRejected || analysisPreserveExistingRef.current) {
                 // Admission did not change backend progress; keep the matching local recovery state too.
                 if (failedJobId) restoreUnadmittedAnalysis(failedJobId);
@@ -2964,6 +3016,25 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                     : '새 회의록';
 
     const showInputForm = !showAnalysisPanel && !completionNotice;
+    // A rejected start returns to the form only after the app leaves the analysis view, a few frames later;
+    // focus the term field once it is visible.
+    useEffect(() => {
+        if (!engineKeyTermsFocusPendingRef.current || !engineKeyTermsIssue || !showInputForm || !optionalInfoOpen) return undefined;
+        let frame = 0;
+        let attempts = 0;
+        const focusWhenVisible = () => {
+            const input = keyTermInputRef.current;
+            if (input?.getClientRects().length) {
+                engineKeyTermsFocusPendingRef.current = false;
+                input.focus();
+                return;
+            }
+            attempts += 1;
+            if (attempts < 30) frame = window.requestAnimationFrame(focusWhenVisible);
+        };
+        focusWhenVisible();
+        return () => window.cancelAnimationFrame(frame);
+    }, [engineKeyTermsIssue, showInputForm, optionalInfoOpen]);
     // Errors under the form. The status row names input problems (required fields, file length, resume), so
     // only the rest (an unsupported file, a failed draft delete) stays here.
     const formBannerMessage = showAnalysisFailure

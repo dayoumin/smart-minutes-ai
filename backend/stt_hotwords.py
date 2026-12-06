@@ -1,3 +1,4 @@
+import functools
 import hashlib
 import json
 import re
@@ -44,15 +45,32 @@ def format_stt_hotwords(terms: list[str]) -> str:
     return ", ".join(terms)
 
 
-def validate_stt_hotword_budget(terms: list[str], model_path: str) -> None:
+# faster-whisper v1.2.1 truncates the hotword prompt at half the 448-token decoder context minus one.
+STT_HOTWORD_TOKEN_LIMIT = 223
+
+
+@functools.lru_cache(maxsize=4)
+def _load_tokenizer(tokenizer_file: str):
     from tokenizers import Tokenizer
 
+    return Tokenizer.from_file(tokenizer_file)
+
+
+def count_stt_hotword_tokens(terms: list[str], model_path: str) -> int:
     tokenizer_file = Path(model_path) / "tokenizer.json"
     if not tokenizer_file.is_file():
         raise ValueError("주요 용어를 적용하려면 음성 인식 모델을 준비해 주세요.")
-    tokenizer = Tokenizer.from_file(str(tokenizer_file))
-    # faster-whisper v1.2.1 truncates this input at half the 448-token
-    # decoder context minus one. Reject before saving any analysis progress.
-    tokens = tokenizer.encode(" " + format_stt_hotwords(terms), add_special_tokens=False)
-    if len(tokens.ids) > 223:
-        raise ValueError("주요 용어가 너무 깁니다. 목록의 용어 수나 길이를 줄여 주세요.")
+    tokenizer = _load_tokenizer(str(tokenizer_file))
+    return len(tokenizer.encode(" " + format_stt_hotwords(terms), add_special_tokens=False).ids)
+
+
+def validate_stt_hotword_budget(terms: list[str], model_path: str) -> None:
+    # Reject before saving any analysis progress: a longer prompt would be cut off silently.
+    tokens = count_stt_hotword_tokens(terms, model_path)
+    if tokens > STT_HOTWORD_TOKEN_LIMIT:
+        # Say how far over the list is: short Korean terms already pass the limit before the 30-item cap.
+        ratio = max(101, (tokens * 100 + STT_HOTWORD_TOKEN_LIMIT - 1) // STT_HOTWORD_TOKEN_LIMIT)
+        raise ValueError(
+            f"주요 용어가 너무 깁니다. 지금 목록은 음성 인식에 넣을 수 있는 양의 {ratio}%입니다. "
+            "용어 수나 길이를 줄여 주세요."
+        )

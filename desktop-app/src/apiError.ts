@@ -7,6 +7,8 @@ export interface ApiErrorInfo {
     retryable?: boolean;
     userAction?: 'retry' | 'open_settings' | string;
     generationKind?: string;
+    /** The engine's own Korean sentence for a structured error. Shown only where a caller opts in (N3-WR-1). */
+    engineMessage?: string;
 }
 
 const API_ERROR_MESSAGES: Record<string, string> = {
@@ -257,6 +259,7 @@ export const parseApiErrorBody = (body: string, fallback: string): ApiErrorInfo 
                 retryable: typeof structured.retryable === 'boolean' ? structured.retryable : undefined,
                 userAction: typeof structured.user_action === 'string' ? structured.user_action : undefined,
                 generationKind: typeof structured.generation_kind === 'string' ? structured.generation_kind : undefined,
+                engineMessage: typeof structured.message === 'string' && structured.message.trim() ? structured.message.trim() : undefined,
             };
         }
         const detail = typeof parsed.detail === 'string' ? parsed.detail.trim() : '';

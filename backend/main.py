@@ -1078,6 +1078,8 @@ async def models_status() -> dict:
         status["selected_stt_model"] = selected_stt
         status["selected_stt_device"] = selected_device
         status["stt_hotwords_supported"] = True
+        # The web app checks key terms against the token budget before uploading a file (N3-WR-1).
+        status["stt_hotwords_check_supported"] = True
         status["diarization_enabled"] = diarization_enabled
         status["diarization_generate_during_analysis"] = diarization_during_analysis
         status["summary_ready"] = bool(summary_readiness.get("ready"))
@@ -6436,18 +6438,7 @@ async def analyze_meeting(
             config = load_config()
             _check_analysis_hotword_ownership(config, analysis_job_id, hotwords_fingerprint)
             if hotwords:
-                model_path = resolve_model_path(BASE_DIR, get_model_spec("stt_faster_whisper"))
-                try:
-                    await asyncio.to_thread(validate_stt_hotword_budget, hotwords, model_path)
-                except Exception as exc:
-                    if cancel_event.is_set():
-                        raise AnalysisCancelledError() from exc
-                    message = str(exc) if isinstance(exc, ValueError) else (
-                        "주요 용어를 확인할 수 없습니다. 음성 인식 모델을 확인해 주세요."
-                    )
-                    raise HTTPException(422, detail={
-                        "code": "invalid_stt_hotwords", "message": message,
-                    }) from exc
+                await _validate_analysis_hotword_budget(hotwords, cancel_event)
             if cancel_event.is_set():
                 raise AnalysisCancelledError()
             upload_started = True
@@ -6605,6 +6596,30 @@ async def analyze_meeting(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+async def _validate_analysis_hotword_budget(hotwords: list[str], cancel_event=None) -> None:
+    model_path = resolve_model_path(BASE_DIR, get_model_spec("stt_faster_whisper"))
+    try:
+        await asyncio.to_thread(validate_stt_hotword_budget, hotwords, model_path)
+    except Exception as exc:
+        if cancel_event is not None and cancel_event.is_set():
+            raise AnalysisCancelledError() from exc
+        message = str(exc) if isinstance(exc, ValueError) else (
+            "주요 용어를 확인할 수 없습니다. 음성 인식 모델을 확인해 주세요."
+        )
+        raise HTTPException(422, detail={
+            "code": "invalid_stt_hotwords", "message": message,
+        }) from exc
+
+
+@app.post("/api/analyze/stt-hotwords/check")
+async def analyze_stt_hotwords_check(payload: dict = Body(...)) -> dict:
+    """Check key terms before a file upload, with the same rules /api/analyze applies on admission."""
+    hotwords = _parse_analysis_hotwords(payload.get("stt_hotwords", []))
+    if hotwords:
+        await _validate_analysis_hotword_budget(hotwords)
+    return {"ok": True, "stt_hotwords": hotwords}
 
 
 @app.post("/api/analyze/resume-candidates")

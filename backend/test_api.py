@@ -4015,6 +4015,30 @@ class AnalyzeApiTest(unittest.TestCase):
                     state = load_json_checkpoint(paths.state_path)
                     self.assertEqual(state["stt_hotwords_fingerprint"], main.stt_hotwords_fingerprint(expected))
 
+    def test_hotword_precheck_reports_the_engine_reason_before_any_upload(self) -> None:
+        # N3-WR-1: the web app asks before uploading, so an over-budget list never reaches /api/analyze.
+        with patch("main.validate_stt_hotword_budget") as validate_budget:
+            response = self.client.post("/api/analyze/stt-hotwords/check", json={"stt_hotwords": [" 수산과학원 ", "수산과학원"]})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {"ok": True, "stt_hotwords": ["수산과학원"]})
+        validate_budget.assert_called_once()
+        self.assertEqual(validate_budget.call_args.args[0], ["수산과학원"])
+
+        too_long = "주요 용어가 너무 깁니다. 목록의 용어 수나 길이를 줄여 주세요."
+        with patch("main.validate_stt_hotword_budget", side_effect=ValueError(too_long)):
+            response = self.client.post("/api/analyze/stt-hotwords/check", json={"stt_hotwords": ["용어"]})
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["detail"], {"code": "invalid_stt_hotwords", "message": too_long})
+
+        with patch("main.validate_stt_hotword_budget") as validate_budget:
+            response = self.client.post("/api/analyze/stt-hotwords/check", json={"stt_hotwords": ["용어"] * 31})
+            empty = self.client.post("/api/analyze/stt-hotwords/check", json={"stt_hotwords": []})
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["detail"]["code"], "invalid_stt_hotwords")
+        self.assertEqual(empty.json(), {"ok": True, "stt_hotwords": []})
+        validate_budget.assert_not_called()
+
+
     def test_stop_or_cancel_during_failed_hotword_validation_preserves_resume_state(self) -> None:
         with tempfile.TemporaryDirectory() as work_dir:
             config = main.normalize_app_config({"paths": {"temp_dir": work_dir, "output_dir": work_dir}})

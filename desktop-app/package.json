@@ -51,6 +51,7 @@
     "test:settings-backend-restart": "node scripts/simulate-settings-backend-restart.mjs",
     "test:settings-model-management": "node scripts/simulate-settings-model-management.mjs",
     "test:analysis-stop-flow": "node scripts/simulate-analysis-stop-flow.mjs",
+    "test:key-terms-precheck": "node scripts/simulate-key-terms-precheck.mjs",
     "test:audio-extract-ui": "node scripts/simulate-audio-extract-ui.mjs",
     "test:template-selection-flow": "node scripts/simulate-template-selection-flow.mjs",
     "test:download-scope-flow": "node scripts/simulate-download-scope-flow.mjs",

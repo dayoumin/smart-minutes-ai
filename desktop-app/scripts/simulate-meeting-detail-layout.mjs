@@ -144,10 +144,18 @@ const narrowMeeting = {
   jobId: 'layout-narrow-job',
 };
 
+// Below the wide breakpoint the navigation is a header with a 메뉴 button (rail) that opens an overlay;
+// 새 회의록 and the records are only visible once it is open.
+const waitForNavigation = page => page.locator('.barorok-navigation')
+  .getByRole('button', { name: /^(새 회의록|메뉴)$/ }).first().waitFor({ timeout: 10000 });
+
 const openMeeting = async (page, title) => {
-  const expand = page.getByRole('button', { name: '메뉴 펼치기', exact: true });
-  if (await expand.isVisible()) await expand.click();
-  await page.locator('.barorok-navigation').getByText(title, { exact: true }).click();
+  const navigation = page.locator('.barorok-navigation');
+  if (await navigation.getAttribute('data-mode') === 'rail') {
+    await navigation.getByRole('button', { name: '메뉴', exact: true }).click();
+    await page.locator('.barorok-navigation[data-mode="overlay"]').waitFor();
+  }
+  await navigation.getByText(title, { exact: true }).click();
   await page.locator('.meeting-detail-shell').getByRole('heading', { name: title }).waitFor({ timeout: 10000 });
 };
 
@@ -157,7 +165,7 @@ const runTopicChipScenario = async (browser, width) => {
   await installBaseRoutes(page);
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor({ timeout: 10000 });
+    await waitForNavigation(page);
     await putMeetings(page, [{ ...topicMeeting, topicSections: topicMeeting.topicSections.map(section => ({
       ...section, summary: section.summary.repeat(300),
     })) }]);
@@ -202,7 +210,7 @@ const runNarrowMetaScenario = async browser => {
   await installBaseRoutes(page);
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor({ timeout: 10000 });
+    await waitForNavigation(page);
     await putMeetings(page, [narrowMeeting]);
     await openMeeting(page, narrowMeeting.title);
     await page.locator('.meeting-status-grid').waitFor();
@@ -248,7 +256,7 @@ const runTranscriptRowScenario = async browser => {
   await installBaseRoutes(page);
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor({ timeout: 10000 });
+    await waitForNavigation(page);
     await putMeetings(page, [{ ...topicMeeting, id: 'layout-row-meeting', title: '대화록 행 확인' }]);
     await openMeeting(page, '대화록 행 확인');
     await page.locator('.script-row').first().waitFor();
@@ -281,7 +289,7 @@ const runAudioRowScenario = async browser => {
   });
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor({ timeout: 10000 });
+    await waitForNavigation(page);
     const outputs = job => ({ job_id: job, json: `/api/outputs/${job}/json`, txt: `/api/outputs/${job}/txt` });
     // diarizationApplied keeps the participant guidance line (DT-11), which follows a missing audio file, out of this check.
     await putMeetings(page, [
@@ -332,7 +340,7 @@ const runErrorPlacementScenario = async browser => {
   });
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor({ timeout: 10000 });
+    await waitForNavigation(page);
     const job = 'layout-error-job';
     await putMeetings(page, [{
       ...baseMeeting,
@@ -433,7 +441,7 @@ const runTranscriptReviewScenario = async (browser, width) => {
     segments: raw, displaySegments: [{ ...raw[0], reviewVersion: undefined, reviewIssues: undefined, shortSpeakerOverlap: true }, ...raw.slice(1)] };
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor();
+    await waitForNavigation(page);
     await putMeetings(page, [meeting, { ...meeting, id: 'review-B', title: '확인 구간 B' }]);
     await openMeeting(page, meeting.title);
     const uncertain = page.locator('.script-row').filter({ hasText: '경계 확인 발언' });
@@ -485,7 +493,7 @@ const runColumnsScenario = async (browser, { width, height }) => {
   }));
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor({ timeout: 10000 });
+    await waitForNavigation(page);
     await putMeetings(page, [{
       ...baseMeeting,
       id: 'layout-columns-meeting',
@@ -553,7 +561,7 @@ const runSummaryReviewScenario = async (browser, width) => {
   const empty = { ...baseMeeting, id: 'summary-review-empty', title: '정리 전 회의록', summary: '', generationStatus: {} };
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor();
+    await waitForNavigation(page);
     await putMeetings(page, [meeting, empty]);
     await openMeeting(page, meeting.title);
     const openOrganize = () => page.getByRole('tab', { name: '기록 정리', exact: true }).click();
@@ -620,7 +628,7 @@ const runProductionDetailScenario = async (browser, width) => {
   };
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor();
+    await waitForNavigation(page);
     await putMeetings(page, [meeting]);
     await openMeeting(page, meeting.title);
     await page.locator('.script-row').first().waitFor();

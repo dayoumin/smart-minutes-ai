@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
+import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 import { installAppDialogs } from './appDialogHarness.mjs';
 

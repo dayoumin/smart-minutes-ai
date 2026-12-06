@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 
 // One prepared frontend and one browser; no real engine, model or saved user profile.

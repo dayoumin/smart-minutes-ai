@@ -4,6 +4,7 @@ import { readFile, mkdir, writeFile, copyFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { build } from 'vite';
+import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 import { BRAND_NAME } from '../src/brand.ts';
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 
 // Focused frontend regression only: metadata and API replies are controlled fixtures.

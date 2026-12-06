@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
+import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 
 const appUrl = process.env.APP_URL;

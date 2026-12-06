@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
+import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 
 // The caller owns the Vite server and its lifecycle. Never attach to a default port.

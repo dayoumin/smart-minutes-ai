@@ -4,6 +4,7 @@ import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { mkdir } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
+import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 import { LOCAL_ENGINE_NAME, withJosa } from '../src/brand.ts';
 

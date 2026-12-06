@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 import http from 'node:http';

@@ -3,6 +3,7 @@ import http from 'node:http';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 
 // A compiled production web build with synthetic API data. No installed engine or user profile is used.

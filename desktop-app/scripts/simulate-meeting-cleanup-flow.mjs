@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
+import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 import { LOCAL_ENGINE_NAME, withJosa } from '../src/brand.ts';
 import { installAppDialogs } from './appDialogHarness.mjs';

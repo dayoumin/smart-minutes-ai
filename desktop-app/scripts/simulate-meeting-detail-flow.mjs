@@ -5,6 +5,7 @@ import net from 'node:net';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
+import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 import { installAppDialogs } from './appDialogHarness.mjs';
 

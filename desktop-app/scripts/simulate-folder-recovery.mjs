@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 
 assert.ok(process.env.APP_URL, 'Set APP_URL to a dedicated Vite server for this checkout.');

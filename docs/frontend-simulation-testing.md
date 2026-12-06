@@ -1,5 +1,7 @@
 # Frontend Simulation Testing
 
+> 경로 안내: 저장소 폴더 이름은 PC마다 다르다(예: `D:\Projects\audio`, `D:\Projects\LMO_audio`). 아래 실행 기록의 절대 경로는 당시 PC 기준이므로 그대로 복사하지 말고 저장소 기준 경로로 읽는다. Storybook 검사와 브라우저 시뮬레이션은 `desktop-app/scripts/playwrightBrowsers.mjs`로 저장소의 `.cache/ms-playwright`를 기본값으로 쓰므로 `PLAYWRIGHT_BROWSERS_PATH`를 따로 지정하지 않아도 된다. 다른 위치를 쓸 때만 지정한다.
+
 ## 요약 모델 조작 위치·키보드 선택 — 2026-11-19
 
 `Settings.tsx`의 요약 모델 받기·중지·이어받기를 같은 32px `TooltipIconButton`으로 유지한다. 이어받기는 재개 아이콘과 도움말·접근성 이름으로 구분한다. 실제 엔진은 중지 요청에 `active=true/status=cancelling`을 먼저 반환하므로 Storybook fixture도 중지 중→중지됨 단계를 거친다. 중지 중에는 `aria-disabled`와 클릭 실행 차단을 함께 써 초점을 유지하고 중복 요청을 막는다.
@@ -70,9 +72,9 @@
 
 제품별 설정은 `desktop-app/.storybook`, 상태 예제는 `desktop-app/stories`에 둔다. Biohub는 구성 참고만 했으며 의존성·테마·소스를 공유하거나 그 프로젝트를 수정하지 않는다. Storybook10.6.2의 React/Vite 구성에 제품 CSS와 Pretendard를 직접 연결했다.
 
-- 실행: 저장소 루트에서 `COREPACK_HOME=D:\Projects\LMO_audio\.cache\corepack`을 프로세스에 지정하고 `corepack pnpm --dir desktop-app storybook`. 기본 주소는 `http://127.0.0.1:6011`이며 시작 전 포트 소유자를 확인한다. 다른 프로젝트 서버의 포트를 빼앗지 않는다.
+- 실행: 저장소 루트에서 `corepack pnpm --dir desktop-app storybook`(사용자 폴더 캐시 쓰기가 막힐 때만 `COREPACK_HOME`을 저장소의 `.cache\corepack` 절대 경로로 프로세스에 지정). 기본 주소는 `http://127.0.0.1:6011`이며 시작 전 포트 소유자를 확인한다. 다른 프로젝트 서버의 포트를 빼앗지 않는다.
 - 카탈로그 생성: `corepack pnpm --dir desktop-app storybook:build`. 이 명령은 Storybook만 생성하며 포터블/웹 앱 릴리스 빌드가 아니다. 생성한 `desktop-app/storybook-static`은 커밋·배포하지 않는다.
-- 좁은 검사: 생성 후 `corepack pnpm --dir desktop-app storybook:check`. 프로젝트 Playwright 캐시(`PLAYWRIGHT_BROWSERS_PATH=D:\Projects\LMO_audio\.cache\ms-playwright`)를 사용하며 기본 경로도 같다. 검사는 자기 정적 서버를 빈 임시 포트에 열고 브라우저와 함께 정리한다. 결과·화면은 `.tmp/storybook-check` 또는 `QA_OUTPUT_DIR`에 쓴다.
+- 좁은 검사: 생성 후 `corepack pnpm --dir desktop-app storybook:check`. 기본으로 저장소의 Playwright 캐시(`.cache/ms-playwright`)를 사용한다. 검사는 자기 정적 서버를 빈 임시 포트에 열고 브라우저와 함께 정리한다. 결과·화면은 `.tmp/storybook-check` 또는 `QA_OUTPUT_DIR`에 쓴다.
 - 검사 범위: 실제 Settings의 준비/없음/진행0.3%/중지·이어받기/실패/실행 도구 없음/확인 중,1360/860px에서 이어받기→중지·음량 끄기→안내 닫기와 초점 복귀·높이 유지, 대표 공통 부품, 브라우저 예외·실제 API 요청 유출 여부. `play` 예제는 준비 시 중복 안내 없음과 음량 조작을 제공한다. 접근성 addon도 제공하지만 이 좁은 검사가 모든 자동 접근성 항목을 실행했다는 뜻은 아니다.
 - 격리: preview의 fetch 경계가 실제 API·외부 요청을 차단하고, Settings 예제에만 메모리 상태를 제공한다. 미등록 API도 실제 엔진으로 넘어가지 않고501이다. 브라우저 검사도 외부/API 전송 시 차단 후 실패한다. 모의 상태는 실제 모델 받기·이어받기·속도·저장·설치 검증을 대신하지 않는다.
 - 중지/실패 예제는 처음에 활성 작업을 반환한 뒤 제품의 다음 상태 조회(약2초)에서 중지/실패로 바뀐다. 현재 제품은 새로 연 설정에서 비활성 작업을 복원하지 않으므로 이 한계를 예제에서 숨기거나 제품 코드를 우회하지 않는다. 설정 재열기·앱 재시작 뒤 중지 복원은 기존 별도 후속이다.
@@ -83,7 +85,7 @@
 
 ## 설정 받기·이어받기·음량 스위치 — 2026-10-29
 
-`SETTINGS_MODEL_SCENARIO=downloads` 또는 `controls`로 `corepack pnpm --dir desktop-app test:settings-model-management`의 좁은 검사를 선택한다. Windows에서는 `COREPACK_HOME=D:\Projects\LMO_audio\.cache\corepack`, `PLAYWRIGHT_BROWSERS_PATH=D:\Projects\LMO_audio\.cache\ms-playwright`를 사용한다. 서버는 비어 있는 임시 포트를 골라 실행한다.
+`SETTINGS_MODEL_SCENARIO=downloads` 또는 `controls`로 `corepack pnpm --dir desktop-app test:settings-model-management`의 좁은 검사를 선택한다. Playwright 브라우저는 저장소의 `.cache/ms-playwright`를 기본으로 쓴다. 서버는 비어 있는 임시 포트를 골라 실행한다.
 
 모의 API 검사로 중지 뒤 이어받기·진행률 보존, 받은 내용이 없는 새 시작, 준비/모델의 단계 분리, 짧은 오류, 1360/860px의 제목·중지 버튼 정렬과 작은 STT 진행 영역을 확인했다. 음량 끄기는 성공 저장 후 일회성 알림으로 표시하며 높이를 바꾸지 않고 자동으로 닫힌다. 다른 설정 저장·창 재열기에는 알림을 반복하지 않는다. 켜기/끄기 저장·재열기, 이전 끄기 저장 중 다시 켜고 닫기, 비활성 전처리의 숨은 필터를 함께 켜지 않는 보호도 확인했다. 타입·변경 파일 lint를 함께 확인한다. 첫 캡처는 `.tmp/model-download-checks/{screenshots,controls}`, 여백·구분선·알림 후속은 `.tmp/settings-compact-20261029`에 둔다. 좁은 모의 진행률은 0.3%로 표시하며 실제 네트워크 전송은 없다. 기본 검사 완료 뒤 Vite가 남으면 해당 검사에서 기록한 포트·절대 실행 경로를 확인해 그 소유 서버만 정리한다.
 

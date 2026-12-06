@@ -5,6 +5,7 @@ import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 
 const outputDir = resolve(process.env.EVIDENCE_DIR ?? '../.tmp/engine-update-20261021/evidence');

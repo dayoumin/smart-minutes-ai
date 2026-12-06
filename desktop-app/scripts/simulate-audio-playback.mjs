@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 import { BRAND_NAME } from '../src/brand.ts';
 

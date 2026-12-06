@@ -48,6 +48,7 @@
 
 ## Windows 프로젝트 환경
 
-- 사용자 폴더의 캐시·임시 파일 쓰기가 막히면 `.tmp\<task>\temp`를 만든 뒤 현재 작업 프로세스에 `COREPACK_HOME`은 `.cache\corepack`, `TEMP`와 `TMP`는 만든 임시 폴더의 저장소 기준 절대 경로로 지정한다. 의존성 복구에는 lockfile을 유지하고 `--store-dir D:\Projects\LMO_audio\.cache\pnpm-store`를 사용한다.
-- Playwright 설치와 시뮬레이션에는 `PLAYWRIGHT_BROWSERS_PATH=D:\Projects\LMO_audio\.cache\ms-playwright`를 쓴다. 포터블 빌드의 기본 Python은 `backend\.venv-desktop\Scripts\python.exe`다.
+- 저장소 폴더 이름은 PC마다 다르다(예: `D:\Projects\audio`, `D:\Projects\LMO_audio`). 지침·절차 문서·스크립트에는 특정 PC의 절대 경로를 쓰지 않고 저장소 기준 경로를 쓴다.
+- 사용자 폴더의 캐시·임시 파일 쓰기가 막히면 `.tmp\<task>\temp`를 만든 뒤 현재 작업 프로세스에 `COREPACK_HOME`은 `.cache\corepack`, `TEMP`와 `TMP`는 만든 임시 폴더의 저장소 기준 절대 경로로 지정한다. 의존성 복구는 lockfile을 유지하는 `corepack pnpm install --frozen-lockfile`로 하고 store는 PC 기본값을 쓴다. 설치가 중간에 끊겨 `desktop-app\node_modules`에 `.modules.yaml`이나 `.bin`이 없으면 일반 설치는 깨진 패키지를 건너뛰므로 `--force`를 붙인다.
+- Playwright 브라우저는 저장소의 `.cache\ms-playwright`에 둔다. Storybook 검사와 브라우저 시뮬레이션은 `desktop-app/scripts/playwrightBrowsers.mjs`로 이 경로를 기본값으로 쓰므로 `PLAYWRIGHT_BROWSERS_PATH`를 따로 지정하지 않아도 된다. 포터블 빌드의 기본 Python은 `backend\.venv-desktop\Scripts\python.exe`다.
 - Windows/Codex 지침은 3개월마다 실제 도구와 대조해 검토하고 결과를 `todo.md` 또는 관련 작업 기록에 남긴다. 포터블 빌드·프로세스 조회·해시 관련 문제는 릴리스 체크리스트에 기록한다.

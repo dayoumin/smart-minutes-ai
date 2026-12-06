@@ -3020,7 +3020,8 @@
     outline-offset: 4px;
   }
 
-  .meeting-detail-title:focus-visible {
+  .meeting-detail-title:focus-visible,
+  .writer-analysis-status-message:focus-visible {
     outline: 2px solid var(--focus-ring-color);
     outline-offset: 4px;
   }

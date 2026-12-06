@@ -2940,6 +2940,52 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
     const renderAnalysisContent = (content: React.ReactNode) => (
         analysisStatusTarget ? createPortal(content, analysisStatusTarget) : content
     );
+    // WR-4: each change of the analysis card removes the control that had focus (분석 시작, 중지, 다시 시도).
+    // Give focus a destination per state instead of leaving it on body.
+    const analysisFocusState = completionNotice ? 'completed'
+        : !showAnalysisPanel ? ''
+        : showAnalysisFailure ? `failed:${failureAction}`
+        : isAnalysisStopConfirmOpen ? 'stop-choice'
+        : analysisStopRequestedAction ? 'stopping'
+        : analysisPhase === 'analyzing' ? 'analyzing' : 'preparing';
+    const analysisPanelRef = useRef<HTMLDivElement>(null);
+    const analysisFocusStateRef = useRef('');
+    const analysisFocusTargetRef = useRef<HTMLElement | null>(null);
+    useEffect(() => {
+        const previous = analysisFocusStateRef.current;
+        // The card is portaled into the meeting detail, whose slot can appear a render later: try again then.
+        const portalMoved = analysisFocusTargetRef.current !== (analysisStatusTarget ?? null);
+        analysisFocusStateRef.current = analysisFocusState;
+        analysisFocusTargetRef.current = analysisStatusTarget ?? null;
+        if (!analysisFocusState || (analysisFocusState === previous && !portalMoved)) return undefined;
+        const frame = window.requestAnimationFrame(() => {
+            // Only replace focus the change took away; never pull it from a field the user moved to.
+            const active = document.activeElement;
+            const panel = analysisPanelRef.current;
+            // A hidden control (the form's 분석 시작 behind the card) loses focus a frame later; count it as lost.
+            const focusLost = !active || active === document.body || !active.isConnected
+                || active.getClientRects().length === 0 || Boolean(panel?.contains(active));
+            if (!focusLost) return;
+            let target: HTMLElement | null | undefined;
+            if (analysisFocusState === 'completed') {
+                // Only the detail this analysis is shown in; a hidden writer must not pull focus to another meeting.
+                if (!analysisStatusTarget?.isConnected) return;
+                target = analysisStatusTarget.closest('.meeting-detail-shell')?.querySelector<HTMLElement>('.meeting-detail-title');
+                if (!target) return;
+            } else if (analysisFocusState.startsWith('failed:')) {
+                target = panel?.querySelector<HTMLElement>('.writer-analysis-result-actions button:not(:disabled)');
+            } else if (analysisFocusState === 'stop-choice') {
+                target = panel?.querySelector<HTMLElement>('[data-analysis-stop-continue]');
+            } else if (previous === 'stop-choice' && analysisFocusState === 'analyzing') {
+                // 계속 closes the choice: return to the control that opened it.
+                target = panel?.querySelector<HTMLElement>('.writer-analysis-stop-button');
+            }
+            // The shared detail hides the card's file row, so the always-visible step line names the progress.
+            target ??= panel?.querySelector<HTMLElement>('.writer-analysis-status-message');
+            if (target && target !== active) target.focus();
+        });
+        return () => window.cancelAnimationFrame(frame);
+    }, [analysisFocusState, analysisStatusTarget]);
     const progressPercent = Math.min(100, Math.max(0, progress));
     const elapsedMs = analysisStartedAt ? analysisNow - analysisStartedAt : 0;
     const elapsedLabel = formatAnalysisDuration(elapsedMs);
@@ -3433,7 +3479,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                 </div>)}
 
                 {showAnalysisPanel && renderAnalysisContent(
-                <div className={`writer-analysis-panel ${showAnalysisFailure ? 'writer-analysis-panel-error' : ''}`}>
+                <div ref={analysisPanelRef} className={`writer-analysis-panel ${showAnalysisFailure ? 'writer-analysis-panel-error' : ''}`}>
                     <div className="writer-analysis-file">
                         <div className="icon-badge">
                             <FileAudio size={20} aria-hidden="true" />
@@ -3520,7 +3566,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                         </div>
                         <div className="min-w-0">
                             <div className="writer-analysis-status-row">
-                                <div className="text-sm font-semibold text-foreground">
+                                <div className="writer-analysis-status-message text-sm font-semibold text-foreground" tabIndex={-1}>
                                     {currentStatusMessage}
                                 </div>
                             </div>
@@ -3612,6 +3658,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                                     variant="primary"
                                     onClick={() => setIsAnalysisStopConfirmOpen(false)}
                                     disabled={isRequestingAnalysisStop}
+                                    data-analysis-stop-continue
                                 >
                                     계속
                                 </Button>

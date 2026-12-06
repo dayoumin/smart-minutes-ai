@@ -531,6 +531,8 @@ const runScenario = async (
     if (delayPartialDuringCancel) await partialRequested;
     const stopMenuButton = page.getByRole('button', { name: '중지/취소' });
     await stopMenuButton.waitFor({ timeout: 10000 });
+    // WR-4: 분석 시작 leaves with the form, so focus lands on the progress card instead of body.
+    await page.waitForFunction(() => document.activeElement?.classList.contains('writer-analysis-status-message'), undefined, { timeout: 5000 });
     // The shared detail owns the meeting identity; the old progress file row stays hidden.
     const localNote = analysisPanel.locator('.writer-analysis-local-note');
     assert.equal(await localNote.isVisible(), false, 'the shared detail does not add a second footer');
@@ -555,6 +557,12 @@ const runScenario = async (
     await page.getByText('분석을 어떻게 처리할까요?').waitFor({ timeout: 10000 });
     await page.locator('.analysis-stop-panel').getByText('취소하면 이번 분석의 임시 대화록은 삭제합니다. 완료·중지·실패한 회의록, 본문을 수정·확정한 대화록과 정리 결과는 남깁니다.', { exact: false }).waitFor({ timeout: 10000 });
     await assertStopPanelLayout(page, '.analysis-stop-panel');
+    // The choice opens on 계속, the safe answer, and 계속 returns focus to the control that opened it.
+    await page.waitForFunction(() => document.activeElement?.hasAttribute('data-analysis-stop-continue'), undefined, { timeout: 5000 });
+    await page.locator('[data-analysis-stop-continue]').click();
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '중지/취소', undefined, { timeout: 5000 });
+    await stopMenuButton.click();
+    await page.getByText('분석을 어떻게 처리할까요?').waitFor({ timeout: 10000 });
 
     if (action === 'stop') {
       await page.locator('.analysis-stop-panel').getByRole('button', { name: '이어하기 기록을 남기고 분석 중지' }).click();
@@ -764,6 +772,7 @@ const runFailureScenario = async (browser, fixture) => {
     assert.equal(await failurePanel.locator('.writer-analysis-local-note').count(), 0, 'a failed run does not say it is still analyzing');
     assert.equal(await page.locator('.resume-drafts-panel').count(), 0, 'resume draft lists belong only in the sidebar');
     await failurePanel.getByRole('button', { name: '다시 시도' }).waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '다시 시도', undefined, { timeout: 5000 });
     await failurePanel.getByRole('button', { name: '입력 확인' }).click();
 
     await page.getByRole('heading', { name: '새 회의록' }).waitFor({ timeout: 10000 });
@@ -778,6 +787,8 @@ const runFailureScenario = async (browser, fixture) => {
     await page.locator('.writer-analysis-panel-error').getByRole('button', { name: '다시 시도' }).click();
     await page.locator('.meeting-analysis-summary').getByRole('img', { name: '완료', exact: true }).waitFor({ timeout: 10000 });
     await page.getByRole('heading', { name: originalTitle, exact: true }).waitFor({ timeout: 10000 });
+    // Completion replaces the card with the meeting; focus follows to its title.
+    await page.waitForFunction(() => document.activeElement?.classList.contains('meeting-detail-title'), undefined, { timeout: 5000 });
     assert.equal(analyzeAttempt, 3, 'retry should start one new analysis request');
     assert.equal(await page.getByLabel('회의 제목', { exact: true }).count(), 0, 'retry completion should replace the input form');
 
@@ -1083,6 +1094,11 @@ const runFailureCauseScenarios = async (browser, fixture) => {
       assert.equal((await firstAction.innerText()).trim(), scenario.primary, `${scenario.name}: primary action follows the cause`);
       assert.match(await firstAction.getAttribute('class'), /btn-primary/, `${scenario.name}: the cause's action is the primary button`);
       assert.equal(await failurePanel.locator('.writer-analysis-result-actions .btn-primary').count(), 1, `${scenario.name}: one primary action`);
+      await page.waitForFunction(
+        () => document.activeElement === document.querySelector('.writer-analysis-result-actions button:not(:disabled)'),
+        undefined,
+        { timeout: 5000 },
+      );
 
       if (scenario.name === 'memory') {
         // A readiness pass (window focus) must not dismiss the card the user still has to act on.
@@ -1160,6 +1176,7 @@ const runPreparationStopScenario = async (browser, fixture) => {
     const panel = page.locator('.writer-analysis-panel');
     const stopButton = panel.getByRole('button', { name: '중지', exact: true });
     await stopButton.waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => document.activeElement?.classList.contains('writer-analysis-status-message'), undefined, { timeout: 5000 });
     assert.equal(await panel.getByRole('button', { name: '중지/취소' }).count(), 0, 'no stop-or-cancel choice before a job exists');
     const stoppedAt = Date.now();
     await stopButton.click();

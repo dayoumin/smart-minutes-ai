@@ -592,11 +592,10 @@
   .settings-model-icon:not(:disabled):not([aria-disabled="true"]):hover, .settings-model-choice input:not(:checked):not(:disabled):hover { background: var(--brand-primary-soft); }
   .settings-model-choice { display: inline-flex; position: relative; width: 32px; height: 32px; flex-shrink: 0; }
   .settings-model-choice input { appearance: none; cursor: pointer; margin: 0; }
-  .settings-model-choice input:checked { background: var(--brand-primary); }
+  .settings-model-choice input:checked { border-color: var(--brand-primary); background: var(--brand-primary); }
   .settings-model-choice input:disabled { cursor: not-allowed; }
   .settings-model-choice input:disabled:not(:checked) { opacity: 1; border-color: var(--text-subtle); background: color-mix(in srgb, var(--text-muted) 6%, var(--bg-page)); }
   .settings-model-choice svg { pointer-events: none; position: absolute; top: 8px; left: 8px; color: var(--brand-primary); }
-  .settings-model-choice input:checked { border-color: var(--brand-primary); }
   .settings-model-choice input:checked + svg { color: var(--text-on-primary); }
   .settings-model-choice input:disabled:not(:checked) + svg { color: var(--text-subtle); }
   .settings-model-progress { height: 18px; margin-top: 2px; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); }

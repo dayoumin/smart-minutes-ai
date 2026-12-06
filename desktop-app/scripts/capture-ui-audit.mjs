@@ -545,8 +545,16 @@ const captures = [
   { id: 'W3', note: '파일 선택 후', steps: async page => { await seedAndReload(page); await fillWriter(page); } },
   { id: 'W3@800', viewport: NARROW, note: '파일 선택 후, 좁은 창', steps: async page => { await seedAndReload(page); await fillWriter(page); } },
   {
-    id: 'W4', note: '빈 칸으로 분석 시작',
-    steps: async page => { await ready(page); await page.getByRole('button', { name: '분석 시작' }).click(); await page.waitForTimeout(400); },
+    // 분석 시작 appears only once a file is chosen, so W4 picks a file and leaves the required fields empty.
+    id: 'W4', note: '파일만 고르고 빈 칸으로 분석 시작',
+    steps: async page => {
+      await ready(page);
+      await page.setInputFiles('#meeting-file-input', fixture.path);
+      await page.getByLabel('회의 제목', { exact: true }).fill('');
+      await page.getByRole('button', { name: '분석 시작', exact: true }).click();
+      await page.waitForTimeout(400);
+      return { focused: await page.evaluate(() => document.activeElement?.getAttribute('aria-label') || document.activeElement?.id || document.activeElement?.tagName) };
+    },
   },
   { id: 'W5', note: '모델 없음 (설정에서 받을 수 있음)', routes: { model: { sttInstalled: false, downloadable: true } }, steps: async page => { await ready(page); await page.locator('.writer-action-row[data-state="models-missing"]').waitFor({ timeout: 20000 }); await page.waitForTimeout(400); } },
   { id: 'W6', note: '모델 없음 (받을 수 없음)', routes: { model: { sttInstalled: false, downloadable: false } }, steps: async page => { await ready(page); await page.locator('.writer-action-row[data-state="models-reinstall"]').waitFor({ timeout: 20000 }); await page.waitForTimeout(400); } },
@@ -681,7 +689,7 @@ const captures = [
       await page.getByRole('button', { name: '설정', exact: true }).first().click();
       await page.getByRole('dialog').waitFor();
       await page.waitForTimeout(500);
-      await page.getByRole('dialog').getByRole('heading', { name: '보관' }).evaluate(element => {
+      await page.getByRole('dialog').getByRole('heading', { name: '저장', exact: true }).evaluate(element => {
         let node = element.parentElement;
         while (node && node.scrollHeight <= node.clientHeight + 1) node = node.parentElement;
         if (node) node.scrollTop = node.scrollHeight;
@@ -703,11 +711,12 @@ const captures = [
     steps: async page => {
       await seedAndReload(page);
       await page.getByRole('button', { name: '설정', exact: true }).first().click();
-      const toggle = page.getByRole('dialog').getByRole('checkbox', { name: /참석자 구분까지 이어서 실행/ });
+      const toggle = page.getByRole('dialog').getByRole('checkbox', { name: '참석자 구분 실행', exact: true });
       const started = Date.now();
       await page.waitForFunction(element => element.checked, await toggle.elementHandle(), { timeout: 20000 });
-      return { settingsLoadedAfterMs: Date.now() - started };
+      const settingsLoadedAfterMs = Date.now() - started;
       await page.waitForTimeout(300);
+      return { settingsLoadedAfterMs };
     },
   },
   {
@@ -766,6 +775,44 @@ const captures = [
   {
     id: 'B6', viewport: { width: 1280, height: 560 }, note: '낮은 창 + 이어서 할 분석', routes: { drafts: remoteDraftStatuses }, ...withDrafts([stoppedDraft(), failedDraft()]),
     steps: async page => { await seedAndReload(page); await page.getByRole('button', { name: /이어서 할 분석/ }).first().click(); await page.waitForTimeout(400); },
+  },
+  {
+    id: 'D10', note: '전사 용어 30개 펼침',
+    steps: async page => {
+      const terms = Array.from({ length: 30 }, (_, index) => `조사 용어 ${index + 1}`);
+      await seedAndReload(page, ALL_MEETINGS.map(meeting => (meeting.id === completeMeeting.id ? { ...meeting, sttHotwords: terms } : meeting)));
+      await openMeeting(page, completeMeeting.title);
+      await page.locator('.meeting-meta-item-terms summary').click();
+      await page.waitForTimeout(300);
+      return { termsHeight: await page.locator('.meeting-meta-item-terms .meeting-meta-value').evaluate(element => element.getBoundingClientRect().height) };
+    },
+  },
+  {
+    id: 'W10', note: '새 용어집 창',
+    steps: async page => {
+      await ready(page);
+      await page.getByRole('button', { name: /참석자·주요 용어/ }).click();
+      await page.getByRole('button', { name: '새 용어집', exact: true }).click();
+      await page.getByRole('dialog').waitFor();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // The engine fails to delete its copy (500), so the record stays as a pending deletion (N3-SB-1).
+    id: 'B7', note: '삭제 대기: 엔진 삭제 실패 뒤 사이드바와 알림',
+    steps: async page => {
+      await seedAndReload(page);
+      await page.route('**/api/outputs/**', route => (route.request().method() === 'DELETE'
+        ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"delete_failed"}' })
+        : route.fallback()));
+      const row = page.locator('.barorok-navigation').getByText(unorganizedMeeting.title, { exact: true }).first();
+      await row.hover();
+      await page.getByRole('button', { name: new RegExp(`^${unorganizedMeeting.title}, .* 회의록 메뉴$`) }).first().click();
+      await page.locator('.menu-item-danger', { hasText: '삭제' }).first().click();
+      await page.getByRole('alertdialog').getByRole('button', { name: '삭제', exact: true }).click();
+      await page.waitForTimeout(1200);
+      return { recordStillListed: await page.locator('.barorok-navigation').getByText(unorganizedMeeting.title, { exact: true }).count() };
+    },
   },
   { id: 'C0', path: '?view=minutes&localEngineConnection=1', routes: { engineDown: true }, note: '웹 첫 방문 처리 방식 안내', steps: async page => { await page.getByRole('dialog').waitFor(); await page.waitForTimeout(400); } },
   { id: 'C0@800', viewport: NARROW, path: '?view=minutes&localEngineConnection=1', routes: { engineDown: true }, note: '웹 첫 방문 처리 방식 안내, 좁은 창', steps: async page => { await page.getByRole('dialog').waitFor(); await page.waitForTimeout(400); } },

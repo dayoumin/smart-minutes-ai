@@ -325,10 +325,62 @@ try {
     await page.getByRole('button', { name: '취소', exact: true }).click();
     await page.getByRole('button', { name: '이전 모델', exact: true }).waitFor();
     results.push({ story: 'pagination-and-confirmation-height', passed: true });
-    for (const id of ['common-button--primary', 'common-feedback--recovery', 'common-progress--beginning']) {
+    // Every registered story must mount: a component change that breaks an example nobody opens
+    // would otherwise pass (N3-DS-3). Settings stories are exercised in depth above.
+    const storyIds = Object.values(index.entries).filter(entry => entry.type === 'story').map(entry => entry.id);
+    assert.ok(storyIds.length >= required.length, 'index lists the registered stories');
+    for (const id of storyIds) {
         await visit(id);
-        await page.locator('#storybook-root > *').waitFor();
-        results.push({ story: id, passed: true });
+        await page.locator('#storybook-root > *').first().waitFor();
+        results.push({ story: id, mounted: true, passed: true });
+    }
+    // A focus ring must actually render: an undefined custom property silently turns the whole
+    // outline shorthand into none (N3-DS-1), which mounting alone cannot catch.
+    const focusRing = locator => locator.evaluate(el => {
+        const style = getComputedStyle(el);
+        return { visible: el.matches(':focus-visible'), style: style.outlineStyle, width: parseFloat(style.outlineWidth) };
+    });
+    const assertFocusRing = async (locator, label) => {
+        const ring = await focusRing(locator);
+        assert.ok(ring.visible && ring.style !== 'none' && ring.width >= 2, `${label} shows a focus ring, got ${JSON.stringify(ring)}`);
+        return ring;
+    };
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await visit('common-button--primary');
+    await page.keyboard.press('Tab');
+    const focusedButton = page.getByRole('button', { name: 'AI 모델 받기', exact: true });
+    results.push({ story: 'button-focus-ring', ring: await assertFocusRing(focusedButton, 'keyboard-focused button'), passed: true });
+    await visit('settings-screen--ready');
+    await page.getByRole('radio').first().waitFor();
+    await page.keyboard.press('Shift'); // keyboard modality, so programmatic focus matches :focus-visible
+    for (const [selector, label] of [['.settings-model-choice input:not(:disabled)', 'model choice radio'], ['.settings-model-icon:not(:disabled)', 'model icon action']]) {
+        const target = page.locator(selector).first();
+        assert.ok(await target.count() > 0, `${label} is present in the ready story`);
+        await target.focus();
+        assert.equal(await target.evaluate(el => el === document.activeElement), true, `${label} takes focus`);
+        results.push({ story: `settings-focus-ring:${label}`, ring: await assertFocusRing(target, label), passed: true });
+    }
+    // The confirmation dialog must fit the smallest supported window and keep its actions reachable.
+    await page.setViewportSize({ width: 860, height: 540 });
+    for (const id of ['common-app-dialog--default', 'common-app-dialog--long-title']) {
+        await visit(id);
+        const opener = page.getByRole('button', { name: '확인창 열기', exact: true });
+        await opener.click();
+        const dialog = page.locator('.app-dialog');
+        await dialog.waitFor();
+        const box = await dialog.boundingBox();
+        assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 860 && box.y + box.height <= 540, `${id}: dialog fits 860x540, got ${JSON.stringify(box)}`);
+        for (const name of ['삭제', '취소']) {
+            const action = dialog.getByRole('button', { name, exact: true });
+            await action.scrollIntoViewIfNeeded();
+            const actionBox = await action.boundingBox();
+            assert.ok(actionBox && actionBox.y >= 0 && actionBox.y + actionBox.height <= 540, `${id}: ${name} is reachable inside the window`);
+        }
+        await page.screenshot({ path: resolve(output, `${id}-860x540.png`) });
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'hidden' });
+        await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '확인창 열기');
+        results.push({ story: `${id}-860x540`, dialog: box, passed: true });
     }
     await page.goto(`${origin}/iframe.html?id=settings-screen--docs&viewMode=docs`, { waitUntil: 'domcontentloaded' });
     await page.locator('#story--settings-screen--ready--primary iframe').scrollIntoViewIfNeeded();

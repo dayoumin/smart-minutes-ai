@@ -74,7 +74,8 @@
 
 - 실행: 저장소 루트에서 `corepack pnpm --dir desktop-app storybook`(사용자 폴더 캐시 쓰기가 막힐 때만 `COREPACK_HOME`을 저장소의 `.cache\corepack` 절대 경로로 프로세스에 지정). 기본 주소는 `http://127.0.0.1:6011`이며 시작 전 포트 소유자를 확인한다. 다른 프로젝트 서버의 포트를 빼앗지 않는다.
 - 카탈로그 생성: `corepack pnpm --dir desktop-app storybook:build`. 이 명령은 Storybook만 생성하며 포터블/웹 앱 릴리스 빌드가 아니다. 생성한 `desktop-app/storybook-static`은 커밋·배포하지 않는다.
-- 좁은 검사: 생성 후 `corepack pnpm --dir desktop-app storybook:check`. 기본으로 저장소의 Playwright 캐시(`.cache/ms-playwright`)를 사용한다. 검사는 자기 정적 서버를 빈 임시 포트에 열고 브라우저와 함께 정리한다. 결과·화면은 `.tmp/storybook-check` 또는 `QA_OUTPUT_DIR`에 쓴다.
+- 좁은 검사: 생성 후 `corepack pnpm --dir desktop-app storybook:check`. 기본으로 저장소의 Playwright 캐시(`.cache/ms-playwright`)를 사용한다. 검사는 자기 정적 서버를 빈 임시 포트에 열고 브라우저와 함께 정리한다. 결과·화면은 `.tmp/storybook-check` 또는 `QA_OUTPUT_DIR`에 쓴다. 2026-12-06부터는 설정 화면 집중 검사에 더해 등록된 이야기 전부를 열고, 키보드 포커스 외곽선 계산값(버튼, 모델 라디오, 모델 아이콘)과 860×540 창의 확인창 크기·버튼 도달·Escape 뒤 초점 복귀를 확인한다.
+- CSS 정적 검사: `corepack pnpm --dir desktop-app test:css-tokens`. 대체값 없이 쓴 사용자 정의 속성이 정의돼 있는지, 같은 맥락에서 한 선택자가 여러 규칙으로 쪼개지지 않았는지 본다(`:root` 토큰 묶음은 허용). 정의되지 않은 변수는 브라우저가 오류 없이 선언 전체를 무효로 만들어 포커스 링 같은 표시가 사라진다.
 - 검사 범위: 실제 Settings의 준비/없음/진행0.3%/중지·이어받기/실패/실행 도구 없음/확인 중,1360/860px에서 이어받기→중지·음량 끄기→안내 닫기와 초점 복귀·높이 유지, 대표 공통 부품, 브라우저 예외·실제 API 요청 유출 여부. `play` 예제는 준비 시 중복 안내 없음과 음량 조작을 제공한다. 접근성 addon도 제공하지만 이 좁은 검사가 모든 자동 접근성 항목을 실행했다는 뜻은 아니다.
 - 격리: preview의 fetch 경계가 실제 API·외부 요청을 차단하고, Settings 예제에만 메모리 상태를 제공한다. 미등록 API도 실제 엔진으로 넘어가지 않고501이다. 브라우저 검사도 외부/API 전송 시 차단 후 실패한다. 모의 상태는 실제 모델 받기·이어받기·속도·저장·설치 검증을 대신하지 않는다.
 - 중지/실패 예제는 처음에 활성 작업을 반환한 뒤 제품의 다음 상태 조회(약2초)에서 중지/실패로 바뀐다. 현재 제품은 새로 연 설정에서 비활성 작업을 복원하지 않으므로 이 한계를 예제에서 숨기거나 제품 코드를 우회하지 않는다. 설정 재열기·앱 재시작 뒤 중지 복원은 기존 별도 후속이다.

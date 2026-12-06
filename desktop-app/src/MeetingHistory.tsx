@@ -20,6 +20,7 @@ import { formatAnalysisDuration } from './analysisTimeEstimate';
 import { MeetingScrollToTop } from './MeetingScrollToTop';
 import { MeetingParticipants } from './MeetingParticipants';
 import { TranscriptReviewBadges } from './TranscriptReviewBadges';
+import { DELETION_PENDING_NEXT_STEP, useDeletionPendingRecordIds } from './useDeletionPendingRecordIds';
 import { getTranscriptReviewIssues, isUnassignedSpeaker, normalizeReviewIssues } from './transcriptReview';
 import {
     canGenerateSpeakerContext as canGenerateSpeakerContextFromState,
@@ -1052,6 +1053,10 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         ? analysisMeeting
         : storedSelectedMeeting;
     const analysisLocked = Boolean(analysisMeeting && (analysisRunning || analysisMeeting.analysisStatus !== 'completed'));
+    // A record whose deletion is saved can still be read, but edits would be deleted with it or refused by the engine.
+    const deletionPendingIds = useDeletionPendingRecordIds();
+    const deletionPending = Boolean(selectedMeeting && deletionPendingIds.has(selectedMeeting.id));
+    const detailLocked = analysisLocked || deletionPending;
     React.useLayoutEffect(() => {
         if (analysisMeeting) setSelectedMeeting(analysisMeeting);
     }, [analysisMeeting]);
@@ -1338,6 +1343,16 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         setIsSpeakerLabelPanelOpen(false);
         setIsDiarizationStopConfirmOpen(false);
     }, [selectedMeeting?.id]);
+
+    // An editor opened before the deletion was saved would keep taking input while its 저장 sits in a locked bar,
+    // and the draft would be deleted with the record anyway: close it (N3-SB-1).
+    useEffect(() => {
+        if (!deletionPending) return;
+        setIsEditing(false);
+        setIsTranscriptEditing(false);
+        setTranscriptSegmentDrafts([]);
+        setIsSpeakerLabelPanelOpen(false);
+    }, [deletionPending]);
 
     useEffect(() => {
         const request = detailOpenRequest;
@@ -2603,7 +2618,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         return undefined;
     })();
     const canGenerateSummary = Boolean(selectedMeeting?.jobId && hasTranscriptData);
-    const canGenerateDiarization = !analysisLocked && Boolean(
+    const canGenerateDiarization = !detailLocked && Boolean(
         selectedMeeting?.jobId
         && hasTranscriptData
         && !selectedMeeting?.diarizationApplied
@@ -4076,6 +4091,11 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     {loadErrorMessage}
                 </StatusBanner>
             )}
+            {deletionPending && (
+                <StatusBanner tone="warning" heading="삭제 대기" className="mb-4">
+                    삭제를 요청한 회의록이라 고칠 수 없습니다. 삭제를 마치지 못했으며, {DELETION_PENDING_NEXT_STEP}
+                </StatusBanner>
+            )}
             {(noticeToast || operationToast || templateUndoToast || analysisToastRef) && (
                 <div className="meeting-history-toast-stack">
                     {noticeToast && (
@@ -4120,7 +4140,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                         ) : (
                             <h2 ref={meetingDetailTitleRef} className="meeting-detail-title min-w-0 flex-1" tabIndex={-1}>{selectedMeeting.title}</h2>
                         )}
-                        <div className="meeting-detail-actions" inert={analysisLocked || undefined}>
+                        <div className="meeting-detail-actions" inert={detailLocked || undefined}>
                             {isEditing ? (
                                 <>
                                     <Button onClick={handleSaveEdit}>
@@ -4451,7 +4471,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                         </StatusBanner>
                                     )}
                                     <section className="detail-work-surface">
-                                        <div className="detail-command-bar detail-command-bar-organize" inert={analysisLocked || undefined}>
+                                        <div className="detail-command-bar detail-command-bar-organize" inert={detailLocked || undefined}>
                                             <div className="detail-command-primary">
                                                 <div className="detail-mode-switch" role="tablist" aria-label="정리 종류">
                                                     <DetailTabButton
@@ -4970,7 +4990,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                     aria-labelledby="meeting-detail-tab-report"
                                     className="detail-work-surface"
                                 >
-                                    <div className="detail-command-bar detail-command-bar-report" inert={analysisLocked || undefined}>
+                                    <div className="detail-command-bar detail-command-bar-report" inert={detailLocked || undefined}>
                                         <div className="detail-command-actions detail-command-controls">
                                             <div className="detail-criteria-controls">
                                                 <label className="detail-inline-select">
@@ -5114,7 +5134,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                     className="detail-work-surface"
                                 >
                                     <div className="mb-4 flex flex-col gap-3">
-                                        <div className="detail-command-bar detail-command-bar-script" inert={analysisLocked || undefined}>
+                                        <div className="detail-command-bar detail-command-bar-script" inert={detailLocked || undefined}>
                                             <div className="detail-command-primary">
                                                 {!!speakersInTranscript.length && !isTranscriptEditing && (
                                                     isSpeakerLabelPanelOpen || hasSpeakerLabelChanges ? (

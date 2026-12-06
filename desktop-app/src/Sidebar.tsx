@@ -18,7 +18,8 @@ import {
     updateMeetingFolderPinned,
     updateMeetingPinned,
 } from './meetingRepository';
-import { deleteMeetingWithAnalysis } from './meetingDeletion';
+import { deleteMeetingWithAnalysis, MEETING_DELETION_FINISHED_EVENT } from './meetingDeletion';
+import { DELETION_PENDING_NEXT_STEP, useDeletionPendingRecordIds } from './useDeletionPendingRecordIds';
 import { isTauriRuntime } from './apiBase';
 import { toUserFacingError } from './apiError';
 import { BRAND_NAME, LOCAL_ENGINE_NAME, withJosa } from './brand';
@@ -210,6 +211,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
         }, 7000);
         return () => window.clearTimeout(timerId);
     }, [sidebarToast]);
+    const deletionPendingIds = useDeletionPendingRecordIds();
     const showSidebarError = (error: unknown, failed: string) => {
         setSidebarToast({ id: nextSidebarToastId(), tone: 'error', message: toUserFacingError(error, failed, { desktopApp: isTauriRuntime() }) });
     };
@@ -361,6 +363,30 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
         ],
         [folders, expandedFolderIds, folderRecords, folderVisibleCounts, unfiledRecords],
     );
+    // The recovery sync finishes a 삭제 대기 record on its own: say so, and leave it if it was open.
+    const deletionFinishedContextRef = useRef({ records, visibleRecords, onDeleteMeeting });
+    useEffect(() => {
+        deletionFinishedContextRef.current = { records, visibleRecords, onDeleteMeeting };
+    }, [records, visibleRecords, onDeleteMeeting]);
+    useEffect(() => {
+        const handleDeletionFinished = (event: Event) => {
+            const recordId = (event as CustomEvent<{ recordId?: string }>).detail?.recordId;
+            const context = deletionFinishedContextRef.current;
+            const record = recordId ? context.records.find(item => item.id === recordId) : undefined;
+            if (!record) return;
+            const recordIndex = context.visibleRecords.findIndex(item => item.id === record.id);
+            const fallbackRecordId = recordIndex < 0 ? null
+                : context.visibleRecords[recordIndex + 1]?.id ?? context.visibleRecords[recordIndex - 1]?.id ?? null;
+            context.onDeleteMeeting?.(record.id, fallbackRecordId);
+            setSidebarToast({
+                id: nextSidebarToastId(),
+                tone: 'neutral',
+                message: `삭제 대기 중이던 "${record.title}" 회의록을 삭제했습니다.`,
+            });
+        };
+        window.addEventListener(MEETING_DELETION_FINISHED_EVENT, handleDeletionFinished);
+        return () => window.removeEventListener(MEETING_DELETION_FINISHED_EVENT, handleDeletionFinished);
+    }, []);
     const analysisElapsedMs = now - (analysisStatus?.startedAt || now);
     const analysisRawMessage = analysisStatus?.rawMessage || analysisStatus?.message || '';
     const transcriptEstimateLabel = analysisStatus
@@ -820,7 +846,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                     'analysis-active': '이 회의록에서 작업이 진행 중입니다. 작업이 끝난 뒤 다시 삭제해 주세요.',
                     'engine-failed': '이 PC의 분석 결과를 삭제하지 못했습니다. 잠시 후 다시 시도해 주세요.',
                     'cleanup-not-remembered': `삭제 요청을 기억하지 못해 회의록을 삭제하지 않았습니다. ${isTauriRuntime() ? '앱' : '브라우저'} 저장 공간을 확인한 뒤 다시 삭제해 주세요.`,
-                    'record-cleanup-pending': '회의록 삭제를 마치지 못했습니다. 삭제 요청을 저장했으며 다시 확인할 때 이어서 처리합니다.',
+                    'record-cleanup-pending': `삭제를 마치지 못해 목록에 '삭제 대기'로 남겨 두었습니다. ${DELETION_PENDING_NEXT_STEP}`,
                 }[result],
             });
             return;
@@ -843,13 +869,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
     const renderRecord = (record: MeetingRecord) => {
         const isSelected = (activeTab === 'history' || activeTab === 'minutes' && analysisStatus?.completionVisible)
             && selectedMeetingId === record.id;
-        const analysisStateLabel = record.analysisStatus === 'diarization_in_progress'
-            ? '참석자 구분 중'
-            : record.analysisStatus === 'diarization_failed'
-                ? '참석자 구분 실패'
-                : record.analysisStatus === 'diarization_stopped'
-                    ? '구분 중지'
-                    : '';
+        // A saved deletion outranks the analysis state: the record is about to leave the list.
+        const analysisStateLabel = deletionPendingIds.has(record.id) ? '삭제 대기'
+            : record.analysisStatus === 'diarization_in_progress' ? '참석자 구분 중'
+            : record.analysisStatus === 'diarization_failed' ? '참석자 구분 실패'
+            : record.analysisStatus === 'diarization_stopped' ? '구분 중지'
+            : '';
 
         return (
             <div

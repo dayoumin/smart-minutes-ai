@@ -5,6 +5,7 @@ import {
     clearMeetingDeletionIntent,
     listMeetingDeletionIntents,
     readMeetingDeletionIntent,
+    setMeetingDeletionInProgress,
     storeMeetingDeletionIntent,
     type MeetingDeletionIntent,
 } from './meetingDeletionIntents';
@@ -17,6 +18,8 @@ import { deleteMeeting, getAllMeetings, type MeetingRecord } from './meetingRepo
 const PENDING_CLEANUP_STORAGE_KEY = 'pendingMeetingOutputCleanups';
 // A running engine can stop answering; deletion must still finish or enter the retry queue.
 const MEETING_CLEANUP_REQUEST_TIMEOUT_MS = 15_000;
+/** Recovery finished a deletion the user had asked for earlier; detail.recordId names the record. */
+export const MEETING_DELETION_FINISHED_EVENT = 'meetings:deletion-finished';
 
 export const listPendingMeetingOutputCleanups = (): string[] => {
     try {
@@ -140,9 +143,14 @@ export const deleteMeetingWithAnalysis = async (
         if (pending && pending.recordId !== record.id) return 'engine-failed';
         const intent: MeetingDeletionIntent = pending?.phase === 'record'
             ? pending : { jobId, recordId: record.id, phase: 'engine' };
-        if (!storeMeetingDeletionIntent(intent)) return 'cleanup-not-remembered';
-        const attempt: MeetingDeletionAttempt = pending && pending.phase !== 'output-only' ? 'user-retry' : 'first';
-        return continueMeetingDeletion(intent, { ...options, attempt });
+        setMeetingDeletionInProgress(jobId, true);
+        try {
+            if (!storeMeetingDeletionIntent(intent)) return 'cleanup-not-remembered';
+            const attempt: MeetingDeletionAttempt = pending && pending.phase !== 'output-only' ? 'user-retry' : 'first';
+            return await continueMeetingDeletion(intent, { ...options, attempt });
+        } finally {
+            setMeetingDeletionInProgress(jobId, false);
+        }
     });
 };
 
@@ -258,12 +266,22 @@ export const flushPendingMeetingOutputCleanups = async (): Promise<void> => {
     // An offline engine must not delay cleanup that only needs IndexedDB.
     const ordered = [...intents.filter(intent => intent.phase === 'record'), ...intents.filter(intent => intent.phase !== 'record')];
     for (const { jobId, phase } of ordered) {
-        const result = await queueMeetingDeletion<MeetingDeletionResult | undefined>(jobId, () => undefined, async () => {
-            const intent = readMeetingDeletionIntent(jobId);
-            if (!intent) return undefined;
-            return continueMeetingDeletion(intent);
-        });
-        if (result === 'deleted') window.dispatchEvent(new Event('meetings:updated'));
+        const outcome = await queueMeetingDeletion<{ result: MeetingDeletionResult; intent: MeetingDeletionIntent } | undefined>(
+            jobId, () => undefined, async () => {
+                // Read inside the queue: a deletion that ran while this one waited can have moved the intent on.
+                const intent = readMeetingDeletionIntent(jobId);
+                if (!intent) return undefined;
+                return { result: await continueMeetingDeletion(intent), intent };
+            },
+        );
+        const result = outcome?.result;
+        if (outcome?.result === 'deleted') {
+            // A record shown as 삭제 대기 leaves the list on its own; tell the user before the list reloads.
+            if (outcome.intent.phase !== 'output-only') {
+                window.dispatchEvent(new CustomEvent(MEETING_DELETION_FINISHED_EVENT, { detail: { recordId: outcome.intent.recordId } }));
+            }
+            window.dispatchEvent(new Event('meetings:updated'));
+        }
         if (result === 'record-cleanup-pending' && phase !== 'record') break;
     }
     for (const jobId of listPendingMeetingOutputCleanups()) {

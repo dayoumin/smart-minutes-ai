@@ -554,7 +554,7 @@
   }
 
   .settings-disclosure:focus-visible {
-    outline: 2px solid var(--border-focus);
+    outline: 2px solid var(--focus-ring-color);
     outline-offset: 2px;
   }
 
@@ -588,7 +588,7 @@
   /* Match the brand-border rule above so the later delete rule still wins. */
   .settings-model-delete:not(:disabled):not([aria-disabled="true"]) { border-color: var(--status-error-fg); }
   .settings-model-icon:is(:disabled, [aria-disabled="true"]) { opacity: 1; cursor: not-allowed; color: var(--text-subtle); border-color: var(--text-subtle); background: color-mix(in srgb, var(--text-muted) 6%, var(--bg-page)); }
-  .settings-model-icon:focus-visible, .settings-model-choice input:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+  .settings-model-icon:focus-visible, .settings-model-choice input:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 2px; }
   .settings-model-icon:not(:disabled):not([aria-disabled="true"]):hover, .settings-model-choice input:not(:checked):not(:disabled):hover { background: var(--brand-primary-soft); }
   .settings-model-choice { display: inline-flex; position: relative; width: 32px; height: 32px; flex-shrink: 0; }
   .settings-model-choice input { appearance: none; cursor: pointer; margin: 0; }
@@ -1071,12 +1071,14 @@
   }
 
   /* Fixed status area above settings: analysis progress and unfinished drafts. */
+  /* Sidebar grids use minmax(0, 1fr) columns: an auto column grows to the widest nowrap title and
+     pushes the sidebar sideways (folder records, resume cards; N3-LY-2). */
   .sidebar-status-dock {
-    @apply mt-2 grid gap-2 empty:hidden;
+    @apply mt-2 grid grid-cols-[minmax(0,1fr)] gap-2 empty:hidden;
   }
 
   .sidebar-status-dock-list {
-    @apply mt-2 grid max-h-[40vh] gap-1.5 overflow-y-auto;
+    @apply mt-2 grid max-h-[40vh] grid-cols-[minmax(0,1fr)] gap-1.5 overflow-y-auto overflow-x-hidden;
   }
 
   .sidebar-section-action {
@@ -1090,11 +1092,11 @@
   }
 
   .sidebar-folder-list {
-    @apply mb-2 grid gap-0.5;
+    @apply mb-2 grid grid-cols-[minmax(0,1fr)] gap-0.5;
   }
 
   .sidebar-content-scroll {
-    @apply min-h-0 flex-1 overflow-y-auto pr-1;
+    @apply min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1;
   }
 
   .sidebar-folder-records {
@@ -1496,7 +1498,7 @@
   }
 
   .meeting-detail-title {
-    @apply break-words text-[1.875rem] font-bold leading-10 tracking-[-0.02em] text-foreground;
+    @apply break-keep break-words text-[1.875rem] font-bold leading-10 tracking-[-0.02em] text-foreground;
   }
 
   .meeting-meta-list {
@@ -1537,7 +1539,15 @@
   }
 
   .meeting-meta-item-purpose .meeting-meta-value {
-    @apply line-clamp-2;
+    @apply line-clamp-2 break-keep break-words;
+  }
+
+  /* The term list borrows the purpose row layout but must show every term once opened (N3-DT-1). */
+  .meeting-meta-item-terms .meeting-meta-value {
+    display: block;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    -webkit-line-clamp: unset;
   }
 
   .meeting-meta-value-source {

@@ -126,6 +126,16 @@ const parseMeetingTimestamp = (value?: string): number | null => {
     return Number.isNaN(timestamp) ? null : timestamp;
 };
 
+// Menu names and tooltips use the usual 'YYYY-MM-DD HH:MM' record date; some records store a raw ISO
+// timestamp instead, which is shown in the same local format (X-N8).
+const formatRecordDateLabel = (value?: string): string => {
+    if (!value?.includes('T')) return value ?? '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value;
+    const pad = (part: number) => String(part).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
+
 const formatRecordElapsedTime = (record: MeetingRecord): string => {
     const timestamp = parseMeetingTimestamp(record.createdAt) ?? parseMeetingTimestamp(record.date);
     if (timestamp === null) return '';
@@ -197,7 +207,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
         if (!sidebarToast || sidebarToast.tone === 'error') return undefined;
         const timerId = window.setTimeout(() => {
             setSidebarToast(current => (current?.id === sidebarToast.id ? null : current));
-        }, 5000);
+        }, 7000);
         return () => window.clearTimeout(timerId);
     }, [sidebarToast]);
     const showSidebarError = (error: unknown, failed: string) => {
@@ -864,7 +874,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                     </button>
                     <div
                         className={`sidebar-record-meta-slot ${analysisStateLabel ? 'sidebar-record-meta-slot-status' : ''}`}
-                        title={analysisStateLabel ? `${analysisStateLabel} · ${record.date}` : record.date}
+                        title={analysisStateLabel ? `${analysisStateLabel} · ${formatRecordDateLabel(record.date)}` : formatRecordDateLabel(record.date)}
                     >
                         <span
                             className="sidebar-record-age ui-meta-text truncate text-muted-foreground"
@@ -893,8 +903,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                             aria-haspopup="dialog"
                             aria-expanded={openMenuId === record.id}
                             aria-controls={`sidebar-record-menu-${record.id}`}
-                            title={`${record.title}, ${record.date} 회의록 메뉴`}
-                            aria-label={`${record.title}, ${record.date} 회의록 메뉴`}
+                            title={`${record.title}, ${formatRecordDateLabel(record.date)} 회의록 메뉴`}
+                            aria-label={`${record.title}, ${formatRecordDateLabel(record.date)} 회의록 메뉴`}
                         >
                             <MoreVertical size={14} />
                         </button>
@@ -908,7 +918,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                         }}
                         id={`sidebar-record-menu-${record.id}`}
                         role="dialog"
-                        aria-label={`${record.title}, ${record.date} 회의록 메뉴`}
+                        aria-label={`${record.title}, ${formatRecordDateLabel(record.date)} 회의록 메뉴`}
                         className="menu-panel fixed z-20 w-44"
                         style={recordMenuPosition
                             ? { top: recordMenuPosition.top, left: recordMenuPosition.left }

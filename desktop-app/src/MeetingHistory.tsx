@@ -60,6 +60,8 @@ export interface MeetingDetailOpenRequest {
 interface MeetingHistoryProps {
     analysisMeeting?: MeetingRecord | null;
     analysisRunning?: boolean;
+    /** The writer's failure card (with its next step) is shown above this meeting. */
+    analysisFailed?: boolean;
     analysisStatusRef?: React.Ref<HTMLDivElement>;
     /** Slot at the end of the toast stack where the hidden writer places its toasts during the analysis view. */
     analysisToastRef?: React.Ref<HTMLDivElement>;
@@ -1019,6 +1021,7 @@ const formatMeetingDateTime = (value?: string): string => {
 export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     analysisMeeting,
     analysisRunning = false,
+    analysisFailed = false,
     analysisStatusRef,
     analysisToastRef,
     selectedMeetingId,
@@ -2125,10 +2128,12 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     : currentMeeting.transcriptEditMeta,
             }));
             setIsEditing(false);
-            setNoticeMessage('회의 정보를 저장했습니다.');
+            // Show the success toast only after the sync: a sync warning already says the edit was saved (N3-DT-5).
             const syncMessage = await syncMeetingOutputRecordSafely(targetMeetingId, targetJobId);
             if (syncMessage && currentSelectedMeetingIdRef.current === targetMeetingId) {
                 showDetailError('meeting', syncMessage, 'warning');
+            } else {
+                setNoticeMessage('회의 정보를 저장했습니다.');
             }
         } catch (error) {
             setNoticeMessage('');
@@ -3560,10 +3565,12 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             }));
             setTranscriptSegmentDrafts([]);
             setIsTranscriptEditing(false);
-            setNoticeMessage('원본 대화록으로 되돌렸습니다. 기존 정리 내용은 다시 확인이 필요합니다.');
+            // Show the success toast only after the sync: a sync warning already says the edit was saved (N3-DT-5).
             const syncMessage = await syncMeetingOutputRecordSafely(targetMeetingId, targetJobId);
             if (syncMessage && currentSelectedMeetingIdRef.current === targetMeetingId) {
-                showDetailError('script', syncMessage, 'warning');
+                showDetailError('script', `${syncMessage} 기존 정리 내용은 다시 확인이 필요합니다.`, 'warning');
+            } else {
+                setNoticeMessage('원본 대화록으로 되돌렸습니다. 기존 정리 내용은 다시 확인이 필요합니다.');
             }
         } catch (error) {
             setNoticeMessage('');
@@ -3602,10 +3609,12 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             window.requestAnimationFrame(() => {
                 if (currentSelectedMeetingIdRef.current === targetMeetingId) document.getElementById('transcript-edit-trigger')?.focus();
             });
-            setNoticeMessage(hasChanges ? '대화록 수정본을 저장했습니다.' : '수정 내용이 없어 원본 대화록으로 유지했습니다.');
+            // Show the success toast only after the sync: a sync warning already says the edit was saved (N3-DT-5).
             const syncMessage = await syncMeetingOutputRecordSafely(targetMeetingId, targetJobId);
             if (syncMessage && currentSelectedMeetingIdRef.current === targetMeetingId) {
                 showDetailError('script', syncMessage, 'warning');
+            } else {
+                setNoticeMessage(hasChanges ? '대화록 수정본을 저장했습니다.' : '수정 내용이 없어 원본 대화록으로 유지했습니다.');
             }
         } catch (error) {
             setNoticeMessage('');
@@ -4215,7 +4224,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                         </div>
                                     )}
                                     {Boolean(selectedMeeting.sttHotwords?.length) && (
-                                        <div className="meeting-meta-item meeting-meta-item-purpose">
+                                        <div className="meeting-meta-item meeting-meta-item-purpose meeting-meta-item-terms">
                                             <dt className="meeting-meta-label"><Tags size={15} aria-hidden="true" /><span>전사 용어</span></dt>
                                             <dd className="meeting-meta-value">
                                                 <details>
@@ -5245,7 +5254,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                         </div>
                                     ) : (
                                         <InlineStateNote>
-                                            {isFiltering ? '검색과 일치하는 대화록이 없습니다. 검색어를 바꾸거나 지워 주세요.' : analysisRunning ? '대화록을 만들고 있습니다.' : '대화록 내용이 없습니다. 새 회의록에서 음성 파일을 다시 분석해 주세요.'}
+                                            {isFiltering ? '검색과 일치하는 대화록이 없습니다. 검색어를 바꾸거나 지워 주세요.' : analysisRunning ? '대화록을 만들고 있습니다.' : analysisFailed && analysisMeeting?.id === selectedMeeting.id
+                                                ? '대화록 내용이 없습니다. 분석 안내에서 다음 단계를 확인해 주세요.'
+                                                : '대화록 내용이 없습니다. 새 회의록에서 음성 파일을 다시 분석해 주세요.'}
                                         </InlineStateNote>
                                     )}
                                 </section>

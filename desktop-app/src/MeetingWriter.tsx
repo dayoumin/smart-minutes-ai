@@ -562,6 +562,8 @@ const toResumeDraftFileKey = (selectedFile: File): AnalysisResumeDraftFileKey =>
 export interface AnalysisMeetingView {
     meeting: MeetingRecord;
     running: boolean;
+    /** The failure card with its next step is on screen (not a completed run's notice). */
+    failed: boolean;
 }
 
 interface MeetingWriterProps {
@@ -2877,9 +2879,9 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
     const showAnalysisPanel = isAnalyzing || showAnalysisFailure;
     const analysisView = useMemo<AnalysisMeetingView | null>(() => (
         analysisViewMeeting && (showAnalysisPanel || completionNotice)
-            ? { meeting: analysisViewMeeting, running: isAnalyzing }
+            ? { meeting: analysisViewMeeting, running: isAnalyzing, failed: showAnalysisFailure }
             : null
-    ), [analysisViewMeeting, showAnalysisPanel, completionNotice, isAnalyzing]);
+    ), [analysisViewMeeting, showAnalysisPanel, showAnalysisFailure, completionNotice, isAnalyzing]);
     useLayoutEffect(() => {
         onAnalysisViewChange?.(analysisView);
     }, [analysisView, onAnalysisViewChange]);
@@ -3378,7 +3380,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                                 <AlertCircle size={18} aria-hidden="true" />
                             </div>
                             <div className="min-w-0 flex-1">
-                                <div className="writer-analysis-result-message break-words">
+                                <div className="writer-analysis-result-message break-keep break-words">
                                     {failedOnGpuMemory && failureAction !== 'open-result' ? 'GPU 메모리가 부족해 분석을 마치지 못했습니다.' : errorMessage}
                                 </div>
                                 {failureAction === 'device' && failedOnGpuMemory && (

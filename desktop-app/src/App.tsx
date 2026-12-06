@@ -454,6 +454,7 @@ export const App: React.FC = () => {
                         selectedMeetingId={activeTab === 'minutes' && analysisMeetingView ? analysisMeetingView.meeting.id : selectedMeetingId}
                         analysisMeeting={activeTab === 'minutes' ? analysisMeetingView?.meeting : null}
                         analysisRunning={activeTab === 'minutes' && Boolean(analysisMeetingView?.running)}
+                        analysisFailed={activeTab === 'minutes' && Boolean(analysisMeetingView?.failed)}
                         analysisStatusRef={activeTab === 'minutes' && analysisMeetingView ? setAnalysisStatusTarget : undefined}
                         analysisToastRef={activeTab === 'minutes' && analysisMeetingView ? setAnalysisToastTarget : undefined}
                         detailOpenRequest={activeTab === 'history' ? meetingDetailOpenRequest : null}

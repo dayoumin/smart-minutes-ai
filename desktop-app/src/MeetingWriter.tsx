@@ -32,7 +32,7 @@ import {
 } from './analysisResumeDrafts';
 import type { LeaveGuard } from './appView';
 import { Button, IconButton, Input, ProgressBar, StatusBanner, AppToast, AppToastMessage, AppToastTone, useAppDialog } from './components/common';
-import { DesktopInstallDownload } from './DesktopInstallDownload';
+import { DESKTOP_INSTALL_DOWNLOAD_ENABLED, DesktopInstallDownload } from './DesktopInstallDownload';
 import { TermGlossaryDialog } from './TermGlossaryDialog';
 import type { MeetingRecord } from './meetingRepository';
 import { getApiBase, isTauriRuntime, openSavedFileLocation, writeFrontendLog } from './apiBase';
@@ -3127,7 +3127,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             )}
             <div className="writer-header">
                 <h2 className="page-title" tabIndex={-1}>{writerHeading}</h2>
-                {!desktopApp && <DesktopInstallDownload />}
+                {!desktopApp && DESKTOP_INSTALL_DOWNLOAD_ENABLED && <DesktopInstallDownload />}
             </div>
 
             <div className="writer-panel">

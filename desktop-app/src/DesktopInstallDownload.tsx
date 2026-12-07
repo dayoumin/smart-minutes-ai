@@ -84,6 +84,9 @@ const InstallGuide: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     </dialog>, document.body);
 };
 
+/** Hidden from the web until the desktop app is tested and maintained again (roadmap.md, 2026-12-07). */
+export const DESKTOP_INSTALL_DOWNLOAD_ENABLED = false;
+
 /** Web-only entry; never starts an archive request until the receive button is clicked. */
 export const DesktopInstallDownload: React.FC = () => {
     const [open, setOpen] = useState(false);

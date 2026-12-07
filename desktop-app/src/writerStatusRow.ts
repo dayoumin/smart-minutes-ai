@@ -116,8 +116,13 @@ export interface SelectWriterStatusRowInput {
     canOpenAnalysisSettings: boolean;
     /** Appended where the installer is offered (test releases warn about Windows security prompts). */
     installerNotice?: string;
+    /** An engine update was downloaded here and the new version has not answered yet (web only). */
+    updateInstalling?: boolean;
     input?: WriterInputState;
 }
+
+/** While a downloaded update is installing, losing the engine is expected rather than a fault. */
+const UPDATE_INSTALL_STATES = new Set(['no-response', 'unreachable', 'readiness-error']);
 
 // Short names for the list under 모델을 받아야 분석할 수 있습니다 (음성 인식, 참석자 구분).
 const getShortModelLabel = (model: WriterMissingModel): string => {
@@ -400,6 +405,17 @@ export const selectWriterStatusRow = (input: SelectWriterStatusRowInput): Writer
             stage: 'ready',
             blocksStart: false,
         }, input.installerNotice);
+    }
+    if (input.updateInstalling && !input.desktopApp && UPDATE_INSTALL_STATES.has(row.state)) {
+        return {
+            ...row,
+            tone: 'info',
+            busy: true,
+            title: '업데이트를 설치하는 중입니다',
+            message: '설치가 끝나면 자동으로 다시 연결합니다.',
+            help: null,
+            actions: input.canOpenTroubleshooting ? [{ kind: 'troubleshoot', label: '연결 문제 해결' }] : [],
+        };
     }
     if (input.canOpenTroubleshooting
         && (row.state === 'models-reinstall' || row.state === 'update-required')) {

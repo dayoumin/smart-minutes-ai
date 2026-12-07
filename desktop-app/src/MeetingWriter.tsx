@@ -79,6 +79,7 @@ import { useLocalEngineConnectionControls } from './useLocalEngineConnectionCont
 import { WriterActionRow } from './WriterActionRow';
 import { LocalProcessingFlow } from './LocalProcessingFlow';
 import { selectWriterStatusRow, type WriterStatusAction } from './writerStatusRow';
+import { useUpdateControls } from './UpdateContext';
 import { LocalProcessingNotice } from './LocalProcessingNotice';
 import { hasSeenLocalProcessingIntro } from './localProcessingIntro';
 import { getRuntimeEnvironment } from './runtimeEnvironment';
@@ -1229,6 +1230,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         return () => window.clearTimeout(timer);
     }, [readinessRound, watchReadinessResponse]);
     const writerStatusRef = useRef<HTMLDivElement | null>(null);
+    const { updateInstalling, reportSetup } = useUpdateControls();
     const writerStatusRow = selectWriterStatusRow({
         connection: localEngineConnectionRequired ? connectionControls.view : null,
         desktopApp,
@@ -1245,6 +1247,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         canOpenModelSettings: Boolean(onOpenSettings),
         canOpenAnalysisSettings: Boolean(onOpenAnalysisSettings),
         installerNotice: connectionControls.installerNotice,
+        updateInstalling: localEngineConnectionRequired && updateInstalling,
         input: {
             resumeUnavailable: selectedResumeDraftActive ? 'running'
                 : selectedResumeDraft && (selectedResumeDraft.status === 'completed' || selectedResumeDraft.resumeUnavailableReason === 'completed')
@@ -2840,6 +2843,15 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                 void connectionControls.runAction(action.kind);
         }
     };
+
+    // The first-install guide follows this row and runs its buttons through the same handler.
+    const statusRowActionRef = useRef(handleStatusRowAction);
+    useLayoutEffect(() => { statusRowActionRef.current = handleStatusRowAction; });
+    useEffect(() => {
+        // reportSetup ignores a row that has not changed, so reporting after every render is cheap.
+        if (localEngineConnectionRequired) reportSetup({ row: writerStatusRow, runAction: action => statusRowActionRef.current(action) });
+    });
+    useEffect(() => () => reportSetup(null), [reportSetup]);
 
     const handleReturnToAnalysisInput = () => {
         setAnalysisPhase('idle');

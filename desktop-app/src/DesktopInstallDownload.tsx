@@ -25,7 +25,8 @@ const InstallGuide: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     }, [retry]);
 
     const download = () => {
-        if (lookup.status !== 'available' || requested) return;
+        // A repeat click requests the file again: the page cannot see a cancelled or failed browser download.
+        if (lookup.status !== 'available') return;
         const link = document.createElement('a');
         link.href = lookup.release.downloadUrl;
         link.download = '';
@@ -72,12 +73,12 @@ const InstallGuide: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     : lookup.status === 'available' ? `Windows용 ZIP · ${Math.ceil(lookup.release.bytes / 1_000_000)} MB` : ''}
         </p>
         <div className="local-engine-pairing-actions flex-wrap">
-            <Button variant="outline" onClick={onClose}>닫기</Button>
+            <Button variant={requested ? 'primary' : 'outline'} onClick={onClose}>닫기</Button>
             {(lookup.status === 'error' || lookup.status === 'unpublished')
                 ? <Button onClick={() => { setLookup({ status: 'loading' }); setRetry(n => n + 1); }}>다시 확인</Button>
-                : <Button disabled={lookup.status !== 'available' || requested} onClick={download}>
+                : <Button variant={requested ? 'outline' : 'primary'} disabled={lookup.status !== 'available'} onClick={download}>
                     {lookup.status === 'loading' ? <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Download size={16} aria-hidden="true" />}
-                    {requested ? '다운로드 요청됨' : 'Windows용 ZIP 받기'}
+                    {requested ? '다시 받기' : 'ZIP 받기'}
                 </Button>}
         </div>
     </dialog>, document.body);

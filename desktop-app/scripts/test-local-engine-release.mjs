@@ -95,4 +95,19 @@ test('old compatible installs get an advisory while connection, model and input 
   assert.equal(getLocalEngineConnectionView({ ...viewInput, snapshot: { ...snapshot, engineVersion: release.version } }).scene, 'connected');
   assert.equal(getLocalEngineConnectionView({ ...viewInput, snapshot: { ...snapshot, updateRequired: true } }).scene, 'update-required');
   assert.equal(getLocalEngineConnectionView({ ...viewInput, snapshot: { ...snapshot, transport: 'unreachable', blockedBy: 'browser-permission' } }).scene, 'browser-blocked');
+
+  // A downloaded update replaces the running engine: its silence reads as installing, not as a fault.
+  const silent = { ...rowInput, readinessState: 'checking', readinessNoResponse: true, canOpenTroubleshooting: true };
+  assert.equal(selectWriterStatusRow(silent).title, `${'LMO 회의록 연결'}이 응답하지 않습니다`);
+  const installing = selectWriterStatusRow({ ...silent, updateInstalling: true });
+  assert.equal(installing.title, '업데이트를 설치하는 중입니다');
+  assert.equal(installing.message, '설치가 끝나면 자동으로 다시 연결합니다.');
+  assert.equal(installing.tone, 'info');
+  assert.equal(installing.busy, true);
+  assert.deepEqual(installing.actions.map(action => action.kind), ['troubleshoot']);
+  assert.equal(selectWriterStatusRow({ ...silent, updateInstalling: true, desktopApp: true }).title, '분석 기능이 아직 준비되지 않았습니다',
+    'the desktop app has no web engine update');
+  assert.equal(selectWriterStatusRow({ ...rowInput, updateInstalling: true, readinessState: 'missing-models',
+    missingModels: [{ key: 'stt_faster_whisper', label: '음성 인식', downloadable: true }] }).state, 'models-missing',
+    'only a lost engine is explained by the update');
 });

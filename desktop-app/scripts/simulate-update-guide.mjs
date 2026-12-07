@@ -80,11 +80,14 @@ try {
         const entry = page.getByRole('button', { name: '새 업데이트 안내', exact: true });
         await entry.waitFor();
         const entryBox = await entry.boundingBox();
-        const countDownloads = () => desktop ? page.evaluate(() => window.__downloads.length) : artifact.requests;
+        // The deliberate repeat download below is excluded so the later counts keep their meaning.
+        let repeatedDownloads = 0;
+        const rawDownloads = () => desktop ? page.evaluate(() => window.__downloads.length) : artifact.requests;
+        const countDownloads = async () => await rawDownloads() - repeatedDownloads;
         assert.equal(await countDownloads(), 0, 'metadata checks never download');
         await entry.click();
         const dialog = page.getByRole('dialog');
-        const receive = dialog.getByRole('button', { name: desktop ? '업데이트 패키지 받기' : '설치 파일 받기', exact: true });
+        const receive = dialog.getByRole('button', { name: desktop ? '업데이트 받기' : '설치 파일 받기', exact: true });
         await receive.waitFor();
         await until(() => receive.isEnabled());
         assert.equal(await countDownloads(), 0, 'opening guidance never downloads');
@@ -197,7 +200,17 @@ try {
                 pages: page.context().pages().map(item => item.url()) });
             throw error;
         }
-        await dialog.getByRole('button', { name: '다운로드 요청됨', exact: true }).waitFor();
+        // The page cannot see a cancelled browser download, so the same button offers to receive it again.
+        const again = dialog.getByRole('button', { name: '다시 받기', exact: true });
+        await again.waitFor();
+        await until(() => again.isEnabled());
+        assert.equal(await dialog.getByRole('button', { name: '나중에', exact: true }).count(), 0, 'after a download the dismiss action is 닫기');
+        assert.ok(await dialog.getByRole('button', { name: '닫기', exact: true }).isVisible());
+        assert.equal(await countDownloads(), 1);
+        await again.click();
+        await until(async () => await rawDownloads() === 2);
+        repeatedDownloads = 1;
+        await again.waitFor();
         assert.equal(await countDownloads(), 1);
         await page.keyboard.press('Escape');
         await until(async () => await entry.evaluate(el => el === document.activeElement));
@@ -214,7 +227,7 @@ try {
         } else {
             artifact.failure = true;
             await receive.click();
-            await until(async () => artifact.requests === 2);
+            await until(async () => await countDownloads() === 2);
             assert.equal(page.url(), fixture, 'HTTP503 must never replace the meeting tab');
             assert.equal(await page.getByRole('textbox', { name: '작성 중인 내용', exact: true }).inputValue(), '저장 전 내용 유지');
         }
@@ -231,13 +244,26 @@ try {
                 window.setUpdateAuthorization('unpaired');
                 window.setUpdateEngineVersion(undefined);
             });
+            // A page load passes through the connection intro before its first check: reaching ready from there
+            // (an already set-up PC) is not announced.
+            await page.evaluate(() => {
+                window.setSetupRow({ stage: 'connection', state: 'intro', tone: 'info', busy: false, title: '연결 필요', message: null,
+                    help: null, actions: [{ kind: 'probe', label: '연결 확인' }], blocksStart: true });
+            });
+            await page.evaluate(() => window.setSetupRow({ stage: 'ready', state: 'ready', tone: 'success', busy: false, title: '',
+                message: null, help: null, actions: [], blocksStart: false }));
+            await page.waitForTimeout(500);
+            assert.equal(await page.locator('.operation-toast').filter({ hasText: '준비가 끝났습니다' }).count(), 0,
+                'a reload of a ready PC stays silent');
+            await page.evaluate(() => window.setSetupRow(null));
             const beforeInstallRequests = requests;
             await page.getByRole('button', { name: '설치 안내', exact: true }).click();
             await dialog.getByRole('heading', { name: /설치$/ }).waitFor();
             assert.equal(await countDownloads(), 2, 'first-install guidance also waits for a receive click');
             assert.equal(await dialog.getByRole('checkbox').count(), 0, 'first install has no task-confirmation gate');
             await until(() => receive.isEnabled());
-            await dialog.getByText('설치할 때 보안 경고가 뜨면', { exact: true }).waitFor();
+            await dialog.getByRole('list', { name: '처음 준비 단계' }).waitFor();
+            assert.equal(await dialog.getByText(/보안 경고가 뜨면/).count(), 0, 'install steps open once the file is requested');
             await page.setViewportSize({ width: 860, height: 720 });
             if (output) await page.screenshot({ path: `${output}/web-install-guide.png` });
             assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
@@ -246,6 +272,60 @@ try {
             assert.equal(requests, beforeInstallRequests, 'first install never starts an unauthenticated loopback request');
             assert.equal(page.url(), fixture);
             assert.equal(await page.getByRole('textbox', { name: '작성 중인 내용', exact: true }).inputValue(), '저장 전 내용 유지');
+            // The checklist follows the writer's row from installation to analysis-ready.
+            await dialog.getByText(/보안 경고가 뜨면/).waitFor();
+            const intro = { stage: 'connection', state: 'intro', tone: 'info', busy: false, title: 'LMO 회의록 연결이 필요합니다',
+                message: '연결 확인 후 Chrome이 물으면 ‘허용’을 눌러 주세요.', help: null, blocksStart: true,
+                actions: [{ kind: 'download', label: '설치 파일' }, { kind: 'probe', label: '연결 확인' }] };
+            const modelsMissing = { stage: 'readiness', state: 'models-missing', tone: 'info', busy: false,
+                title: '모델을 받아야 분석할 수 있습니다', message: '음성 인식', help: null, blocksStart: true,
+                actions: [{ kind: 'models', label: '모델 받기' }] };
+            const ready = { stage: 'ready', state: 'ready', tone: 'success', busy: false, title: '', message: null, help: null, actions: [], blocksStart: false };
+            await page.evaluate(row => window.setSetupRow(row), intro);
+            await dialog.getByRole('button', { name: '연결 확인', exact: true }).click();
+            assert.deepEqual(await page.evaluate(() => window.__setupActions), ['probe']);
+            assert.equal(await dialog.isVisible(), true, 'a connection check keeps the checklist open');
+            assert.equal(await dialog.getByRole('button', { name: '설치 파일', exact: true }).count(), 0, 'the guide itself is the installer action');
+            // Connecting the new engine must not turn the checklist into the update guide or its consent check.
+            await page.evaluate(row => {
+                window.setUpdateEngineVersion('0.1.8-beta-20261018');
+                window.setUpdateAuthorization('authenticated');
+                window.setSetupRow(row);
+            }, modelsMissing);
+            await dialog.getByRole('button', { name: '모델 받기', exact: true }).waitFor();
+            await dialog.getByText('설치부터 분석 준비까지 차례로 안내합니다.', { exact: true }).waitFor();
+            assert.equal(await dialog.getByRole('checkbox').count(), 0);
+            assert.equal(await dialog.getByRole('button', { name: '다시 받기', exact: true }).count(), 0, 'nothing to download once connected');
+            await page.evaluate(row => window.setSetupRow(row), ready);
+            await dialog.getByText('준비가 끝났습니다', { exact: true }).waitFor();
+            assert.equal(await page.locator('.operation-toast').count(), 0, 'the open checklist shows completion itself');
+            if (output) await page.screenshot({ path: `${output}/web-install-ready.png` });
+            await dialog.getByRole('button', { name: '닫기', exact: true }).click();
+            // Leaving for model settings closes the guide; finishing there is confirmed once.
+            await page.evaluate(row => {
+                window.setUpdateEngineVersion(undefined);
+                window.setUpdateAuthorization('unpaired');
+                window.setSetupRow(row);
+            }, intro);
+            await page.getByRole('button', { name: '설치 안내', exact: true }).click();
+            await dialog.getByRole('list', { name: '처음 준비 단계' }).waitFor();
+            await page.evaluate(row => {
+                window.setUpdateEngineVersion('0.1.8-beta-20261018');
+                window.setUpdateAuthorization('authenticated');
+                window.setSetupRow(row);
+            }, modelsMissing);
+            await dialog.getByRole('button', { name: '모델 받기', exact: true }).click();
+            await until(async () => !(await dialog.isVisible()));
+            await until(async () => (await page.evaluate(() => window.__setupActions)).includes('models'));
+            await page.evaluate(row => window.setSetupRow(row), ready);
+            await page.locator('.operation-toast').filter({ hasText: '준비가 끝났습니다. 이제 분석할 수 있습니다.' }).waitFor();
+            await page.evaluate(() => {
+                window.setSetupRow(null);
+                window.setUpdateEngineVersion(undefined);
+                window.setUpdateAuthorization('unpaired');
+            });
+            await page.getByRole('button', { name: '설치 안내', exact: true }).click();
+            await dialog.getByRole('list', { name: '처음 준비 단계' }).waitFor();
             await page.keyboard.press('Escape');
             // Repair also opens the install guide, but a known installed engine retains its safeguards.
             await page.evaluate(() => {
@@ -267,12 +347,16 @@ try {
             assert.equal(await receive.isDisabled(), true);
             assert.equal(await countDownloads(), 3);
             await page.keyboard.press('Escape');
+            // The update downloaded earlier is confirmed once the engine reports the new version.
+            await page.evaluate(() => window.setUpdateEngineVersion('0.1.12-beta-20261026'));
+            await page.locator('.operation-toast')
+                .filter({ hasText: '업데이트했습니다 (0.1.8-beta-20261018 → 0.1.12-beta-20261026)' }).waitFor();
         } else {
             unavailable = true;
             await entry.click();
             await dialog.getByRole('button', { name: '다시 확인', exact: true }).click();
             await dialog.getByText('지금은 공개된 업데이트 정보를 확인할 수 없습니다. 현재 앱은 계속 사용할 수 있습니다.', { exact: true }).waitFor();
-            assert.equal(await dialog.getByRole('button', { name: '업데이트 패키지 받기', exact: true }).isDisabled(), true);
+            assert.equal(await dialog.getByRole('button', { name: '업데이트 받기', exact: true }).isDisabled(), true);
         }
         assert.deepEqual(errors, []);
         await page.close();

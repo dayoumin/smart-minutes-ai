@@ -184,6 +184,15 @@ class AnalyzeApiTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.client = TestClient(app)
+        # Routes that reach ensure_ollama_server_running would start a real `ollama serve` whenever this PC has
+        # a managed runtime (this checkout's runtime/ollama or an installed engine). Hand them an already-exited
+        # process instead, so they see the same result as a PC without one; tests that exercise startup patch
+        # start_owned_process themselves. The cleanup clears the retained fake so the next test starts clean.
+        exited_process = types.SimpleNamespace(poll=lambda: 1, pid=None)
+        start_guard = patch.object(ollama_utils, "start_owned_process", return_value=(exited_process, None))
+        start_guard.start()
+        self.addCleanup(start_guard.stop)
+        self.addCleanup(ollama_utils.stop_embedded_ollama_server, timeout_seconds=1)
 
     def test_health_check(self) -> None:
         response = self.client.get("/api/health")
@@ -2020,6 +2029,7 @@ class AnalyzeApiTest(unittest.TestCase):
             patch.object(main, "find_ollama_executable", return_value=executable),
             patch.object(main, "using_embedded_ollama", return_value=True),
             patch.object(main, "probe_ollama_server", return_value=False),
+            patch.object(main, "is_embedded_ollama_running", return_value=False),
         ):
             status = main._ollama_connection_status()
 

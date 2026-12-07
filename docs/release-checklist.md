@@ -12,6 +12,22 @@
 
 메모리 안정성은 [6-2절](#6-2-메모리-안정성-배포-점검)에서 매 배포 기본 점검과 변경 시 추가 검증을 구분해 판정한다. 기존 기능 성공 기록만으로 메모리 점검을 통과 처리하지 않는다.
 
+## 2026-12-06 엔진 0.1.14 일반판·웹 공개
+
+사용자 요청으로 공개 진단판(0.1.13-beta-20261108-diagnostic)을 일반판 0.1.14로 교체하고 웹을 함께 배포했다. 위 11-19 판정의 진단 로그 확보는 아직 남아 있으며, 이번 공개로 원인 확인을 대신하지 않는다.
+
+| 항목 | 결과 |
+| --- | --- |
+| 소스 | HEAD `22b877c`의 깨끗한 worktree(`.tmp/release-clean-20261206`)에서 빌드했다. 작업 트리의 개인 `backend/config.json`이 엔진 기본 설정으로 복사되지 않게 하기 위해서다(`build_web_local_engine_poc.ps1`이 이 파일을 `defaults/config.json`으로 복사한다). 기본 설정은 HEAD와 줄바꿈만 다르다. |
+| 설치 파일 | `Barorok-Local-Engine-Setup-0.1.14-beta-20261206.exe`, 442,452,313 bytes, SHA-256 `4e675bb29a57d4ba857926a061773068b0b4a830859b82b20c364b6dc8bd54f9`. 일반판(진단 보고 프로그램 없음), `signed=false`·`testRelease=true`. NSIS 3.11 미사용 label 경고 3개는 기존과 같다. |
+| 배포 전 검사 | `check:release` 전체 통과(실모델 STT 생략). 첫 실행의 시뮬레이션 3건은 첫 `page.goto` 시간 초과였고 단독 재실행과 두 번째 전체 실행에서 통과했다. `backend.test_api`의 Ollama 상태 실패는 이 checkout의 `runtime/ollama/ollama.exe` 때문에 테스트가 실제 `ollama serve`를 띄우고 남긴 격리 결함이었다. 테스트에서 시작 함수를 종료된 가짜 프로세스로 바꾸고 테스트마다 정리하도록 고쳤다(237개 통과, 독립 검토 P1 없음). |
+| 엔진 검사 | `verify_web_local_engine_poc.py` 전체 통과(임시 `LOCALAPPDATA`). 실행 중인 자기 엔진에 대한 설치 전 점검 `warning`은 의도된 결과다. 빌드 로그의 `torchcodec` DLL 경고는 기존 미확인 항목과 같다. |
+| 이 PC 업데이트 | 설치된 0.1.11 실행 중 상태에서 `/S` 업데이트: exit 0, 28.3초, 새 엔진 0.1.14 응답, 설치 파일 4,955개 manifest 일치, 미완료 표시 없음. **자료 보존은 미확인이다.** Claude 데스크톱 앱(앱 안 Terminal 포함)은 `%LOCALAPPDATA%\Barorok\LocalEngine`을 패키지 가상화 사본(`Packages\Claude_…\LocalCache`, 설정 1개)으로 보며, 설치 프로그램도 그 안에서 실행됐다. 실제 자료 폴더는 이번 설치가 건드리지 않았다. 실제 자료 보존은 앱 밖 PowerShell에서 같은 스크립트로 확인한다. 근거 `.tmp/release-prep-20261206/engine-update/`. |
+| R2 업로드 | 임시 Worker `barorok-upload-20261207-bb3139de`로 8MiB × 53조각 전송, 전체 read-back 크기·SHA 일치. Worker 삭제 후 endpoint 404, 로컬 `.dev.vars` 삭제. 기존 R2 객체는 건드리지 않았다. |
+| 웹 배포 | 이전 운영 `469ee540`(마지막 `prod-` 태그 기록과 일치 확인) → 새 Worker `b130202f-7f14-42cc-9596-adf92d76ee9f`. `release.json` 0.1.14, 0.1.13 진단판 경로를 이전 경로(307)에 추가. `prepare_cloudflare_web.ps1 -InstallerUrl/-UpdateUrl <0.1.14 URL> -TestRelease`, 자산 `index-DsTa0asN.js`/`index-DPBeLbbw.css`. Worker 다운로드 검사·타입 검사·dry-run 통과. |
+| 공개 확인 | `engine-beta.json` 0.1.14, 설치 파일 HEAD 200·크기·ETag SHA, Range 206 `MZ`, 416, 이전 경로 10개 307, 알 수 없는 파일 404, POST 405. 공개 URL 전체 다운로드 SHA 일치. 웹 자산 10개 SHA가 로컬 빌드와 같다(`/index.html`은 `/`로 307). 앱 안 브라우저에서 첫 화면 표시 확인(로컬 엔진 차단 문구는 정상). |
+| 남은 일 | 실제 자료로 업데이트 보존 확인, 다른 PC 새 설치·첫 모델 받기, 11-19 진단 로그 확보. `release.json`·테스트 수정·이 기록 커밋과 `prod-2026-12-06.1`·`v0.1.14-beta-20261206` 태그는 커밋 요청 뒤 남긴다. |
+
 ## 2026-11-19 웹 연결용 설치 엔진 후보 판정
 
 설치 화면 전 Python 오류를 추적하기 위해 `deploy/cloudflare/release.json`이 가리키는 `Barorok-Local-Engine-Setup-0.1.13-beta-20261108-diagnostic.exe`를 대상으로 잡았다. 시험용 진단판은 450,702,296바이트, SHA-256 `7cc3d7029033ef0f307117c86a062d13ff559f305fb202351af39c252da71367`이다. 11월 9일 빌드 기록의 소스는 `c2537b84`다.

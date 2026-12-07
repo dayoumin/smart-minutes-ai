@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CheckCircle2, Download, Loader2, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, Loader2, RefreshCw, X, XCircle } from 'lucide-react';
 import { AppToast, Button, IconButton, StatusBanner, type AppToastMessage } from './components/common';
 import { UpdateContext, type SetupProgress } from './UpdateContext';
 import type { WriterStatusAction, WriterStatusRow } from './writerStatusRow';
@@ -28,16 +28,47 @@ interface Props {
 const UPDATE_INSTALL_WINDOW_MS = 30 * 60_000;
 /** Fix buttons that only check again: the checklist keeps following them instead of closing. */
 const IN_PLACE_SETUP_ACTIONS = new Set(['probe', 'recheck-readiness', 'recheck-engine']);
+/** Failed checks whose row offers only 연결 문제 해결: the checklist adds a 다시 확인 that keeps it open. */
+const SETUP_RETRY_STATES = new Set(['no-response', 'readiness-error', 'readiness-blocked', 'unreachable', 'invalid-response', 'browser-blocked']);
+/** Same short form as the status row: the full version only when the base versions match. */
+const shortVersions = (from: string, to: string) => {
+    const core = (version: string) => version.split(/[-+]/)[0];
+    return core(from) === core(to) ? `${from} → ${to}` : `${core(from)} → ${core(to)}`;
+};
 const isSetupDone = (row: WriterStatusRow) => row.stage === 'input' || row.stage === 'ready';
 const setupRowKey = (row: WriterStatusRow) => JSON.stringify([row.stage, row.state, row.busy, row.title, row.message, row.actions]);
+
+/** The writer row inside the current step: its sentence (warning/error in status colour) and its fix buttons. */
+const SetupStepDetail: React.FC<{
+    line: WriterStatusRow | null;
+    actions: WriterStatusAction[];
+    allowPrimary: boolean;
+    onAction: (action: WriterStatusAction) => void;
+}> = ({ line, actions, allowPrimary, onAction }) => {
+    const tone = line?.tone === 'warning' || line?.tone === 'error' ? line.tone : null;
+    return <>
+        {line && <p className="mt-1 flex items-start gap-1.5" style={tone ? { color: `var(--status-${tone}-fg)` } : undefined}>
+            {line.busy ? <Loader2 size={14} className="mt-1 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                : tone === 'warning' ? <AlertTriangle size={14} className="mt-1 shrink-0" aria-hidden="true" />
+                    : tone === 'error' ? <XCircle size={14} className="mt-1 shrink-0" aria-hidden="true" /> : null}
+            <span>{line.title}{line.message && <span className={tone ? undefined : 'text-muted-foreground'}> · {line.message}</span>}</span>
+        </p>}
+        {actions.length > 0 && <div className="mt-2 flex flex-wrap gap-2">
+            {actions.map((action, index) => <Button key={action.kind}
+                variant={allowPrimary && index === actions.length - 1 ? 'primary' : 'outline'}
+                disabled={action.disabled} onClick={() => onAction(action)}>{action.label}</Button>)}
+        </div>}
+    </>;
+};
 
 type SetupStepStatus = 'done' | 'current' | 'pending';
 const SetupStep: React.FC<{ status: SetupStepStatus; title: string; children?: React.ReactNode }> = ({ status, title, children }) =>
     <li className="flex gap-3" aria-current={status === 'current' ? 'step' : undefined}>
-        <span className="status-done" aria-hidden="true">
+        {/* Only a finished step uses the success colour; current and waiting steps are neutral dots. */}
+        <span className={status === 'done' ? 'status-done' : 'inline-flex h-6 w-6 shrink-0 items-center justify-center'} aria-hidden="true">
             {status === 'done'
                 ? <CheckCircle2 size={18} />
-                : <span className={`h-2.5 w-2.5 rounded-full ${status === 'current' ? 'bg-primary' : 'bg-border-strong'}`} />}
+                : <span className={`h-2.5 w-2.5 rounded-full ${status === 'current' ? 'bg-foreground' : 'bg-border-strong'}`} />}
         </span>
         <div className="min-w-0 flex-1">
             <p className={status === 'pending' ? 'text-muted-foreground' : 'font-medium'}>
@@ -172,20 +203,34 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
             setUpdateInstall(null);
             if (isNewerEngineVersion(version, updateInstall.from)) {
                 setLastUpdate({ from: updateInstall.from, to: version });
-                setToast({ id: Date.now(), tone: 'success', message: `업데이트했습니다 (${updateInstall.from} → ${version})` });
+                // An open update guide says the same in place.
+                if (!(open && purpose === 'update')) {
+                    setToast({ id: Date.now(), tone: 'success',
+                        message: `${LOCAL_ENGINE_NAME} 업데이트가 끝났습니다 (${shortVersions(updateInstall.from, version)})` });
+                }
             }
             return undefined;
         }
         const timer = window.setTimeout(() => setUpdateInstall(null),
             Math.max(0, updateInstall.at + UPDATE_INSTALL_WINDOW_MS - Date.now()));
         return () => window.clearTimeout(timer);
-    }, [snapshot.engineVersion, updateInstall]);
+    }, [open, purpose, snapshot.engineVersion, updateInstall]);
 
+    // Settings covers the page and its close button sits where the toast appears: hold the notice until it closes.
+    const [settingsOpen, setSettingsOpen] = useState(false);
     useEffect(() => {
         if (!toast) return undefined;
-        const timer = window.setTimeout(() => setToast(current => (current?.id === toast.id ? null : current)), 6000);
-        return () => window.clearTimeout(timer);
+        const check = () => setSettingsOpen(Boolean(document.getElementById('settings-dialog-title')));
+        check();
+        const observer = new MutationObserver(check);
+        observer.observe(document.body, { childList: true, subtree: true });
+        return () => observer.disconnect();
     }, [toast]);
+    useEffect(() => {
+        if (!toast || settingsOpen) return undefined;
+        const timer = window.setTimeout(() => setToast(current => (current?.id === toast.id ? null : current)), 7000);
+        return () => window.clearTimeout(timer);
+    }, [settingsOpen, toast]);
     const close = useCallback(() => {
         guideEpochRef.current += 1;
         downloadRequestRef.current?.abort();
@@ -311,7 +356,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
             setMessage(desktop
                 ? '다운로드를 요청했습니다. 아래 순서로 적용해 주세요.'
                 : firstEngineInstall ? '다운로드를 요청했습니다.'
-                    : '다운로드를 요청했습니다. 받은 설치 파일을 실행해 주세요. 설치가 끝나면 자동으로 다시 연결합니다.');
+                    : '다운로드를 요청했습니다. 받은 설치 파일을 실행해 주세요.');
         } catch {
             if (epoch === guideEpochRef.current) setMessage('다운로드를 열지 못했습니다. 잠시 후 다시 눌러 주세요.');
         } finally {
@@ -326,8 +371,13 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
     const setupConnected = Boolean(setup && setup.stage !== 'connection');
     const setupDone = Boolean(setup && isSetupDone(setup));
     const downloadDone = downloadStarted || setupConnected;
-    const setupActions = (setup?.actions ?? []).filter(action => action.kind !== 'download' && action.kind !== 'update');
-    const runSetupAction = (action: WriterStatusAction) => {
+    const rowSetupActions = (setup?.actions ?? []).filter(action => action.kind !== 'download' && action.kind !== 'update');
+    const setupRetry: WriterStatusAction | null = setup && !setup.busy && SETUP_RETRY_STATES.has(setup.state)
+        && !rowSetupActions.some(action => IN_PLACE_SETUP_ACTIONS.has(action.kind))
+        ? { kind: setup.stage === 'connection' ? 'probe' : 'recheck-engine', label: '다시 확인' }
+        : null;
+    const setupActions = setupRetry ? [...rowSetupActions, setupRetry] : rowSetupActions;
+    const runSetupAction = useCallback((action: WriterStatusAction) => {
         const run = setupActionRef.current;
         if (!run) return;
         // A connection check stays in the checklist (the browser may ask for access); anything else opens its own screen.
@@ -337,20 +387,13 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
         }
         close();
         window.requestAnimationFrame(() => run(action));
-    };
-    const setupStepDetail = (showTitle: boolean) => <>
-        {showTitle && setup?.title && <p className="mt-1 flex items-center gap-1.5">
-            {setup.busy && <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
-            <span>{setup.title}{setup.message && <span className="text-muted-foreground"> · {setup.message}</span>}</span>
-        </p>}
-        {setupActions.length > 0 && <div className="mt-2 flex flex-wrap gap-2">
-            {setupActions.map((action, index) => <Button key={action.kind}
-                variant={index === setupActions.length - 1 ? 'primary' : 'outline'}
-                disabled={action.disabled} onClick={() => runSetupAction(action)}>{action.label}</Button>)}
-        </div>}
-    </>;
-    // The success banner announces completion itself.
-    const setupLiveText = !firstEngineInstall || !setup || setupDone ? '' : [setup.title, setup.message].filter(Boolean).join(' ');
+    }, [close]);
+    // The first visit's intro row only repeats the step text, so the step shows its button alone.
+    const setupLine = setup && setup.state !== 'intro' && setup.title ? setup : null;
+    // Says what the step shows; the success banner announces completion itself.
+    const setupLiveText = !firstEngineInstall || !setupLine || setupDone ? '' : [setupLine.title, setupLine.message].filter(Boolean).join(' ');
+    // Also after reopening the guide (which resets downloadStarted): the toast was skipped because this says it.
+    const updateFinished = !desktop && purpose === 'update' && lastUpdate?.to === snapshot.engineVersion;
 
     // A step that finishes removes its button; keep focus inside the dialog instead of losing it to the page.
     useEffect(() => {
@@ -363,7 +406,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
         [available, open, openGuide, reportSetup, updateInstall]);
     const title = desktop ? '데스크톱 앱 업데이트' : purpose === 'install' ? `${LOCAL_ENGINE_NAME} 설치` : `${LOCAL_ENGINE_NAME} 업데이트`;
     return <UpdateContext.Provider value={controls}>
-        {toast && createPortal(<AppToast message={toast.message} tone={toast.tone} closeLabel="알림 닫기" onClose={() => setToast(null)} />, document.body)}
+        {toast && !settingsOpen && createPortal(<AppToast message={toast.message} tone={toast.tone} closeLabel="알림 닫기" onClose={() => setToast(null)} />, document.body)}
         <div className="contents" inert={open || undefined}>{children}</div>
         {open && createPortal(<div className="local-engine-pairing-backdrop" onMouseDown={event => {
             if (event.target === event.currentTarget) close();
@@ -380,15 +423,24 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
                     {firstEngineInstall && <>
                         <ol className="space-y-3" aria-label="처음 준비 단계">
                             <SetupStep status={downloadDone ? 'done' : 'current'} title="설치 파일 받기">
-                                <p className="text-muted-foreground">아래 ‘설치 파일 받기’를 눌러 주세요.</p>
+                                {/* Someone who installed earlier can connect from here instead of downloading again. */}
+                                {setup && <>
+                                    <p className="text-muted-foreground">{setup.state === 'intro' ? '이미 설치했다면 ‘연결 확인’을 눌러 주세요.' : '이미 설치했다면 여기서 연결을 다시 확인할 수 있습니다.'}</p>
+                                    {setup.state === 'intro'
+                                        ? <div className="mt-2"><Button variant="outline" onClick={() => runSetupAction({ kind: 'probe', label: '연결 확인' })}>연결 확인</Button></div>
+                                        : <SetupStepDetail line={setupLine} actions={setupActions} allowPrimary={false} onAction={runSetupAction} />}
+                                </>}
                             </SetupStep>
                             <SetupStep status={setupConnected ? 'done' : downloadDone ? 'current' : 'pending'} title="설치하고 연결하기">
-                                <p>받은 파일을 실행해 설치한 뒤 이 창에서 연결을 확인해 주세요. Chrome이 물으면 ‘허용’을 눌러 주세요.</p>
-                                <p className="text-muted-foreground">보안 경고가 뜨면 ‘Windows의 PC 보호’ 화면에서 <strong>추가 정보 → 실행</strong>을 누릅니다.</p>
-                                {setupStepDetail(setup?.state !== 'intro')}
+                                <p>받은 파일을 실행해 설치한 뒤 ‘연결 확인’을 눌러 주세요. Chrome이 물으면 ‘허용’을 눌러 주세요.</p>
+                                <p className="text-muted-foreground">‘Windows의 PC 보호’ 화면이 뜨면 <strong>추가 정보 → 실행</strong>을 눌러 주세요.</p>
+                                <SetupStepDetail line={setupLine} actions={setupActions} allowPrimary onAction={runSetupAction} />
                             </SetupStep>
-                            <SetupStep status={setupDone ? 'done' : setupConnected ? 'current' : 'pending'} title="분석 모델 받기">
-                                {setupStepDetail(true)}
+                            <SetupStep status={setupDone ? 'done' : setupConnected ? 'current' : 'pending'} title="분석 준비하기">
+                                <SetupStepDetail line={setupLine} actions={setupActions} allowPrimary onAction={runSetupAction} />
+                                {setup?.state === 'models-missing' && <p className="mt-2 text-muted-foreground">
+                                    분석에는 표시된 모델만 필요합니다. 요약 모델은 기록 정리 전에 받아도 됩니다.
+                                </p>}
                             </SetupStep>
                         </ol>
                         {setupDone && <StatusBanner tone="success" heading="준비가 끝났습니다">
@@ -412,13 +464,13 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
                         {purpose === 'update' && <p>{snapshot.updateRequired
                             ? '새 분석을 시작하려면 업데이트가 필요합니다.'
                             : available ? '새 버전이 있습니다. 현재 작업을 마친 뒤 업데이트할 수 있습니다.'
-                            : downloadStarted && lastUpdate && lastUpdate.to === snapshot.engineVersion
-                                ? `업데이트했습니다 (${lastUpdate.from} → ${lastUpdate.to}). 이 창을 닫아도 됩니다.`
+                            : updateFinished && lastUpdate
+                                ? `업데이트가 끝났습니다 (${shortVersions(lastUpdate.from, lastUpdate.to)}). 이 창을 닫아도 됩니다.`
                             : '새 업데이트가 확인되지 않았습니다. 웹 화면은 작업을 마친 뒤 직접 새로고침하면 최신 버전으로 열립니다.'}</p>}
                         <ol className="list-decimal space-y-1 pl-5">
                             <li>작업을 저장하고 이 PC의 모든 {LOCAL_ENGINE_NAME} 창을 종료한 뒤 설치 파일을 실행합니다.</li>
                             {/* The installer starts the engine itself; the page reconnects on its own. */}
-                            <li>설치가 끝나면 자동으로 다시 연결합니다. 이 화면은 그대로 두셔도 됩니다.</li>
+                            <li>설치가 끝나면 자동으로 다시 연결합니다. 웹 페이지는 닫지 않아도 됩니다.</li>
                         </ol>
                         <div>
                             <p className="font-medium">설치할 때 보안 경고가 뜨면</p>
@@ -437,7 +489,8 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
                             작업을 마치고 작성 중인 내용을 저장했습니다.
                         </label>
                     </StatusBanner>}
-                    {message && <p role="status">{message}</p>}
+                    {/* In the checklist the ticked first step says the same once the engine is connected. */}
+                    {message && !(firstEngineInstall && setupConnected) && !updateFinished && <p role="status">{message}</p>}
                     {!downloadUrl && !checking && <p>받을 파일이 확인되면 다운로드 버튼이 활성화됩니다.</p>}
                 </div>
                 <div className="local-engine-pairing-actions flex-wrap">
@@ -449,7 +502,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
                     </Button>
                     {/* Once the engine is installed the checklist has nothing to download, and a download now would
                         skip the update guide's activity consent. */}
-                    {!(firstEngineInstall && (setupConnected || snapshot.engineVersion)) && <Button variant={downloadStarted ? 'outline' : 'primary'} disabled={blocked || !downloadUrl || checking || activityChecking || requestingDownload
+                    {!(firstEngineInstall && (setupConnected || snapshot.engineVersion)) && !updateFinished && <Button variant={downloadStarted ? 'outline' : 'primary'} disabled={blocked || !downloadUrl || checking || activityChecking || requestingDownload
                         || (!firstEngineInstall && !activity.verified && !manuallyChecked)} onClick={() => void download()}>
                         <Download size={15} />{requestingDownload ? '확인 중' : downloadStarted ? '다시 받기' : desktop ? '업데이트 받기' : '설치 파일 받기'}
                     </Button>}

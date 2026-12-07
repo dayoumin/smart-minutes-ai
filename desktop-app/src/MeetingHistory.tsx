@@ -3052,6 +3052,16 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         && Boolean(selectedMeeting?.summary?.trim())
         && !summarySkippedForDeferredAnalysis;
     const hasOrganizedContent = hasOrganizedMeetingContent(selectedMeeting, summarySkippedForDeferredAnalysis);
+    // The natural moment to mention the summary model: a transcript is ready and nothing could be organized yet.
+    // It goes away once the model is ready or the meeting has organized content.
+    // A skipped summary stores its reason as the summary text, which is not organized content.
+    const hasOrganizedResult = hasOrganizedMeetingContent(selectedMeeting,
+        summarySkippedForDeferredAnalysis || summaryGenerationStatus === 'skipped');
+    // Only when the engine itself reported no usable model: a page that cannot reach it does not blame the model.
+    // The 기록 정리 tab has its own 모델 필요 banner, so the hint steps aside there.
+    const showSummaryModelHint = Boolean(onOpenSettings) && hasTranscriptData && summaryModelUnavailable
+        && summaryModelReady === false && summaryGenerationStatus !== 'generating' && !hasOrganizedResult
+        && detailTab !== 'summary';
     const hasGeneratedMeetingReport = Boolean(
         selectedMeeting?.meetingReport?.content?.trim()
         || selectedMeeting?.meetingReport?.sections?.length,
@@ -4370,6 +4380,25 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                 <div className="status-note meeting-diarization-guidance" role="status">
                                                     {diarizationStatusTitle}
                                                     {selectedMeeting.diarizationSkipReason === 'model_not_ready' && onOpenSettings && <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={onOpenSettings}>모델 준비</Button>}
+                                                </div>
+                                            )}
+                                            {/* Its own row after the 참석자 구분 note, so neither is read as the other's explanation. */}
+                                            {!analysisLocked && !analysisRunning && !showDiarizationProgress && showSummaryModelHint && (
+                                                <div className="meeting-status-grid meeting-summary-status-grid">
+                                                    <div className="meeting-status-item meeting-summary-model-hint" title="요약하려면 요약 모델을 준비해 주세요.">
+                                                        <span className="meeting-status-title">요약</span>
+                                                        <span className="meeting-status-actions">
+                                                            <span className="status-pill status-warning">모델 필요</span>
+                                                            <Button
+                                                                variant="outline"
+                                                                className="meeting-status-run-button"
+                                                                aria-label="요약 모델 준비"
+                                                                onClick={onOpenSettings}
+                                                            >
+                                                                모델 준비
+                                                            </Button>
+                                                        </span>
+                                                    </div>
                                                 </div>
                                             )}
                                             {!analysisLocked && !showDiarizationProgress && selectedMeeting.analysisNotes?.map((note, index) => <div key={`${index}-${note}`} className="meeting-analysis-note">{note}</div>)}

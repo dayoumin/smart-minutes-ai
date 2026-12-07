@@ -1810,10 +1810,23 @@ const run = async () => {
 
     await page.getByText('요약 AI 미준비 회의록').first().click();
     await page.getByText('요약 AI가 없어도 대화록은 확인할 수 있습니다.').waitFor({ timeout: 10000 });
+    // The finished transcript is where the summary model is first mentioned, without opening 기록 정리.
+    const summaryModelHint = page.locator('.meeting-summary-model-hint');
+    await summaryModelHint.getByText('모델 필요', { exact: true }).waitFor({ timeout: 10000 });
+    assert.equal(await summaryModelHint.locator('.meeting-status-title').textContent(), '요약');
+    if (process.env.QA_OUTPUT_DIR) {
+      await mkdir(process.env.QA_OUTPUT_DIR, { recursive: true });
+      await page.screenshot({ path: resolve(process.env.QA_OUTPUT_DIR, 'meeting-summary-model-hint.png') });
+    }
+    await summaryModelHint.getByRole('button', { name: '요약 모델 준비', exact: true }).click();
+    await page.getByRole('dialog', { name: '설정' }).locator('#settings-summary-models')
+      .getByRole('heading', { name: '요약 모델', exact: true }).waitFor({ timeout: 10000 });
+    await page.getByRole('button', { name: '설정 닫기' }).click();
     const skippedOrganizeTab = page.locator('.tab-list').getByRole('tab', { name: '기록 정리' });
     assert.equal(await skippedOrganizeTab.isDisabled(), false);
     await skippedOrganizeTab.click();
     await page.getByText('모델 필요').waitFor({ timeout: 10000 });
+    assert.equal(await summaryModelHint.count(), 0, 'the 기록 정리 banner replaces the hint on its own tab');
     await page.getByText('요약 모델이 준비되지 않아 대화록만 생성했습니다. 요약을 사용하려면 모델 상태를 확인해 주세요.').waitFor({ timeout: 10000 });
     await page.getByRole('button', { name: '모델 준비', exact: true }).click();
     // Since 4578583 (10-27) Settings is one page: the 요약 모델 group lists the offered models as radio choices.
@@ -1827,6 +1840,7 @@ const run = async () => {
 
     await page.getByText('기존 정리 모델 미준비 회의록').first().click();
     await page.getByText('기존 정리 결과가 있는 대화록입니다.').waitFor({ timeout: 10000 });
+    assert.equal(await page.locator('.meeting-summary-model-hint').count(), 0, 'a meeting already organized needs no model hint');
     await page.locator('.tab-list').getByRole('tab', { name: '기록 정리' }).click();
     await page.getByText('이미 저장된 전체 요약입니다.').waitFor({ timeout: 10000 });
     await page.getByText('모델 필요').waitFor({ timeout: 10000 });

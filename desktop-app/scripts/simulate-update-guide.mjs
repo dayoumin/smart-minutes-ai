@@ -263,7 +263,7 @@ try {
             assert.equal(await dialog.getByRole('checkbox').count(), 0, 'first install has no task-confirmation gate');
             await until(() => receive.isEnabled());
             await dialog.getByRole('list', { name: '처음 준비 단계' }).waitFor();
-            assert.equal(await dialog.getByText(/보안 경고가 뜨면/).count(), 0, 'install steps open once the file is requested');
+            assert.equal(await dialog.getByText(/Windows의 PC 보호/).count(), 0, 'install steps open once the file is requested');
             await page.setViewportSize({ width: 860, height: 720 });
             if (output) await page.screenshot({ path: `${output}/web-install-guide.png` });
             assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
@@ -273,7 +273,8 @@ try {
             assert.equal(page.url(), fixture);
             assert.equal(await page.getByRole('textbox', { name: '작성 중인 내용', exact: true }).inputValue(), '저장 전 내용 유지');
             // The checklist follows the writer's row from installation to analysis-ready.
-            await dialog.getByText(/보안 경고가 뜨면/).waitFor();
+            await dialog.getByText(/Windows의 PC 보호/).waitFor();
+            if (output) await page.screenshot({ path: `${output}/web-install-downloaded.png` });
             const intro = { stage: 'connection', state: 'intro', tone: 'info', busy: false, title: 'LMO 회의록 연결이 필요합니다',
                 message: '연결 확인 후 Chrome이 물으면 ‘허용’을 눌러 주세요.', help: null, blocksStart: true,
                 actions: [{ kind: 'download', label: '설치 파일' }, { kind: 'probe', label: '연결 확인' }] };
@@ -293,6 +294,7 @@ try {
                 window.setSetupRow(row);
             }, modelsMissing);
             await dialog.getByRole('button', { name: '모델 받기', exact: true }).waitFor();
+            if (output) await page.screenshot({ path: `${output}/web-install-models.png` });
             await dialog.getByText('설치부터 분석 준비까지 차례로 안내합니다.', { exact: true }).waitFor();
             assert.equal(await dialog.getByRole('checkbox').count(), 0);
             assert.equal(await dialog.getByRole('button', { name: '다시 받기', exact: true }).count(), 0, 'nothing to download once connected');
@@ -319,6 +321,7 @@ try {
             await until(async () => (await page.evaluate(() => window.__setupActions)).includes('models'));
             await page.evaluate(row => window.setSetupRow(row), ready);
             await page.locator('.operation-toast').filter({ hasText: '준비가 끝났습니다. 이제 분석할 수 있습니다.' }).waitFor();
+            if (output) await page.screenshot({ path: `${output}/web-install-ready-toast.png` });
             await page.evaluate(() => {
                 window.setSetupRow(null);
                 window.setUpdateEngineVersion(undefined);
@@ -347,10 +350,20 @@ try {
             assert.equal(await receive.isDisabled(), true);
             assert.equal(await countDownloads(), 3);
             await page.keyboard.press('Escape');
-            // The update downloaded earlier is confirmed once the engine reports the new version.
-            await page.evaluate(() => window.setUpdateEngineVersion('0.1.12-beta-20261026'));
+            // The update downloaded earlier is confirmed once the engine reports the new version, but not over an
+            // open Settings dialog (its close button sits where the toast appears): the notice waits for it to close.
+            await page.evaluate(() => {
+                const title = document.createElement('h2');
+                title.id = 'settings-dialog-title';
+                document.body.append(title);
+                window.setUpdateEngineVersion('0.1.12-beta-20261026');
+            });
+            await page.waitForTimeout(500);
+            assert.equal(await page.locator('.operation-toast').count(), 0, 'no toast over Settings');
+            await page.evaluate(() => document.getElementById('settings-dialog-title')?.remove());
             await page.locator('.operation-toast')
-                .filter({ hasText: '업데이트했습니다 (0.1.8-beta-20261018 → 0.1.12-beta-20261026)' }).waitFor();
+                .filter({ hasText: 'LMO 회의록 연결 업데이트가 끝났습니다 (0.1.8 → 0.1.12)' }).waitFor();
+            if (output) await page.screenshot({ path: `${output}/web-update-done-toast.png` });
         } else {
             unavailable = true;
             await entry.click();

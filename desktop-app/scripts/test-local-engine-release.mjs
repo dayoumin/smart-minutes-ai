@@ -100,7 +100,7 @@ test('old compatible installs get an advisory while connection, model and input 
   const silent = { ...rowInput, readinessState: 'checking', readinessNoResponse: true, canOpenTroubleshooting: true };
   assert.equal(selectWriterStatusRow(silent).title, `${'LMO 회의록 연결'}이 응답하지 않습니다`);
   const installing = selectWriterStatusRow({ ...silent, updateInstalling: true });
-  assert.equal(installing.title, '업데이트를 설치하는 중입니다');
+  assert.equal(installing.title, '업데이트 설치를 기다리고 있습니다');
   assert.equal(installing.message, '설치가 끝나면 자동으로 다시 연결합니다.');
   assert.equal(installing.tone, 'info');
   assert.equal(installing.busy, true);

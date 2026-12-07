@@ -411,7 +411,8 @@ export const selectWriterStatusRow = (input: SelectWriterStatusRowInput): Writer
             ...row,
             tone: 'info',
             busy: true,
-            title: '업데이트를 설치하는 중입니다',
+            // The page cannot see the installer run, so it says it is waiting rather than installing.
+            title: '업데이트 설치를 기다리고 있습니다',
             message: '설치가 끝나면 자동으로 다시 연결합니다.',
             help: null,
             actions: input.canOpenTroubleshooting ? [{ kind: 'troubleshoot', label: '연결 문제 해결' }] : [],

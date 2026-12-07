@@ -316,6 +316,77 @@ const runResumeFallbackScenario = async (browser, fixturePath) => {
   }
 };
 
+// A job started with STT hints before 2026-12-07 (key terms moved to 기록 정리) is still offered for resume and
+// resumes with the hints this browser kept in its draft; the form has no terms, so an empty list never matches it.
+const runDraftHotwordResumeScenario = async (browser, fixturePath) => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const appDialogs = await installAppDialogs(page);
+  let analyzeRequestSnapshot = null;
+  let candidatesRequest = null;
+  await page.addInitScript(() => {
+    if (window.localStorage.getItem('analysisResumeDrafts')) return;
+    const now = new Date().toISOString();
+    window.localStorage.setItem('analysisResumeDrafts', JSON.stringify([{
+      jobId: 'resume-job-hot', title: 'hotword draft', date: '2026-12-01T10:00', participants: '', meetingPurpose: '용어 힌트 이어하기',
+      termGlossaries: [{ id: 'meeting-key-terms', name: '주요 용어', category: '회의', entries: [{ id: 'key-term-1', canonical: '수산과학원', use: 'summary', active: true }] }],
+      sttHotwords: ['수산과학원'], sourceFilename: 'resume-target.mp4', sourceSize: 19, sourceLastModified: 1,
+      status: 'stopped', createdAt: now, updatedAt: now, resumeEligible: true, completedChunkCount: 2,
+    }]));
+  });
+  await installBaseRoutes(page);
+  await page.route('**/api/models/status', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      ready: true,
+      stt_hotwords_supported: true,
+      models: [{ key: 'stt_faster_whisper', label: '음성 인식 기본 모델', installed: true, required: true }],
+    }),
+  }));
+  await page.route('**/api/analyze/resume-candidates', route => {
+    candidatesRequest = route.request().postDataJSON();
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        recommended_job_id: null,
+        candidates: [{
+          job_id: 'resume-job-hot', stage: 'transcribing', updated_at: '2026-12-01T10:10:00', resume_supported: true,
+          active: false, chunk_count: 4, completed_chunk_count: 2, stt_hotwords_match: false,
+          last_progress: { message: 'Transcribing chunk 2/4...', progress: 47, status: 'processing' },
+        }],
+      }),
+    });
+  });
+  await page.route('**/api/analyze', async route => {
+    analyzeRequestSnapshot = (await route.request().postDataBuffer()).toString('utf-8');
+    return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: 'fixture stops here' }) });
+  });
+  appDialogs.once(async dialog => {
+    assert.match(dialog.message(), /같은 파일로 이어서 할 분석이 있습니다/);
+    await dialog.accept();
+  });
+  try {
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    await page.getByLabel('회의 제목', { exact: true }).fill('hotword resume scenario');
+    await page.getByLabel('회의 목적', { exact: true }).fill('용어 힌트로 시작한 분석 이어하기');
+    await page.setInputFiles('#meeting-file-input', fixturePath);
+    await page.getByRole('button', { name: '분석 시작' }).click();
+    for (let attempt = 0; attempt < 200 && !analyzeRequestSnapshot; attempt += 1) await page.waitForTimeout(50);
+    assert.deepEqual(candidatesRequest?.stt_hotwords, [], 'a new analysis asks with no hints');
+    assert.match(analyzeRequestSnapshot ?? '', /name="job_id"\r\n\r\nresume-job-hot/);
+    assert.match(analyzeRequestSnapshot ?? '', /name="resume_requested"\r\n\r\ntrue/);
+    assert.match(analyzeRequestSnapshot ?? '', /name="stt_hotwords"\r\n\r\n\["수산과학원"\]/, 'the resumed job keeps its own hints');
+    console.log('ok - a job started with STT hints resumes with the hints kept in its draft');
+  } catch (error) {
+    console.error(error);
+    console.error('body:', (await page.locator('body').innerText()).slice(0, 3000));
+    throw error;
+  } finally {
+    await page.close();
+  }
+};
+
 const run = async () => {
   const server = await startServer();
   const browser = await chromium.launch({ headless: true });
@@ -324,6 +395,7 @@ const run = async () => {
   try {
     await runResumeReuseScenario(browser, fixturePath);
     await runResumeFallbackScenario(browser, fixturePath);
+    await runDraftHotwordResumeScenario(browser, fixturePath);
   } finally {
     await browser.close();
     await stopServer(server);

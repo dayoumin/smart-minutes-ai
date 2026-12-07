@@ -788,16 +788,6 @@ const captures = [
     },
   },
   {
-    id: 'W10', note: '새 용어집 창',
-    steps: async page => {
-      await ready(page);
-      await page.getByRole('button', { name: /참석자·주요 용어/ }).click();
-      await page.getByRole('button', { name: '새 용어집', exact: true }).click();
-      await page.getByRole('dialog').waitFor();
-      await page.waitForTimeout(300);
-    },
-  },
-  {
     // The engine fails to delete its copy (500), so the record stays as a pending deletion (N3-SB-1).
     id: 'B7', note: '삭제 대기: 엔진 삭제 실패 뒤 사이드바와 알림',
     steps: async page => {

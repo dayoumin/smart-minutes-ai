@@ -365,7 +365,9 @@ large empty-recent-record box were removed from this surface only.
 Validation used the existing5196 server and `PLAYWRIGHT_BROWSERS_PATH=D:\Projects\audio\.cache\ms-playwright`:
 `corepack pnpm --dir desktop-app typecheck`, changed-source/script ESLint,
 `test:sidebar-collapse wide`, and `test:new-record-home-flow` with
-`NEW_RECORD_HOME_SCENARIO=i-layout`, `processing-help`, `term-overflow`.
+`NEW_RECORD_HOME_SCENARIO=i-layout`, `processing-help`, `term-overflow`
+(removed 2026-12-07: key terms moved to 기록 정리; `simulate-meeting-detail-flow`
+now covers the term box, and `simulate-resume-flow` the resume of a job started with STT hints).
 The home layout passed12 width/file/record combinations (1440/1024/2044px),
 full help/optional fields, and40-character terms with reachable remove actions.
 The sidebar test initially expected a seeded recovery draft to remain after

@@ -186,7 +186,7 @@ const run = async () => {
     await page.getByRole('heading', { name: '새 회의록' }).waitFor({ timeout: 10000 });
     const writerSectionHeadings = await page.locator('.writer-section-heading h3').allTextContents();
     // Meeting information is a labelled region without a visible heading since a1307b8.
-    assert.equal(writerSectionHeadings[0], '영상·음성 파일');
+    assert.equal(writerSectionHeadings[0], '영상·음성 파일*', 'the file heading carries the required mark');
     await page.getByRole('region', { name: '회의 정보' }).waitFor({ timeout: 10000 });
     await page.locator('.writer-local-promise').getByText(LOCAL_PROMISE, { exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('button', { name: '처리 방식', exact: true }).count(), 0, 'the writer has no persistent processing-help button');

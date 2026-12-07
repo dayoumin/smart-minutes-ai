@@ -118,7 +118,8 @@ export function TermGlossaryDialog({ glossary, onClose, onSave, onDelete }: Term
 
     return createPortal(
         <dialog ref={dialogRef} className="app-dialog glossary-dialog" aria-labelledby={titleId}
-            onCancel={event => { event.preventDefault(); onClose(); }}
+            // React passes cancel up through portals: a dialog that opened this one must not close as well.
+            onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose(); }}
             onKeyDown={event => {
                 if (event.key === 'Tab' || event.key === 'Escape') event.stopPropagation();
             }}>

@@ -19,6 +19,7 @@ import { MeetingDownloadControl } from './MeetingDownloadControl';
 import { formatAnalysisDuration } from './analysisTimeEstimate';
 import { MeetingScrollToTop } from './MeetingScrollToTop';
 import { MeetingParticipants } from './MeetingParticipants';
+import { KeyTermsDialog } from './KeyTermsDialog';
 import { TranscriptReviewBadges } from './TranscriptReviewBadges';
 import { DELETION_PENDING_NEXT_STEP, useDeletionPendingRecordIds } from './useDeletionPendingRecordIds';
 import { getTranscriptReviewIssues, isUnassignedSpeaker, normalizeReviewIssues } from './transcriptReview';
@@ -40,6 +41,9 @@ import {
     getContextTemplateById,
     getTermGlossariesByIds,
     keepMeetingKeyTermsGlossary,
+    buildMeetingKeyTermsGlossaries,
+    getMeetingKeyTerms,
+    MEETING_KEY_TERMS_GLOSSARY_ID,
     getReportTemplateById,
     listContextTemplates,
     listReportTemplates,
@@ -880,11 +884,17 @@ const buildTranscriptFingerprint = (segments: MeetingSegment[]): string => JSON.
     })),
 );
 
+// Older records kept the meeting purpose in participants; only a record with its own purpose has names there.
+// The edit form shows that legacy text as the purpose, so saving moves it to meetingPurpose instead of losing it.
+const editableParticipants = (meeting: MeetingRecord): string => (meeting.meetingPurpose ? (meeting.participants || '').trim() : '');
+const editableMeetingPurpose = (meeting: MeetingRecord): string => (meeting.meetingPurpose || meeting.participants || '').trim();
+
 const buildGenerationInputFingerprint = (meeting: MeetingRecord): string => JSON.stringify({
     transcript: buildTranscriptFingerprint(resolveEffectiveTranscriptSegments(meeting)),
     title: meeting.title || '',
     date: meeting.date || '',
     meetingPurpose: meeting.meetingPurpose || '',
+    participants: meeting.participants || '',
     selectedContextTemplateId: meeting.selectedContextTemplateId || '',
     contextTemplate: meeting.contextTemplate || {},
     selectedMinutesTemplateId: meeting.selectedMinutesTemplateId || '',
@@ -1066,6 +1076,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const [editTitle, setEditTitle] = useState('');
     const [editDate, setEditDate] = useState('');
     const [editMeetingPurpose, setEditMeetingPurpose] = useState('');
+    // 참석자 is entered here since 2026-12-08 (a summary reference, not needed to analyze).
+    const [editParticipants, setEditParticipants] = useState('');
     const [speakerLabelDrafts, setSpeakerLabelDrafts] = useState<Record<string, string>>({});
     const [isTranscriptEditing, setIsTranscriptEditing] = useState(false);
     const [transcriptSegmentDrafts, setTranscriptSegmentDrafts] = useState<MeetingSegment[]>([]);
@@ -1110,6 +1122,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const [contextTemplates, setContextTemplates] = useState(() => listContextTemplates());
     const [isContextTemplateModalOpen, setIsContextTemplateModalOpen] = useState(false);
     const [isContextTemplateMenuOpen, setIsContextTemplateMenuOpen] = useState(false);
+    // The meeting the key-terms dialog was opened for; it closes if another meeting is shown.
+    const [keyTermsDialogMeetingId, setKeyTermsDialogMeetingId] = useState<string | null>(null);
     const [contextTemplateDraftId, setContextTemplateDraftId] = useState<string | null>(null);
     const [contextTemplateTitle, setContextTemplateTitle] = useState('');
     const [contextTemplatePrompt, setContextTemplatePrompt] = useState('');
@@ -1647,6 +1661,37 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         });
     };
 
+    // Key terms only guide 기록 정리 (2026-12-07), so a change marks the existing results as made before it.
+    const handleSaveKeyTerms = async (meetingId: string, terms: string[]) => {
+        const unchanged = (glossaries?: MeetingRecord['termGlossaries']) => (
+            JSON.stringify(getMeetingKeyTerms(glossaries)) === JSON.stringify(terms)
+        );
+        // An unchanged list writes nothing, so the meeting keeps its place in lists ordered by update time.
+        if (selectedMeetingRef.current?.id === meetingId && unchanged(selectedMeetingRef.current.termGlossaries)) {
+            setKeyTermsDialogMeetingId(null);
+            return;
+        }
+        await updateSelectedMeeting(currentMeeting => {
+            if (getMeetingKeyTerms(currentMeeting.termGlossaries).join('\u0000') === terms.join('\u0000')) return {};
+            return {
+                termGlossaries: [
+                    ...(currentMeeting.termGlossaries ?? []).filter(glossary => glossary.id !== MEETING_KEY_TERMS_GLOSSARY_ID),
+                    ...buildMeetingKeyTermsGlossaries(terms),
+                ],
+                transcriptEditMeta: {
+                    ...(currentMeeting.transcriptEditMeta ?? {}),
+                    summaryOutdated: Boolean(currentMeeting.summary?.trim()),
+                    topicSectionsOutdated: Boolean(currentMeeting.topicSections?.length),
+                    speakerContextOutdated: Boolean(
+                        currentMeeting.speakerContextSummaries?.length
+                        || currentMeeting.participantSummaries?.length,
+                    ),
+                },
+            };
+        }, meetingId);
+        setKeyTermsDialogMeetingId(null);
+    };
+
     const handleOpenNewContextTemplate = () => {
         setIsContextTemplateMenuOpen(false);
         if (!canCreateContextTemplate) {
@@ -2122,9 +2167,11 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         const title = editTitle.trim();
         const date = editDate.trim();
         const meetingPurpose = editMeetingPurpose.trim();
+        const participants = editParticipants.trim();
         const inputMetadataChanged = title !== (selectedMeeting.title || '').trim()
             || date !== (selectedMeeting.date || '').trim()
-            || meetingPurpose !== (selectedMeeting.meetingPurpose || '').trim();
+            || meetingPurpose !== editableMeetingPurpose(selectedMeeting)
+            || participants !== editableParticipants(selectedMeeting);
         if (!title || !date) {
             showDetailError('meeting', '회의 제목과 일시는 비워둘 수 없습니다.');
             return;
@@ -2137,7 +2184,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 title,
                 date,
                 meetingPurpose,
-                participants: currentMeeting.participants || '',
+                // The form showed a legacy purpose in the purpose field, so participants are exactly what was typed.
+                participants,
                 transcriptEditMeta: inputMetadataChanged
                     ? buildTranscriptOutdatedMeta(currentMeeting, Boolean(currentMeeting.transcriptEditMeta?.edited || currentMeeting.editedDisplaySegments?.length))
                     : currentMeeting.transcriptEditMeta,
@@ -3084,6 +3132,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const organizeOutputIsGenerating = summaryGenerationStatus === 'generating'
         || topicGenerationStatus === 'generating'
         || speakerGenerationStatus === 'generating';
+    const selectedMeetingKeyTerms = getMeetingKeyTerms(selectedMeeting?.termGlossaries);
     const canOpenReportTab = hasTranscriptData;
     const canRunMeetingReportGeneration = reportHasCurrentOrganizedRecord
         && !initialModelStatusPending
@@ -3443,7 +3492,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const hasMeetingInfoChanges = isEditing && (
         editTitle.trim() !== (selectedMeeting?.title ?? '').trim()
         || editDate.trim() !== (selectedMeeting?.date ?? '').trim()
-        || editMeetingPurpose.trim() !== (selectedMeeting?.meetingPurpose || '').trim()
+        || (selectedMeeting ? editMeetingPurpose.trim() !== editableMeetingPurpose(selectedMeeting) : false)
+        || (selectedMeeting ? editParticipants.trim() !== editableParticipants(selectedMeeting) : false)
     );
     const hasUnsavedDraftChanges = hasMeetingInfoChanges || hasSpeakerLabelChanges || hasTranscriptDraftChanges;
 
@@ -3453,7 +3503,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         if (meetingChanged || !isEditing) {
             setEditTitle(selectedMeeting.title);
             setEditDate(selectedMeeting.date);
-            setEditMeetingPurpose(selectedMeeting.meetingPurpose || '');
+            setEditMeetingPurpose(editableMeetingPurpose(selectedMeeting));
+            setEditParticipants(editableParticipants(selectedMeeting));
         }
         if (meetingChanged || !hasSpeakerLabelChanges) {
             setSpeakerLabelDrafts(selectedMeeting.speakerLabels ?? {});
@@ -4106,6 +4157,14 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     삭제를 요청한 회의록이라 고칠 수 없습니다. 삭제를 마치지 못했으며, {DELETION_PENDING_NEXT_STEP}
                 </StatusBanner>
             )}
+            {/* A portal, so it does not depend on the toast stack being shown. */}
+            {keyTermsDialogMeetingId && keyTermsDialogMeetingId === selectedMeeting?.id && (
+                <KeyTermsDialog
+                    initialTerms={selectedMeetingKeyTerms}
+                    onClose={() => setKeyTermsDialogMeetingId(null)}
+                    onSave={terms => handleSaveKeyTerms(keyTermsDialogMeetingId, terms)}
+                />
+            )}
             {(noticeToast || operationToast || templateUndoToast || analysisToastRef) && (
                 <div className="meeting-history-toast-stack">
                     {noticeToast && (
@@ -4224,11 +4283,10 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                         <Input value={editMeetingPurpose} onChange={event => setEditMeetingPurpose(event.target.value)} aria-label="회의 목적" placeholder="예: 월간 현황 점검, 후속 조치 중심" />
                                     </label>
                                 </div>
-                                {!selectedMeeting.meetingPurpose && selectedMeeting.participants && (
-                                    <div className="text-xs text-muted-foreground">
-                                        기존 참석자: {selectedMeeting.participants}
-                                    </div>
-                                )}
+                                <label className="grid gap-1 text-sm font-semibold text-foreground">
+                                    참석자 <span className="text-xs font-normal text-muted-foreground">(선택, 정리할 때 참고)</span>
+                                    <Input value={editParticipants} onChange={event => setEditParticipants(event.target.value)} aria-label="참석자" placeholder="예: 김수산, 이자원, 박해양" maxLength={300} />
+                                </label>
                             </div>
                         ) : (
                             <>
@@ -4616,6 +4674,17 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                             </div>
                                                         )}
                                                     </div>
+                                                    <Button
+                                                        variant="outline"
+                                                        className="detail-key-terms-button"
+                                                        onClick={() => setKeyTermsDialogMeetingId(selectedMeeting.id)}
+                                                        disabled={generatingKind !== null || organizeOutputIsGenerating
+                                                            || meetingReportGenerationStatus === 'generating'}
+                                                        aria-haspopup="dialog"
+                                                    >
+                                                        <Tags size={15} aria-hidden="true" />
+                                                        {selectedMeetingKeyTerms.length > 0 ? `주요 용어 ${selectedMeetingKeyTerms.length}개` : '주요 용어'}
+                                                    </Button>
                                                 </div>
                                                 <div className="detail-output-actions detail-organize-output-actions">
                                                     {organizeTab === 'summary' && (

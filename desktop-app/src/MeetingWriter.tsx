@@ -7,7 +7,7 @@ import type { AnalyzeResult } from './analysisMeetingPersistence';
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, CheckCircle2, CircleHelp, FileAudio, FolderOpen, Loader2, ChevronUp, Plus, Pause, RefreshCw, Settings, ShieldCheck, Square, Trash2, UploadCloud, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, CircleHelp, FileAudio, FolderOpen, Loader2, Pause, RefreshCw, Settings, ShieldCheck, Square, Trash2, UploadCloud, X } from 'lucide-react';
 import {
     ANALYSIS_RESUME_DRAFTS_UPDATED_EVENT,
     AnalysisResumeDraft,
@@ -33,7 +33,6 @@ import {
 import type { LeaveGuard } from './appView';
 import { Button, IconButton, Input, ProgressBar, StatusBanner, AppToast, AppToastMessage, AppToastTone, useAppDialog } from './components/common';
 import { DESKTOP_INSTALL_DOWNLOAD_ENABLED, DesktopInstallDownload } from './DesktopInstallDownload';
-import { TermGlossaryDialog } from './TermGlossaryDialog';
 import type { MeetingRecord } from './meetingRepository';
 import { getApiBase, isTauriRuntime, openSavedFileLocation, writeFrontendLog } from './apiBase';
 import { BRAND_NAME, LOCAL_ENGINE_NAME, withJosa } from './brand';
@@ -53,18 +52,13 @@ import {
     getContextTemplateById,
     getReportTemplateById,
     buildMeetingKeyTermsGlossaries,
-    deleteTermGlossary,
-    getGlossaryTerms,
     getMeetingKeyTerms,
-    listTermGlossaries,
-    saveTermGlossary,
-    meetingKeyTermsError,
     normalizeMeetingKeyTerms,
-    type TermGlossary,
 } from './meetingKnowledge';
 import { claimAnalysisJob, queueAnalysisJobMutation, releaseAnalysisJob } from './analysisJobRuntime';
 import {
     isActionableResumeDraft,
+    refreshAnalysisResumeSnapshot,
     requestAnalysisRecoverySync,
     useAnalysisResumeSnapshot,
     type AnalysisResumeSyncStatus,
@@ -109,16 +103,6 @@ const LOCAL_ENGINE_CONNECTION_UI_ENABLED = import.meta.env.VITE_LOCAL_ENGINE_CON
         && typeof window !== 'undefined'
         && new URLSearchParams(window.location.search).get('localEngineConnection') === '1');
 const getNowMs = (): number => Date.now();
-// Whether 참석자·주요 용어 stays open for the next meeting; folded by default so the form keeps its height.
-const OPTIONAL_INFO_OPEN_STORAGE_KEY = 'writerOptionalInfoOpen';
-const readOptionalInfoOpen = (): boolean => {
-    try {
-        return window.localStorage.getItem(OPTIONAL_INFO_OPEN_STORAGE_KEY) === '1';
-    } catch {
-        return false;
-    }
-};
-const countParticipantNames = (value: string): number => value.split(/[,\n]/).map(name => name.trim()).filter(Boolean).length;
 // datetime-local expects local wall-clock time; toISOString() would be UTC (9 hours early in KST).
 const toLocalDateTimeInputValue = (value: Date = new Date()): string => {
     const pad = (part: number) => String(part).padStart(2, '0');
@@ -603,88 +587,13 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
     const [date, setDate] = useState(() => toLocalDateTimeInputValue());
     const [initialDateValue, setInitialDateValue] = useState(date);
     const [meetingPurpose, setMeetingPurpose] = useState('');
+    // 참석자 (2026-12-08) and key terms (2026-12-07) are entered in the meeting detail, after the analysis: both
+    // are only a reference for 기록 정리. A resumed draft still carries what it was started with.
     const [participants, setParticipants] = useState('');
     const [keyTerms, setKeyTerms] = useState<string[]>([]);
-    const [keyTermDraft, setKeyTermDraft] = useState('');
-    const [termGlossaries, setTermGlossaries] = useState(listTermGlossaries);
-    const [selectedGlossaryId, setSelectedGlossaryId] = useState('');
-    const [glossaryTerms, setGlossaryTerms] = useState<string[]>([]);
-    const [editingGlossary, setEditingGlossary] = useState<TermGlossary | null | undefined>(undefined);
-    const [optionalInfoOpen, setOptionalInfoOpen] = useState(readOptionalInfoOpen);
-    const keyTermInputRef = useRef<HTMLInputElement>(null);
-    const glossarySelectRef = useRef<HTMLSelectElement>(null);
     const analysisSttHotwordsRef = useRef<string[] | undefined>(undefined);
-    const selectedGlossary = termGlossaries.find(glossary => glossary.id === selectedGlossaryId);
-    const keyTermChips = useMemo(() => normalizeMeetingKeyTerms([...glossaryTerms, ...keyTerms]), [glossaryTerms, keyTerms]);
-    // A trailing comma can become a numeric separator as the user types, but it is not part of a committed term.
-    const pendingKeyTerm = keyTermDraft.replace(/,\s*$/, '').trim();
-    // A term typed but not yet turned into a chip still counts when the analysis starts.
-    const submittedKeyTerms = useMemo(() => normalizeMeetingKeyTerms([...keyTermChips, pendingKeyTerm]), [pendingKeyTerm, keyTermChips]);
+    const submittedKeyTerms = useMemo(() => normalizeMeetingKeyTerms(keyTerms), [keyTerms]);
     const keyTermGlossaries = useMemo(() => buildMeetingKeyTermsGlossaries(submittedKeyTerms), [submittedKeyTerms]);
-    // The engine's rejection stays on the term field until the terms change (N3-WR-1). It only explains: the next
-    // start asks the engine again, since a cause outside the list (a missing tokenizer, a model being replaced) can
-    // be fixed without touching the terms.
-    const [engineKeyTermsIssue, setEngineKeyTermsIssue] = useState<{ terms: string; message: string } | null>(null);
-    const submittedKeyTermsKey = submittedKeyTerms.join('\u0000');
-    const localKeyTermsIssue = meetingKeyTermsError(submittedKeyTerms);
-    const keyTermsIssue = localKeyTermsIssue
-        || (engineKeyTermsIssue?.terms === submittedKeyTermsKey ? engineKeyTermsIssue.message : '');
-    const engineKeyTermsFocusPendingRef = useRef(false);
-    const showEngineKeyTermsIssue = (terms: string[], message: string) => {
-        setEngineKeyTermsIssue({ terms: terms.join('\u0000'), message });
-        setOptionalInfoOpen(true);
-        engineKeyTermsFocusPendingRef.current = true;
-    };
-    const participantCount = countParticipantNames(participants);
-    const optionalInfoSummary = [
-        participantCount > 0 ? `참석자 ${participantCount}명` : '',
-        submittedKeyTerms.length > 0 ? `용어 ${submittedKeyTerms.length}개` : '',
-    ].filter(Boolean).join(' · ');
-    const toggleOptionalInfo = () => {
-        setOptionalInfoOpen(current => {
-            const next = !current;
-            try {
-                window.localStorage.setItem(OPTIONAL_INFO_OPEN_STORAGE_KEY, next ? '1' : '0');
-            } catch {
-                // The open state still holds for this visit.
-            }
-            return next;
-        });
-    };
-    const addKeyTerms = (values: string[]) => {
-        setKeyTerms(current => normalizeMeetingKeyTerms([...current, ...values]));
-    };
-    const removeKeyTerm = (term: string) => {
-        setKeyTerms(current => current.filter(item => item !== term));
-        setGlossaryTerms(current => current.filter(item => item !== term));
-    };
-    const selectGlossary = (glossary?: TermGlossary) => {
-        setSelectedGlossaryId(glossary?.id ?? '');
-        setGlossaryTerms(getGlossaryTerms(glossary));
-    };
-    const closeGlossaryEditor = () => setEditingGlossary(undefined);
-    const handleSaveGlossary = (glossary: TermGlossary) => {
-        saveTermGlossary(glossary);
-        setTermGlossaries(listTermGlossaries());
-        if (selectedGlossary?.id === glossary.id) {
-            const excluded = getGlossaryTerms(selectedGlossary).filter(term => !glossaryTerms.includes(term));
-            setGlossaryTerms(getGlossaryTerms(glossary).filter(term => !excluded.includes(term)));
-        } else {
-            selectGlossary(glossary);
-        }
-        closeGlossaryEditor();
-    };
-    const handleDeleteGlossary = (id: string) => {
-        deleteTermGlossary(id);
-        setTermGlossaries(listTermGlossaries());
-        selectGlossary();
-        closeGlossaryEditor();
-        window.requestAnimationFrame(() => glossarySelectRef.current?.focus());
-    };
-    const commitKeyTermDraft = () => {
-        if (pendingKeyTerm) addKeyTerms([pendingKeyTerm]);
-        setKeyTermDraft('');
-    };
     const [selectedReportTemplateId, setSelectedReportTemplateId] = useState(DEFAULT_REPORT_TEMPLATE_ID);
     const [file, setFile] = useState<File | null>(null);
     const [isFileDragActive, setIsFileDragActive] = useState(false);
@@ -869,13 +778,11 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         Boolean(title.trim())
         || Boolean(meetingPurpose.trim())
         || Boolean(participants.trim())
-        || keyTermChips.length > 0
-        || Boolean(keyTermDraft.trim())
         || selectedReportTemplateId !== DEFAULT_REPORT_TEMPLATE_ID
         || Boolean(file)
         || Boolean(selectedResumeDraftId)
         || date !== initialDateValue
-    ), [date, file, initialDateValue, keyTermDraft, keyTermChips.length, meetingPurpose, participants, selectedReportTemplateId, selectedResumeDraftId, title]);
+    ), [date, file, initialDateValue, meetingPurpose, participants, selectedReportTemplateId, selectedResumeDraftId, title]);
     const hasWriterCloseRisk = isAnalyzing || isExtractingAudio || hasDraftableInput;
 
     useEffect(() => {
@@ -1175,6 +1082,14 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         () => resumeDrafts.find(draft => draft.jobId === selectedResumeDraftId) ?? null,
         [resumeDrafts, selectedResumeDraftId],
     );
+    // Key terms and participants exist only as a draft's hidden values. When the selection goes away by any path
+    // (cleared, refused, or the draft removed in another tab), they must not ride along with a new analysis.
+    const hasSelectedResumeDraft = selectedResumeDraft !== null;
+    useEffect(() => {
+        if (hasSelectedResumeDraft) return;
+        setKeyTerms(current => (current.length ? [] : current));
+        setParticipants(current => (current ? '' : current));
+    }, [hasSelectedResumeDraft]);
     const resumeTermsChanged = selectedResumeDraft !== null
         && !sameSttHotwords(submittedKeyTerms, getMeetingKeyTerms(selectedResumeDraft.termGlossaries));
     const selectedResumeDraftActive = selectedResumeDraft?.status === 'active';
@@ -1438,7 +1353,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             meetingPurpose: meetingPurpose.trim(),
             selectedReportTemplateId: selectedReportTemplate.id,
             reportTemplate: selectedReportTemplate,
-            termGlossaries: keyTermGlossaries,
+            // A resumed job keeps the key terms it started with; the form has no terms to replace them.
+            termGlossaries: keyTermGlossaries.length > 0 ? keyTermGlossaries : existing?.termGlossaries ?? [],
             sttHotwords: analysisSttHotwordsRef.current ?? existing?.sttHotwords,
             sourceFilename: file.name,
             sourceSize: file.size,
@@ -1470,6 +1386,9 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
 
     const clearResumeSelectionOnly = () => {
         setSelectedResumeDraftId(null);
+        // The form cannot show a draft's key terms or participants, so they do not outlive its selection.
+        setKeyTerms([]);
+        setParticipants('');
         setErrorMessage(current => current.includes('이전 분석 기록') || current.includes('이어받기 기록') ? '' : current);
         setStatusMessage(current => (
             current.includes('이전 음성 인식 진행분 재사용')
@@ -1494,6 +1413,9 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
     };
 
     const handleResumeDraftPrepare = React.useCallback((draft: AnalysisResumeDraft) => {
+        // A draft written by another tab may not be in the cached list yet; without it the selection reads as empty
+        // and the hidden-value clearing effect would drop this draft's key terms and participants.
+        refreshAnalysisResumeSnapshot();
         clearSelectedFileState();
         autoDerivedTitleRef.current = null;
         setTitle(draft.title);
@@ -1502,10 +1424,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         // Older drafts kept the purpose in participants; only a draft with its own purpose has real names there.
         setParticipants(draft.meetingPurpose ? draft.participants || '' : '');
         setKeyTerms(getMeetingKeyTerms(draft.termGlossaries));
-        setKeyTermDraft('');
-        setSelectedGlossaryId('');
-        setGlossaryTerms([]);
-        if (getMeetingKeyTerms(draft.termGlossaries).length > 0) setOptionalInfoOpen(true);
         setSelectedReportTemplateId(draft.selectedReportTemplateId || DEFAULT_REPORT_TEMPLATE_ID);
         setSelectedResumeDraftId(draft.jobId);
         if (canResumeDraft(draft)) {
@@ -1843,12 +1761,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             if (firstMissing) document.getElementById(firstMissing.focusId)?.focus();
             return;
         }
-        if (localKeyTermsIssue) {
-            setOptionalInfoOpen(true);
-            window.requestAnimationFrame(() => keyTermInputRef.current?.focus());
-            return;
-        }
-        setEngineKeyTermsIssue(null);
 
         analysisInFlightRef.current = true;
         const initialAnalysisId = crypto.randomUUID();
@@ -1916,42 +1828,25 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             if (!modelsReady) return;
             if (analysisCancelledRef.current) return;
             const supportsHotwords = modelsReady.models?.stt_hotwords_supported === true;
+            // 2026-12-07: key terms are a summary reference only. No measured gain from STT hints (synthetic
+            // comparison, docs/audio-performance-improvement-log.md) against slower runs and a token limit, so new
+            // analyses send none. A draft started with hints keeps them, so its finished chunks can still resume.
             let hotwords = selectedResumeDraft && !resumeTermsChanged
                 ? selectedResumeDraft.sttHotwords ?? []
-                : submittedKeyTerms;
+                : [];
+            // Resuming an offered job sends that job's own key terms, so its finished record keeps them.
+            let requestTermGlossaries = keyTermGlossaries;
             let startFresh = false;
-            if (ANALYSIS_MODE === 'real' && !supportsHotwords && (hotwords.length || selectedResumeDraft?.sttHotwords?.length)) {
-                startFresh = Boolean(selectedResumeDraft?.sttHotwords?.length);
+            // Only a draft started with STT hints still carries them; an engine without hint support cannot resume it.
+            if (ANALYSIS_MODE === 'real' && !supportsHotwords && selectedResumeDraft?.sttHotwords?.length) {
+                startFresh = true;
                 const confirmed = await appDialog.confirm({
-                    title: '이 엔진은 전사에 주요 용어를 적용할 수 없습니다',
-                    description: startFresh
-                        ? '기존 분석을 이어가려면 이 PC의 분석 엔진을 업데이트해 주세요. 전사에 용어를 적용하지 않고 새로 분석할 수도 있습니다.'
-                        : '현재 엔진에서는 입력한 용어를 요약에만 참고합니다. 전사에도 적용하려면 분석 엔진을 업데이트해 주세요.',
-                    confirmLabel: startFresh ? '용어 없이 새로 분석' : '용어 없이 분석',
+                    title: '이 엔진에서는 이전 분석을 이어갈 수 없습니다',
+                    description: '이전 분석은 음성 인식에 주요 용어를 넣어 진행했습니다. 이어가려면 이 PC의 분석 엔진을 업데이트해 주세요. 처음부터 새로 분석할 수도 있습니다.',
+                    confirmLabel: '새로 분석',
                 });
                 if (!confirmed || analysisCancelledRef.current) return;
                 hotwords = [];
-            }
-            // Ask the engine about the token budget before uploading anything: short Korean terms can exceed it well
-            // under the 30-item cap, and a rejected admission would only repeat on 다시 시도 (N3-WR-1).
-            const termsFromInput = !(selectedResumeDraft && !resumeTermsChanged);
-            if (ANALYSIS_MODE === 'real' && termsFromInput && hotwords.length > 0
-                && modelsReady.models?.stt_hotwords_check_supported === true) {
-                const checkResponse = await requestWithinPreparationTimeout('/api/analyze/stt-hotwords/check', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ stt_hotwords: hotwords }),
-                    signal: analysisAbortControllerRef.current?.signal,
-                }).catch(() => null);
-                if (analysisCancelledRef.current) return;
-                if (checkResponse?.status === 422) {
-                    const checkError = await readApiErrorInfo(checkResponse, '주요 용어를 적용할 수 없습니다.');
-                    if (checkError.code === 'invalid_stt_hotwords') {
-                        showEngineKeyTermsIssue(hotwords, checkError.engineMessage ?? checkError.message);
-                        return;
-                    }
-                }
-                // Any other answer (or none) leaves the decision to admission, which applies the same check.
             }
             let analysisJobId: string = initialAnalysisId;
             let resumeRequested = false;
@@ -1985,8 +1880,13 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                 if (analysisCancelledRef.current) return;
             }
 
+            const draftHotwordsFor = (candidate: ResumeCandidate) => getAnalysisResumeDraft(candidate.job_id)?.sttHotwords ?? [];
             const canReuseHotwordCandidate = (candidate: ResumeCandidate) => candidate.stt_hotwords_match
-                ?? (hotwords.length === 0 && !getAnalysisResumeDraft(candidate.job_id)?.sttHotwords?.length);
+                ?? (hotwords.length === 0 && !draftHotwordsFor(candidate).length);
+            // A job started with STT hints before 2026-12-07 resumes with its own hints, which this browser kept in the
+            // draft; the form no longer has terms to compare, so the empty list above never matches it.
+            const canResumeWithDraftHotwords = (candidate: ResumeCandidate) => supportsHotwords
+                && hotwords.length === 0 && draftHotwordsFor(candidate).length > 0;
 
             if (selectedResumeDraft) {
                 if (!canResumeDraft(selectedResumeDraft)) {
@@ -2036,6 +1936,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                         errorMessage: unavailableMessage,
                     });
                     setSelectedResumeDraftId(null);
+                    setKeyTerms([]);
                     setAnalysisPhase('error');
                     setErrorMessage(`이전 분석 기록을 이어서 진행할 수 없습니다. ${unavailableMessage} 새 분석으로 시작할 수 있습니다.`);
                     setStatusMessage('');
@@ -2049,8 +1950,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                     setStatusMessage('이전 음성 인식 진행분 재사용을 시도합니다.');
                 } else if (!startFresh) {
                     const confirmed = await appDialog.confirm({
-                        title: '바꾼 용어로 새로 분석할까요?',
-                        description: '이전 작업은 보관하고 새 용어 목록으로 처음부터 분석합니다.',
+                        title: '처음부터 다시 분석할까요?',
+                        description: '이전 작업은 다른 음성 인식 설정으로 진행해 이어갈 수 없습니다. 이전 작업은 보관하고 처음부터 분석합니다.',
                         confirmLabel: '새로 분석',
                     });
                     if (!confirmed || analysisCancelledRef.current) return;
@@ -2068,7 +1969,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                 const orderedCandidates = filterPromptableResumeCandidates(allCandidates, {
                     suppressed: suppressedResumeKeys.has(currentFileResumeKey),
                 });
-                const availableCandidate = orderedCandidates.find(canReuseHotwordCandidate) ?? null;
+                const availableCandidate = orderedCandidates
+                    .find(candidate => canReuseHotwordCandidate(candidate) || canResumeWithDraftHotwords(candidate)) ?? null;
                 if (availableCandidate) {
                     const resumeChoice = await appDialog.choose({
                         title: '같은 파일로 이어서 할 분석이 있습니다',
@@ -2083,6 +1985,10 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                         return;
                     }
                     if (resumeChoice === 'primary') {
+                        if (!canReuseHotwordCandidate(availableCandidate)) {
+                            hotwords = draftHotwordsFor(availableCandidate);
+                            requestTermGlossaries = getAnalysisResumeDraft(availableCandidate.job_id)?.termGlossaries ?? requestTermGlossaries;
+                        }
                         analysisJobId = availableCandidate.job_id;
                         resumeRequested = true;
                         setStatusMessage('이전 음성 인식 진행분 재사용을 시도합니다.');
@@ -2091,8 +1997,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                     }
                 } else if (orderedCandidates.length > 0) {
                     const confirmed = await appDialog.confirm({
-                        title: '현재 용어로 새로 분석할까요?',
-                        description: '같은 파일에 다른 용어로 진행한 작업이 있습니다. 이전 작업은 보관합니다.',
+                        title: '처음부터 다시 분석할까요?',
+                        description: '같은 파일에 다른 음성 인식 설정으로 진행한 작업이 있어 이어갈 수 없습니다. 이전 작업은 보관합니다.',
                         confirmLabel: '새로 분석',
                     });
                     if (!confirmed || analysisCancelledRef.current) return;
@@ -2151,7 +2057,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             formData.append('selected_context_template_id', DEFAULT_CONTEXT_TEMPLATE_ID);
             formData.append('context_template', JSON.stringify(defaultContextTemplate));
             formData.append('selected_term_glossary_ids', '[]');
-            formData.append('term_glossaries', JSON.stringify(keyTermGlossaries));
+            formData.append('term_glossaries', JSON.stringify(requestTermGlossaries));
             if (supportsHotwords) formData.append('stt_hotwords', JSON.stringify(hotwords));
             formData.append('mode', ANALYSIS_MODE);
             formData.append('job_id', analysisJobId);
@@ -2175,7 +2081,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                     || errorInfo.code === 'analysis_source_active'
                     || errorInfo.code === 'stt_hotwords_mismatch';
                 // Keep legacy string details while also accepting structured backend error codes. A key-term rejection
-                // keeps the engine's own sentence (how far over the budget), shown on the term field below.
+                // keeps the engine's own sentence (how far over the budget). Only a draft resumed with its old STT terms can still meet it.
                 const termsSentence = errorInfo.code === 'invalid_stt_hotwords' ? errorInfo.engineMessage : undefined;
                 throw new EngineError(termsSentence ?? errorInfo.detail ?? errorInfo.message, errorInfo.code);
             }
@@ -2483,8 +2389,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             setMeetingPurpose('');
             setParticipants('');
             setKeyTerms([]);
-            setKeyTermDraft('');
-            selectGlossary();
             setSelectedReportTemplateId(DEFAULT_REPORT_TEMPLATE_ID);
             const nextInitialDate = toLocalDateTimeInputValue();
             setInitialDateValue(nextInitialDate);
@@ -2555,19 +2459,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                 && (failure.cause === 'gpu' || /cuda|cublas|cudnn|gpu/i.test(rawFailureText));
             await writeFrontendLog(`analysis failed ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
             const failedJobId = analysisResumeDraftIdRef.current;
-            if (admissionRejected && error instanceof EngineError && error.code === 'invalid_stt_hotwords') {
-                // The terms, not the analysis, need fixing (an engine without the pre-check, or a race): keep the form
-                // as it was and point at the term field instead of a failure card whose 다시 시도 repeats it (N3-WR-1).
-                if (failedJobId) restoreUnadmittedAnalysis(failedJobId);
-                const rejectedTerms = analysisSttHotwordsRef.current ?? submittedKeyTerms;
-                showEngineKeyTermsIssue(rejectedTerms, error.message === 'invalid_stt_hotwords' ? message : error.message);
-                setErrorMessage('');
-                setRawStatusMessage('');
-                updateAnalysisEtaSeconds(null);
-                setStatusMessage('');
-                setProgress(0);
-                return;
-            }
             if (admissionRejected || analysisPreserveExistingRef.current) {
                 // Admission did not change backend progress; keep the matching local recovery state too.
                 if (failedJobId) restoreUnadmittedAnalysis(failedJobId);
@@ -2884,8 +2775,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         setMeetingPurpose('');
         setParticipants('');
         setKeyTerms([]);
-        setKeyTermDraft('');
-        selectGlossary();
         setSelectedReportTemplateId(DEFAULT_REPORT_TEMPLATE_ID);
         const nextInitialDate = toLocalDateTimeInputValue();
         setInitialDateValue(nextInitialDate);
@@ -3074,25 +2963,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                     : '새 회의록';
 
     const showInputForm = !showAnalysisPanel && !completionNotice;
-    // A rejected start returns to the form only after the app leaves the analysis view, a few frames later;
-    // focus the term field once it is visible.
-    useEffect(() => {
-        if (!engineKeyTermsFocusPendingRef.current || !engineKeyTermsIssue || !showInputForm || !optionalInfoOpen) return undefined;
-        let frame = 0;
-        let attempts = 0;
-        const focusWhenVisible = () => {
-            const input = keyTermInputRef.current;
-            if (input?.getClientRects().length) {
-                engineKeyTermsFocusPendingRef.current = false;
-                input.focus();
-                return;
-            }
-            attempts += 1;
-            if (attempts < 30) frame = window.requestAnimationFrame(focusWhenVisible);
-        };
-        focusWhenVisible();
-        return () => window.cancelAnimationFrame(frame);
-    }, [engineKeyTermsIssue, showInputForm, optionalInfoOpen]);
     // Errors under the form. The status row names input problems (required fields, file length, resume), so
     // only the rest (an unsupported file, a failed draft delete) stays here.
     const formBannerMessage = showAnalysisFailure
@@ -3114,10 +2984,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             {/* App hides this writer surface while the analysis meeting view is shown, so its toasts would render
                 unseen: during that view they join the detail screen's toast stack, otherwise they go to the page. */}
             {operationToastNode && createPortal(operationToastNode, operationToastTarget)}
-            {editingGlossary !== undefined && (
-                <TermGlossaryDialog glossary={editingGlossary ?? undefined} onClose={closeGlossaryEditor}
-                    onSave={handleSaveGlossary} onDelete={handleDeleteGlossary} />
-            )}
             {showLocalProcessingIntro && (
                 <LocalProcessingNotice
                     runtime={localEngineConnection.runtime}
@@ -3136,7 +3002,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                     <section className="writer-section writer-info-section" aria-label="회의 정보">
                     <div className="writer-field-grid">
                         <div className="writer-field writer-field-wide">
-                            <label htmlFor="meeting-title">회의 제목 <span className="writer-required-mark" aria-hidden="true">필수</span></label>
+                            <label htmlFor="meeting-title">회의 제목 <span className="writer-required-mark" aria-hidden="true">*</span></label>
                             <Input
                                 id="meeting-title"
                                 aria-label="회의 제목"
@@ -3154,106 +3020,12 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                             />
                         </div>
                         <div className="writer-field">
-                            <label htmlFor="meeting-date">일시 <span className="writer-required-mark" aria-hidden="true">필수</span></label>
+                            <label htmlFor="meeting-date">일시 <span className="writer-required-mark" aria-hidden="true">*</span></label>
                             <Input id="meeting-date" aria-label="일시" type="datetime-local" value={date} onChange={e => setDate(e.target.value)} required aria-required="true" aria-invalid={hasAttemptedStart && !date} aria-describedby={requiredFieldsDescribed && !date ? 'writer-form-error' : undefined} disabled={isAnalyzing} />
                         </div>
                         <div className="writer-field">
-                            <label htmlFor="meeting-purpose">회의 목적 <span className="writer-required-mark" aria-hidden="true">필수</span></label>
+                            <label htmlFor="meeting-purpose">회의 목적 <span className="writer-required-mark" aria-hidden="true">*</span></label>
                             <textarea rows={3} className="input-field writer-purpose-input" id="meeting-purpose" aria-label="회의 목적" value={meetingPurpose} onChange={e => setMeetingPurpose(e.target.value)} placeholder="예: 월간 현황 점검, 후속 조치 중심" required aria-required="true" aria-invalid={hasAttemptedStart && !meetingPurpose.trim()} aria-describedby={requiredFieldsDescribed && !meetingPurpose.trim() ? 'writer-form-error' : undefined} disabled={isAnalyzing} />
-                        </div>
-                        <button
-                            type="button"
-                            className="writer-optional-toggle"
-                            aria-expanded={optionalInfoOpen}
-                            aria-controls="writer-optional-fields"
-                            onClick={toggleOptionalInfo}
-                        >
-                            {optionalInfoOpen ? <ChevronUp size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
-                            <span>
-                                {optionalInfoOpen ? '참석자·주요 용어 접기' : optionalInfoSummary || '참석자·주요 용어'}
-                                {!optionalInfoOpen && !optionalInfoSummary && <>{' '}<span className="writer-optional-mark">(선택)</span></>}
-                            </span>
-                        </button>
-                        <div id="writer-optional-fields" className="writer-optional-fields" hidden={!optionalInfoOpen}>
-                            <div className="writer-field">
-                                <label htmlFor="meeting-participants">참석자 <span className="writer-optional-mark">(선택)</span></label>
-                                <Input
-                                    id="meeting-participants"
-                                    value={participants}
-                                    onChange={event => setParticipants(event.target.value)}
-                                    placeholder="예: 김수산, 이자원, 박해양"
-                                    maxLength={300}
-                                    disabled={isAnalyzing}
-                                />
-                            </div>
-                            <div className="writer-field">
-                                <label htmlFor="meeting-key-terms">주요 용어 <span className="writer-optional-mark">(선택)</span></label>
-                                <div className={`input-field writer-term-input ${isAnalyzing ? 'writer-term-input-disabled' : ''}`}>
-                                    {keyTermChips.map(term => (
-                                        <span key={term} className="writer-term-chip">
-                                            <span className="writer-term-chip-label">{term}</span>
-                                            <button
-                                                type="button"
-                                                aria-label={`${term} 용어 삭제`}
-                                                onClick={() => {
-                                                    removeKeyTerm(term);
-                                                    // The chip and its button go away; keep the keyboard in the term box.
-                                                    keyTermInputRef.current?.focus();
-                                                }}
-                                                disabled={isAnalyzing}
-                                            >
-                                                <X size={12} aria-hidden="true" />
-                                            </button>
-                                        </span>
-                                    ))}
-                                    <input
-                                        ref={keyTermInputRef}
-                                        id="meeting-key-terms"
-                                        value={keyTermDraft}
-                                        aria-invalid={Boolean(keyTermsIssue)}
-                                        aria-describedby={keyTermsIssue ? 'meeting-key-terms-error' : undefined}
-                                        onChange={event => {
-                                            const input = event.target.value;
-                                            if ((event.nativeEvent as InputEvent).isComposing) {
-                                                setKeyTermDraft(input);
-                                                return;
-                                            }
-                                            // Keep numeric separators such as the comma in 1,000톤.
-                                            const parts = input.split(/(?<!\d),|(?<=\d),(?!\d|$)|[\r\n]/);
-                                            const rest = parts.pop() ?? '';
-                                            if (parts.length > 0) addKeyTerms(parts);
-                                            setKeyTermDraft(rest);
-                                        }}
-                                        onKeyDown={event => {
-                                            // Korean input composes syllables; Enter during composition only finishes the syllable.
-                                            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-                                            if (event.key === 'Enter') {
-                                                event.preventDefault();
-                                                commitKeyTermDraft();
-                                            } else if (event.key === 'Backspace' && !keyTermDraft && keyTermChips.length > 0) {
-                                                event.preventDefault();
-                                                removeKeyTerm(keyTermChips[keyTermChips.length - 1]);
-                                            }
-                                        }}
-                                        onBlur={commitKeyTermDraft}
-                                        placeholder={keyTermChips.length > 0 ? '' : '예: 연근해 자원조사, 수산과학원'}
-                                        disabled={isAnalyzing}
-                                    />
-                                </div>
-                                {keyTermsIssue && <p id="meeting-key-terms-error" className="app-dialog-error" role="alert">{keyTermsIssue}</p>}
-                                <div className="writer-glossary-actions">
-                                    <select ref={glossarySelectRef} aria-label="용어집" className="input-field"
-                                        value={selectedGlossaryId} disabled={isAnalyzing}
-                                        onChange={event => selectGlossary(termGlossaries.find(item => item.id === event.target.value))}>
-                                        <option value="">용어집 선택</option>
-                                        {termGlossaries.map(glossary => <option key={glossary.id} value={glossary.id}>{glossary.name}</option>)}
-                                    </select>
-                                    <Button type="button" variant="outline" disabled={isAnalyzing}
-                                        onClick={() => setEditingGlossary(null)}>새 용어집</Button>
-                                    <Button type="button" variant="outline" disabled={isAnalyzing || !selectedGlossary}
-                                        onClick={() => setEditingGlossary(selectedGlossary)}>{selectedGlossary?.builtIn ? '용어집 복제' : '용어집 편집'}</Button>
-                                </div>
-                            </div>
                         </div>
                     </div>
                     </section>
@@ -3265,7 +3037,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                     {/* Resuming: the status row says what to do (choose the same file, or why it cannot continue), so
                         the heading line only carries the two ways out, small enough not to push the form down. */}
                     <div className={`writer-section-heading ${selectedResumeDraft ? 'writer-section-heading-split' : ''}`}>
-                        <h3>{resumeSelectionActive ? '같은 영상·음성 파일 선택' : '영상·음성 파일'}</h3>
+                        <h3>{resumeSelectionActive ? '같은 영상·음성 파일 선택' : '영상·음성 파일'}<span className="writer-required-mark" aria-hidden="true">*</span></h3>
                         {selectedResumeDraft && (
                             <div className="writer-resume-actions">
                                 {!selectedResumeDraftActive && (

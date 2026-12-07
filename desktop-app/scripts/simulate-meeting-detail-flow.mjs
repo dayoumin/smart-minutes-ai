@@ -2570,6 +2570,8 @@ const run = async () => {
     await page.getByRole('button', { name: '회의 정보 수정', exact: true }).click();
     await page.getByRole('textbox', { name: '회의 제목', exact: true }).fill('재열기 검증 회의록');
     await page.getByRole('textbox', { name: '회의 목적', exact: true }).fill('수정 내용과 생성 결과의 재열기 보존');
+    // Participants moved from the new-record form to here (2026-12-07); they feed the next organize run.
+    await page.getByRole('textbox', { name: '참석자', exact: true }).fill('김검토, 이수정');
     await Promise.all([
       page.waitForResponse(response => response.url().endsWith(`/${jobId}/sync-record`)),
       page.getByRole('button', { name: '저장', exact: true }).click(),
@@ -2581,6 +2583,8 @@ const run = async () => {
     assert.equal(savedBeforeReopen.topicSections.length, 2);
     assert.equal(syncBodies.at(-1).editedDisplaySegments[0].text, reopenedText);
     assert.equal(syncBodies.at(-1).title, '재열기 검증 회의록');
+    assert.equal(savedBeforeReopen.participants, '김검토, 이수정');
+    assert.equal(syncBodies.at(-1).participants, '김검토, 이수정', 'the engine copy receives the edited participants');
     await page.getByText('다른 회의록', { exact: true }).first().click();
     await page.getByRole('heading', { name: '다른 회의록', exact: true }).waitFor();
     assert.deepEqual(await readStoredMeeting(otherMeetingId), otherBeforeReopen);
@@ -2599,6 +2603,88 @@ const run = async () => {
     assert.equal(exportBodies.at(-1).displaySegments[0].text, reopenedText);
     assert.equal(exportBodies.at(-1).exportScope, 'transcript');
     assert.match(exportBodies.at(-1).title, /^재열기 검증 회의록/);
+    await page.locator('.tab-list').getByRole('tab', { name: '기록 정리' }).click();
+    // 주요 용어 moved from 새 회의록 to 기록 정리 (2026-12-07): a summary reference saved on the meeting and sent
+    // with the meeting (organize and export requests carry the record), never to speech recognition.
+    const keyTermsButton = page.getByRole('button', { name: '주요 용어', exact: true });
+    await keyTermsButton.click();
+    const keyTermsDialog = page.getByRole('dialog', { name: '주요 용어' });
+    await keyTermsDialog.waitFor({ timeout: 10000 });
+    const keyTermInput = keyTermsDialog.getByLabel('용어', { exact: true });
+    assert.equal(await page.evaluate(() => document.activeElement?.closest('dialog')?.querySelector('h2')?.textContent), '주요 용어');
+    const keyTermChips = keyTermsDialog.locator('.writer-term-chip');
+    // A comma turns the text before it into a chip; a repeat is not added twice; numeric commas are kept.
+    await keyTermInput.fill('수산과학원,연근해 자원조사,수산과학원,체장');
+    assert.deepEqual(await keyTermChips.allTextContents(), ['수산과학원', '연근해 자원조사']);
+    await keyTermInput.press('Enter');
+    await keyTermInput.pressSequentially('1,000,');
+    await keyTermInput.press('Enter');
+    assert.deepEqual(await keyTermChips.allTextContents(), ['수산과학원', '연근해 자원조사', '체장', '1,000']);
+    // Backspace on an empty box removes the last chip; the x button removes a chosen one and keeps focus.
+    await keyTermInput.press('Backspace');
+    await keyTermsDialog.getByRole('button', { name: '체장 용어 삭제' }).click();
+    assert.deepEqual(await keyTermChips.allTextContents(), ['수산과학원', '연근해 자원조사']);
+    assert.equal(await keyTermInput.evaluate(element => element === document.activeElement), true);
+    // A 40-character term and its delete action fit the dialog.
+    const longTerm = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCD';
+    await keyTermInput.fill(longTerm);
+    await keyTermInput.press('Enter');
+    const longTermFit = await keyTermsDialog.evaluate(dialog => {
+      const field = dialog.querySelector('.writer-term-input');
+      const chip = [...dialog.querySelectorAll('.writer-term-chip')].at(-1);
+      const remove = chip.querySelector('button').getBoundingClientRect();
+      const fieldRect = field.getBoundingClientRect();
+      return field.scrollWidth - field.clientWidth <= 1 && remove.right <= fieldRect.right + 1;
+    });
+    assert.equal(longTermFit, true, 'a 40-character term and its delete action fit the key-term box');
+    await keyTermsDialog.getByRole('button', { name: `${longTerm} 용어 삭제` }).click();
+    // A saved glossary adds its terms.
+    await keyTermsDialog.getByRole('button', { name: '새 용어집', exact: true }).click();
+    const glossaryDialog = page.getByRole('dialog', { name: '새 용어집' });
+    await glossaryDialog.getByLabel('용어집 이름').fill('기술 회의');
+    await glossaryDialog.getByRole('button', { name: '용어 추가' }).click();
+    await glossaryDialog.getByRole('textbox', { name: '용어 1', exact: true }).fill('1,000톤');
+    await glossaryDialog.getByRole('button', { name: '저장', exact: true }).click();
+    await glossaryDialog.waitFor({ state: 'hidden' });
+    assert.deepEqual(await keyTermChips.allTextContents(), ['수산과학원', '연근해 자원조사', '1,000톤']);
+    // Escape in the nested glossary dialog closes only that dialog; the key-term edits stay.
+    await keyTermsDialog.getByRole('button', { name: '용어집 편집', exact: true }).click();
+    await page.getByRole('dialog', { name: '용어집 편집' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog', { name: '용어집 편집' }).waitFor({ state: 'hidden' });
+    assert.equal(await keyTermsDialog.isVisible(), true, 'the key-term dialog stays open');
+    assert.deepEqual(await keyTermChips.allTextContents(), ['수산과학원', '연근해 자원조사', '1,000톤']);
+    // 취소 keeps the meeting unchanged.
+    await keyTermsDialog.getByRole('button', { name: '취소', exact: true }).click();
+    await keyTermsDialog.waitFor({ state: 'hidden' });
+    assert.equal(await keyTermsButton.evaluate(element => element === document.activeElement), true, 'focus returns to 주요 용어');
+    await keyTermsButton.click();
+    await keyTermsDialog.waitFor({ timeout: 10000 });
+    assert.equal(await keyTermChips.count(), 0, 'a cancelled edit is not kept');
+    await keyTermInput.fill('수산과학원, 연근해 자원조사');
+    if (process.env.QA_OUTPUT_DIR) {
+      await mkdir(process.env.QA_OUTPUT_DIR, { recursive: true });
+      await page.screenshot({ path: resolve(process.env.QA_OUTPUT_DIR, 'meeting-key-terms-dialog.png') });
+    }
+    await keyTermsDialog.getByRole('button', { name: '저장', exact: true }).click();
+    await keyTermsDialog.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: '주요 용어 2개', exact: true }).waitFor({ timeout: 10000 });
+    if (process.env.QA_OUTPUT_DIR) {
+      await page.screenshot({ path: resolve(process.env.QA_OUTPUT_DIR, 'meeting-key-terms-saved.png') });
+    }
+
+    const keyTermsSaved = await readStoredMeeting(meetingId);
+    assert.deepEqual(keyTermsSaved.termGlossaries.filter(glossary => glossary.id === 'meeting-key-terms')
+      .flatMap(glossary => glossary.entries.map(entry => entry.canonical)), ['수산과학원', '연근해 자원조사']);
+    assert.equal(keyTermsSaved.transcriptEditMeta.topicSectionsOutdated, true, 'existing results are marked as made before the terms');
+    const exportsBeforeKeyTerms = exportBodies.length;
+    await page.locator('.tab-list').getByRole('tab', { name: '대화록', exact: true }).click();
+    await page.getByRole('button', { name: '대화록 TXT 파일을 다운로드 폴더에 저장', exact: true }).click();
+    await page.getByRole('button', { name: '파일 저장', exact: true }).click();
+    for (let attempt = 0; attempt < 100 && exportBodies.length === exportsBeforeKeyTerms; attempt += 1) await sleep(50);
+    assert.deepEqual((exportBodies.at(-1).termGlossaries ?? []).filter(glossary => glossary.id === 'meeting-key-terms')
+      .flatMap(glossary => glossary.entries.map(entry => entry.canonical)), ['수산과학원', '연근해 자원조사'],
+      'the meeting record sent to the engine carries the saved key terms');
     console.log('ok - meeting detail flow simulation (cross-meeting completion, edit/reopen and latest export payload)');
   } catch (error) {
     console.error(error);

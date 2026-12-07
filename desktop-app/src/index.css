@@ -2210,38 +2210,7 @@
     margin-block: -0.25rem;
   }
 
-  /* Optional fields expand only inside the information column. */
-  .writer-optional-toggle {
-    @apply inline-flex min-h-8 items-center gap-1 self-start rounded-sm p-0 text-sm font-medium leading-5 text-left;
-    border: 0;
-    background: transparent;
-    color: var(--brand-primary);
-  }
-
-  .writer-optional-toggle:hover {
-    color: var(--brand-primary-hover);
-  }
-
-  .writer-optional-toggle:focus-visible {
-    outline: 2px solid var(--focus-ring-color);
-    outline-offset: 2px;
-  }
-
-  .writer-optional-mark {
-    @apply text-xs font-normal;
-    color: var(--text-muted);
-  }
-
-  .writer-optional-fields {
-    @apply grid gap-6 border-t pt-6;
-    border-color: var(--border-default);
-  }
-
-  .writer-optional-fields[hidden] {
-    display: none;
-  }
-
-  /* Key terms: chips inside an input-looking box, with numeric commas preserved. */
+  /* Key terms (KeyTermsDialog): chips inside an input-looking box, with numeric commas preserved. */
   .writer-term-input {
     @apply flex h-auto min-h-10 flex-wrap items-center gap-1.5 py-1.5;
   }
@@ -2322,7 +2291,8 @@
     @apply text-sm font-semibold text-foreground;
   }
 
-  .writer-required-mark { margin-left:4px;font-size:12px;font-weight:400;color:var(--text-muted); }
+  /* 2026-12-08 user decision: required fields carry a visual * (hidden from screen readers; aria-required says it). */
+  .writer-required-mark { margin-left:2px;font-size:14px;font-weight:600;color:var(--status-error-fg); }
 
   .file-drop-zone {
     @apply relative flex min-h-[13.75rem] cursor-pointer flex-col justify-center border border-dashed p-6 transition-colors;
@@ -3284,6 +3254,11 @@
 
   .detail-context-menu-wrap {
     @apply relative shrink-0;
+  }
+
+  /* 주요 용어 beside 정리 기준: same height as the criteria controls. */
+  .detail-key-terms-button {
+    @apply h-10 shrink-0 gap-1.5 whitespace-nowrap px-3 text-sm;
   }
 
   .detail-context-menu-button {

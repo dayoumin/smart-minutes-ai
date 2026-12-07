@@ -401,23 +401,13 @@ const runScenario = async (
     await assertProjectPage(page);
     const writerSectionHeadings = await page.locator('.writer-section-heading h3').allTextContents();
     // Meeting information is a labelled region without a visible heading since a1307b8.
-    assert.equal(writerSectionHeadings[0], '영상·음성 파일');
+    assert.equal(writerSectionHeadings[0], '영상·음성 파일*', 'the file heading carries the required mark');
     await page.getByRole('region', { name: '회의 정보' }).waitFor({ timeout: 10000 });
     await page.locator('.writer-local-promise').getByText(LOCAL_PROMISE, { exact: true }).waitFor({ timeout: 10000 });
     const titleInput = page.getByLabel('회의 제목', { exact: true });
     await page.getByLabel('회의 목적', { exact: true }).fill('분석 중 중지와 취소 동작 확인');
-    // Combine a selected glossary with a term left in the input field.
-    await page.getByRole('button', { name: '참석자·주요 용어 (선택)' }).click();
-    await page.getByLabel('참석자 (선택)').fill('김수산, 이자원');
-    await page.getByRole('button', { name: '새 용어집', exact: true }).click();
-    const glossaryDialog = page.getByRole('dialog', { name: '새 용어집' });
-    await glossaryDialog.getByLabel('용어집 이름').fill('분석 중지 실험');
-    await glossaryDialog.getByRole('button', { name: '용어 추가' }).click();
-    await glossaryDialog.getByRole('textbox', { name: '용어 1', exact: true }).fill('연근해 자원조사');
-    await glossaryDialog.getByRole('button', { name: '저장', exact: true }).click();
-    await glossaryDialog.waitFor({ state: 'hidden' });
-    const keyTermInput = page.getByLabel('주요 용어 (선택)');
-    await keyTermInput.fill('수산과학원');
+    // Participants and key terms are edited after analysis in the meeting detail (2026-12-07).
+    assert.equal(await page.getByLabel('참석자 (선택)').count(), 0);
     const fileChooserPromise = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: /영상 또는 음성 파일 선택/ }).press('Enter');
     const fileChooser = await fileChooserPromise;
@@ -518,16 +508,14 @@ const runScenario = async (
     assert.equal(analyzeJobId, null, 'analysis request should wait for model status');
     releaseModelStatusResponse();
     await analyzeStarted;
-    // The analysis request carries both optional inputs; key terms travel as the reserved per-meeting glossary.
-    assert.equal(analyzeOptionalFields.participants, '김수산, 이자원');
-    assert.equal(analyzeOptionalFields.termGlossaries.length, 1);
-    assert.equal(analyzeOptionalFields.termGlossaries[0].id, 'meeting-key-terms');
-    assert.deepEqual(analyzeOptionalFields.termGlossaries[0].entries.map(entry => entry.canonical), ['연근해 자원조사', '수산과학원']);
-    assert.deepEqual(analyzeOptionalFields.sttHotwords, ['연근해 자원조사', '수산과학원']);
+    // A new analysis sends no participants, key terms or speech-recognition hints (2026-12-07).
+    assert.equal(analyzeOptionalFields.participants ?? '', '');
+    assert.equal(analyzeOptionalFields.termGlossaries.length, 0);
+    assert.deepEqual(analyzeOptionalFields.sttHotwords, []);
     const runningDraft = (await readLocalStorageJson(page, 'analysisResumeDrafts') ?? []).find(draft => draft.jobId === analyzeJobId);
-    assert.equal(runningDraft?.participants, '김수산, 이자원', 'the resume draft keeps participants');
-    assert.deepEqual(runningDraft?.termGlossaries?.[0]?.entries?.map(entry => entry.canonical), ['연근해 자원조사', '수산과학원']);
-    assert.deepEqual(runningDraft?.sttHotwords, ['연근해 자원조사', '수산과학원']);
+    assert.equal(runningDraft?.participants ?? '', '', 'the resume draft has no participants');
+    assert.deepEqual(runningDraft?.termGlossaries ?? [], []);
+    assert.deepEqual(runningDraft?.sttHotwords, []);
     if (delayPartialDuringCancel) await partialRequested;
     const stopMenuButton = page.getByRole('button', { name: '중지/취소' });
     await stopMenuButton.waitFor({ timeout: 10000 });

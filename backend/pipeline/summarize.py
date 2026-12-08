@@ -7,6 +7,7 @@ from collections.abc import Callable
 from config_normalization import is_local_summary_model_path
 from generation_gateway import classify_generation_exception, failure_for_code, generate_ollama_text, generation_response_schema
 from pipeline.summary_evidence import InvalidNotes, summarize_with_evidence
+from pipeline.summary_schedule import ScheduleEvidence
 
 
 EMPTY_SUMMARY = {
@@ -274,6 +275,7 @@ def _build_prompt(
     *,
     merging_partials: bool = False,
     compact: bool = False,
+    schedule_prompt: str = "",
 ) -> str:
     scope = "partial summaries" if merging_partials else "partial transcript" if partial else "transcript"
     context_block = _meeting_context_block(meeting_context)
@@ -299,6 +301,7 @@ Do not invent facts. If the transcript is too short or unclear, put that in need
 {recovery}
 
 {ATTRIBUTION_RULES}
+{schedule_prompt}
 
 Required JSON schema:
 {schema}
@@ -328,6 +331,14 @@ def _summary_has_content(summary: dict) -> bool:
     return False
 
 
+def _summary_schedule_conflict(summary: dict, schedule: ScheduleEvidence) -> bool:
+    return schedule.contradicts(
+        summary.get("title", ""), summary.get("overview", ""),
+        *summary.get("topics", []), *summary.get("decisions", []),
+        *summary.get("actions", []), *summary.get("needs_check", []),
+    )
+
+
 def _generate_summary_once(
     model_name: str,
     prompt: str,
@@ -335,6 +346,7 @@ def _generate_summary_once(
     retry_prompt: str,
     stage: str,
     generate_text,
+    schedule: ScheduleEvidence,
     diagnostic_callback=None,
 ) -> dict:
     attempt_uncertainties: list[str] = []
@@ -363,10 +375,16 @@ def _generate_summary_once(
                     if isinstance(values, list) else []
                 )
             normalized = _normalize_summary(cleaned)
-            for value in normalized["needs_check"]:
-                if value.strip() not in attempt_uncertainties:
-                    attempt_uncertainties.append(value.strip())
         valid = isinstance(parsed, dict) and _summary_has_content(parsed) and _summary_has_content(normalized)
+        if _summary_schedule_conflict(normalized, schedule):
+            _summary_diagnostic(diagnostic_callback, "rejected", stage=stage, attempt=attempt, reason="schedule_conflict")
+            continue
+        if valid and schedule.omits_confirmation(*normalized["decisions"]):
+            _summary_diagnostic(diagnostic_callback, "rejected", stage=stage, attempt=attempt, reason="confirmed_schedule_missing")
+            continue
+        for value in normalized.get("needs_check", []):
+            if value.strip() not in attempt_uncertainties:
+                attempt_uncertainties.append(value.strip())
         logging.info(
             "Summary response stage=%s attempt=%s response_chars=%s root_type=%s has_content=%s",
             stage, attempt, len(response_text), type(parsed).__name__, valid,
@@ -812,6 +830,18 @@ def _meeting_report_from_response(data, template: dict | None = None) -> dict:
     return {"content": content, "sections": sections}
 
 
+def _report_matches_schedule(report: dict, schedule: ScheduleEvidence) -> bool:
+    sections = report["sections"]
+    decision_sections = [item for item in sections if _report_section_key(item["title"]) == "결정사항"]
+    main_sections = decision_sections or [
+        item for item in sections if _report_section_key(item["title"]) not in {"확인 필요", "참고"}
+    ]
+    required_text = [item["content"] for item in main_sections] or [report["content"]]
+    return not schedule.contradicts(
+        report["content"], *(text for item in sections for text in (item["title"], item["content"]))
+    ) and not schedule.omits_confirmation(*required_text)
+
+
 def _fallback_speaker_context_from_segments(transcript_segments: list[dict]) -> list[dict]:
     by_speaker: dict[str, dict] = {}
     for segment in transcript_segments:
@@ -854,6 +884,7 @@ def generate_meeting_report(
     if not transcript_text.strip():
         return {}
 
+    schedule = ScheduleEvidence(transcript_text, str((meeting_context or {}).get("date") or ""))
     template = report_template if isinstance(report_template, dict) else {}
     section_names = _report_template_section_names(template)
     if not section_names:
@@ -866,6 +897,7 @@ Use the transcript as source of truth and the organized notes as the main struct
 Apply the report template exactly when possible. Use the required section titles in the same order and do not add unrelated section titles. Do not invent facts.
 Return strict JSON only. Do not wrap it in Markdown.
 Write all JSON values in Korean unless a source term must remain in English.
+{schedule.prompt}{schedule.confirmation_prompt}
 
 {context_block}\
 Required JSON schema:
@@ -897,7 +929,11 @@ Transcript:
 """
     data = _generate_json_once(model_name_or_path, prompt)
     report = _meeting_report_from_response(data, template)
-    if report.get("content") and report.get("sections") and not _report_needs_template_retry(report, template):
+    if (
+        report["content"] and report["sections"]
+        and not _report_needs_template_retry(report, template)
+        and _report_matches_schedule(report, schedule)
+    ):
         return report
 
     retry_prompt = f"""Return only valid JSON for a Korean meeting report.
@@ -905,6 +941,7 @@ Use exactly these top-level keys: "content" and "sections".
 The "sections" array must follow this order:
 {json.dumps(section_names, ensure_ascii=False)}
 Use these section titles as the final report section titles. Do not add unrelated section titles.
+{schedule.prompt}{schedule.confirmation_prompt}
 
 Schema:
 {{"content":"", "sections":[{{"title":"", "content":""}}]}}
@@ -926,7 +963,10 @@ Transcript:
 {_trim_followup_transcript(transcript_text, 7000)}
 """
     retry_data = _generate_json_once(model_name_or_path, retry_prompt)
-    return _meeting_report_from_response(retry_data, template)
+    report = _meeting_report_from_response(retry_data, template)
+    if not _report_matches_schedule(report, schedule):
+        raise failure_for_code("invalid_model_response")
+    return report
 
 
 def generate_topic_sections(
@@ -1227,6 +1267,7 @@ def summarize_meeting(
     if not transcript_text.strip():
         return _error_summary("회의록", "요약할 transcript가 없습니다.")
 
+    schedule = ScheduleEvidence(transcript_text, str((meeting_context or {}).get("date") or ""))
     local_model = os.path.exists(model_name_or_path) or is_local_summary_model_path(model_name_or_path)
     if local_model and not os.path.exists(model_name_or_path):
         failure = failure_for_code("model_missing")
@@ -1258,7 +1299,12 @@ def summarize_meeting(
             return provider(model, prompt)
 
         def generate_summary(source: str, *, stage: str, partial: bool = False, merging_partials: bool = False) -> dict:
-            arguments = {"partial": partial, "meeting_context": meeting_context, "merging_partials": merging_partials}
+            arguments = {
+                "partial": partial,
+                "meeting_context": meeting_context,
+                "merging_partials": merging_partials,
+                "schedule_prompt": schedule.prompt + schedule.confirmation_prompt,
+            }
             _summary_diagnostic(diagnostic_callback, "stage_input", stage=stage, source=source)
             return _generate_summary_once(
                 model_name_or_path,
@@ -1266,12 +1312,27 @@ def summarize_meeting(
                 retry_prompt=_build_prompt(source, **arguments, compact=True),
                 stage=stage,
                 generate_text=bounded_generate,
+                schedule=schedule,
                 diagnostic_callback=diagnostic_callback,
             )
 
         if len(transcript_text) > MAX_DIRECT_SUMMARY_CHARS:
+            def split_for_evidence(source, max_chars):
+                units = _split_text_for_summary(source, max_chars=max_chars)
+                if schedule.confirmation_span is None or any(schedule.has_confirmation(unit) for unit in units):
+                    return units
+                start, end = schedule.confirmation_span
+                return [
+                    *_split_text_for_summary(source[:start], max_chars=max_chars),
+                    source[start:end],
+                    *_split_text_for_summary(source[end:], max_chars=max_chars),
+                ]
+
             def structured_request(prompt, *, stage, source, schema, validate, recover=None):
                 _summary_diagnostic(diagnostic_callback, "stage_input", stage=stage, source=source)
+                needs_confirmation = stage.startswith("partial-") and schedule.has_confirmation(source)
+                if needs_confirmation:
+                    prompt += "\n" + schedule.confirmation_prompt
                 current_prompt = prompt
                 attempt_concerns = []
 
@@ -1283,6 +1344,22 @@ def summarize_meeting(
                                 values.append(concern)
                     return adopted
 
+                def check_schedule(adopted):
+                    notes = adopted.get("notes", [])
+                    text = [adopted.get("title", ""), adopted.get("overview", ""), *adopted.get("needs_check", [])]
+                    text.extend(group["topic"] for group in adopted.get("groups", []))
+                    for note in notes:
+                        text.extend((note["topic"], note["text"]))
+                        for key in ("problems", "goals", "opposing", "conditions"):
+                            text.extend(item["text"] for item in note[key])
+                    if schedule.contradicts(*text):
+                        raise InvalidNotes("schedule_conflict")
+                    if needs_confirmation and schedule.omits_confirmation(
+                        *(note["text"] for note in notes if note["kind"] == "decision")
+                    ):
+                        raise InvalidNotes("confirmed_schedule_missing")
+                    return adopted
+
                 for attempt in (1, 2):
                     logging.info("Summary request stage=%s attempt=%s input_chars=%s", stage, attempt, len(current_prompt))
                     _summary_diagnostic(diagnostic_callback, "request", stage=stage, attempt=attempt, prompt=current_prompt, response_schema=schema)
@@ -1292,17 +1369,18 @@ def summarize_meeting(
                     parsed = _parse_llm_json(raw)
                     if isinstance(parsed, dict) and isinstance(parsed.get("needs_check"), list):
                         for concern in parsed["needs_check"]:
-                            if isinstance(concern, str) and concern.strip() and len(concern) <= 600 and concern.strip() not in attempt_concerns:
+                            if (isinstance(concern, str) and concern.strip() and len(concern) <= 600
+                                    and concern.strip() not in attempt_concerns and not schedule.contradicts(concern)):
                                 attempt_concerns.append(concern.strip())
                     try:
-                        adopted = keep_concerns(validate(parsed))
+                        adopted = check_schedule(keep_concerns(validate(parsed)))
                     except InvalidNotes as exc:
                         reason = str(exc)
                         # Reasons are fixed validator codes, never model/source text.
                         logging.info("Summary response stage=%s attempt=%s invalid_contract=%s", stage, attempt, reason)
                         _summary_diagnostic(diagnostic_callback, "rejected", stage=stage, attempt=attempt, reason=reason)
                         if attempt == 2 and reason == "coverage_mismatch" and recover is not None:
-                            adopted = keep_concerns(recover(parsed))
+                            adopted = check_schedule(keep_concerns(recover(parsed)))
                             _summary_diagnostic(diagnostic_callback, "deterministic_grouping", stage=stage, summary=adopted)
                             _summary_diagnostic(diagnostic_callback, "accepted", stage=stage, attempt=attempt, summary=adopted, origin="deterministic_grouping")
                             return adopted
@@ -1313,13 +1391,15 @@ def summarize_meeting(
                 raise failure_for_code("invalid_model_response")
 
             result = _normalize_summary(summarize_with_evidence(
-                transcript_text, split_text=_split_text_for_summary, request=structured_request,
-                context=ATTRIBUTION_RULES + _meeting_context_block(meeting_context),
+                transcript_text, split_text=split_for_evidence, request=structured_request,
+                context=ATTRIBUTION_RULES + schedule.prompt + _meeting_context_block(meeting_context),
                 merge_chars=SUMMARY_MERGE_CHARS, max_rounds=SUMMARY_MAX_REDUCTION_ROUNDS,
                 diagnostic=lambda event, **data: _summary_diagnostic(diagnostic_callback, event, **data),
             ))
         else:
             result = generate_summary(transcript_text, stage="direct")
+        if _summary_schedule_conflict(result, schedule) or schedule.omits_confirmation(*result["decisions"]):
+            raise failure_for_code("invalid_model_response")
         typed_only_names = _typed_only_name_check(meeting_context, transcript_segments)
         if typed_only_names is not None:
             result["actions"] = _without_typed_action_owners(result["actions"], typed_only_names)

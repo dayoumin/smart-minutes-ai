@@ -21,6 +21,115 @@ from pipeline.summarize import (  # noqa: E402
 from generation_gateway import GenerationFailure  # noqa: E402
 
 
+class ScheduleGroundingTest(unittest.TestCase):
+    segments = [{"speaker": "SPEAKER_00", "text": "다음 대면 검토 회의는 12월 21일 오전 10시로 확정하겠습니다."}]
+
+    def test_summary_retries_a_conflicting_time_even_in_needs_check(self):
+        conflicting = {
+            "overview": "다음 회의 일정을 잡았습니다.",
+            "decisions": [],
+            "needs_check": ["12 월 21 일 오후 10 시가 맞는지 확인합니다."],
+        }
+        grounded = {"overview": "검토 회의 일정을 확정했습니다.", "decisions": ["다음 회의는 12월 21일 10:00입니다."]}
+        with patch("pipeline.summarize.generate_ollama_text", side_effect=map(json.dumps, [conflicting, grounded])) as generate:
+            summary = summarize_meeting(self.segments, "local-test")
+        self.assertEqual(generate.call_count, 2)
+        self.assertEqual(summary["decisions"], grounded["decisions"])
+        self.assertEqual(summary["needs_check"], [])
+
+    def test_summary_retries_when_it_omits_an_explicitly_confirmed_time(self):
+        missing = {"overview": "다음 회의를 확정했습니다."}
+        grounded = {**missing, "decisions": ["검토 회의는 12월 21일 오전 10시입니다."]}
+        with patch("pipeline.summarize.generate_ollama_text", side_effect=map(json.dumps, [missing, grounded])) as generate:
+            summary = summarize_meeting(self.segments, "local-test")
+        self.assertEqual(generate.call_count, 2)
+        self.assertEqual(summary["decisions"], grounded["decisions"])
+
+    def test_report_retries_when_sections_disagree_with_the_transcript(self):
+        template = {"sections": ["주요 논의", "결정사항"]}
+        sections = [
+            {"title": "주요 논의", "content": "다음 회의는 12월 21일 22:00에 엽니다."},
+            {"title": "결정사항", "content": "12월 21일 오전 10시로 확정했습니다."},
+        ]
+        wrong = {"content": "검토 회의 일정입니다.", "sections": sections}
+        correct = {**wrong, "sections": [{**sections[0], "content": "검토 회의를 열기로 했습니다."}, sections[1]]}
+        with patch("pipeline.summarize._generate_json_once", side_effect=[wrong, correct]) as generate:
+            result = generate_meeting_report(self.segments, {}, report_template=template)
+        self.assertEqual(generate.call_count, 2)
+        self.assertEqual(result["sections"], correct["sections"])
+
+    def test_report_rejects_a_persistent_conflict_in_the_exported_intro(self):
+        report = {
+            "content": "12월 21일 오후 10시에 회의합니다.",
+            "sections": [{"title": "결정사항", "content": "12월 21일 오전 10시에 회의합니다."}],
+        }
+        with patch("pipeline.summarize._generate_json_once", return_value=report) as generate:
+            with self.assertRaises(GenerationFailure):
+                generate_meeting_report(self.segments, {})
+        self.assertEqual(generate.call_count, 2)
+
+    def test_summary_rejects_another_day_a_different_clock_and_denial(self):
+        incorrect_overviews = (
+            "다음 회의는 12월 22일 오전 10시입니다.",
+            "다음 회의는 12월 21일\n밤 10시입니다.",
+            "다음 회의는 12월 21일 10:00 PM입니다.",
+            "12월 21일 오전 10시로 확정하지 않았습니다.",
+        )
+        for overview in incorrect_overviews:
+            with self.subTest(overview=overview):
+                payload = {"overview": overview, "decisions": ["12월 21일 오전 10시에 회의합니다."]}
+                with patch("pipeline.summarize.generate_ollama_text", return_value=json.dumps(payload)) as generate:
+                    summary = summarize_meeting(self.segments, "local-test")
+                self.assertEqual(generate.call_count, 2)
+                self.assertEqual(summary["generation_error_detail"], "invalid_model_response")
+
+    def test_summary_keeps_the_confirmed_time_after_a_rejected_proposal(self):
+        segments = [
+            {"text": "다음 회의는 12월 21일 오후 10시는 어렵습니다."},
+            *self.segments,
+            {"text": "다음으로 예산 담당자 변경을 논의합니다."},
+        ]
+        wrong = {"decisions": ["다음 회의는 12월 21일 22:00로 확정"]}
+        correct = {
+            "overview": "12월 21일 오후 10시는 어려운 후보였습니다.",
+            "decisions": ["다음 회의는 12월 21일 오전 10시로 확정"],
+        }
+        with patch("pipeline.summarize.generate_ollama_text", side_effect=map(json.dumps, [wrong, correct])) as generate:
+            summary = summarize_meeting(segments, "local-test")
+        self.assertEqual(generate.call_count, 2)
+        self.assertEqual(summary["decisions"], correct["decisions"])
+
+    def test_report_respects_a_template_without_a_decisions_section(self):
+        report = {
+            "content": "다음 회의는 12월 21일 오전 10시로 확정했습니다.",
+            "sections": [{"title": "확인 필요", "content": "장소를 확인합니다."}],
+        }
+        with patch("pipeline.summarize._generate_json_once", return_value=report) as generate:
+            result = generate_meeting_report(self.segments, {}, report_template={"sections": ["확인 필요"]})
+        self.assertEqual(generate.call_count, 1)
+        self.assertEqual(result, report)
+
+    def test_conditional_confirmation_does_not_require_a_decision(self):
+        source = [{"text": "장소가 가능하면 다음 회의는 12월 21일 오전 10시로 확정하겠습니다."}]
+        payload = {"overview": "장소 확인 뒤 일정을 결정할 예정입니다.", "decisions": []}
+        with patch("pipeline.summarize.generate_ollama_text", return_value=json.dumps(payload)) as generate:
+            summary = summarize_meeting(source, "local-test")
+        self.assertEqual(generate.call_count, 1)
+        self.assertEqual(summary["overview"], payload["overview"])
+
+    def test_an_unrelated_action_can_join_its_date_and_time_from_separate_sentences(self):
+        source = [*self.segments, {"text": "자료 제출 날짜는 12월 22일입니다. 시간은 오전 11시입니다."}]
+        payload = {
+            "overview": "회의와 자료 제출 일정을 기록합니다.",
+            "decisions": ["다음 회의는 12월 21일 오전 10시입니다."],
+            "actions": ["자료 제출: 12월 22일 오전 11시"],
+        }
+        with patch("pipeline.summarize.generate_ollama_text", return_value=json.dumps(payload)) as generate:
+            summary = summarize_meeting(source, "local-test")
+        self.assertEqual(generate.call_count, 1)
+        self.assertEqual(summary["actions"], payload["actions"])
+
+
 class SummaryAttributionTest(unittest.TestCase):
     def assert_attribution_rules(self, prompt: str) -> None:
         self.assertIn("Speaker labels identify who spoke, not who a remark describes", prompt)

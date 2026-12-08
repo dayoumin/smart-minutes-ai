@@ -15,17 +15,19 @@ interface AppToastProps {
     message: string;
     tone?: AppToastTone;
     actionLabel?: string;
+    actionDisabled?: boolean;
     onAction?: () => void;
     closeLabel?: string;
     /** Defaults to `alert` for an error and `status` otherwise. Pass `status` when the same failure is already an alert on its own line. */
     announce?: 'alert' | 'status';
-    onClose: () => void;
+    onClose?: () => void;
 }
 
 export const AppToast: React.FC<AppToastProps> = ({
     message,
     tone = 'neutral',
     actionLabel,
+    actionDisabled,
     onAction,
     closeLabel = '알림 닫기',
     announce = tone === 'error' ? 'alert' : 'status',
@@ -42,18 +44,21 @@ export const AppToast: React.FC<AppToastProps> = ({
             <button
                 type="button"
                 className="operation-toast-action"
-                onClick={onAction}
+                aria-disabled={actionDisabled || undefined}
+                onClick={actionDisabled ? undefined : onAction}
             >
                 {actionLabel}
             </button>
         )}
-        <button
-            type="button"
-            className="operation-toast-close"
-            aria-label={closeLabel}
-            onClick={onClose}
-        >
-            <X size={14} />
-        </button>
+        {onClose && (
+            <button
+                type="button"
+                className="operation-toast-close"
+                aria-label={closeLabel}
+                onClick={onClose}
+            >
+                <X size={14} />
+            </button>
+        )}
     </div>
 );

@@ -19,6 +19,25 @@ export const FailedAction: Story = {
     parameters: { docs: { description: { story: '알림으로만 전하는 실패는 닫을 때까지 두고 `alert`로 알립니다. 수명은 화면이 맡으며, 여기서는 모양과 역할만 확인합니다.' } } },
     render: () => <AppToast tone="error" message="저장 폴더를 열지 못했습니다." onClose={fn()} />,
 };
+export const TemplateRestoreFailure: Story = {
+    name: '양식 복원 실패 · 다시 시도',
+    render: () => (
+        <AppToast
+            tone="error"
+            message="“이사회 보고” 복원에 실패했습니다."
+            actionLabel="다시 시도"
+            onAction={fn()}
+            closeLabel="복원 알림 닫기"
+            onClose={fn()}
+        />
+    ),
+};
+export const TemplateRestoring: Story = {
+    name: '양식 복원 중',
+    render: () => (
+        <AppToast message="“이사회 보고” 복원 중입니다." actionLabel="복원 중" actionDisabled onAction={fn()} />
+    ),
+};
 export const RepeatedFailure: Story = {
     name: '줄에 남는 실패 · 한 번만 알림',
     parameters: { docs: { description: { story: '같은 실패가 탭의 상태 줄이나 처리 상태에 계속 보이면 알림은 한 번만 띄우고 스스로 닫습니다. 그 줄이 이미 `alert`이므로 알림은 `status`로 둡니다.' } } },

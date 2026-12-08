@@ -3751,6 +3751,7 @@
 
   /* The detail screen is inert or covered behind the open 앱 메뉴 drawer, Settings and the update window, and so are
      its toasts: they wait out of sight instead of floating over the window or being clicked past its backdrop. */
+  body:has(.context-template-modal-backdrop) .app-toast-stack,
   body:has(.barorok-navigation[data-mode="overlay"], .settings-backdrop, .local-engine-pairing-backdrop) .meeting-history-toast-stack {
     display: none;
   }
@@ -3814,7 +3815,11 @@
     color: var(--status-current-fg);
   }
 
-  .operation-toast-action:hover {
+  .operation-toast-action[aria-disabled="true"] {
+    @apply cursor-default opacity-60;
+  }
+
+  .operation-toast-action:not([aria-disabled="true"]):hover {
     background-color: color-mix(in srgb, var(--status-current-border) 24%, transparent);
   }
 

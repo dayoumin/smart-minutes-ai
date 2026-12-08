@@ -252,6 +252,30 @@ const patchMeeting = async (page, patch) => page.evaluate(async ({ meetingId, pa
   db.close();
 }, { meetingId, patch });
 
+const failNextMeetingWrite = page => page.evaluate((id) => {
+  const originalPut = IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put = function (record, ...args) {
+    if (this.name === 'meetings' && record?.id === id) {
+      IDBObjectStore.prototype.put = originalPut;
+      throw new DOMException('Simulated meeting write failure', 'QuotaExceededError');
+    }
+    return originalPut.call(this, record, ...args);
+  };
+}, meetingId);
+
+const assertModalBlocksRetry = async (page, retry, previousBounds, dialog) => {
+  await dialog.waitFor({ timeout: 10000 });
+  assert.equal(await retry.count(), 0, 'retry leaves the accessible controls while the dialog is open');
+  const point = { x: previousBounds.x + previousBounds.width / 2, y: previousBounds.y + previousBounds.height / 2 };
+  assert.equal(await page.evaluate(({ x, y }) => Boolean(
+    document.elementFromPoint(x, y)?.closest('.context-template-modal-backdrop'),
+  ), point), true, 'the modal receives pointer hits at the former retry location');
+  await page.mouse.click(point.x, point.y);
+  await page.keyboard.press('Tab');
+  assert.equal(await dialog.evaluate(element => element.contains(document.activeElement)), true, 'keyboard focus stays in the dialog');
+  assert.equal(await retry.count(), 0, 'the background action stays unavailable after pointer and keyboard input');
+};
+
 const run = async () => {
   let server;
   let browser;
@@ -445,67 +469,81 @@ const run = async () => {
     assert.equal(await contextSelect.inputValue(), 'general');
     assert.equal(await page.getByLabel('선택한 정리 기준 설명').count(), 0);
 
-    // A restore that fails has no line of its own: its toast is an alert and stays until it is closed.
+    // Fail before saving the template, keep the action past the deletion toast's lifetime, then recover.
     await page.getByText('정리 맥락을 삭제했습니다.', { exact: true }).waitFor({ timeout: 10000 });
     await page.evaluate(() => {
       window.__realSetItem = Storage.prototype.setItem;
-      Storage.prototype.setItem = () => { throw new DOMException('quota', 'QuotaExceededError'); };
+      window.__templateWriteAttempts = 0;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === 'meetingContextTemplates') {
+          window.__templateWriteAttempts += 1;
+          throw new DOMException('Simulated template write failure', 'QuotaExceededError');
+        }
+        return window.__realSetItem.call(this, key, value);
+      };
     });
     await page.getByRole('button', { name: '되돌리기', exact: true }).click();
-    const restoreFailure = page.locator('.meeting-history-toast-stack .operation-toast').filter({ hasText: '복원하지 못했습니다. 잠시 후 다시 시도해 주세요.' });
+    const restoreFailure = page.locator('.meeting-history-toast-stack .operation-toast').filter({ hasText: '“이사회 보고” 복원에 실패했습니다.' });
+    const retry = restoreFailure.getByRole('button', { name: '다시 시도', exact: true });
     await restoreFailure.waitFor({ timeout: 10000 });
-    await page.evaluate(() => {
-      Storage.prototype.setItem = window.__realSetItem;
-      delete window.__realSetItem;
-    });
     assert.equal(await restoreFailure.getAttribute('role'), 'alert');
     assert.equal(await restoreFailure.getAttribute('aria-live'), 'assertive');
-    // 되돌리기 comes back beside the failure (8s life) so the restore can be tried again.
-    const retry = page.locator('.meeting-history-toast-stack').getByRole('button', { name: '되돌리기', exact: true });
-    await retry.waitFor({ timeout: 2000 });
-    const stackBoxes = await page.locator('.app-toast-stack .operation-toast').evaluateAll(nodes => nodes.map(node => {
-      const { top, bottom } = node.getBoundingClientRect();
-      return { top, bottom };
-    }));
-    assert.equal(stackBoxes.length, 2, 'the failure and 되돌리기 are both in the shared stack');
-    assert.ok(stackBoxes[1].top >= stackBoxes[0].bottom, `toasts stack without overlap: ${JSON.stringify(stackBoxes)}`);
+    assert.equal(await page.locator('.app-toast-stack .operation-toast').filter({ hasText: '“이사회 보고” 복원에 실패했습니다.' }).count(), 1);
     assert.equal(await page.locator('body > .operation-toast').count(), 0, 'no toast floats in a fixed layer of its own');
-    assert.equal(await contextSelect.inputValue(), 'general', 'a failed restore leaves the selection as it was');
+    await page.waitForTimeout(8500);
+    assert.equal(await retry.isEnabled(), true, 'the failed restore can still be retried after eight seconds');
     await retry.click();
-    await page.getByText('정리 맥락을 복원했습니다.', { exact: true }).waitFor({ timeout: 10000 });
-    assert.equal(await restoreFailure.count(), 0, 'the success replaces the failure toast');
-    assert.equal(await retry.count(), 0, 'a restore that worked leaves no 되돌리기');
-    assert.notEqual(await contextSelect.inputValue(), 'general', 'the retried restore selects the template again');
-
-    // Left alone, the failure outlives both the ordinary 5s toast and the 8s 되돌리기 beside it.
-    await page.getByRole('button', { name: '정리 기준 관리', exact: true }).click();
-    await page.getByRole('menuitem', { name: '삭제', exact: true }).click();
-    await page.getByRole('dialog', { name: '정리 맥락 삭제' }).getByRole('button', { name: '삭제', exact: true }).click();
     await retry.waitFor({ timeout: 10000 });
-    await page.evaluate(() => {
-      window.__realSetItem = Storage.prototype.setItem;
-      Storage.prototype.setItem = () => { throw new DOMException('quota', 'QuotaExceededError'); };
-    });
-    await retry.click();
-    await restoreFailure.waitFor({ timeout: 10000 });
+    assert.equal(await page.evaluate(() => window.__templateWriteAttempts), 2, 'retry reaches storage even when it still fails');
+    assert.equal(await contextSelect.inputValue(), 'general');
     await page.evaluate(() => {
       Storage.prototype.setItem = window.__realSetItem;
       delete window.__realSetItem;
+      delete window.__templateWriteAttempts;
     });
-    await page.waitForTimeout(8500);
-    assert.equal(await restoreFailure.count(), 1, 'a toast-only failure stays until it is closed');
-    assert.equal(await retry.count(), 0, '되돌리기 keeps its own 8s life');
-    // The detail screen's toast waits behind Settings instead of floating over the window, then is back.
-    assert.equal(await restoreFailure.isVisible(), true);
     await page.getByRole('complementary').getByRole('button', { name: '설정', exact: true }).click();
     await page.getByRole('dialog', { name: '설정', exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await restoreFailure.isVisible(), false, 'no detail toast over the Settings window');
     await page.getByRole('button', { name: '설정 닫기', exact: true }).click();
     await page.getByRole('dialog', { name: '설정', exact: true }).waitFor({ state: 'detached', timeout: 10000 });
-    assert.equal(await restoreFailure.isVisible(), true, 'the failure is still there after Settings closes');
-    await restoreFailure.getByRole('button', { name: '작업 알림 닫기', exact: true }).click();
-    assert.equal(await restoreFailure.count(), 0, 'the failure toast closes when asked');
-    assert.equal(await contextSelect.inputValue(), 'general', 'a failed restore leaves the selection as it was');
+    await retry.click();
+    await page.getByText('정리 맥락을 복원했습니다.', { exact: true }).waitFor({ timeout: 10000 });
+    assert.equal(await restoreFailure.count(), 0, 'successful retry clears its own failure');
+    assert.equal((await readMeeting(page)).selectedContextTemplateId, customContextId);
+
+    // The template save succeeds, but the meeting link fails. Edit the restored template before retrying.
+    await page.getByRole('button', { name: '정리 기준 관리', exact: true }).click();
+    await page.getByRole('menuitem', { name: '삭제', exact: true }).click();
+    await deleteDialog.getByRole('button', { name: '삭제', exact: true }).click();
+    const undo = page.getByRole('button', { name: '되돌리기', exact: true });
+    await undo.waitFor({ timeout: 10000 });
+    await failNextMeetingWrite(page);
+    await undo.click();
+    await retry.waitFor({ timeout: 10000 });
+    assert.equal((await readMeeting(page)).selectedContextTemplateId, 'general');
+    await contextSelect.selectOption(customContextId);
+    const retryBounds = await retry.boundingBox();
+    await page.getByRole('button', { name: '정리 기준 관리', exact: true }).click();
+    await page.getByRole('menuitem', { name: '삭제', exact: true }).click();
+    await assertModalBlocksRetry(page, retry, retryBounds, deleteDialog);
+    await deleteDialog.getByRole('button', { name: '취소', exact: true }).click();
+    await page.getByRole('button', { name: '정리 기준 관리', exact: true }).click();
+    await page.getByRole('menuitem', { name: '변경', exact: true }).click();
+    await assertModalBlocksRetry(page, retry, retryBounds, editContextDialog);
+    const revisedPrompt = '부분 복원 중에 새로 저장한 정리 기준';
+    await editContextDialog.locator('textarea').fill(revisedPrompt);
+    await editContextDialog.getByRole('button', { name: '저장', exact: true }).click();
+    await retry.waitFor({ timeout: 10000 });
+    await retry.click();
+    await page.locator('.meeting-history-toast-stack .operation-toast > span')
+      .filter({ hasText: /^“이사회 보고” 복원(에 실패했습니다| 중입니다)[.]$/ })
+      .waitFor({ state: 'detached', timeout: 10000 });
+    const restoredContextRecord = await readMeeting(page);
+    assert.equal(restoredContextRecord.selectedContextTemplateId, customContextId);
+    assert.equal(restoredContextRecord.contextTemplate?.prompt, revisedPrompt);
+    assert.equal(restoredContextRecord.transcriptEditMeta?.summaryOutdated, true);
+    assert.equal(await page.evaluate(id => JSON.parse(localStorage.getItem('meetingContextTemplates'))
+      .find(template => template.id === id)?.prompt, customContextId), revisedPrompt);
 
     await contextSelect.selectOption('lmo-review');
     await page.waitForFunction(async ({ meetingId }) => {
@@ -677,6 +715,70 @@ const run = async () => {
     assert.equal(reportRecord.reportTemplate?.name, '삭제 검증 보고 양식');
     assert.equal(reportRecord.meetingReport?.content, '삭제해도 보존되어야 하는 보고서 본문');
     await page.getByText('보고 양식을 복원했습니다.', { exact: true }).waitFor({ timeout: 10000 });
+
+    await page.getByText('템플릿 선택 검증 회의록', { exact: true }).first().click();
+    await page.getByRole('tab', { name: '보고서', exact: true }).click();
+    const reportSelect = page.getByLabel('보고 양식 선택', { exact: true });
+    await reportSelect.waitFor({ timeout: 10000 });
+    assert.equal(await reportSelect.inputValue(), customReportTemplateId);
+    await page.getByRole('button', { name: '보고 양식 메뉴', exact: true }).click();
+    await page.getByRole('menuitem', { name: '삭제', exact: true }).click();
+    await reportDeleteDialog.getByRole('button', { name: '삭제', exact: true }).click();
+    await undo.waitFor({ timeout: 10000 });
+    await failNextMeetingWrite(page);
+    await undo.click();
+    const reportFailure = page.getByRole('alert').filter({ hasText: '“삭제 검증 보고 양식” 복원에 실패했습니다.' });
+    const reportRetry = reportFailure.getByRole('button', { name: '다시 시도', exact: true });
+    await reportRetry.waitFor({ timeout: 10000 });
+    assert.equal((await readMeeting(page)).selectedReportTemplateId, 'standard-minutes');
+    const reportRetryBounds = await reportRetry.boundingBox();
+    await page.getByRole('button', { name: '보고 양식 메뉴', exact: true }).click();
+    await page.getByRole('menuitem', { name: '추가', exact: true }).click();
+    await assertModalBlocksRetry(page, reportRetry, reportRetryBounds, reportDialog);
+    await reportDialog.getByRole('button', { name: '보고 양식 창 닫기', exact: true }).click();
+    await reportRetry.waitFor({ timeout: 10000 });
+    assert.equal((await readMeeting(page)).selectedReportTemplateId, 'standard-minutes', 'pointer input did not restore behind the dialog');
+
+    await reportSelect.selectOption(customReportTemplateId);
+    await page.getByRole('button', { name: '보고 양식 메뉴', exact: true }).click();
+    await page.getByRole('menuitem', { name: '변경', exact: true }).click();
+    const reportEditDialog = page.getByRole('dialog', { name: '보고 양식 수정' });
+    const revisedReportName = '부분 복원 중에 저장한 보고 양식';
+    await reportEditDialog.getByLabel('제목', { exact: true }).fill(revisedReportName);
+    await reportEditDialog.getByRole('button', { name: '저장', exact: true }).click();
+    await reportSelect.locator('option').filter({ hasText: revisedReportName }).waitFor({ state: 'attached', timeout: 10000 });
+    await page.getByText('현재 보고서는 이전 기록 정리 또는 보고 양식 기준으로 생성되었습니다. 아래 기존 보고서는 보관용으로 표시됩니다.', { exact: true }).waitFor({ timeout: 10000 });
+    await page.waitForFunction(async ({ meetingId, revisedReportName }) => {
+      const request = indexedDB.open('MeetingHistoryDB', 2);
+      const db = await new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const record = await new Promise((resolve, reject) => {
+        const read = db.transaction('meetings', 'readonly').objectStore('meetings').get(meetingId);
+        read.onsuccess = () => resolve(read.result);
+        read.onerror = () => reject(read.error);
+      });
+      db.close();
+      return record?.reportTemplate?.name === revisedReportName;
+    }, { meetingId, revisedReportName }, { timeout: 10000 });
+    // Simulate a newer report saved to this meeting while the retry remains visible.
+    reportRecord = await readMeeting(page);
+    await patchMeeting(page, {
+      generationStatus: { ...reportRecord.generationStatus, meetingReport: 'completed' },
+      meetingReport: { ...reportRecord.meetingReport, content: '편집한 보고 양식으로 다시 작성한 보고서' },
+    });
+    await reportRetry.click();
+    await page.locator('.meeting-history-toast-stack .operation-toast > span')
+      .filter({ hasText: /^“삭제 검증 보고 양식” 복원(에 실패했습니다| 중입니다)[.]$/ })
+      .waitFor({ state: 'detached', timeout: 10000 });
+    reportRecord = await readMeeting(page);
+    assert.equal(reportRecord.selectedReportTemplateId, customReportTemplateId);
+    assert.equal(reportRecord.reportTemplate?.name, revisedReportName);
+    assert.equal(reportRecord.meetingReport?.content, '편집한 보고 양식으로 다시 작성한 보고서');
+    assert.equal(reportRecord.generationStatus?.meetingReport, 'completed', 'retry preserves a report saved under the updated template');
+    assert.equal(await page.evaluate(id => JSON.parse(localStorage.getItem('meetingReportTemplates'))
+      .find(template => template.id === id)?.name, customReportTemplateId), revisedReportName);
 
     console.log('ok - template selection flow simulation');
   } catch (error) {

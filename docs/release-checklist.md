@@ -730,6 +730,24 @@ corepack pnpm check:portable
 - `check:release`·`check:portable`은 Node 22.6 이상이 필요하다(2026-10-20). `test:generation-flow`·`test:topic-generation-ui`가 `node --experimental-strip-types`로 TypeScript를 바로 불러오기 때문이고, 더 낮은 Node에서는 `bad option: --experimental-strip-types`로 실패한다. 빌드 PC에서 먼저 `node --version`을 확인한다.
 - 현재 `check:release`의 백엔드 API unittest는 Ollama 모델 받기/상태/삭제, 직접 입력 모델 저장, 참석자 구분 분석 중 실행 옵션을 포함한다. 프론트 시뮬레이션은 모델 탭 진입, 추천/직접 입력 표시, 참석자 구분 재실행 상태를 일부 확인한다.
 
+### 의존성 점검과 업데이트
+
+- 보안 알림이 오면 현재 운영본 또는 다음 배포 후보의 실제 버전과 영향 경로를 먼저 확인한다. 외부에서 받은 미디어를 처리하는 배포본에 영향을 주는 보안 수정은 월간 점검을 기다리지 않고 검토한다.
+- 월 1회 새 릴리스·지원 종료·다운로드 경로를 확인한다. [Dependabot 보안 알림](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependabot-alerts)에 더해, GitHub Actions나 앱이 URL에서 직접 받는 실행 파일은 공급처 공지와 버전별 배포 경로를 확인한다. 예를 들어 FFmpeg는 [FFmpeg 보안 공지](https://ffmpeg.org/security.html)와 고정된 Windows 파일의 배포 페이지를 함께 본다. 점검에는 공지와 버전 정보를 사용한다.
+- 보안 수정, 실제 호환성·품질 문제, 지원 종료 또는 다음 빌드에서 파일을 받을 수 없는 문제에 우선순위를 둔다. 영향 없는 새 버전은 현재 버전을 유지한다. 교체 후보는 관련 경로를 검증하고 기존 출시 절차로 반영한다.
+
+| 점검 대상 | 버전 확인 기준 | 변경 시 먼저 확인할 기능 |
+| --- | --- | --- |
+| 웹·배포 도구와 API | `desktop-app/pnpm-lock.yaml`, `deploy/cloudflare/pnpm-lock.yaml`, Windows 빌드에 설치된 Python 패키지 목록 | 화면 시작·엔진 연결·저장/복원과 변경된 배포 경로 |
+| Windows 실행 파일과 설치 도구 | [`cloud-build-jobs.yml`](../.github/workflows/cloud-build-jobs.yml)의 FFmpeg 버전·ZIP SHA-256, NSIS 버전과 Actions 참조 | FFmpeg는 MP4 음성 추출과 MP3·WAV 변환. 설치 도구는 새 설치 파일 검증과 영향받는 설치·업데이트 경로 |
+| 음성 인식·화자 구분·요약 | `faster-whisper`·`torch`·`pyannote.audio` 실제 설치 버전, Ollama 실행 프로그램과 모델 버전 | 같은 검사용 음성의 전사·화자 구분·요약과 처리 시간. 실행 프로그램과 모델의 변경을 각각 기록 |
+
+**Ollama 실행 프로그램과 요약 모델**은 따로 검토한다. 새 Ollama 릴리스나 모델 항목이 추가돼도 앱에서 검증한 실행 프로그램 버전과 사용자가 받은 모델을 유지한다. 앱이 관리하는 실행 프로그램 받기·업데이트와 모델 받기는 해당 버튼을 누른 뒤 시작한다. 사용자가 별도로 설치한 공식 Ollama의 업데이트 동작은 [Ollama 안내](https://docs.ollama.com/faq#how-can-i-upgrade-ollama)를 따른다.
+
+현재 추천 모델에 필요한 호환성 수정, 실제 Windows 실행 장애 해결, 또는 같은 회의 자료에서 확인한 요약 품질·속도의 뚜렷한 개선이 있을 때 업데이트 후보를 만든다. 현재 배포본에 영향을 주는 보안 수정은 별도로 우선 검토한다. 실행 프로그램을 교체할 때는 고정 버전·다운로드 주소·SHA-256·파일 크기와 설치 전후 기존 모델 보존을 확인한다. 기본 추천 모델을 바꿀 때는 같은 자료로 비교한 결과와 모델 식별자를 기록한다.
+
+Windows 배포 후보를 만들 때 빌드에 사용한 Python 환경의 실제 버전 목록을 남긴다. 기본 Windows 빌드 환경의 명령은 `backend\.venv-desktop\Scripts\python.exe -m pip list --format=freeze`다. 소스 커밋, 설치 파일 SHA-256, 검증 실행 링크와 함께 기록해 다음 후보와 비교한다. FFmpeg처럼 직접 받는 바이너리를 교체할 때는 버전별 다운로드 주소와 SHA-256을 함께 갱신한다. 새 Windows 후보가 필요하면 [GitHub 수동 빌드](web-local-engine-followup-plan.md#github-actions에서-수동-빌드와-결과-확인)로 검사한다. 설치·업데이트에 영향을 주면 6-1절의 데이터 보존 검사도 적용한다.
+
 ## 6-1. 배포·업데이트·전달 스크립트를 바꿀 때 데이터 안전 체크
 
 GPU 가속 후속 검증(최종 확인2026-10-26): **대기·일반 배포의 필수 조건 아님**. 기본 실행은 CPU에서 검증한다. GPU는 지원 환경에서 처리 속도를 높이는 선택 기능이며, GPU가 없다는 이유로 CPU 검증을 통과한 웹·설치 엔진·데스크톱 배포를 보류하지 않는다. GPU 가속 자체를 새로 지원하거나 변경하는 릴리스는 그 경로와 CPU 복구를 별도로 검증한다. 개발 환경 RTX5080의 CTranslate2/앱 관리 Ollama CUDA12/cuDNN 실제 음성 인식 성공을 새 패키지의 GPU 검증으로 대신하지 않는다. 후속 종료 증거는 NVIDIA GPU PC의 새 패키지에서 `gpu_detected`/`gpu_usable`, 상태 조회 없는 명시적 CUDA 샘플 완료, Ollama 없음·CUDA12 없음에서 CPU 선택/복구, 기존 설정·모델·기록 보존 결과와 빌드 버전이다. GPU용으로 요약 프로그램 받기를 강제하거나 CUDA13 DLL을 CUDA12로 이름 바꾸지 않는다. 모델 재사용 추론 시간과 최초 GPU 준비 시간을 분리해 기록한다. 관련 수정 `pipeline/transcribe.py`, 실험 `docs/audio-performance-improvement-log.md`.

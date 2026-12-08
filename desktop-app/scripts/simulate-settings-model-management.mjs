@@ -1316,7 +1316,9 @@ const run = async () => {
       assert.equal(metrics.modelCount, 4, width + 'px: model page is bounded at4 rows');
       assert.equal(metrics.paired, true, width + 'px: models form balanced two-column rows');
       assert.equal(await settingsDialog.getByRole('tab').count(), 0);
-      assert.equal(await settingsDialog.getByText('회의록 정리', { exact: true }).count(), 0);
+      const cleanupAction = settingsDialog.getByRole('region', { name: '저장', exact: true }).getByRole('button', { name: '회의록 정리', exact: true });
+      assert.equal(await cleanupAction.count(), 1, width + 'px: storage includes one meeting cleanup action');
+      assert.ok(await cleanupAction.isVisible() && await cleanupAction.isEnabled(), width + 'px: meeting cleanup is available');
       assert.equal(await searchInput().count(), 1, 'only one model search appears');
       assert.equal(await summaryPanel.locator('select').count(), 0);
       const storagePairs = await modelsPanel.locator('[aria-labelledby="settings-storage-title"] .settings-paired-row').evaluateAll(rows => rows.map(row => {

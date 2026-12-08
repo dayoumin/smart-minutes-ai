@@ -2620,7 +2620,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
                         </section>
 
                         <section className="settings-group" id="settings-summary-models" aria-labelledby="settings-summary-title">
-                            <div className="settings-model-heading">
+                            <div className="settings-group-heading">
                                 <h4 id="settings-summary-title">요약 모델</h4>
                             </div>
                             <div className="settings-panel settings-summary-panel">
@@ -2822,8 +2822,13 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
 
                             </div>
                         </section>
-                        <section className="settings-group settings-storage" aria-labelledby="settings-storage-title">
-                            <h4 id="settings-storage-title">저장</h4>
+                        <section className="settings-group settings-storage gap-0" aria-labelledby="settings-storage-title">
+                            <div className="settings-group-heading">
+                                <h4 id="settings-storage-title">저장</h4>
+                                <Button ref={cleanupTriggerRef} variant="ghost" className="h-6 shrink-0 px-2 py-0" onClick={() => setMeetingCleanupOpen(true)}>
+                                    회의록 정리
+                                </Button>
+                            </div>
                             <div className="settings-list">
                                 <div className="settings-paired-row">
                                     <label className="settings-row">
@@ -2883,13 +2888,6 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
                                             />
                                         )}
                                     </label>
-                                </div>
-                                <div className="settings-row">
-                                    <span className="settings-row-copy">
-                                        <span className="settings-row-title">회의록 정리</span>
-                                        <span className="settings-row-description">회의록을 복구하거나 분석 파일의 용량을 확인합니다.</span>
-                                    </span>
-                                    <Button ref={cleanupTriggerRef} variant="outline" className="shrink-0" onClick={() => setMeetingCleanupOpen(true)}>정리하기</Button>
                                 </div>
                             </div>
                         </section>

@@ -235,7 +235,7 @@ const runCleanupScene = async browser => {
     await page.getByRole('button', { name: '설정', exact: true }).first().click();
     const settings = page.getByRole('dialog', { name: '설정' });
     await settings.waitFor({ timeout: 10000 });
-    const openCleanup = settings.getByRole('button', { name: '정리하기', exact: true });
+    const openCleanup = settings.getByRole('button', { name: '회의록 정리', exact: true });
     await openCleanup.click();
     await settings.getByRole('heading', { name: '회의록 정리', level: 3 }).waitFor({ timeout: 10000 });
     await page.waitForFunction(() => document.activeElement?.id === 'meeting-cleanup-title');
@@ -291,7 +291,7 @@ const runCleanupScene = async browser => {
     // An older engine without the listing asks for an update instead of failing silently.
     engine.mode = 'outdated';
     await settings.getByRole('button', { name: '일반 설정' }).click();
-    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '정리하기');
+    await openCleanup.and(settings.locator('button:focus')).waitFor();
     await openCleanup.click();
     await settings.getByText(`${withJosa(LOCAL_ENGINE_NAME, '을/를')} 업데이트하면 확인할 수 있습니다.`, { exact: true }).waitFor({ timeout: 10000 });
 
@@ -355,7 +355,7 @@ const runUnresponsiveDeleteScenes = async browser => {
       });
       await page.getByRole('button', { name: '설정', exact: true }).first().click();
       const settings = page.getByRole('dialog', { name: '설정' });
-      await settings.getByRole('button', { name: '정리하기', exact: true }).click();
+      await settings.getByRole('button', { name: '회의록 정리', exact: true }).click();
       await settings.getByText('연결되지 않은 분석 결과 1개 · 1 KB', { exact: true }).waitFor({ timeout: 10000 });
       engine.silentDeletes = true;
       const back = settings.getByRole('button', { name: '일반 설정', exact: true });
@@ -410,9 +410,6 @@ const runUnresponsiveDeleteScenes = async browser => {
   }
 };
 
-// 2026-10-24 single-page Settings removed the 회의록 정리 entry (docs/design.md "이전 회의록 정리 화면 기록").
-// MeetingCleanupPanel is preserved but mounted nowhere, so by default this checks that Settings offers no entry.
-// When an entry returns, point the scenes below at it and run them with SIMULATE_MEETING_CLEANUP_PANEL=1.
 const runCleanupEntryScene = async browser => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   const page = await context.newPage();
@@ -425,11 +422,11 @@ const runCleanupEntryScene = async browser => {
     const settings = page.getByRole('dialog', { name: '설정' });
     await settings.waitFor({ timeout: 10000 });
     await settings.getByRole('button', { name: '설정 닫기', exact: true }).waitFor({ timeout: 10000 });
-    const trigger = settings.getByRole('button', { name: '정리하기', exact: true });
-    await trigger.click();
+    const trigger = settings.getByRole('button', { name: '회의록 정리', exact: true });
+    await trigger.press('Enter');
     await settings.getByRole('heading', { name: '회의록 정리' }).waitFor();
     await settings.getByRole('button', { name: '일반 설정' }).click();
-    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '정리하기');
+    await trigger.and(settings.locator('button:focus')).waitFor();
     console.log('ok - Settings opens meeting management and restores focus on Back');
   } finally {
     await context.close();
@@ -511,7 +508,7 @@ const runRecoveryFromNewProfile = async browser => {
 
     for (const jobId of jobs.slice(100)) engine.recoveries.set(jobId, reply(jobId));
     await page.getByRole('button', { name: '설정', exact: true }).first().click();
-    await settings.getByRole('button', { name: '정리하기', exact: true }).click();
+    await settings.getByRole('button', { name: '회의록 정리', exact: true }).click();
     await settings.getByText(/^연결되지 않은 분석 결과 3개/).waitFor();
     await settings.getByRole('button', { name: '회의록 복구', exact: true }).click();
     await settings.getByText('연결되지 않은 분석 파일이 없습니다.', { exact: true }).waitFor({ timeout: 20000 });
@@ -538,7 +535,7 @@ const runPcCleanupRechecksLink = async browser => {
     await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor();
     await page.getByRole('button', { name: '설정', exact: true }).first().click();
     const settings = page.getByRole('dialog', { name: '설정' });
-    await settings.getByRole('button', { name: '정리하기', exact: true }).click();
+    await settings.getByRole('button', { name: '회의록 정리', exact: true }).click();
     await settings.getByText('삭제할 분석 파일 선택', { exact: true }).click();
     await settings.getByRole('checkbox', { name: /orphan-one/ }).check();
     await settings.getByRole('button', { name: '선택한 분석 파일 1개 삭제', exact: true }).click();
@@ -572,7 +569,7 @@ const runScaledDeletion = async browser => {
     }, meetings);
     await page.getByRole('button', { name: '설정', exact: true }).first().click();
     const settings = page.getByRole('dialog', { name: '설정' });
-    await settings.getByRole('button', { name: '정리하기', exact: true }).click();
+    await settings.getByRole('button', { name: '회의록 정리', exact: true }).click();
     await settings.getByText('전체 101개', { exact: true }).waitFor();
     await settings.locator('.meeting-cleanup-row-head input').check();
     await settings.getByRole('button', { name: '선택한 101개 삭제', exact: true }).click();

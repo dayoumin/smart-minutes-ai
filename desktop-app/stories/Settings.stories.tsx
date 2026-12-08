@@ -53,7 +53,7 @@ export const MeetingManagement: Story = {
     name: '회의록 정리 · 복구할 파일 없음',
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
-        await userEvent.click(canvas.getByRole('button', { name: '정리하기' }));
+        await userEvent.click(canvas.getByRole('button', { name: '회의록 정리' }));
         await expect(await canvas.findByRole('heading', { name: '회의록 정리' })).toBeVisible();
         await expect(await canvas.findByText('연결되지 않은 분석 파일이 없습니다.')).toBeVisible();
     },

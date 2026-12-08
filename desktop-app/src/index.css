@@ -515,7 +515,7 @@
   }
 
   .settings-group > h4,
-  .settings-model-heading h4 {
+  .settings-group-heading h4 {
     @apply text-sm leading-4 font-semibold text-foreground;
   }
 
@@ -572,7 +572,7 @@
     border-top: 1px solid var(--border-default);
   }
 
-  .settings-model-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .settings-group-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .settings-summary-model-list { --settings-model-row-height: 68px; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--settings-column-gap); margin-inline: calc(-1 * var(--settings-content-inset)); min-height: var(--settings-model-row-height); align-content: start; }
   .settings-summary-model-list[data-model-capacity="4"] { min-height: calc(2 * var(--settings-model-row-height)); }
   .settings-summary-model-list > .settings-model-row { min-width: 0; min-height: var(--settings-model-row-height); padding: 8px var(--settings-content-inset); border: 0; }

@@ -50,6 +50,7 @@
 
 ## 새 회의록 설치·업데이트 재검토 — 2026-12-08
 
+- [x] **P2 · 설치 안내의 모델 단계에서 설치 파일 다운로드 차단 안내가 표시됨 (2026-12-08).** 파일 받기 버튼이 표시되는 단계에만 차단 경고를 두었다. 설치형 엔진 `0.1.14-beta-20261206`의 실제 모델 다운로드를 다시 실행해 받기 전·진행 중·준비 완료에 경고가 없는 것을 확인했다. 설치·업데이트 중 필요한 차단과 버튼 잠금은 모의 검사로 확인했다. 전후 근거는 `.tmp/real-speech-guide-warning-fixed/evidence/speech-guide-warning-before-after.png`에 있다.
 - [x] **P2 · 첫 설치 안내창을 열어 둔 채 연결되는 경우 (2026-12-08).** 병합 후 모의 Chromium에서 설치 파일 요청 뒤 엔진을 연결했다. 같은 안내창에서 모델 준비 단계와 완료 안내를 확인했다. 실제 설치 프로그램과 브라우저 권한 요청은 아래 릴리스 실물 시험에서 확인한다.
 - [ ] **P2 · 필수 업데이트에서 버전 정보 조회가 실패한 경우.** 호환되지 않는 엔진과 메타데이터 조회 실패를 함께 모의하자 `/api/probe`의 `update_required` 값이 `false`여서 지정된 업데이트 파일의 받기 버튼이 비활성화됐다. 필수 안내와 안내창이 같은 판단을 사용하고, 작업 확인을 거친 명시적 클릭만 지정 파일을 여는지 검증한다.
 - [ ] **P3 · 분석 결과 화면의 선택 업데이트 진입점.** 작성 화면과 결과 화면의 노출을 구분하고, 각 화면에서 안내 진입점이 하나인지 확인한다.
@@ -80,6 +81,7 @@
 
 ## 집에서 이어서 — 전사·참석자 구분 라이브러리 점검 (2026-11-20)
 
+- [ ] **Cohere Transcribe 2 Nano를 빠른 대화록 초안 후보로 검증 (2026-12-08).** 기존 한국어 회의 네 구간의 RTX 5080 전사에서 Nano 5.40초, Whisper large-v3 45.53초였다. 공식 속기록 대비 글자 오류율은 각각 12.81%, 10.14%였다. 현재 기본 모델은 Whisper로 둔다. 설치형 Windows 엔진에서 CPU·GPU의 첫 모델 로딩과 긴 회의 전체 시간, 이름·전문 용어·겹말의 오류, 단어 시각을 쓰는 참석자 구분을 비교해 빠른 초안 선택지 채택 여부를 정한다. [공식 Nano 모델 카드](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)
 - [ ] **CTranslate2 `4.7.1 → 4.9.0` 비교.** `faster-whisper`가 Whisper 모델을 CPU·GPU에서 실행할 때 쓰는 라이브러리다. 집 Windows PC의 설치 버전과 CPU/GPU를 다시 확인하고, 격리된 환경에서 같은 `large-v3`, 음성, 설정으로 새 프로세스의 첫 전사와 모델 재사용 시 처리 시간을 각각 기록한다. Intel CPU는 `4.8.0`부터 적용된 MKL 최적화 효과를 확인한다. NVIDIA CUDA를 쓸 수 있으면 전사 완료와 엔진 정상 종료도 확인한다. Windows CUDA 종료 문제는 사용자 보고와 수정이 있지만, 같은 Windows CPU·모델 조합의 공개 버전 비교 수치는 확인하지 못했다. [변경 이력](https://github.com/OpenNMT/CTranslate2/blob/v4.9.0/CHANGELOG.md) · [Windows CUDA 종료 보고 및 수정](https://github.com/OpenNMT/CTranslate2/pull/1912)
 - [ ] **pyannote.audio `4.0.4 → 4.1.1` 비교는 증상 재현 시 진행.** 같은 로컬 `Community-1`로 파일 끝에 발화가 있는 짧은 음성의 완료 여부와 마지막 화자 구간을 비교한다. 화자 수 범위를 직접 지정한 환경이라면 짧은 음성에 최소 화자 수를 높게 잡은 사례도 확인한다. Windows에서 TorchCodec이 오디오를 열지 못한 공개 사례가 있다. LMO 회의록은 `soundfile`로 먼저 읽은 파형을 넘기므로 집에서도 앱의 실제 입력 경로로 확인한다. [4.1.0 변경](https://github.com/pyannote/pyannote-audio/releases/tag/4.1.0) · [4.1.1 변경](https://github.com/pyannote/pyannote-audio/releases/tag/4.1.1) · [Windows 사용 사례](https://github.com/alexmonegrop/video-extraction-tool#readme)
 - 2026-11-20 기준 이 PC의 `.venv-desktop` 설치 용량은 CTranslate2 60.97 MiB, pyannote.audio 2.45 MiB, PyTorch 폴더 447.52 MiB다. 포터블의 별도 모델 폴더는 `large-v3` 2.88 GiB, `Community-1` 32.13 MiB다. PyPI 설치 파일(wheel)은 Windows x64·Python 3.12의 CTranslate2 18.84 → 20.41 MB, pyannote.audio 약 0.89 → 0.90 MB다. [CTranslate2 배포 파일](https://pypi.org/project/ctranslate2/4.9.0/#files) · [pyannote.audio 배포 파일](https://pypi.org/pypi/pyannote-audio/4.1.1/json)

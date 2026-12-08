@@ -1297,6 +1297,13 @@ analysis-stop filters and the root URL for settings/edit guard. These are mocked
 checks; installed Chrome/Edge, real engine/model processing, native browser zoom and actual
 NVDA/Narrator reading remain separate release QA.
 
+## 회의록 100건 검색·프로필 복구 — 2026-12-08
+
+- `ARCHIVE_FLOW_SCENARIO=archive`는 실제 메뉴 진입, 결정·할 일·기간 필터와 빈 화면을 확인한다. `scale`은 1360×720의 20구간, 860×720의 600구간 회의를 각각 99→100→101건으로 저장하고 다시 연다. 50건 단위 표시, 기간 내 검색 결과가 없는 상태, 접힌 폴더 안 결정이 없는 가장 오래된 기록의 제목 검색과 키보드 초점을 확인한다. 실행 명령은 `corepack pnpm --dir desktop-app test:meeting-archive-flow`다.
+- `SIMULATE_MEETING_CLEANUP_SCENARIO=recovery`는 빈 프로필에서 완료 결과 100건의 복구를 시작한 뒤 중간 결과·다른 ID·연결 끊김을 검사한다. 다른 탭에서 만든 기존 연결을 덮어쓰거나 지우지 않고 다음 실행에서 남은 결과만 복구해야 한다. 구형 응답의 보고서와 화자 이름, 신형 응답의 원본·편집 대화록과 이전 요약 표시도 확인한다.
+- `SIMULATE_MEETING_CLEANUP_SCENARIO=panel`은 설정 진입·돌아가기 초점, 기간별 선택 삭제, 엔진 무응답, 작업 중 닫기 방지를 확인한다. `scale`은 101건 일괄 삭제에서 성공한 100건과 실행 중이라 보호된 1건을 확인한다. 기본 시나리오는 오프라인 삭제 대기열, 다시 열기, 두 탭 경합과 쓰기 실패 복구를 검사한다. 실행 명령은 `corepack pnpm --dir desktop-app test:meeting-cleanup-flow`다.
+- Windows Chromium의 격리 IndexedDB와 모의 엔진 응답을 썼다. 2026-12-08 소스 엔진 집중 검사 45개, 삭제 정책 30개, Storybook 29개가 통과했다. 소스 엔진에서는 결과 파일 쓰기·교체 실패, 복구 응답 권한과 편집 이력을 확인했다. 설치 후보 검증은 [회의록 복구와 삭제 중간 실패](release-checklist.md#최신-웹설치-엔진-조합-검증--2026-10-26) 항목을 따른다.
+
 ## Environment notes
 
 `test:export-consistency` is a focused Node test. It executes the actual pure export builders from

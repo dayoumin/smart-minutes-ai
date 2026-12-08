@@ -141,7 +141,9 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                     }
                 }
 
-                localDrafts = listAnalysisResumeDrafts().filter(draft => !isRecoveryBlocked(draft.jobId));
+                localDrafts = listAnalysisResumeDrafts().filter(draft => (
+                    draft.status !== 'completed' && draft.status !== 'unavailable' && !isRecoveryBlocked(draft.jobId)
+                ));
                 if (localDrafts.length > 0) {
                     const requestedDrafts = new Map(localDrafts.map(draft => [draft.jobId, draft]));
                     const response = await localEngineClient.request('/api/analyze/draft-statuses', {

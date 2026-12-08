@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, CalendarDays, CheckCircle2, FileText, ListChecks, RotateCw, Search } from 'lucide-react';
 import { getAllMeetings, MeetingRecord } from './meetingRepository';
 import {
@@ -12,7 +12,11 @@ import {
 interface MeetingArchiveProps {
     active: boolean;
     onOpenMeeting: (meetingId: string) => void;
+    onOpenRecovery?: () => void;
+    readMeetings?: typeof getAllMeetings;
 }
+
+const PAGE_SIZE = 50;
 
 const filterOptions: Array<{ value: MeetingArchiveFilter; label: string }> = [
     { value: 'decisions', label: '결정' },
@@ -53,33 +57,44 @@ const highlightText = (text: string, query: string): React.ReactNode => {
         : part);
 };
 
-export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMeeting }) => {
+export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMeeting, onOpenRecovery, readMeetings = getAllMeetings }) => {
     const [meetings, setMeetings] = useState<MeetingRecord[]>([]);
     const [loaded, setLoaded] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [query, setQuery] = useState('');
-    const [filter, setFilter] = useState<MeetingArchiveFilter>('decisions');
+    const [filter, setFilter] = useState<MeetingArchiveFilter>('meetings');
     const [periodDays, setPeriodDays] = useState<number | null>(null);
+    const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+    const headingRef = useRef<HTMLHeadingElement>(null);
+    const resultListRef = useRef<HTMLOListElement>(null);
+    const loadId = useRef(0);
+    const cancelLoad = useCallback(() => { ++loadId.current; }, []);
 
     const loadMeetings = useCallback(async () => {
+        const id = ++loadId.current;
         setLoaded(false);
         setLoadError(null);
         try {
-            setMeetings(await getAllMeetings());
+            const records = await readMeetings();
+            if (loadId.current === id) setMeetings(records);
         } catch {
-            setLoadError('저장된 회의 기록을 불러오지 못했습니다.');
+            if (loadId.current === id) setLoadError('저장된 회의 기록을 불러오지 못했습니다.');
         } finally {
-            setLoaded(true);
+            if (loadId.current === id) setLoaded(true);
         }
-    }, []);
+    }, [readMeetings]);
 
     useEffect(() => {
         if (!active) return undefined;
+        headingRef.current?.focus();
         void loadMeetings();
         const handleMeetingsUpdated = () => void loadMeetings();
         window.addEventListener('meetings:updated', handleMeetingsUpdated);
-        return () => window.removeEventListener('meetings:updated', handleMeetingsUpdated);
-    }, [active, loadMeetings]);
+        return () => {
+            cancelLoad();
+            window.removeEventListener('meetings:updated', handleMeetingsUpdated);
+        };
+    }, [active, cancelLoad, loadMeetings]);
 
     const archiveItems = useMemo(() => buildMeetingArchiveItems(meetings), [meetings]);
     const counts = useMemo(() => countMeetingArchiveKinds(archiveItems), [archiveItems]);
@@ -89,13 +104,14 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMe
         periodDays,
     }), [archiveItems, filter, periodDays, query]);
     const visibleLabel = filterOptions.find(option => option.value === filter)?.label ?? '기록';
+    const hasNarrowedResults = Boolean(query.trim()) || periodDays !== null;
 
     return (
-        <section className="meeting-archive" aria-labelledby="meeting-archive-title">
+        <section className="meeting-archive" aria-labelledby="meeting-archive-title" data-settings-focus-scope>
             <header className="meeting-archive-header">
                 <div>
-                    <h1 id="meeting-archive-title" className="page-title">기록 찾기</h1>
-                    <p>여러 회의에 흩어진 결정과 할 일을 날짜순으로 확인합니다.</p>
+                    <h1 id="meeting-archive-title" className="page-title" ref={headingRef} tabIndex={-1} data-settings-focus-fallback>기록 찾기</h1>
+                    <p>회의록, 결정과 할 일을 검색하고 날짜순으로 확인합니다.</p>
                 </div>
                 <dl className="meeting-archive-counts" aria-label="저장된 기록 요약">
                     <div><dt>회의</dt><dd>{counts.meetings}</dd></div>
@@ -113,7 +129,7 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMe
                         type="search"
                         value={query}
                         placeholder="제목, 기록 내용, 참석자 검색"
-                        onChange={event => setQuery(event.target.value)}
+                        onChange={event => { setQuery(event.target.value); setVisibleCount(PAGE_SIZE); }}
                     />
                 </div>
                 <label className="meeting-archive-period-field">
@@ -121,7 +137,7 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMe
                     <span className="sr-only">기간</span>
                     <select
                         value={periodDays ?? ''}
-                        onChange={event => setPeriodDays(event.target.value ? Number(event.target.value) : null)}
+                        onChange={event => { setPeriodDays(event.target.value ? Number(event.target.value) : null); setVisibleCount(PAGE_SIZE); }}
                     >
                         <option value="">전체 기간</option>
                         <option value="30">최근 30일</option>
@@ -136,7 +152,7 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMe
                             type="button"
                             className={filter === option.value ? 'meeting-archive-filter-active' : ''}
                             aria-pressed={filter === option.value}
-                            onClick={() => setFilter(option.value)}
+                            onClick={() => { setFilter(option.value); setVisibleCount(PAGE_SIZE); }}
                         >
                             {option.label}
                         </button>
@@ -160,12 +176,17 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMe
                 </div>
             ) : visibleItems.length === 0 ? (
                 <div className="empty-state meeting-archive-empty">
-                    <strong>{query ? '검색 결과가 없습니다.' : `${visibleLabel} 기록이 없습니다.`}</strong>
-                    <p>{query ? '검색어나 기간을 바꿔 보세요.' : '회의 상세에서 기록 정리를 만들면 이곳에 모아 볼 수 있습니다.'}</p>
+                    <strong>{hasNarrowedResults ? '검색 결과가 없습니다.' : filter === 'meetings' ? '저장된 회의록이 없습니다.' : `${visibleLabel} 기록이 없습니다.`}</strong>
+                    {hasNarrowedResults && <p>검색어나 기간을 바꿔 보세요.</p>}
+                    {!hasNarrowedResults && filter !== 'meetings' && <p>회의 상세에서 기록 정리를 만들면 이곳에 모아 볼 수 있습니다.</p>}
+                    {!hasNarrowedResults && !meetings.length && onOpenRecovery && (
+                        <button type="button" className="btn btn-outline" onClick={onOpenRecovery}>PC에서 회의록 복구</button>
+                    )}
                 </div>
             ) : (
-                <ol className="meeting-archive-timeline" aria-label={`${visibleLabel} 검색 결과`}>
-                    {visibleItems.map(item => (
+                <>
+                <ol ref={resultListRef} className="meeting-archive-timeline" aria-label={`${visibleLabel} 검색 결과`}>
+                    {visibleItems.slice(0, visibleCount).map(item => (
                         <li key={item.id} className={`meeting-archive-item meeting-archive-item-${item.kind}`}>
                             <span className="meeting-archive-marker" aria-hidden="true" />
                             <button type="button" onClick={() => onOpenMeeting(item.meetingId)}>
@@ -189,6 +210,19 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMe
                         </li>
                     ))}
                 </ol>
+                {visibleCount < visibleItems.length && (
+                    <button type="button" className="btn btn-outline" onClick={event => {
+                        if (event.detail === 0 || visibleCount + PAGE_SIZE >= visibleItems.length) {
+                            window.requestAnimationFrame(() => {
+                                resultListRef.current?.children[visibleCount]?.querySelector('button')?.focus();
+                            });
+                        }
+                        setVisibleCount(visibleCount + PAGE_SIZE);
+                    }}>
+                        검색 결과 더 보기
+                    </button>
+                )}
+                </>
             )}
         </section>
     );

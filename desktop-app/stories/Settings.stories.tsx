@@ -2,14 +2,14 @@ import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
 import { Settings } from '../src/Settings';
-import { Button } from '../src/components/common';
+import { AppDialogProvider, Button } from '../src/components/common';
 
 function SettingsPreview() {
     const [open, setOpen] = useState(true);
-    return <>
+    return <AppDialogProvider>
         <Button onClick={() => setOpen(true)}>설정 열기</Button>
         {open && <Settings onClose={() => setOpen(false)} />}
-    </>;
+    </AppDialogProvider>;
 }
 
 const meta = {
@@ -49,6 +49,15 @@ export const Failed: Story = { name: '실패 · 복구 안내', parameters: { se
 export const RuntimeMissing: Story = { name: '실행 도구 준비 필요', parameters: { settingsScenario: 'runtime-missing' } };
 export const Loading: Story = { name: '상태 확인 중', parameters: { settingsScenario: 'loading' } };
 export const Paginated: Story = { name: '모델 여러 개 · 페이지 전환', parameters: { settingsScenario: 'many-models' } };
+export const MeetingManagement: Story = {
+    name: '회의록 정리 · 복구할 파일 없음',
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await userEvent.click(canvas.getByRole('button', { name: '정리하기' }));
+        await expect(await canvas.findByRole('heading', { name: '회의록 정리' })).toBeVisible();
+        await expect(await canvas.findByText('연결되지 않은 분석 파일이 없습니다.')).toBeVisible();
+    },
+};
 export const NormalizationOff: Story = {
     name: '음량 보정 끄기 · 인접 안내',
     play: async ({ canvasElement }) => {

@@ -241,14 +241,15 @@ export const App: React.FC = () => {
     };
     // 회의록 정리 deletes many at once; an open meeting among them leaves for the new-record page.
     const handleMeetingsDeleted = (ids: string[]) => {
-        if (!selectedMeetingId || !ids.includes(selectedMeetingId)) return;
-        setMeetingDetailOpenRequest(null);
-        setSelectedMeetingId(null);
+        if (selectedMeetingId && ids.includes(selectedMeetingId)) {
+            setMeetingDetailOpenRequest(null);
+            setSelectedMeetingId(null);
+            if (activeTab === 'history') setActiveTab('minutes');
+        }
         if (analysisMeetingView && ids.includes(analysisMeetingView.meeting.id) && !analysisMeetingView.running) {
             setAnalysisMeetingView(null);
             setWriterSessionKey(current => current + 1);
         }
-        setActiveTab('minutes');
     };
     const openSettings = (tab: SettingsTab = 'general', section?: SettingsSection) => {
         setSettingsInitialTab(tab);
@@ -394,6 +395,7 @@ export const App: React.FC = () => {
                 selectedMeetingId={selectedMeetingId}
                 onTabChange={handleTabChange}
                 onOpenSettings={() => openSettings('general')}
+                onOpenArchive={() => void handleTabChange('archive')}
                 onOpenStart={() => {
                     // A finished analysis notice is stale once the user has moved on; the logo starts a fresh record.
                     if (analysisStatus.completionVisible && !analysisStatus.active && !analysisStartBlocked) {
@@ -471,8 +473,9 @@ export const App: React.FC = () => {
                 <div className={activeTab === 'archive' ? 'contents' : 'hidden'}>
                     <MeetingArchive
                         active={activeTab === 'archive'}
+                        onOpenRecovery={() => openSettings('general', 'meeting-cleanup')}
                         onOpenMeeting={(id) => {
-                            setMeetingDetailOpenRequest(null);
+                            setMeetingDetailOpenRequest({ meetingId: id, detailTab: 'script', focusHeading: true });
                             setSelectedMeetingId(id);
                             setActiveTab('history');
                         }}

@@ -1,7 +1,10 @@
 import os
+import errno
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(__file__))
 
@@ -49,6 +52,26 @@ class JobCheckpointTest(unittest.TestCase):
 
             self.assertEqual(payload, {"stage": "stt", "completed_chunk_indices": [0, 1]})
             self.assertFalse(os.path.exists(f"{target}.tmp"))
+
+    def test_atomic_write_json_preserves_original_when_write_or_replace_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir, "saved_result.json")
+            atomic_write_json(str(target), {"title": "기존 회의록"})
+            original = target.read_bytes()
+
+            def partial_write(_payload, handle, **_options):
+                handle.write('{"title":')
+                raise OSError(errno.ENOSPC, "test disk full")
+
+            failures = (
+                patch("job_checkpoints.json.dump", side_effect=partial_write),
+                patch("job_checkpoints.os.replace", side_effect=OSError(errno.ENOSPC, "test replace failure")),
+            )
+            for failure in failures:
+                with failure, self.assertRaises(OSError):
+                    atomic_write_json(str(target), {"title": "새 회의록"})
+                self.assertEqual(target.read_bytes(), original)
+                self.assertEqual(list(Path(temp_dir).iterdir()), [target])
 
     def test_load_json_checkpoint_raises_for_corrupt_payload(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

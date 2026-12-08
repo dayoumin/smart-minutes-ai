@@ -8,11 +8,15 @@ import { AppToast, getAppToastHost, useAppDialog, type AppToastMessage } from '.
 import {
     deleteMeetingsWithAnalysis,
     deleteStoredAnalyses,
+    listPendingMeetingOutputCleanups,
     listStoredAnalyses,
     type MeetingDeletionSummary,
+    type StoredAnalysis,
     type StoredAnalysesLookup,
 } from './meetingDeletion';
+import { listMeetingDeletionIntents } from './meetingDeletionIntents';
 import { getAllMeetings, type MeetingRecord } from './meetingRepository';
+import { restoreStoredAnalyses } from './meetingRecovery';
 
 type Period = 'all' | '3' | '6' | '12';
 
@@ -72,7 +76,7 @@ const keptSentence = (summary: MeetingDeletionSummary, desktop: boolean): string
 
 type PcFilesState =
     | { status: 'checking' }
-    | { status: 'ready'; jobIds: string[]; sizeBytes: number }
+    | { status: 'ready'; unlinked: StoredAnalysis[]; sizeBytes: number; linkedSizeBytes: number }
     | { status: Exclude<StoredAnalysesLookup['status'], 'ok'> };
 
 interface MeetingCleanupPanelProps {
@@ -96,6 +100,8 @@ export const MeetingCleanupPanel: React.FC<MeetingCleanupPanelProps> = ({ onBack
     const [keptMessage, setKeptMessage] = useState('');
     const [pcFiles, setPcFiles] = useState<PcFilesState>({ status: 'checking' });
     const [pcDeleting, setPcDeleting] = useState(false);
+    const [pcRestoring, setPcRestoring] = useState<{ done: number; total: number } | null>(null);
+    const [pcSelectedIds, setPcSelectedIds] = useState<Set<string>>(() => new Set());
     const [pcMessage, setPcMessage] = useState('');
     const [toast, setToast] = useState<AppToastMessage | null>(null);
     const headingRef = useRef<HTMLHeadingElement>(null);
@@ -108,7 +114,7 @@ export const MeetingCleanupPanel: React.FC<MeetingCleanupPanelProps> = ({ onBack
         return () => { mountedRef.current = false; };
     }, []);
 
-    const busy = Boolean(deleting) || pcDeleting;
+    const busy = Boolean(deleting || pcDeleting || pcRestoring);
     useEffect(() => {
         onBusyChange?.(busy);
     }, [busy, onBusyChange]);
@@ -138,15 +144,17 @@ export const MeetingCleanupPanel: React.FC<MeetingCleanupPanelProps> = ({ onBack
         }
         // Analyses this browser still uses: its records (some older ones are stored under the job id itself) and
         // the analyses it can still resume or import.
+        const linkedJobIds = new Set(knownRecords.flatMap(record => record.jobId ? [record.id, record.jobId] : [record.id]));
         const usedJobIds = new Set([
-            ...knownRecords.flatMap(record => (record.jobId ? [record.id, record.jobId] : [record.id])),
-            ...listAnalysisResumeDrafts().map(draft => draft.jobId),
+            ...linkedJobIds, ...listAnalysisResumeDrafts().map(draft => draft.jobId),
+            ...listPendingMeetingOutputCleanups(), ...listMeetingDeletionIntents().map(intent => intent.jobId),
         ]);
         const leftovers = lookup.analyses.filter(analysis => !usedJobIds.has(analysis.jobId));
         setPcFiles({
             status: 'ready',
-            jobIds: leftovers.map(analysis => analysis.jobId),
+            unlinked: leftovers,
             sizeBytes: leftovers.reduce((total, analysis) => total + analysis.sizeBytes, 0),
+            linkedSizeBytes: lookup.analyses.reduce((total, analysis) => total + (linkedJobIds.has(analysis.jobId) ? analysis.sizeBytes : 0), 0),
         });
     }, []);
 
@@ -214,7 +222,7 @@ export const MeetingCleanupPanel: React.FC<MeetingCleanupPanelProps> = ({ onBack
 
     const deleteSelected = async () => {
         const targets = visibleRecords.filter(record => selectedIds.has(record.id));
-        if (targets.length === 0 || deleting) return;
+        if (targets.length === 0 || busy) return;
         const confirmed = await appDialog.confirm({
             title: `회의록 ${targets.length}개를 삭제할까요?`,
             description: '회의 기록과 이 PC의 분석 결과가 함께 삭제됩니다. 다운로드 폴더에 저장한 파일은 직접 삭제해야 합니다.',
@@ -232,7 +240,6 @@ export const MeetingCleanupPanel: React.FC<MeetingCleanupPanelProps> = ({ onBack
             onMeetingsDeleted?.(summary.deletedIds);
         }
         if (!mountedRef.current) return;
-        setDeleting(null);
         // Records that stayed remain selected, so trying again is one click.
         setSelectedIds(new Set(summary.kept.map(item => item.id)));
         if (summary.kept.length > 0) {
@@ -245,30 +252,63 @@ export const MeetingCleanupPanel: React.FC<MeetingCleanupPanelProps> = ({ onBack
             });
         }
         await refresh();
+        if (mountedRef.current) setDeleting(null);
+        keepFocusInView();
+    };
+
+    const restorePcFiles = async () => {
+        if (pcFiles.status !== 'ready' || pcFiles.unlinked.length === 0 || busy) return;
+        const targets = pcFiles.unlinked;
+        const confirmed = await appDialog.confirm({
+            title: `회의록 ${targets.length}개를 복구할까요?`,
+            description: '이 PC에 저장된 대화록과 정리를 가져옵니다. 다른 브라우저의 기록도 포함될 수 있습니다. 브라우저에만 있던 폴더와 고정 상태는 복구할 수 없습니다.',
+            confirmLabel: '복구',
+        });
+        if (!confirmed || !mountedRef.current) return;
+        setPcMessage('');
+        setPcRestoring({ done: 0, total: targets.length });
+        const outcome = await restoreStoredAnalyses(targets, done => {
+            if (mountedRef.current) setPcRestoring({ done, total: targets.length });
+        });
+        if (!mountedRef.current) return;
+        setPcSelectedIds(new Set());
+        if (outcome.failed || outcome.unattempted) {
+            setPcMessage([
+                outcome.restored > 0 ? `회의록 ${outcome.restored}개를 복구했습니다.` : '',
+                outcome.failed > 0 ? `${outcome.failed}개를 복구하지 못했습니다.` : '',
+                outcome.unattempted > 0 ? `연결이 끊겨 ${outcome.unattempted}개는 시도하지 못했습니다.` : '',
+                '남은 기록은 연결을 확인한 뒤 다시 복구할 수 있습니다.',
+            ].filter(Boolean).join(' '));
+        } else if (outcome.restored) {
+            setToast({ id: Date.now(), tone: 'neutral', message: `회의록 ${outcome.restored}개를 복구했습니다.` });
+        }
+        await refresh();
+        setPcRestoring(null);
         keepFocusInView();
     };
 
     const deletePcFiles = async () => {
-        if (pcFiles.status !== 'ready' || pcFiles.jobIds.length === 0 || pcDeleting || !records) return;
-        const count = pcFiles.jobIds.length;
+        if (pcFiles.status !== 'ready' || busy || !records) return;
+        const jobIds = pcFiles.unlinked.map(file => file.jobId).filter(jobId => pcSelectedIds.has(jobId));
+        if (!jobIds.length) return;
+        const count = jobIds.length;
         const confirmed = await appDialog.confirm({
-            title: `이 PC에만 남은 분석 결과 ${count}개를 삭제할까요?`,
-            description: desktop
-                ? undefined
-                : '같은 PC를 다른 브라우저에서도 쓴다면, 그 브라우저 회의록의 분석 결과도 함께 지워집니다.',
+            title: `선택한 분석 결과 ${count}개를 삭제할까요?`,
+            description: '다른 브라우저에서 쓰는 기록과 복구할 수 있는 기록의 음성·대화록 파일도 이 PC에서 지워집니다.',
             confirmLabel: '삭제',
             tone: 'danger',
         });
         if (!confirmed || !mountedRef.current) return;
         setPcMessage('');
         setPcDeleting(true);
-        const outcome = await deleteStoredAnalyses(pcFiles.jobIds);
+        const outcome = await deleteStoredAnalyses(jobIds);
         if (!mountedRef.current) return;
-        setPcDeleting(false);
-        if (outcome.interrupted || outcome.activeCount > 0 || outcome.failedCount > 0) {
+        setPcSelectedIds(new Set());
+        if (outcome.interrupted || outcome.activeCount > 0 || outcome.protectedCount > 0 || outcome.failedCount > 0) {
             setPcMessage([
                 outcome.deletedCount > 0 ? `${outcome.deletedCount}개를 삭제했습니다.` : '',
                 outcome.activeCount > 0 ? `분석이 진행 중인 ${outcome.activeCount}개는 남겼습니다.` : '',
+                outcome.protectedCount > 0 ? `연결 상태를 다시 확인해야 하는 ${outcome.protectedCount}개는 남겼습니다.` : '',
                 outcome.failedCount > 0 ? `${outcome.failedCount}개는 지우지 못했습니다. 잠시 후 다시 시도해 주세요.` : '',
                 outcome.interrupted
                     ? (isTauriRuntime()
@@ -279,7 +319,8 @@ export const MeetingCleanupPanel: React.FC<MeetingCleanupPanelProps> = ({ onBack
         } else {
             setToast({ id: Date.now(), tone: 'neutral', message: `이 PC의 분석 결과 ${outcome.deletedCount}개를 삭제했습니다.` });
         }
-        await checkPcFiles(records);
+        await refresh();
+        setPcDeleting(false);
         keepFocusInView();
     };
 
@@ -291,7 +332,7 @@ export const MeetingCleanupPanel: React.FC<MeetingCleanupPanelProps> = ({ onBack
                 : `${withJosa(LOCAL_ENGINE_NAME, '이/가')} 실행 중일 때 확인할 수 있습니다.`;
             case 'engine-outdated': return `${withJosa(LOCAL_ENGINE_NAME, '을/를')} 업데이트하면 확인할 수 있습니다.`;
             case 'failed': return '이 PC에 남은 분석 파일을 확인하지 못했습니다. 잠시 후 다시 열어 주세요.';
-            case 'ready': return pcFiles.jobIds.length === 0 ? '이 PC에만 남은 분석 파일이 없습니다.' : '';
+            case 'ready': return pcFiles.unlinked.length === 0 ? '연결되지 않은 분석 파일이 없습니다.' : '';
         }
     })();
 
@@ -316,7 +357,7 @@ export const MeetingCleanupPanel: React.FC<MeetingCleanupPanelProps> = ({ onBack
                             id="meeting-cleanup-period"
                             className="select-field meeting-cleanup-period"
                             value={period}
-                            disabled={Boolean(deleting)}
+                            disabled={busy}
                             onChange={event => changePeriod(event.target.value as Period)}
                         >
                             {PERIOD_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -343,7 +384,7 @@ export const MeetingCleanupPanel: React.FC<MeetingCleanupPanelProps> = ({ onBack
                                     type="checkbox"
                                     className="meeting-cleanup-checkbox"
                                     checked={allSelected}
-                                    disabled={Boolean(deleting) || visibleRecords.length === 0}
+                                    disabled={busy || visibleRecords.length === 0}
                                     onChange={toggleAll}
                                 />
                                 <span className="meeting-cleanup-title">표시된 {visibleRecords.length}개 모두 선택</span>
@@ -359,7 +400,7 @@ export const MeetingCleanupPanel: React.FC<MeetingCleanupPanelProps> = ({ onBack
                                                     type="checkbox"
                                                     className="meeting-cleanup-checkbox"
                                                     checked={selectedIds.has(record.id)}
-                                                    disabled={Boolean(deleting)}
+                                                    disabled={busy}
                                                     onChange={() => toggleRecord(record.id)}
                                                 />
                                                 <span className="meeting-cleanup-title">{record.title || '제목 없는 회의록'}</span>
@@ -378,7 +419,7 @@ export const MeetingCleanupPanel: React.FC<MeetingCleanupPanelProps> = ({ onBack
                         <button
                             type="button"
                             className="btn btn-outline meeting-cleanup-danger"
-                            disabled={visibleSelectedIds.length === 0 || Boolean(deleting)}
+                            disabled={visibleSelectedIds.length === 0 || busy}
                             onClick={() => void deleteSelected()}
                         >
                             {deleting
@@ -390,35 +431,64 @@ export const MeetingCleanupPanel: React.FC<MeetingCleanupPanelProps> = ({ onBack
             </div>
 
             <div className="settings-group">
-                <h4>이 PC에만 남은 분석 파일</h4>
+                <h4>이 PC의 분석 파일</h4>
                 <div className="settings-list">
-                    <div className="meeting-cleanup-pc" aria-busy={pcFiles.status === 'checking' || pcDeleting}>
+                    <div className="meeting-cleanup-pc" aria-busy={pcFiles.status === 'checking' || pcDeleting || Boolean(pcRestoring)}>
                         <div className="meeting-cleanup-pc-copy">
-                            {pcFiles.status === 'ready' && pcFiles.jobIds.length > 0 ? (
+                            {pcFiles.status === 'ready' && pcFiles.linkedSizeBytes > 0 && (
+                                <span className="meeting-cleanup-pc-status">연결된 회의록의 분석 파일 · {formatBytes(pcFiles.linkedSizeBytes)}</span>
+                            )}
+                            {pcFiles.status === 'ready' && pcFiles.unlinked.length > 0 ? (
                                 <>
-                                    <span className="meeting-cleanup-pc-title">분석 결과 {pcFiles.jobIds.length}개 · {formatBytes(pcFiles.sizeBytes)}</span>
+                                    <span className="meeting-cleanup-pc-title">연결되지 않은 분석 결과 {pcFiles.unlinked.length}개 · {formatBytes(pcFiles.sizeBytes)}</span>
                                     <span className="meeting-cleanup-pc-description">
-                                        {desktop
-                                            ? '이 앱의 회의록과 연결되지 않은 분석 결과입니다.'
-                                            : '이 브라우저의 회의록과 연결되지 않은 분석 결과입니다. 같은 PC를 다른 브라우저에서도 쓴다면, 그 브라우저 회의록의 분석 결과도 함께 지워집니다.'}
+                                        브라우저 기록을 잃었거나 프로필을 바꿨다면 여기서 회의록을 복구할 수 있습니다.
                                     </span>
                                 </>
                             ) : (
                                 <span className="meeting-cleanup-pc-status" role="status">{pcSentence}</span>
                             )}
+                            {pcRestoring && <span className="meeting-cleanup-pc-status" role="status">회의록 복구 중 {pcRestoring.done}/{pcRestoring.total}</span>}
                             {pcMessage && <span className="meeting-cleanup-kept" role="alert">{pcMessage}</span>}
                         </div>
-                        {pcFiles.status === 'ready' && pcFiles.jobIds.length > 0 && (
-                            <button
-                                type="button"
-                                className="btn btn-outline meeting-cleanup-danger"
-                                disabled={pcDeleting}
-                                onClick={() => void deletePcFiles()}
-                            >
-                                {pcDeleting ? '삭제하는 중' : '모두 삭제'}
+                        {pcFiles.status === 'ready' && pcFiles.unlinked.length > 0 && (
+                            <button type="button" className="btn btn-outline" disabled={busy} onClick={() => void restorePcFiles()}>
+                                회의록 복구
                             </button>
                         )}
                     </div>
+                    {pcFiles.status === 'ready' && pcFiles.unlinked.length > 0 && (
+                        <details className="meeting-cleanup-pc-delete">
+                            <summary>삭제할 분석 파일 선택</summary>
+                            <p className="meeting-cleanup-pc-description">다른 브라우저에서 사용 중인 파일도 표시될 수 있습니다.</p>
+                            <ul className="meeting-cleanup-list custom-scrollbar" aria-label="연결되지 않은 분석 파일">
+                                {pcFiles.unlinked.map(file => (
+                                    <li key={file.jobId}>
+                                        <label className="meeting-cleanup-row">
+                                            <input type="checkbox" className="meeting-cleanup-checkbox" disabled={busy}
+                                                checked={pcSelectedIds.has(file.jobId)} onChange={event => {
+                                                    const checked = event.target.checked;
+                                                    setPcSelectedIds(current => {
+                                                        const next = new Set(current);
+                                                        if (checked) next.add(file.jobId);
+                                                        else next.delete(file.jobId);
+                                                        return next;
+                                                    });
+                                                }} />
+                                            <span className="meeting-cleanup-title" title={file.jobId}>{formatDate(new Date(file.completedAt).getTime())} · {file.jobId}</span>
+                                            <span className="meeting-cleanup-date">{formatBytes(file.sizeBytes)}</span>
+                                        </label>
+                                    </li>
+                                ))}
+                            </ul>
+                            <div className="meeting-cleanup-actions">
+                                <button type="button" className="btn btn-outline meeting-cleanup-danger" disabled={busy || pcSelectedIds.size === 0}
+                                    onClick={() => void deletePcFiles()}>
+                                    {pcDeleting ? '삭제하는 중' : `선택한 분석 파일 ${pcSelectedIds.size}개 삭제`}
+                                </button>
+                            </div>
+                        </details>
+                    )}
                 </div>
             </div>
             {toast && createPortal(

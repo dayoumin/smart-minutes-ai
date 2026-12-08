@@ -31,7 +31,8 @@ try {
     const index = await (await fetch(`${origin}/index.json`)).json();
     const required = ['common-button--primary', 'common-feedback--recovery', 'common-progress--beginning', 'common-icon-action--download-action',
         'common-feedback--transient', 'common-feedback--failed-action', 'common-feedback--repeated-failure',
-        ...['ready', 'missing', 'downloading', 'paused', 'failed', 'runtime-missing', 'loading', 'normalization-off', 'paginated'].map(name => `settings-screen--${name}`)];
+        'meeting-archive--full-archive', 'meeting-archive--read-failure',
+        ...['ready', 'missing', 'downloading', 'paused', 'failed', 'runtime-missing', 'loading', 'normalization-off', 'paginated', 'meeting-management'].map(name => `settings-screen--${name}`)];
     for (const id of required) assert.ok(index.entries[id], `registered story: ${id}`);
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
@@ -174,6 +175,15 @@ try {
         }
     }
     if (!downloadActionsOnly) {
+    for (const [id, label] of [
+        ['meeting-archive--full-archive', '처음 작성한 회의록'],
+        ['meeting-archive--read-failure', '저장된 회의 기록을 불러오지 못했습니다.'],
+        ['settings-screen--meeting-management', '연결되지 않은 분석 파일이 없습니다.'],
+    ]) {
+        await visit(id);
+        await page.getByText(label, { exact: id !== 'meeting-archive--full-archive' }).first().waitFor();
+        results.push({ story: id, passed: true });
+    }
     for (const name of ['ready', 'missing', 'downloading', 'paused', 'failed', 'runtime-missing', 'loading']) {
         await visit(`settings-screen--${name}`);
         await page.getByRole('dialog', { name: '설정', exact: true }).waitFor();

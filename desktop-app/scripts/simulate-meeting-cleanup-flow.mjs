@@ -136,10 +136,14 @@ const monthsAgo = months => {
 
 // One engine for the whole scene: `mode` switches it between answering, off and an older build.
 const installEngine = async page => {
+  page.setDefaultNavigationTimeout(60000);
   const engine = {
     mode: 'up',
     silentDeletes: false,
     deleted: [],
+    recoveries: new Map(),
+    legacy: new Map(),
+    readRecoveries: [],
     stored: [
       { job_id: 'cleanup-old-job', completed_at: '2025-12-01T00:00:00+00:00', size_bytes: 1024 * 1024 },
       { job_id: 'cleanup-recent-job', completed_at: '2026-10-19T00:00:00+00:00', size_bytes: 1024 * 1024 },
@@ -157,6 +161,22 @@ const installEngine = async page => {
       const analyses = engine.stored.filter(item => !engine.deleted.includes(item.job_id));
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ analyses }) });
     }
+    const recoveryMatch = pathname.match(/^\/api\/analyze\/([^/]+)\/recoverable-result$/);
+    if (recoveryMatch) {
+      const jobId = decodeURIComponent(recoveryMatch[1]);
+      const reply = engine.recoveries.get(jobId);
+      if (reply === 'offline') return route.abort('connectionrefused');
+      if (!reply) return route.fulfill({ status: 404, json: { detail: 'Not found' } });
+      return route.fulfill({ json: reply });
+    }
+    const legacyMatch = pathname.match(/^\/api\/outputs\/([^/]+)\/json$/);
+    if (request.method() === 'GET' && legacyMatch) {
+      const jobId = decodeURIComponent(legacyMatch[1]);
+      engine.readRecoveries.push(jobId);
+      const reply = engine.legacy.get(jobId) ?? engine.recoveries.get(jobId);
+      if (reply === 'offline') return route.abort('connectionrefused');
+      return reply ? route.fulfill({ json: reply }) : route.fulfill({ status: 404, json: { detail: 'Not found' } });
+    }
     if (request.method() === 'DELETE' && pathname.startsWith('/api/outputs/')) {
       // Leave the request pending to exercise the client's timeout while health and listing still answer.
       if (engine.silentDeletes) return undefined;
@@ -170,6 +190,9 @@ const installEngine = async page => {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ job_id: jobId, deleted: [] }) });
     }
     if (pathname === '/api/health') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+    if (pathname === '/api/settings') return route.fulfill({ json: { diarization: { enabled: true, generate_during_analysis: true } } });
+    if (pathname === '/api/models/status') return route.fulfill({ json: { ready: true, models: [] } });
+    if (pathname === '/api/analyze/draft-statuses') return route.fulfill({ json: { drafts: [] } });
     return route.abort('connectionrefused');
   });
   return engine;
@@ -218,20 +241,20 @@ const runCleanupScene = async browser => {
     await page.waitForFunction(() => document.activeElement?.id === 'meeting-cleanup-title');
     const count = settings.locator('.meeting-cleanup-count');
     await count.getByText('전체 4개', { exact: true }).waitFor({ timeout: 10000 });
-    const rows = settings.locator('.meeting-cleanup-list li');
+    const rows = settings.locator('.meeting-cleanup-card .meeting-cleanup-list li');
     assert.equal(await rows.count(), 4);
-    assert.deepEqual(await settings.locator('.meeting-cleanup-list .meeting-cleanup-title').allTextContents(),
+    assert.deepEqual(await settings.locator('.meeting-cleanup-card .meeting-cleanup-list .meeting-cleanup-title').allTextContents(),
       ['이번 주 운영 회의', '분석 중인 회의', '작년 기획 회의', '오래된 메모 회의'], 'newest recorded first');
     // Leftovers exclude analyses a record or a resumable draft of this browser still uses.
-    await settings.getByText('분석 결과 2개 · 5 MB', { exact: true }).waitFor({ timeout: 10000 });
-    const deleteSelected = settings.locator('.meeting-cleanup-actions button');
+    await settings.getByText('연결되지 않은 분석 결과 2개 · 5 MB', { exact: true }).waitFor({ timeout: 10000 });
+    const deleteSelected = settings.locator('.meeting-cleanup-card .meeting-cleanup-actions button');
     assert.equal(await deleteSelected.isDisabled(), true, 'nothing selected, nothing to delete');
 
     await settings.getByLabel('기간').selectOption('6');
     await count.getByText('전체 4개 중 3개', { exact: true }).waitFor();
     assert.equal(await rows.count(), 3);
     const head = settings.locator('.meeting-cleanup-row-head input');
-    const rowBox = title => settings.locator('.meeting-cleanup-list label').filter({ hasText: title }).locator('input');
+    const rowBox = title => settings.locator('.meeting-cleanup-card .meeting-cleanup-list label').filter({ hasText: title }).locator('input');
     await head.check();
     await settings.getByText('3개 선택됨', { exact: true }).waitFor();
     await rowBox('오래된 메모 회의').uncheck();
@@ -250,7 +273,7 @@ const runCleanupScene = async browser => {
     assert.deepEqual(await readMeetingIds(page), ['cleanup-active', 'cleanup-recent']);
     assert.deepEqual(engine.deleted, ['cleanup-old-job'], 'only the deleted record with an analysis asked the engine');
     assert.equal(await rows.count(), 1, 'the kept record stays listed');
-    assert.equal(await settings.locator('.meeting-cleanup-list input').isChecked(), true, 'and stays selected to retry');
+    assert.equal(await settings.locator('.meeting-cleanup-card .meeting-cleanup-list input').isChecked(), true, 'and stays selected to retry');
     assert.equal(await page.locator('.barorok-navigation [data-sidebar-record-menu-trigger][aria-label^="작년 기획 회의,"]').count(), 0, 'the sidebar follows');
 
     // With the engine off, records still go now and their PC copies wait in the queue.
@@ -263,7 +286,7 @@ const runCleanupScene = async browser => {
     assert.deepEqual(await readMeetingIds(page), ['cleanup-active']);
     assert.deepEqual(await pendingCleanups(page), ['cleanup-recent-job']);
     await settings.getByText(`${withJosa(LOCAL_ENGINE_NAME, '이/가')} 실행 중일 때 확인할 수 있습니다.`, { exact: true }).waitFor({ timeout: 10000 });
-    assert.equal(await settings.getByRole('button', { name: '모두 삭제' }).count(), 0, 'no delete without a list');
+    assert.equal(await settings.getByText('삭제할 분석 파일 선택', { exact: true }).count(), 0, 'no delete without a list');
 
     // An older engine without the listing asks for an update instead of failing silently.
     engine.mode = 'outdated';
@@ -275,19 +298,20 @@ const runCleanupScene = async browser => {
     engine.mode = 'up';
     await settings.getByRole('button', { name: '일반 설정' }).click();
     await openCleanup.click();
-    // cleanup-recent-job lost its record, so it counts as a leftover, unless the queued retry deleted it first.
-    const leftovers = settings.getByText(/^분석 결과 (3개 · 6 MB|2개 · 5 MB)$/);
-    await leftovers.waitFor({ timeout: 10000 });
-    const leftoverCount = (await leftovers.textContent()).match(/(\d)개/)[1];
-    await settings.getByRole('button', { name: '모두 삭제', exact: true }).click();
-    await settings.getByText('이 PC에만 남은 분석 파일이 없습니다.', { exact: true }).waitFor({ timeout: 10000 });
-    assert.match(dialogs.at(-1).message, new RegExp(`^이 PC에만 남은 분석 결과 ${leftoverCount}개를 삭제할까요\\?`));
+    await settings.getByText('연결되지 않은 분석 결과 2개 · 5 MB', { exact: true }).waitFor({ timeout: 10000 });
+    await settings.getByText('삭제할 분석 파일 선택', { exact: true }).click();
+    const pcFiles = settings.getByRole('list', { name: '연결되지 않은 분석 파일' });
+    assert.equal(await settings.getByRole('button', { name: '선택한 분석 파일 0개 삭제' }).isDisabled(), true);
+    await pcFiles.getByRole('checkbox', { name: /orphan-one/ }).check();
+    await pcFiles.getByRole('checkbox', { name: /orphan-two/ }).check();
+    await settings.getByRole('button', { name: '선택한 분석 파일 2개 삭제', exact: true }).click();
+    await settings.getByText('연결되지 않은 분석 파일이 없습니다.', { exact: true }).waitFor({ timeout: 10000 });
+    assert.match(dialogs.at(-1).message, /^선택한 분석 결과 2개를 삭제할까요\?/);
     assert.match(dialogs.at(-1).message, /다른 브라우저/);
-    assert.deepEqual([...new Set(engine.deleted)].sort(), ['cleanup-old-job', 'cleanup-recent-job', 'orphan-one', 'orphan-two']);
+    assert.ok(['cleanup-old-job', 'orphan-one', 'orphan-two'].every(jobId => engine.deleted.includes(jobId)));
     assert.ok(!engine.deleted.includes('draft-job'), 'a resumable draft keeps its analysis');
     assert.ok(!engine.deleted.includes('cleanup-active-job'));
-    assert.deepEqual(await pendingCleanups(page), [], 'deleting it here also clears its queued cleanup');
-    await page.locator('.operation-toast').getByText(`이 PC의 분석 결과 ${leftoverCount}개를 삭제했습니다.`, { exact: true }).waitFor({ timeout: 10000 });
+    await page.locator('.operation-toast').getByText('이 PC의 분석 결과 2개를 삭제했습니다.', { exact: true }).waitFor({ timeout: 10000 });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(overflow <= 0, `settings overflowed by ${overflow}px`);
 
@@ -301,7 +325,7 @@ const runCleanupScene = async browser => {
     await openCleanup.click();
     await settings.getByText('회의록을 불러오지 못했습니다. 설정을 닫았다가 다시 열어 주세요.', { exact: true }).waitFor({ timeout: 10000 });
     await settings.getByText('이 PC에 남은 분석 파일을 확인하지 못했습니다. 잠시 후 다시 열어 주세요.', { exact: true }).waitFor({ timeout: 10000 });
-    assert.equal(await settings.getByRole('button', { name: '모두 삭제' }).count(), 0);
+    assert.equal(await settings.getByText('삭제할 분석 파일 선택', { exact: true }).count(), 0);
     assert.equal(await settings.locator('.meeting-cleanup-list li').count(), 0);
     assert.deepEqual(engine.deleted, []);
     console.log('ok - 회의록 정리 deletes selected records by period, keeps running ones and clears PC leftovers');
@@ -332,7 +356,7 @@ const runUnresponsiveDeleteScenes = async browser => {
       await page.getByRole('button', { name: '설정', exact: true }).first().click();
       const settings = page.getByRole('dialog', { name: '설정' });
       await settings.getByRole('button', { name: '정리하기', exact: true }).click();
-      await settings.getByText('분석 결과 1개 · 1 KB', { exact: true }).waitFor({ timeout: 10000 });
+      await settings.getByText('연결되지 않은 분석 결과 1개 · 1 KB', { exact: true }).waitFor({ timeout: 10000 });
       engine.silentDeletes = true;
       const back = settings.getByRole('button', { name: '일반 설정', exact: true });
       const close = settings.getByRole('button', { name: '설정 닫기', exact: true });
@@ -340,20 +364,23 @@ const runUnresponsiveDeleteScenes = async browser => {
       const requestStarted = page.waitForRequest(request => request.method() === 'DELETE'
         && new URL(request.url()).pathname === `/api/outputs/${jobId}`);
       if (target === 'record') {
-        await settings.locator('.meeting-cleanup-list input').check();
+        await settings.locator('.meeting-cleanup-card .meeting-cleanup-list input').check();
         await settings.getByRole('button', { name: '선택한 1개 삭제', exact: true }).click();
       } else {
-        await settings.getByRole('button', { name: '모두 삭제', exact: true }).click();
+        await settings.getByText('삭제할 분석 파일 선택', { exact: true }).click();
+        await settings.getByRole('checkbox', { name: /cleanup-timeout-orphan/ }).check();
+        await settings.getByRole('button', { name: '선택한 분석 파일 1개 삭제', exact: true }).click();
       }
       await requestStarted;
       // Keep two seconds of margin around the 15s deadline for a loaded Windows machine.
       await page.clock.runFor(13_000);
       assert.equal(await back.isDisabled(), true, `${target} stays busy while the engine has not answered`);
       assert.equal(await close.isDisabled(), true);
+      await page.keyboard.press('Escape');
+      assert.equal(await settings.isVisible(), true, 'Escape cannot close settings during deletion');
       await page.clock.runFor(4_000);
       await page.waitForFunction(() => !document.querySelector('.meeting-cleanup-back')?.disabled, null, { timeout: 5000 });
       assert.equal(await close.isEnabled(), true, 'the timeout releases the settings close guard');
-      assert.equal(await settings.getByRole('tab', { name: '모델', exact: true }).isEnabled(), true);
       if (target === 'record') {
         assert.deepEqual(await readMeetingIds(page), [], 'the record is deleted after remembering its PC copy');
         assert.deepEqual(await pendingCleanups(page), ['cleanup-timeout-job']);
@@ -366,7 +393,10 @@ const runUnresponsiveDeleteScenes = async browser => {
         assert.deepEqual(await pendingCleanups(page), [], 'PC-only cleanup does not delete or queue browser records');
         await settings.getByText(`${withJosa(LOCAL_ENGINE_NAME, '이/가')} 응답하지 않아 나머지는 지우지 못했습니다.`,
           { exact: true }).waitFor({ timeout: 5000 });
-        assert.equal(await settings.getByRole('button', { name: '모두 삭제', exact: true }).isEnabled(), true, 'PC cleanup can be retried');
+        const selection = settings.locator('.meeting-cleanup-pc-delete summary');
+        if (!await settings.getByRole('checkbox', { name: /cleanup-timeout-orphan/ }).isVisible()) await selection.click();
+        await settings.getByRole('checkbox', { name: /cleanup-timeout-orphan/ }).check();
+        assert.equal(await settings.getByRole('button', { name: '선택한 분석 파일 1개 삭제', exact: true }).isEnabled(), true, 'PC cleanup can be retried');
       }
       assert.deepEqual(engine.deleted, [], 'a timeout is not reported as an engine-side deletion');
       await back.click();
@@ -383,7 +413,7 @@ const runUnresponsiveDeleteScenes = async browser => {
 // 2026-10-24 single-page Settings removed the 회의록 정리 entry (docs/design.md "이전 회의록 정리 화면 기록").
 // MeetingCleanupPanel is preserved but mounted nowhere, so by default this checks that Settings offers no entry.
 // When an entry returns, point the scenes below at it and run them with SIMULATE_MEETING_CLEANUP_PANEL=1.
-const runNoCleanupEntryScene = async browser => {
+const runCleanupEntryScene = async browser => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   const page = await context.newPage();
   await installAppDialogs(page);
@@ -395,9 +425,162 @@ const runNoCleanupEntryScene = async browser => {
     const settings = page.getByRole('dialog', { name: '설정' });
     await settings.waitFor({ timeout: 10000 });
     await settings.getByRole('button', { name: '설정 닫기', exact: true }).waitFor({ timeout: 10000 });
-    assert.equal(await settings.getByRole('button', { name: '정리하기', exact: true }).count(), 0, 'Settings no longer opens 회의록 정리');
-    assert.equal(await settings.getByRole('heading', { name: '회의록 정리' }).count(), 0, 'the cleanup panel is not mounted in Settings');
-    console.log('ok - Settings has no 회의록 정리 entry since the 2026-10-24 single-page Settings');
+    const trigger = settings.getByRole('button', { name: '정리하기', exact: true });
+    await trigger.click();
+    await settings.getByRole('heading', { name: '회의록 정리' }).waitFor();
+    await settings.getByRole('button', { name: '일반 설정' }).click();
+    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '정리하기');
+    console.log('ok - Settings opens meeting management and restores focus on Back');
+  } finally {
+    await context.close();
+  }
+};
+
+const runRecoveryFromNewProfile = async browser => {
+  const context = await browser.newContext({ viewport: { width: 1360, height: 720 } });
+  const page = await context.newPage();
+  const appDialogs = await installAppDialogs(page);
+  const engine = await installEngine(page);
+  const jobs = Array.from({ length: 103 }, (_, index) => `recovery-${String(index).padStart(3, '0')}`);
+  const completedAt = '2026-11-30T10:00:00Z';
+  const reply = jobId => ({
+    job_id: jobId, partial: false, source_file: `${jobId}.wav`, summary: '복구 확인용 요약',
+    segments: [{ start: '00:00:00', end: '00:00:01', speaker: 'SPEAKER_00', text: `복구 대화록 ${jobId}` }],
+    generation_status: { summary: 'generating' },
+    outputs: { json: `/api/outputs/${jobId}/json`, audio: `/api/outputs/${jobId}/audio` },
+    recovery_metadata: { title: `복구 회의 ${jobId}`, date: '2026-11-29T09:00:00Z', participants: '기록 담당', speaker_labels: {} },
+  });
+  engine.stored = jobs.map(jobId => ({ job_id: jobId, completed_at: completedAt, size_bytes: 1024 }));
+  for (const jobId of jobs) engine.recoveries.set(jobId, reply(jobId));
+  const [legacyId, concurrentId] = jobs;
+  const legacyReply = reply(legacyId);
+  delete legacyReply.recovery_metadata;
+  engine.recoveries.set(legacyId, legacyReply);
+  engine.legacy.set(legacyId, {
+    job_id: legacyId, created_at: '2026-11-29T09:00:00Z', summary: { title: '구형 엔진의 복구 기록' },
+    speaker_labels: { SPEAKER_00: '담당자' }, meeting_report: { templateId: 'standard-minutes', generatedAt: completedAt, content: '보고서 보존' },
+  });
+  const editedId = jobs[2];
+  const editedReply = reply(editedId);
+  editedReply.display_segments = [{ ...editedReply.segments[0], text: '수정 본문' }];
+  editedReply.recovery_metadata.original_display_segments = [{ ...editedReply.segments[0], text: '원래 본문' }];
+  editedReply.recovery_metadata.transcript_edit_meta = { edited: true, summaryOutdated: true };
+  delete editedReply.recovery_metadata.speaker_labels;
+  engine.recoveries.set(editedId, editedReply);
+  engine.recoveries.set(jobs[100], { ...reply(jobs[100]), partial: true });
+  engine.recoveries.set(jobs[101], reply('wrong-job'));
+  engine.recoveries.set(jobs[102], 'offline');
+  let confirmations = 0;
+  appDialogs.on(async dialog => {
+    if (++confirmations === 1) {
+      await putMeeting(page, { ...meetingAt('concurrent-record', '복구하는 사이 저장한 원본', Date.now()), jobId: concurrentId });
+    }
+    await dialog.accept();
+  });
+  try {
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor();
+    assert.deepEqual(await readMeetingIds(page), []);
+    await page.getByRole('button', { name: '기록 찾기', exact: true }).click();
+    await page.getByRole('button', { name: 'PC에서 회의록 복구', exact: true }).click();
+    const settings = page.getByRole('dialog', { name: '설정' });
+    await settings.getByText(/^연결되지 않은 분석 결과 103개/).waitFor();
+    assert.equal(await settings.getByRole('button', { name: /선택한 분석 파일.*삭제/ }).count(), 0);
+    await settings.getByRole('button', { name: '회의록 복구', exact: true }).click();
+    await settings.getByRole('alert').filter({ hasText: '99개를 복구했습니다. 2개를 복구하지 못했습니다. 연결이 끊겨 1개는 시도하지 못했습니다.' })
+      .waitFor({ timeout: 45000 });
+    assert.equal((await readMeetingIds(page)).length, 100);
+    assert.ok(!(await readMeetingIds(page)).includes(concurrentId), 'never overwrite or duplicate a legacy alias saved after confirmation opened');
+    assert.equal(engine.readRecoveries.length, 103);
+    assert.deepEqual(engine.deleted, []);
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor();
+    assert.equal((await readMeetingIds(page)).length, 100);
+    const legacy = await page.evaluate(async jobId => (await import('/src/meetingRepository.ts')).getMeetingById(jobId), legacyId);
+    assert.equal(legacy.title, '구형 엔진의 복구 기록');
+    assert.equal(legacy.speakerLabels.SPEAKER_00, '담당자');
+    assert.equal(legacy.meetingReport.content, '보고서 보존');
+    assert.equal(legacy.generationStatus.summary, 'failed');
+    assert.equal(legacy.outputFiles.audio, `/api/outputs/${legacyId}/audio`);
+    const edited = await page.evaluate(async jobId => (await import('/src/meetingRepository.ts')).getMeetingById(jobId), editedId);
+    assert.equal(edited.speakerLabels, undefined);
+    assert.equal(edited.displaySegments[0].text, '원래 본문');
+    assert.equal(edited.editedDisplaySegments[0].text, '수정 본문');
+    assert.equal(edited.transcriptEditMeta.summaryOutdated, true);
+
+    for (const jobId of jobs.slice(100)) engine.recoveries.set(jobId, reply(jobId));
+    await page.getByRole('button', { name: '설정', exact: true }).first().click();
+    await settings.getByRole('button', { name: '정리하기', exact: true }).click();
+    await settings.getByText(/^연결되지 않은 분석 결과 3개/).waitFor();
+    await settings.getByRole('button', { name: '회의록 복구', exact: true }).click();
+    await settings.getByText('연결되지 않은 분석 파일이 없습니다.', { exact: true }).waitFor({ timeout: 20000 });
+    assert.equal((await readMeetingIds(page)).length, 103);
+    assert.deepEqual(engine.deleted, []);
+    console.log('ok - empty profile restores 100 records, keeps a concurrent alias, retries partial/mismatched/offline results and never deletes engine files');
+  } finally {
+    await context.close();
+  }
+};
+
+const runPcCleanupRechecksLink = async browser => {
+  const context = await browser.newContext({ viewport: { width: 1360, height: 720 } });
+  const page = await context.newPage();
+  const appDialogs = await installAppDialogs(page);
+  const engine = await installEngine(page);
+  engine.stored = [{ job_id: 'orphan-one', completed_at: '2026-10-01T00:00:00Z', size_bytes: 1024 }];
+  appDialogs.on(async dialog => {
+    await putMeeting(page, { ...meetingAt('newly-linked', '다른 탭에서 연결된 회의', Date.now()), jobId: 'orphan-one' });
+    await dialog.accept();
+  });
+  try {
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor();
+    await page.getByRole('button', { name: '설정', exact: true }).first().click();
+    const settings = page.getByRole('dialog', { name: '설정' });
+    await settings.getByRole('button', { name: '정리하기', exact: true }).click();
+    await settings.getByText('삭제할 분석 파일 선택', { exact: true }).click();
+    await settings.getByRole('checkbox', { name: /orphan-one/ }).check();
+    await settings.getByRole('button', { name: '선택한 분석 파일 1개 삭제', exact: true }).click();
+    await settings.getByText('연결 상태를 다시 확인해야 하는 1개는 남겼습니다.', { exact: true }).waitFor();
+    assert.deepEqual(engine.deleted, [], 'eligibility is checked again after the confirmation');
+    assert.deepEqual(await readMeetingIds(page), ['newly-linked']);
+    console.log('ok - PC file cleanup preserves a link created while the confirmation was open');
+  } finally {
+    await context.close();
+  }
+};
+
+const runScaledDeletion = async browser => {
+  const context = await browser.newContext({ viewport: { width: 1360, height: 720 } });
+  const page = await context.newPage();
+  const appDialogs = await installAppDialogs(page);
+  const engine = await installEngine(page);
+  engine.stored = [];
+  appDialogs.on(dialog => { void dialog.accept(); });
+  try {
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor();
+    const startDate = Date.now() - (120 * DAY_MS);
+    const meetings = Array.from({ length: 101 }, (_, index) => ({
+      ...meetingAt(`cleanup-scale-${index}`, `일괄 삭제 검증 회의 ${index + 1}`, startDate + index * DAY_MS),
+      jobId: index === 50 ? 'cleanup-active-job' : `cleanup-scale-job-${index}`,
+    }));
+    await page.evaluate(async meetings => {
+      const { addMeeting } = await import('/src/meetingRepository.ts');
+      for (const meeting of meetings) await addMeeting(meeting);
+    }, meetings);
+    await page.getByRole('button', { name: '설정', exact: true }).first().click();
+    const settings = page.getByRole('dialog', { name: '설정' });
+    await settings.getByRole('button', { name: '정리하기', exact: true }).click();
+    await settings.getByText('전체 101개', { exact: true }).waitFor();
+    await settings.locator('.meeting-cleanup-row-head input').check();
+    await settings.getByRole('button', { name: '선택한 101개 삭제', exact: true }).click();
+    await settings.getByText(/100개를 삭제했습니다\. 작업이 진행 중인 1개는 남겼습니다/).waitFor({ timeout: 60000 });
+    await settings.getByText('전체 1개', { exact: true }).waitFor();
+    assert.deepEqual(await readMeetingIds(page), ['cleanup-scale-50']);
+    assert.deepEqual(new Set(engine.deleted), new Set(meetings.filter(meeting => meeting.jobId !== 'cleanup-active-job').map(meeting => meeting.jobId)));
+    console.log('ok - 101-record deletion completes 100 and preserves a refused active analysis');
   } finally {
     await context.close();
   }
@@ -681,7 +864,23 @@ const run = async () => {
   const server = await startServer();
   const browser = await chromium.launch({ headless: true });
   try {
-    await runNoCleanupEntryScene(browser);
+    const scenario = process.env.SIMULATE_MEETING_CLEANUP_SCENARIO;
+    if (scenario === 'recovery') {
+      await runRecoveryFromNewProfile(browser);
+      await runPcCleanupRechecksLink(browser);
+      return;
+    }
+    if (scenario === 'scale') {
+      await runScaledDeletion(browser);
+      return;
+    }
+    if (scenario === 'panel') {
+      await runCleanupEntryScene(browser);
+      await runCleanupScene(browser);
+      await runUnresponsiveDeleteScenes(browser);
+      return;
+    }
+    await runCleanupEntryScene(browser);
     await runQueuedCleanupPreservesRecoveredRecord(browser);
     await runDeletionAcrossReload(browser, false);
     await runDeletionAcrossReload(browser, true);
@@ -692,8 +891,6 @@ const run = async () => {
     if (process.env.SIMULATE_MEETING_CLEANUP_PANEL === '1') {
       await runCleanupScene(browser);
       await runUnresponsiveDeleteScenes(browser);
-    } else {
-      console.log('skip - 회의록 정리 panel scenes: no entry point (set SIMULATE_MEETING_CLEANUP_PANEL=1 once one returns)');
     }
   } finally {
     await browser.close();

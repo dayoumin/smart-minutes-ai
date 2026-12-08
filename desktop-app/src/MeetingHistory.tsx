@@ -56,6 +56,7 @@ export type MeetingDetailTab = 'summary' | 'script' | 'report';
 export interface MeetingDetailOpenRequest {
     meetingId: string;
     detailTab: MeetingDetailTab;
+    focusHeading?: boolean;
 }
 
 interface MeetingHistoryProps {
@@ -1258,8 +1259,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
 
     const loadRecords = React.useCallback(async () => {
         const requestedMeetingId = selectedMeetingId;
-        const currentMeetingBeforeLoad = selectedMeetingRef.current;
         const requestId = ++loadRecordsRequestIdRef.current;
+        if (surfaceHidden && !requestedMeetingId && !analysisMeeting) return;
+        const currentMeetingBeforeLoad = selectedMeetingRef.current;
         const requestedMeetingIsCached = Boolean(
             analysisMeeting?.id === requestedMeetingId
             || requestedMeetingId && recordsRef.current.some(record => record.id === requestedMeetingId),
@@ -1276,7 +1278,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 setLoadErrorMessage('');
             }
             if (changesSelectedMeeting) clearDetailError();
-            const data = await getAllMeetings();
+            const requestedMeeting = requestedMeetingId ? await getMeetingById(requestedMeetingId) : undefined;
+            const data = requestedMeetingId ? (requestedMeeting ? [requestedMeeting] : []) : await getAllMeetings();
             if (requestId !== loadRecordsRequestIdRef.current) return;
             const sorted = data.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
             const currentMeeting = selectedMeetingRef.current;
@@ -1312,7 +1315,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         } finally {
             if (requestId === loadRecordsRequestIdRef.current && shouldShowBlockingLoadingState) setIsLoading(false);
         }
-    }, [analysisMeeting, clearDetailError, onSelectMeetingId, selectedMeetingId]);
+    }, [analysisMeeting, clearDetailError, onSelectMeetingId, selectedMeetingId, surfaceHidden]);
 
     useEffect(() => {
         void loadRecords();
@@ -1344,9 +1347,10 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
 
     useEffect(() => {
         const request = detailOpenRequest;
-        if (!request || request.meetingId !== selectedMeeting?.id) return;
+        if (!request || surfaceHidden || request.meetingId !== selectedMeeting?.id) return;
         setDetailTab(request.detailTab);
-    }, [detailOpenRequest, selectedMeeting?.id]);
+        if (request.focusHeading) meetingDetailTitleRef.current?.focus();
+    }, [detailOpenRequest, selectedMeeting?.id, surfaceHidden]);
 
     useEffect(() => {
         let currentRequest: AbortController | null = null;

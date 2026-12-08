@@ -800,7 +800,7 @@
   }
 
   .meeting-cleanup-pc {
-    @apply flex min-h-14 items-center gap-5 px-4 py-3;
+    @apply flex min-h-14 flex-wrap items-center gap-3 px-4 py-3;
   }
 
   .meeting-cleanup-pc-copy {
@@ -814,6 +814,14 @@
   .meeting-cleanup-pc-description,
   .meeting-cleanup-pc-status {
     @apply text-xs leading-relaxed text-muted-foreground;
+  }
+
+  .meeting-cleanup-pc-delete {
+    @apply grid gap-2 border-t border-border px-4 py-3;
+  }
+
+  .meeting-cleanup-pc-delete summary {
+    @apply cursor-pointer text-sm text-foreground;
   }
 
   .settings-switch {

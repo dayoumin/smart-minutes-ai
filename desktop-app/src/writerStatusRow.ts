@@ -117,8 +117,6 @@ export interface SelectWriterStatusRowInput {
     installerAvailable: boolean;
     canOpenModelSettings: boolean;
     canOpenAnalysisSettings: boolean;
-    /** Appended where the installer is offered (test releases warn about Windows security prompts). */
-    installerNotice?: string;
     input?: WriterInputState;
 }
 
@@ -127,14 +125,6 @@ const getShortModelLabel = (model: WriterMissingModel): string => {
     if (model.key === 'stt_faster_whisper') return '음성 인식';
     if (model.key === 'diarization') return '참석자 구분';
     return model.label;
-};
-
-const withInstallerNotice = (row: WriterStatusRow, notice: string | undefined): WriterStatusRow => {
-    if (!notice || !row.actions.some(action => action.kind === 'download' || action.kind === 'update')) return row;
-    // With a `?`, the warning moves into its help so the line stays short.
-    return row.help
-        ? { ...row, help: `${row.help} ${notice}` }
-        : { ...row, message: [row.message, notice].filter(Boolean).join(' ') };
 };
 
 const connectionRow = (connection: LocalEngineConnectionViewModel): WriterStatusRow => {
@@ -234,8 +224,8 @@ const selectReadinessRow = (input: SelectWriterStatusRowInput): WriterStatusRow 
         return readinessRow({
             state: 'models-missing',
             tone: 'info',
-            title: '음성 인식 모델이 필요합니다',
-            message: null,
+            title: '음성 인식 준비',
+            message: '녹음을 글로 바꾸는 파일입니다.',
             actions: input.canOpenModelSettings ? [{ kind: 'speech-model', label: '음성 인식 모델 받기' }] : [],
         });
     }
@@ -407,11 +397,11 @@ export const selectWriterStatusRow = (input: SelectWriterStatusRowInput): Writer
             blocksStart: false,
         });
     if (row.state === 'ready' && input.connection?.scene === 'update-available') {
-        return withInstallerNotice({
+        return {
             ...connectionRow(input.connection),
             stage: 'ready',
             blocksStart: false,
-        }, input.installerNotice);
+        };
     }
     if (input.canOpenTroubleshooting
         && (row.state === 'models-reinstall' || row.state === 'update-required')) {
@@ -430,5 +420,5 @@ export const selectWriterStatusRow = (input: SelectWriterStatusRowInput): Writer
             actions: [{ kind: 'troubleshoot', label: '연결 문제 해결' }],
         };
     }
-    return withInstallerNotice(row, input.installerNotice);
+    return row;
 };

@@ -1,6 +1,7 @@
 import React from 'react';
 import {
     AlertTriangle,
+    Check,
     CheckCircle2,
     Download,
     Info,
@@ -9,9 +10,11 @@ import {
     RefreshCw,
     Settings,
     Upload,
+    X,
     XCircle,
 } from 'lucide-react';
-import { Button } from './components/common';
+import { Button, ProgressBar, TooltipIconButton } from './components/common';
+import type { ModelDownloadStatus } from './modelDownload';
 import { useUpdateControls } from './UpdateContext';
 import { getWriterVisibleActions, isWriterSetupRow, type WriterStatusAction, type WriterStatusRow } from './writerStatusRow';
 
@@ -25,6 +28,7 @@ interface WriterActionRowProps {
     recheckingReadiness?: boolean;
     /** The saved analyses are being checked again (상태 확인 spins the same way). */
     refreshingAnalysisStatus?: boolean;
+    speechDownload?: { status: ModelDownloadStatus | null; pending: boolean; error: string };
     /** Start/resume appears last only after file selection and blocking issues are resolved. */
     children: React.ReactNode;
 }
@@ -70,11 +74,23 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
     updateUrl,
     recheckingReadiness = false,
     refreshingAnalysisStatus = false,
+    speechDownload,
     children,
 }) => {
     const { openGuide } = useUpdateControls();
     const problem = !isWriterSetupRow(row);
     const speechSetup = row.actions.some(action => action.kind === 'speech-model');
+    const modelStatus = speechSetup ? speechDownload?.status : null;
+    const speechDownloadActive = Boolean(modelStatus?.active);
+    const speechDownloadPending = Boolean(speechSetup && (speechDownload?.pending || modelStatus?.status === 'cancelling'));
+    const speechDownloadFailed = speechSetup && Boolean(speechDownload?.error || modelStatus?.status === 'failed');
+    const speechActionLabel = speechDownloadActive ? '중지' : modelStatus?.can_resume ? '이어받기' : speechDownloadFailed ? '다시 받기' : '모델 받기';
+    const progress = modelStatus?.progress_percent;
+    const title = modelStatus?.status === 'cancelling' ? '중지 중' : speechDownloadActive ? '모델 받는 중' : row.title;
+    const message = (speechSetup && speechDownload?.error) || (speechDownloadActive ? null
+        : modelStatus?.status === 'failed' ? modelStatus.message?.trim() || '모델을 받지 못했어요. 다시 시도해 주세요.' : row.message);
+    const firstInstall = row.state === 'intro' && Boolean(installerUrl);
+    const optionalUpdate = row.stage === 'ready' && row.state === 'update-available' && Boolean(updateUrl);
     return <div className={`writer-action-row${speechSetup ? ' writer-action-row-model-setup' : ''}`} data-stage={row.stage} data-state={row.state}>
         <div className="writer-issue-row">
             <div className={`writer-status-line writer-status-${row.busy ? 'busy' : row.tone}`}>
@@ -86,30 +102,30 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                     aria-atomic="true"
                     tabIndex={-1}
                 >
-                    {row.title && (
+                    {title && !optionalUpdate && (
                         <>
                             <span className="writer-status-icon" aria-hidden="true">
                                 <StatusIcon row={row} />
                             </span>
-                            <strong className="writer-status-title">{row.title}</strong>
+                            <strong className="writer-status-title">{title}</strong>
                         </>
                     )}
-                    {row.message && (!problem || row.messageId) && <span id={row.messageId} className="writer-status-message">{row.message}</span>}
+                    {message && !optionalUpdate && (!problem || speechSetup || row.messageId) && <span id={row.messageId} className="writer-status-message">{message}</span>}
                 </div>
             </div>
             <div className="writer-status-actions">
-                {getWriterVisibleActions(row).map(action => {
+                {!optionalUpdate && getWriterVisibleActions(row).map(action => {
                     const href = action.kind === 'download' ? installerUrl : action.kind === 'update' ? updateUrl : undefined;
                     if (href) {
                         return (
                             <Button
                                 key={action.kind}
-                                variant="outline"
+                                variant={firstInstall ? 'primary' : 'outline'}
                                 className="writer-hint-action"
-                                onClick={() => openGuide(action.kind === 'download' ? 'install' : 'update')}
+                                onClick={() => openGuide(action.kind === 'download' ? 'install' : 'update', { confirmInstallation: firstInstall })}
                             >
                                 {actionIcon(action, false, problem)}
-                                {action.kind === 'download' ? '설치 안내' : '업데이트 안내'}
+                                {action.kind === 'download' ? (firstInstall ? '설치' : '설치 안내') : '업데이트 안내'}
                             </Button>
                         );
                     }
@@ -117,23 +133,36 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                     const rechecking = action.kind === 'recheck-readiness' && recheckingReadiness;
                     // A repeated 상태 확인 only queues one more check, so it spins without losing focus.
                     const spinning = rechecking || (action.kind === 'refresh-analysis-status' && refreshingAnalysisStatus);
+                    const checkInstalled = firstInstall && action.kind === 'probe';
                     return (
                         <Button
                             key={action.kind}
                             variant={speechSetup ? 'primary' : 'outline'}
                             className={speechSetup ? undefined : 'writer-hint-action'}
                             data-speech-model-action={speechSetup ? '' : undefined}
+                            data-speech-model-attention={speechSetup && !speechDownloadActive && !speechDownloadPending && !speechDownloadFailed ? '' : undefined}
+                            aria-label={speechSetup ? `음성 인식 모델 ${speechActionLabel === '모델 받기' ? '받기' : speechActionLabel}` : undefined}
                             onClick={() => onAction(action)}
                             disabled={action.disabled || rechecking}
+                            aria-disabled={speechSetup && speechDownloadPending || undefined}
                         >
-                            {actionIcon(action, spinning, problem && !speechSetup)}
-                            {action.label}
+                            {checkInstalled ? <Check size={15} aria-hidden="true" /> : speechDownloadActive ? <X size={15} aria-hidden="true" />
+                                : actionIcon(action, spinning, problem && !speechSetup)}
+                            {checkInstalled ? '설치 완료' : speechSetup ? speechActionLabel : action.label}
                         </Button>
                     );
                 })}
             </div>
         </div>
+        {speechDownloadActive && typeof progress === 'number' && <ProgressBar value={progress} label="음성 인식 모델 받기 진행률" />}
         <div className="writer-action-buttons">
+            {optionalUpdate && <TooltipIconButton
+                icon={<RefreshCw size={16} aria-hidden="true" className="writer-update-icon" />}
+                aria-label="새 업데이트 안내"
+                tooltip="새 업데이트 안내"
+                className="writer-update-available"
+                onClick={() => openGuide('update')}
+            />}
             {children}
         </div>
     </div>;

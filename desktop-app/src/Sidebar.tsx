@@ -173,6 +173,7 @@ const nextSidebarToastId = () => {
 };
 
 export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse, onExpand, onRequestClose, activeTab, selectedMeetingId, onSelectMeeting, onCreateMeeting, onDeleteMeeting, onSelectResumeDraft, onOpenStart, onOpenAnalysis, onOpenArchive, newMeetingBlocked, newMeetingBlockedReason = '진행 중인 분석이 끝나면 새 회의록을 만들 수 있습니다.', resumeSelectionBlocked, onOpenSettings, onOpenAsrBenchmark, analysisStatus }) => {
+    const webWriter = activeTab === 'minutes' && !isTauriRuntime();
     const [records, setRecords] = useState<MeetingRecord[]>([]);
     const recordLoadSequence = useRef(0);
     const [loadedRecordsSequence, setLoadedRecordsSequence] = useState(0);
@@ -957,7 +958,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
     };
 
     return (
-        <aside ref={sidebarRef} data-settings-focus-scope data-mode={mode} aria-label="앱 메뉴" role={mode === 'overlay' ? 'dialog' : undefined} aria-modal={mode === 'overlay' ? true : undefined}
+        <aside ref={sidebarRef} data-settings-focus-scope data-mode={mode} data-web-writer={webWriter || undefined} aria-label="앱 메뉴" role={mode === 'overlay' ? 'dialog' : undefined} aria-modal={mode === 'overlay' ? true : undefined}
             onKeyDown={event => {
                 if (mode !== 'overlay' || event.defaultPrevented) return;
                 if (event.key === 'Escape') { event.preventDefault(); onRequestClose?.(); }
@@ -975,7 +976,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                     <span className="app-brand-mark" aria-hidden="true"><AudioLines size={15} /></span>
                     <strong>{BRAND_NAME}</strong>
                 </button>
-                <UpdateEntry compact />
+                {!webWriter && <UpdateEntry compact />}
                 {onOpenSettings && <button type="button" data-settings-focus-fallback className="sidebar-rail-button sidebar-rail-settings" aria-label="설정" title="설정" onClick={onOpenSettings}><Settings size={18} aria-hidden="true" /></button>}
             </div> : <>
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -1408,7 +1409,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                                 설정
                             </button>
                         )}
-                        <UpdateEntry />
+                        {!webWriter && <UpdateEntry />}
                         {onOpenAsrBenchmark && (
                         <button
                             type="button"

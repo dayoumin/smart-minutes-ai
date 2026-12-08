@@ -16,6 +16,7 @@ import { OllamaModelSearch } from './OllamaModelSearch';
 import { SettingsHint } from './SettingsHint';
 import { LOCAL_ENGINE_NAME, withJosa } from './brand';
 import { beginSettingsUpdateActivity } from './updateActivity';
+import { getModelDownloadStatus, requestModelDownload, type ModelDownloadStatus } from './modelDownload';
 
 const SETTINGS_FETCH_TIMEOUT_MS = 20_000;
 // A stopped engine is retried quietly, backing off so an idle Settings dialog does not keep the network busy.
@@ -200,23 +201,6 @@ interface OllamaPullStatus {
     exit_code?: number | null;
     error?: string;
     error_code?: string;
-    progress_percent?: number | null;
-    eta_seconds?: number | null;
-    cancel_requested?: boolean;
-    can_resume?: boolean;
-}
-
-interface ModelDownloadStatus {
-    key: string;
-    active: boolean;
-    status: 'idle' | 'starting' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled';
-    message: string;
-    target_path?: string;
-    started_at?: string;
-    updated_at?: string;
-    error?: string;
-    downloaded_bytes?: number;
-    expected_bytes?: number;
     progress_percent?: number | null;
     eta_seconds?: number | null;
     cancel_requested?: boolean;
@@ -880,7 +864,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
         for (let attempt = 0; attempt < 7200; attempt += 1) {
             await new Promise(resolve => window.setTimeout(resolve, 2000));
             if (!isCurrentModelDownloadRequest(modelKey, requestId)) return;
-            const response = await fetchWithTimeout(`${base}/api/models/download-status?key=${encodeURIComponent(modelKey)}`);
+            const response = await getModelDownloadStatus(modelKey);
             if (!response.ok) throw new Error('받기 상태를 확인하지 못했습니다. 다시 시도해 주세요.');
             const status = await response.json() as ModelDownloadStatus;
             if (!isCurrentModelDownloadRequest(modelKey, requestId)) return;
@@ -920,11 +904,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
             const base = apiBase || await getApiBase();
             if (!isCurrentModelDownloadRequest(model.key, requestId)) return;
             setApiBase(base);
-            const response = await fetchWithTimeout(`${base}/api/models/download`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ key: model.key }),
-            });
+            const response = await requestModelDownload(model.key);
             if (!isCurrentModelDownloadRequest(model.key, requestId)) return;
             if (!response.ok) {
                 throw new Error(await readApiErrorMessage(response, '음성 인식 모델 받기를 시작하지 못했습니다. 다시 시도해 주세요.'));
@@ -964,11 +944,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
         try {
             const base = apiBase || await getApiBase();
             setApiBase(base);
-            const response = await fetchWithTimeout(`${base}/api/models/download/stop`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ key: modelKey }),
-            });
+            const response = await requestModelDownload(modelKey, true);
             if (!response.ok) {
                 throw new Error(await readApiErrorMessage(response, '음성 인식 모델 받기를 중지하지 못했습니다. 다시 시도해 주세요.'));
             }
@@ -1434,7 +1410,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
         analysisModels.forEach(model => {
             if (!model.downloadable || model.installed || modelDownloads[model.key]?.active) return;
             void (async () => {
-                const response = await fetchWithTimeout(`${apiBase}/api/models/download-status?key=${encodeURIComponent(model.key)}`);
+                const response = await getModelDownloadStatus(model.key);
                 if (!response.ok) return;
                 const status = await response.json() as ModelDownloadStatus;
                 if (!mountedRef.current) return;

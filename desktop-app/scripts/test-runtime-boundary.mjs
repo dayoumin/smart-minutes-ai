@@ -137,6 +137,8 @@ const introWithInstaller = getLocalEngineConnectionView({
   installerAvailable: true,
 });
 assert.equal(introWithInstaller.primaryLabel, '연결 확인');
+assert.equal(introWithInstaller.title, '연결 프로그램 설치');
+assert.equal(introWithInstaller.message, '설치한 뒤 이 화면으로 돌아오세요.');
 assert.equal(introWithInstaller.secondaryAction, 'download', 'a configured installer is offered before the first connection attempt');
 assert.equal(introWithInstaller.secondaryLabel, '설치 파일');
 const unreachableWithInstaller = getLocalEngineConnectionView({
@@ -312,7 +314,7 @@ const modelsRow = selectWriterStatusRow(rowInput({
 }));
 assert.deepEqual(
   [modelsRow.state, modelsRow.tone, modelsRow.title, modelsRow.message, modelsRow.help],
-  ['models-missing', 'info', '음성 인식 모델이 필요합니다', null, null],
+  ['models-missing', 'info', '음성 인식 준비', '녹음을 글로 바꾸는 파일입니다.', null],
   'the missing speech model comes first even when speaker separation and GPU are also blocked',
 );
 assert.deepEqual(getWriterVisibleActions(modelsRow), [{ kind: 'speech-model', label: '음성 인식 모델 받기' }]);
@@ -404,13 +406,6 @@ const formBlocked = { otherAnalysisRunning: true, missingRequired: ['회의 제�
 assert.equal(selectWriterStatusRow(rowInput({ connection: unreachableWithInstaller, input: formBlocked })).state, 'unreachable', 'connection comes before the form');
 assert.equal(selectWriterStatusRow(rowInput({ readinessState: 'missing-models', missingModels: [sttMissing], input: formBlocked })).state, 'models-missing', 'readiness comes before the form');
 assert.equal(selectWriterStatusRow(rowInput({ readinessState: 'checking', input: formBlocked })).state, 'readiness-checking');
-const notice = '테스트 설치 파일이라 Windows 보안 경고가 나올 수 있습니다.';
-assert.equal(selectWriterStatusRow(rowInput({ connection: introWithInstaller, installerNotice: notice })).message,
-  `${introWithInstaller.message} ${notice}`, 'without ?, the installer warning follows the message');
-const unreachableWithNotice = selectWriterStatusRow(rowInput({ connection: unreachableWithInstaller, installerNotice: notice }));
-assert.equal(unreachableWithNotice.message, unreachableWithInstaller.message, 'with ?, the line stays short');
-assert.ok(unreachableWithNotice.help.endsWith(notice));
-assert.equal(selectWriterStatusRow(rowInput({ connection: checkingView, installerNotice: notice })).message, null, 'no installer warning where no installer is offered');
 // Desktop app and development UI: no connection step. The desktop app calls its engine 분석 기능, offers 문제 해결
 // where the web shows `?`, and is reinstalled whole without a link; both share normal readiness copy.
 const desktopRow = overrides => selectWriterStatusRow(rowInput({

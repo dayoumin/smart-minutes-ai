@@ -76,6 +76,7 @@ import type { LocalEngineProbePayload } from './localEngineConnection';
 import { LocalEngineCodeDialog } from './LocalEngineCodeDialog';
 import { useLocalEngineConnectionControls } from './useLocalEngineConnectionControls';
 import { WriterActionRow } from './WriterActionRow';
+import { useWriterSpeechModelDownload } from './useWriterSpeechModelDownload';
 import { LocalProcessingFlow } from './LocalProcessingFlow';
 import { selectWriterStatusRow, type WriterStatusAction } from './writerStatusRow';
 import { LocalProcessingNotice } from './LocalProcessingNotice';
@@ -1188,7 +1189,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         installerAvailable: Boolean(connectionControls.installerUrl),
         canOpenModelSettings: Boolean(onOpenSettings),
         canOpenAnalysisSettings: Boolean(onOpenAnalysisSettings),
-        installerNotice: connectionControls.installerNotice,
         input: {
             resumeUnavailable: selectedResumeDraftActive ? 'running'
                 : selectedResumeDraft && (selectedResumeDraft.status === 'completed' || selectedResumeDraft.resumeUnavailableReason === 'completed')
@@ -1204,6 +1204,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         },
     });
     const speechModelSetup = writerStatusRow.actions.some(action => action.kind === 'speech-model');
+    const refreshAfterSpeechModel = useCallback(() => { window.dispatchEvent(new Event('analysis:settings-updated')); }, []);
+    const speechDownload = useWriterSpeechModelDownload(speechModelSetup, refreshAfterSpeechModel);
     const uploadSectionRef = useRef<HTMLElement>(null);
     const lastUploadFocus = useRef<HTMLElement | null>(null);
     // Empty required fields point at the list of what is left (#writer-form-error) only while it is on screen.
@@ -2716,6 +2718,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                 document.getElementById(missingRequiredInputs[0]?.focusId ?? 'meeting-title')?.focus();
                 return;
             case 'speech-model':
+                void speechDownload.toggle();
+                return;
             case 'models':
                 onOpenSettings?.();
                 return;
@@ -2952,6 +2956,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             updateUrl={connectionControls.updateUrl}
             recheckingReadiness={isRecheckingEngine}
             refreshingAnalysisStatus={analysisStatusRefreshPending}
+            speechDownload={speechDownload}
         >
             {showStartAction && <Button
                 className="writer-start-button"

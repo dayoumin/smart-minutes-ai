@@ -166,7 +166,7 @@ const startServer = async () => {
 };
 
 const installRoutes = async (page) => {
-  const state = { ready: false, downloadable: true };
+  const state = { ready: false, downloadable: true, downloading: false };
   await page.route('**/api/health', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -191,6 +191,16 @@ const installRoutes = async (page) => {
       errors: [],
     }),
   }));
+
+  const downloadStatus = () => ({ key: 'stt_faster_whisper',
+    status: state.downloading ? (state.ready ? 'completed' : 'running') : 'idle',
+    active: state.downloading && !state.ready, message: '', progress_percent: state.downloading ? 42 : null });
+  await page.route('**/api/models/download-status?*', route => route.fulfill({ json: downloadStatus() }));
+  await page.route('**/api/models/download', route => {
+    assert.deepEqual(route.request().postDataJSON(), { key: 'stt_faster_whisper' });
+    state.downloading = true;
+    return route.fulfill({ json: downloadStatus() });
+  });
 
   await page.route('**/api/settings', route => route.fulfill({
     status: 200,
@@ -465,7 +475,7 @@ const verifyDesktopStatusRow = async (browser) => {
     await page.clock.runFor(11_000);
     await waitForRowState(page, 'models-missing');
     assert.deepEqual(await readRow(page), {
-      state: 'models-missing', title: '음성 인식 모델이 필요합니다', message: null, buttons: ['음성 인식 모델 받기'],
+      state: 'models-missing', title: '음성 인식 준비', message: '녹음을 글로 바꾸는 파일입니다.', buttons: ['모델 받기'],
     });
     await assertDesktopSurfaces();
 
@@ -874,7 +884,7 @@ const run = async () => {
     // The direct speech-model action opens model preparation without an unusable analysis action.
     await waitForRowState(page, 'models-missing');
     assert.deepEqual(await readRow(page), {
-      state: 'models-missing', title: '음성 인식 모델이 필요합니다', message: null, buttons: ['음성 인식 모델 받기'],
+      state: 'models-missing', title: '음성 인식 준비', message: '녹음을 글로 바꾸는 파일입니다.', buttons: ['모델 받기'],
     });
     const speechModelAction = rowOf(page).getByRole('button', { name: '음성 인식 모델 받기', exact: true });
     assert.equal(await speechModelAction.count(), 1);
@@ -893,27 +903,13 @@ const run = async () => {
     assert.equal(await startButtonOf(page).count(), 0, 'selecting a file does not show analysis start while required models are missing');
     await assertNoOldSurfaces(page);
 
-    await speechModelAction.click();
-    const integratedSettings = page.locator('#settings-general-panel');
-    await integratedSettings.waitFor({ state: 'visible', timeout: 10000 });
-    assert.equal(await page.getByRole('dialog').getByRole('tab').count(), 0, 'model guidance opens integrated settings');
-    await page.waitForFunction(() => document.activeElement?.closest('#settings-analysis-models') !== null);
-    // The card title and the model row both read 음성 인식 모델 once the status has loaded.
-    await integratedSettings.locator('#settings-analysis-models').getByText('음성 인식 모델', { exact: true }).first().waitFor({ state: 'visible', timeout: 10000 });
-
-    await page.keyboard.press('Escape');
-    await page.getByRole('dialog').waitFor({ state: 'detached' });
-    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '음성 인식 모델 받기');
-
     const prepareModel = async () => {
       await speechModelAction.click();
-      const dialog = page.getByRole('dialog');
-      await dialog.locator('#settings-analysis-models').waitFor();
+      await rowOf(page).getByRole('progressbar', { name: '음성 인식 모델 받기 진행률' }).waitFor();
+      assert.equal(await page.getByRole('dialog', { name: '설정', exact: true }).count(), 0, 'model preparation stays in the writer');
       state.ready = true;
-      await refreshModelsOnFocus(page);
       await waitForRowState(page, 'ready');
-      await page.keyboard.press('Escape');
-      await dialog.waitFor({ state: 'detached' });
+      state.downloading = false;
     };
     await prepareModel();
     await page.waitForFunction(() => document.activeElement?.classList.contains('writer-start-button'));

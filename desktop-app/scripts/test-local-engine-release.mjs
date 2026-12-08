@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fetchLocalEngineRelease, isNewerEngineVersion, parseLocalEngineRelease } from '../src/localEngineRelease.ts';
+import { fetchLocalEngineRelease, getLocalEngineInstallerNotice, isNewerEngineVersion, parseLocalEngineRelease } from '../src/localEngineRelease.ts';
 import { applyLocalEngineProbe, createInitialLocalEngineConnection } from '../src/localEngineConnection.ts';
 import { getLocalEngineConnectionView } from '../src/localEngineConnectionView.ts';
 import { selectWriterStatusRow } from '../src/writerStatusRow.ts';
@@ -38,6 +38,16 @@ test('only a prepared installer on this website can become an update link', () =
     { downloadPath: 'https://other.example/setup.exe' }, { downloadPath: '//other.example/setup.exe' },
     { downloadPath: '/downloads/../setup.exe' }, { downloadPath: '/downloads/setup.exe?token=x' },
   ]) assert.equal(parseLocalEngineRelease({ ...manifest, ...change }, origin), null);
+});
+
+test('installer warnings use the actual file metadata and fall back to the configured test flag', () => {
+  const notice = (flags, fallback = false) => getLocalEngineInstallerNotice(parseLocalEngineRelease({ ...manifest, ...flags }, origin), fallback);
+  assert.match(notice({ signed: false, testRelease: true }), /^서명되지 않은 시험용 설치 파일/);
+  assert.match(notice({ signed: false, testRelease: false }), /^서명되지 않은 설치 파일/);
+  assert.match(notice({ signed: true, testRelease: true }), /^시험용 설치 파일/);
+  assert.match(notice({}, true), /^시험용 설치 파일/);
+  assert.equal(notice({ signed: true, testRelease: false }, true), undefined);
+  assert.equal(notice({}), undefined);
 });
 
 test('metadata requests omit credentials, bypass caches and tolerate errors, invalid JSON and cancellation', async t => {

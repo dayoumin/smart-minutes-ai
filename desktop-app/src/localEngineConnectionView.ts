@@ -272,8 +272,8 @@ export const getLocalEngineConnectionView = ({
         return view({
             scene: 'intro',
             tone: 'info',
-            title: `${withJosa(LOCAL_ENGINE_NAME, '이/가')} 필요합니다`,
-            message: snapshot.blockedBy === 'permission-prompt'
+            title: installerAvailable ? '연결 프로그램 설치' : `${withJosa(LOCAL_ENGINE_NAME, '이/가')} 필요합니다`,
+            message: installerAvailable ? '설치한 뒤 이 화면으로 돌아오세요.' : snapshot.blockedBy === 'permission-prompt'
                 ? '연결 확인 후 Chrome이 물으면 ‘허용’을 눌러 주세요.'
                 : '설치했다면 연결 확인을 눌러 주세요.',
             primaryAction: 'probe',

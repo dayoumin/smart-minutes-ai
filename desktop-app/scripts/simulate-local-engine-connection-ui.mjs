@@ -117,6 +117,8 @@ const assertWebWriterFirstScreen = async page => {
   assert.deepEqual(await page.locator('.writer-panel sup.writer-required-mark').allTextContents(), ['*', '*', '*', '*']);
   assert.equal(await page.locator('#meeting-participants, #meeting-key-terms').count(), 0);
   assert.equal(await page.getByRole('button', { name: /참석자·주요 용어/ }).count(), 0);
+  assert.equal(await page.locator('.barorok-navigation').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
+  assert.equal(await page.locator('[data-update-entry]').count(), 0, 'there is no competing sidebar download button on the web writer');
 };
 const dismissFirstVisitNotice = async page => {
   const notice = page.getByRole('dialog', { name: '회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다' });
@@ -133,6 +135,9 @@ const captureWhisperFirstVisit = async (page, action, modelState) => {
       const bounds = await action.boundingBox();
       assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= viewport.height,
         `the first action fits the initial viewport with the Whisper model ${modelState} at ${viewport.width}px`);
+      assert.equal(await action.evaluate(element => getComputedStyle(
+        element.closest('.writer-action-row-model-setup, .file-drop-zone') ?? element,
+      ).backgroundColor), 'rgb(255, 255, 255)', 'model setup and file selection use the same white surface');
       if (screenshots) await page.screenshot({ path: join(screenshots, `whisper-${modelState}-${viewport.width}.png`), animations: 'disabled' });
     }
   } finally {
@@ -408,11 +413,20 @@ const verifyMissingModelsAfterPairing = async browser => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(15000);
   const sessionToken = 'missing-models-ui-test-session-token';
+  const insufficientSpace = '저장 공간이 부족합니다. 모델을 받으려면 약 3.0GB가 필요하고, 현재 여유 공간은 약 1.0GB입니다.';
   let modelInstalled = false;
+  let downloadState = 'idle';
   let downloadRequests = 0;
+  let stopRequests = 0;
+  let allowStatus;
+  const recoveredStatus = new Promise(resolve => { allowStatus = resolve; });
+  const downloadStatus = () => ({ key: 'stt_faster_whisper', status: modelInstalled ? 'completed' : downloadState,
+    active: !modelInstalled && ['running', 'cancelling'].includes(downloadState),
+    message: downloadState === 'failed' ? insufficientSpace : '', can_resume: downloadState === 'cancelled',
+    progress_percent: downloadState === 'running' ? 42 : null });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.route('**/api/**', route => {
+  await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     const json = (payload, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(payload) });
     const authorized = route.request().headers().authorization === `Bearer ${sessionToken}`;
@@ -438,10 +452,20 @@ const verifyMissingModelsAfterPairing = async browser => {
     if (path === '/api/settings') return json({});
     if (path === '/api/health') return json({ ok: true });
     if (path === '/api/analyze/draft-statuses') return json({ drafts: [] });
-    if (path === '/api/models/download-status') return json({ key: 'stt_faster_whisper', status: 'idle', active: false });
+    if (path === '/api/models/download-status') {
+      if (downloadState === 'running') await recoveredStatus;
+      return json(downloadStatus());
+    }
     if (path === '/api/models/download') {
       downloadRequests += 1;
-      return json({ detail: 'this regression does not request a real download' }, 400);
+      assert.deepEqual(route.request().postDataJSON(), { key: 'stt_faster_whisper' });
+      downloadState = downloadRequests === 1 ? 'failed' : 'running';
+      return downloadRequests === 2 ? route.abort('failed') : json(downloadStatus());
+    }
+    if (path === '/api/models/download/stop') {
+      stopRequests += 1;
+      downloadState = stopRequests === 1 ? 'cancelling' : 'failed';
+      return route.abort('failed');
     }
     return json({ detail: 'not used by missing-model regression' }, 404);
   });
@@ -456,7 +480,7 @@ const verifyMissingModelsAfterPairing = async browser => {
     await action.waitFor();
     const firstLiveRegion = await statusOf(page).elementHandle();
     assert.equal(await rowState(page), 'models-missing');
-    await upload.getByText('음성 인식 모델이 필요합니다', { exact: true }).waitFor();
+    await upload.getByText('음성 인식 준비', { exact: true }).waitFor();
     assert.equal(await whisperSetupAction(page).count(), 1, 'there is one setup action');
     assert.equal(await picker.isVisible(), false, 'the setup action takes the file picker position');
     assert.equal(await page.getByText('분석 준비 완료', { exact: true }).count(), 0, 'connected is not ready while a required model is missing');
@@ -465,24 +489,54 @@ const verifyMissingModelsAfterPairing = async browser => {
     assert.equal(await start.count(), 0, 'missing models expose their recovery action without a start button');
     assert.equal(await page.getByRole('dialog', { name: '설정', exact: true }).count(), 0);
     await assertWebWriterFirstScreen(page);
+    assert.equal(await action.evaluate(el => getComputedStyle(el).animationName), 'writer-model-cue');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await action.evaluate(el => getComputedStyle(el).animationName), 'none');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     await captureWhisperFirstVisit(page, action, 'missing');
+    assert.equal(downloadRequests, 0, 'visiting the writer never starts a download');
     await action.click();
-    const settingsDialog = page.getByRole('dialog', { name: '설정', exact: true });
-    await settingsDialog.waitFor({ state: 'visible', timeout: 10000 });
-    await whisperSetupAction(settingsDialog.locator('#settings-analysis-models')).waitFor();
-    await page.waitForFunction(() => document.activeElement?.closest('#settings-analysis-models') !== null);
-    assert.equal(await settingsDialog.getByRole('tab').count(), 0, 'the common recovery action targets analysis models in the integrated settings');
+    await rail.getByText(insufficientSpace, { exact: true }).waitFor();
+    const retry = rail.getByRole('button', { name: '음성 인식 모델 다시 받기', exact: true });
+    await retry.waitFor();
+    if (process.env.LOCAL_PROCESSING_SCREENSHOTS) await page.screenshot({ path: join(process.env.LOCAL_PROCESSING_SCREENSHOTS, 'whisper-retry.png') });
+    await retry.click();
+    const requestError = rail.getByText('받기 요청을 확인하지 못했어요. 다시 시도해 주세요.', { exact: true });
+    await requestError.waitFor();
+    allowStatus();
+    const progress = rail.getByRole('progressbar', { name: '음성 인식 모델 받기 진행률' });
+    await progress.waitFor();
+    await requestError.waitFor({ state: 'hidden' });
+    assert.equal(await progress.getAttribute('aria-valuenow'), '42');
+    assert.equal(await page.getByRole('dialog', { name: '설정', exact: true }).count(), 0, 'the writer keeps progress on the current screen');
+    assert.equal(await rail.getByRole('button', { name: '음성 인식 모델 중지' }).evaluate(button => button === document.activeElement),
+      true, 'the action keeps keyboard focus while the model downloads');
     assert.equal(await rail.getByRole('button', { name: '다시 확인', exact: true }).count(), 0, 'a missing model has a download destination, not a retry');
-    await settingsDialog.getByRole('button', { name: '설정 닫기', exact: true }).click();
-    await page.waitForFunction(() => document.activeElement?.hasAttribute('data-speech-model-action'));
-    assert.equal(downloadRequests, 0, 'the first screen opens settings without starting a download');
+    const stop = rail.getByRole('button', { name: '음성 인식 모델 중지', exact: true });
+    await stop.click();
+    await rail.getByText('중지 중', { exact: true }).waitFor();
+    assert.equal(await rail.getByText('중지 요청을 확인하지 못했어요. 다시 시도해 주세요.', { exact: true }).count(), 0);
+    assert.equal(await isAriaDisabled(stop), true);
+    downloadState = 'cancelled';
+    const resume = rail.getByRole('button', { name: '음성 인식 모델 이어받기', exact: true });
+    await resume.click();
+    await progress.waitFor();
+    await stop.click();
+    await rail.getByText(insufficientSpace, { exact: true }).waitFor();
+    assert.equal(await rail.getByText('중지 요청을 확인하지 못했어요. 다시 시도해 주세요.', { exact: true }).count(), 0,
+      'a failure reported by the engine takes over from a lost stop response');
+    await retry.click();
+    await progress.waitFor();
     modelInstalled = true;
+    downloadState = 'idle';
     await expectQuietReady(page);
     await picker.waitFor();
     await page.waitForFunction(() => document.activeElement?.id === 'meeting-file-drop');
     assert.equal(await firstLiveRegion.evaluate(node => node === document.getElementById('writer-local-engine-requirement')), true,
       'the same live region reports both missing and ready states');
     assert.equal(await action.count(), 0, 'confirmed installation clears the setup action');
+    assert.equal(downloadRequests, 4, 'only explicit start, retry and resume clicks send requests');
+    assert.equal(stopRequests, 2);
     assert.equal(await start.count(), 0, 'readiness alone does not expose start before selecting a file');
 
     // A new settings check can discover a missing model while focus is still on the file picker.
@@ -500,11 +554,12 @@ const verifyMissingModelsAfterPairing = async browser => {
     await start.waitFor({ state: 'visible' });
     assert.equal(await isAriaDisabled(start), false, 'a completed model installation is detected without a retry or focus event');
     assert.deepEqual(errors, []);
-    console.log('ok - a fresh visit with missing Whisper offers model setup, then file selection after installation');
+    console.log('ok - first-visit Whisper, disk-space retry, lost start/stop responses, resume, and ready focus');
   } catch (error) {
     console.error('missing models body:', (await page.locator('body').innerText()).slice(0, 2000));
     throw error;
   } finally {
+    allowStatus();
     await page.close();
   }
 };
@@ -795,8 +850,7 @@ const verifyPermissionPromptWaitsForUser = async browser => {
     await rail.getByRole('button', { name: '문제해결', exact: true }).click();
     const settings = page.getByRole('dialog', { name: '설정', exact: true });
     await settings.locator('#settings-troubleshooting').getByRole('button', { name: '다시 확인', exact: true }).click();
-    await settings.getByRole('button', { name: '모델 설정 열기', exact: true }).waitFor();
-    await settings.getByRole('button', { name: '설정 닫기', exact: true }).click();
+    await settings.getByRole('button', { name: '작성 화면으로 돌아가기', exact: true }).click();
     await expectQuietReady(page);
     assert.equal(await page.evaluate(() => window.__promptsShown), 2);
     assert.equal(engineRequests[0], '/api/probe', 'the first request to this PC is the user\'s own check');

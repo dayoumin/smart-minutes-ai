@@ -29,8 +29,7 @@ export const Harness = () => {
         <UpdateProvider busy={busy} isBusy={() => busy}>
             <aside className="w-52"><UpdateEntry /></aside>
             <input aria-label="작성 중인 내용" defaultValue="저장 전 내용 유지" />
-            <WriterActionRow row={{ actions: [{ kind: 'download', label: '설치 파일' }], stage: 'connection', state: 'intro', tone: 'info', busy: false, title: '설치', message: '', help: null, blocksStart: true }}
-                {...{ showHelp: false, onToggleHelp: () => undefined }}
+            <WriterActionRow row={{ actions: [{ kind: 'download', label: '설치 파일' }], stage: 'connection', state: engineVersion ? 'unreachable' : 'intro', tone: 'info', busy: false, title: '설치', message: '', help: null, blocksStart: true }}
                 statusRef={{ current: null }} onAction={() => undefined}
                 installerUrl={`${location.origin}/downloads/engine-test.exe`}><button>분석 시작</button></WriterActionRow>
         </UpdateProvider>

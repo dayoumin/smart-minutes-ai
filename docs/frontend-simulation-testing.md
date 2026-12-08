@@ -21,9 +21,9 @@
 
 ## 첫 접속의 음성 인식 모델 안내 — 2026-12-08
 
-- `simulate-local-engine-connection-ui.mjs`의 `whisper-first-visit`을 로컬 엔진 연결용 정적 빌드와 격리한 모의 엔진에서 실행했다. 새 브라우저에서 모델이 있으면 파일을 선택하고 분석을 시작할 수 있다. 모델이 없으면 `음성 인식 모델 받기`만 표시하고 누르면 설정의 음성 인식 모델로 이동한다. 설정을 닫으면 해당 버튼에 초점이 돌아오고, 설치 확인 후 파일 선택이 나타난다. 두 상태 전환에서 키보드 초점과 동일한 상태 알림 요소를 확인했다. 1280×900·860×720 캡처는 `.tmp/whisper-first-screen-20261208/`에 있다.
+- `simulate-local-engine-connection-ui.mjs`의 `whisper-first-visit`을 Windows Chromium과 `VITE_LOCAL_ENGINE_CONNECTION_UI=true` 정적 빌드에서 통과했다. 모의 엔진에 모델이 있으면 파일을 선택할 수 있고, 모델이 없으면 같은 자리에 `모델 받기`를 보여 준다. 저장 공간 부족 후 `다시 받기`, 시작·중지 응답 유실 후 상태 복구, 중지 중 중복 요청 차단, `이어받기`, 중지 요청 뒤 실제 실패 원인 표시를 확인했다. 준비가 끝나면 파일 선택으로 초점이 이동하고 동일한 상태 알림 요소를 유지한다. 브라우저의 동작 줄이기 설정에서 모델 버튼 애니메이션이 꺼지는 것도 확인했다. 캡처는 `.tmp/writer-recovery-20261208/writer/`에 있다.
 - `simulate-new-record-home-flow.mjs`의 `first-screen`에서 필수 위첨자 네 곳과 접근 가능한 필수 속성, 과거 접힘 설정이 있어도 참석자·주요 용어 입력이 표시되지 않는 상태, 파일 선택 뒤 용어집 사용을 확인했다. 기존 분석 이어하기에서는 참석자·용어를 보존했고 `selected-resume-fresh-start`에서는 이전 참석자·용어가 새 분석으로 전달되지 않음을 확인했다.
-- 타입 검사와 변경 파일 ESLint, `test:runtime-boundary`, 실제 `WriterActionRow`를 쓰는 Storybook 두 상태를 확인했다. 모의 모델 설치 응답을 사용한 브라우저 검사다.
+- `simulate-local-engine-update.mjs`의 일곱 상태와 `simulate-update-guide.mjs`의 웹·모의 Tauri 검사를 통과했다. `설치 완료`의 엔진 조회와 연결, 작성 화면의 단일 업데이트 아이콘, 명시적 받기, 미서명 안내, 업데이트가 확인되어 아이콘이 사라진 뒤 작성 화면으로의 초점 복귀, 안내창의 키보드 이동과 작업 중 다운로드 차단을 확인했다. 실제 EXE 대신 소형 HTTP 응답과 모의 엔진을 사용했다. 캡처와 상태 보고서는 `.tmp/writer-recovery-20261208/{update,guide}/`에 있다. 타입 검사, 변경 파일 ESLint, Node 계약 검사 7개와 `WriterActionRow`의 Storybook 세 상태(저장 공간 부족·설치·선택 업데이트)도 통과했다.
 
 ## 확정 일정과 보관용 보고서 저장 — 2026-12-08
 

@@ -98,6 +98,17 @@ try {
         const closeGuide = dialog.getByRole('button', { name: '업데이트 안내 닫기', exact: true });
         await closeGuide.focus();
         await page.keyboard.press('Tab');
+        if (!desktop) {
+            const warning = dialog.locator('summary', { hasText: 'Windows 보안 경고' });
+            assert.equal(await warning.evaluate(element => element === document.activeElement), true);
+            const details = dialog.getByText('받은 사이트와 파일을 확인하세요. 회사 PC라면 관리자에게 문의하세요.', { exact: true });
+            assert.equal(await details.isVisible(), false);
+            await page.keyboard.press('Enter');
+            assert.equal(await details.isVisible(), true);
+            await page.keyboard.press('Space');
+            assert.equal(await details.isVisible(), false);
+            await page.keyboard.press('Tab');
+        }
         assert.equal(await dialog.getByRole('button', { name: desktop ? '다시 확인' : '나중에', exact: true })
             .evaluate(element => element === document.activeElement), true, 'Tab moves within the active guide');
         await closeGuide.focus();
@@ -231,12 +242,13 @@ try {
                 window.setUpdateEngineVersion(undefined);
             });
             const beforeInstallRequests = requests;
-            await page.getByRole('button', { name: '설치 안내', exact: true }).click();
+            await page.getByRole('button', { name: '설치', exact: true }).click();
             await dialog.getByRole('heading', { name: /설치$/ }).waitFor();
             assert.equal(await countDownloads(), 2, 'first-install guidance also waits for a receive click');
             assert.equal(await dialog.getByRole('checkbox').count(), 0, 'first install has no task-confirmation gate');
             await until(() => receive.isEnabled());
-            await dialog.getByText('설치할 때 보안 경고가 뜨면', { exact: true }).waitFor();
+            await dialog.getByText(/웹으로 돌아와 ‘설치 완료’를 누르세요\./).waitFor();
+            await dialog.locator('summary', { hasText: 'Windows 보안 경고' }).waitFor();
             await page.setViewportSize({ width: 860, height: 720 });
             if (output) await page.screenshot({ path: `${output}/web-install-guide.png` });
             assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);

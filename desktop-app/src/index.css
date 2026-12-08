@@ -1074,6 +1074,11 @@
     line-height: 1.25rem;
   }
 
+  /* 폴더 and 회의록 are told apart by space, not a divider line (2026-12-07 user decision). */
+  .sidebar-records-header {
+    @apply pt-7;
+  }
+
   .sidebar-empty-note {
     font-size: 0.8125rem;
     word-break: keep-all;

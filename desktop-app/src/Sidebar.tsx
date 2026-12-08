@@ -1304,7 +1304,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                         </div>
                     </form>
                 )}
-                <div className="sidebar-section-header">
+                <div className="sidebar-section-header sidebar-records-header">
                     <span className="inline-flex h-6 items-center">회의록</span>
                 </div>
                 <div className="flex flex-col" data-sidebar-records>

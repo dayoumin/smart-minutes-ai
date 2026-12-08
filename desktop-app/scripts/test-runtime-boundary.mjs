@@ -12,6 +12,7 @@ import {
   isLatestAuthorizationCheck,
   isLatestTransportCheck,
   parseLocalEngineProbe,
+  requiresLocalEngineUpdate,
   transportFromHealthEvidence,
   updateLocalEngineTransport,
 } from '../src/localEngineConnection.ts';
@@ -97,6 +98,10 @@ const incompatibleProbe = { ...parsedProbe, api_contract_version: 2 };
 connection = applyLocalEngineProbe(connection, incompatibleProbe, 400);
 assert.equal(connection.transport, 'incompatible');
 assert.equal(connection.capabilities.size, 0);
+assert.equal(requiresLocalEngineUpdate(updateLocalEngineTransport(connection, 'checking')), true,
+  'an incompatible probe keeps the update required while a new probe is pending');
+assert.equal(requiresLocalEngineUpdate(applyLocalEngineProbe(connection, parsedProbe)), false,
+  'a compatible authoritative probe clears the update requirement');
 assert.equal(parseLocalEngineProbe({ ...parsedProbe, product_id: 'other-engine' }), null);
 
 const viewSnapshot = createInitialLocalEngineConnection('web-local-engine');

@@ -1,6 +1,7 @@
 import type { LocalEngineAuthorizationRecovery, LocalEngineClient } from './localEngineClientCore';
 import { LOCAL_ENGINE_NAME, withJosa } from './brand.ts';
 import { createBrowserApprovalToken, LocalEngineBrowserCredentialStore } from './localEngineBrowserCredential.ts';
+import { probeRequiresLocalEngineUpdate } from './localEngineConnection.ts';
 import type {
     LocalEngineAuthorizationState,
     LocalEngineBlockedCause,
@@ -211,6 +212,7 @@ export class LocalEngineConnectionCoordinator {
             }
             if (!this.isLatestTransport(operationId)) return null;
             this.callbacks.onProbe(parsed);
+            if (probeRequiresLocalEngineUpdate(parsed)) return parsed;
             if (this.shouldReconnectBrowser() && this.browserCredentials.current()) {
                 await this.restoreRememberedBrowser();
             }

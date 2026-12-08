@@ -218,7 +218,8 @@ const runWriterLayoutScenario = async (browser) => {
           viewportHeight: window.innerHeight,
           grid: grid && { left: grid.left, right: grid.right, width: grid.width },
           work: work && { left: work.left, right: work.right, top: work.top },
-          upload: upload && { left: upload.left, top: upload.top, bottom: upload.bottom },
+          upload: upload && { left: upload.left, top: upload.top },
+          fileBottom: fileButton?.bottom,
           info: info && { left: info.left, right: info.right, top: info.top, bottom: info.bottom, width: info.width },
           action: action && { left: action.left, right: action.right, top: action.top, bottom: action.bottom },
           workspace: workspaceRect && { left: workspaceRect.left, right: workspaceRect.right },
@@ -241,7 +242,8 @@ const runWriterLayoutScenario = async (browser) => {
       assert.ok(Math.abs(metrics.info.width - 248) <= 1, `${viewport.width}px meeting information keeps a 248px column`);
       assert.ok(metrics.info.right <= metrics.work.left + 1, `${viewport.width}px meeting information sits left of the file work column`);
       assert.ok(metrics.upload.left >= metrics.work.left - 1 && metrics.upload.top <= metrics.action.top, `${viewport.width}px upload leads the file work column`);
-      assert.ok(metrics.action.top >= metrics.upload.bottom - 1, `${viewport.width}px action row should follow the upload zone`);
+      assert.ok(typeof metrics.fileBottom === 'number' && metrics.action.top >= metrics.fileBottom - 1,
+        `${viewport.width}px action row should follow the file picker`);
       assert.ok(metrics.action.left >= metrics.work.left - 1 && metrics.action.right <= metrics.work.right + 1, `${viewport.width}px action row stays in the file work column`);
       assert.ok(['auto', 'scroll'].includes(metrics.overflowY), 'workspace should keep normal vertical scrolling');
       assert.ok(

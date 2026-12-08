@@ -1071,6 +1071,34 @@ const installRoutes = async (page) => {
   }));
 };
 
+const verifyKeyTermsSync = async page => {
+  const syncPath = '/api/outputs/' + jobId + '/sync-record';
+  await page.route('**' + syncPath, route => route.fulfill({ json: { outputs: {}, export_error: null } }));
+  await page.evaluate(id => window.dispatchEvent(new CustomEvent('meetings:updated', {
+    detail: { id, openHistory: true, detailTab: 'summary' },
+  })), meetingId);
+  const dialog = page.getByRole('dialog', { name: '주요 용어' });
+  const saveTerms = async () => {
+    const [response] = await Promise.all([
+      page.waitForResponse(response => response.url().endsWith(syncPath) && response.ok()),
+      dialog.getByRole('button', { name: '저장', exact: true }).click(),
+    ]);
+    await dialog.waitFor({ state: 'hidden' });
+    return response.request().postDataJSON();
+  };
+  await page.getByRole('button', { name: '주요 용어', exact: true }).click();
+  await dialog.getByLabel('용어', { exact: true }).fill('수산과학원');
+  const saved = await saveTerms();
+  assert.deepEqual(saved.termGlossaries.find(glossary => glossary.id === 'meeting-key-terms').entries.map(entry => entry.canonical), ['수산과학원']);
+  assert.equal(saved.transcriptEditMeta.summaryOutdated, true);
+  await page.getByRole('button', { name: '주요 용어 1개', exact: true }).click();
+  await dialog.getByRole('button', { name: '수산과학원 용어 삭제', exact: true }).click();
+  const cleared = await saveTerms();
+  assert.equal(cleared.termGlossaries.some(glossary => glossary.id === 'meeting-key-terms'), false);
+  await page.getByRole('button', { name: '주요 용어', exact: true }).waitFor();
+  console.log('ok - key terms and stale summary state reach the recoverable result, including explicit clearing');
+};
+
 const run = async () => {
   let server = null;
   let browser = null;
@@ -1156,6 +1184,7 @@ const run = async () => {
 
     page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     const appDialogs = await installAppDialogs(page);
+    page.on('pageerror', error => console.error('page error:', error.message));
     page.on('request', request => {
       if (request.url().includes('/api/')) {
         apiCalls.push(`${request.method()} ${request.url()}`);
@@ -1189,6 +1218,10 @@ const run = async () => {
 
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
     await seedMeeting(page);
+    if (process.argv.includes('key-terms-sync')) {
+      await verifyKeyTermsSync(page);
+      return;
+    }
     await seedSkippedSummaryMeeting(page);
     await seedExistingContentModelMissingMeeting(page);
     await seedOtherMeeting(page);

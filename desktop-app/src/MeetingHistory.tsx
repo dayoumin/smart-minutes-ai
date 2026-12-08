@@ -1676,25 +1676,21 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             setKeyTermsDialogMeetingId(null);
             return;
         }
-        await updateSelectedMeeting(currentMeeting => {
+        const savedMeeting = await updateSelectedMeeting(currentMeeting => {
             if (getMeetingKeyTerms(currentMeeting.termGlossaries).join('\u0000') === terms.join('\u0000')) return {};
             return {
                 termGlossaries: [
                     ...(currentMeeting.termGlossaries ?? []).filter(glossary => glossary.id !== MEETING_KEY_TERMS_GLOSSARY_ID),
                     ...buildMeetingKeyTermsGlossaries(terms),
                 ],
-                transcriptEditMeta: {
-                    ...(currentMeeting.transcriptEditMeta ?? {}),
-                    summaryOutdated: Boolean(currentMeeting.summary?.trim()),
-                    topicSectionsOutdated: Boolean(currentMeeting.topicSections?.length),
-                    speakerContextOutdated: Boolean(
-                        currentMeeting.speakerContextSummaries?.length
-                        || currentMeeting.participantSummaries?.length,
-                    ),
-                },
+                transcriptEditMeta: markContextOutputsOutdated(currentMeeting),
             };
         }, meetingId);
-        setKeyTermsDialogMeetingId(null);
+        setKeyTermsDialogMeetingId(current => current === meetingId ? null : current);
+        const syncMessage = await syncMeetingOutputRecordSafely(meetingId, savedMeeting?.jobId);
+        if (syncMessage && currentSelectedMeetingIdRef.current === meetingId) {
+            showDetailError('summary', syncMessage, 'warning');
+        }
     };
 
     const handleOpenNewContextTemplate = () => {

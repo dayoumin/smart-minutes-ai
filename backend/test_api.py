@@ -5408,6 +5408,7 @@ class AnalyzeApiTest(unittest.TestCase):
             original = {**edited, "text": "원래 대화록"}
             stopped_base = {**edited, "text": "구분 전 대화록"}
             report = {"templateId": "standard-minutes", "generatedAt": "2026-12-01T09:00", "content": "복구할 보고서"}
+            glossary = [{"id": "meeting-key-terms", "entries": [{"canonical": "수산과학원"}]}]
             atomic_write_json(os.path.join(work_dir, f"{job_id}_result.json"), {
                 "job_id": job_id, "source_file": "meeting.wav", "created_at": "2026-12-01T18:00:00",
                 "meeting_title": "정확한 회의 제목", "meeting_date": "2026-12-01T09:00:00", "participants": "담당자",
@@ -5420,6 +5421,7 @@ class AnalyzeApiTest(unittest.TestCase):
             ):
                 synced = self.client.post(f"/api/outputs/{job_id}/sync-record", json={
                     "editedDisplaySegments": [edited], "transcriptEditMeta": {"edited": True, "summaryOutdated": True},
+                    "termGlossaries": glossary,
                 })
                 self.assertEqual(synced.status_code, 200, synced.text)
                 before_stop = self.client.get(f"/api/outputs/{job_id}/json?for_recovery=true")
@@ -5427,8 +5429,14 @@ class AnalyzeApiTest(unittest.TestCase):
                 self.assertTrue(main._apply_diarization_stop_to_result(job_id, {}, "defer"))
                 response = self.client.get(f"/api/outputs/{job_id}/json?for_recovery=true")
                 analysis = self.client.get(f"/api/analyze/{job_id}/recoverable-result")
+                cleared = self.client.post(f"/api/outputs/{job_id}/sync-record", json={"termGlossaries": []})
+                self.assertEqual(cleared.status_code, 200, cleared.text)
+                recovered_after_clear = self.client.get(f"/api/outputs/{job_id}/json?for_recovery=true")
+                self.assertEqual(recovered_after_clear.status_code, 200, recovered_after_clear.text)
+                self.assertEqual(recovered_after_clear.json()["term_glossaries"], [])
 
             self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["term_glossaries"], glossary)
             self.assertEqual(analysis.status_code, 200, analysis.text)
             self.assertNotIn("recovery_metadata", analysis.json())
             self.assertFalse(response.json()["partial"])

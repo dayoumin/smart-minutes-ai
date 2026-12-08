@@ -71,6 +71,7 @@ import { LocalEngineCodeDialog } from './LocalEngineCodeDialog';
 import { useLocalEngineConnectionControls } from './useLocalEngineConnectionControls';
 import { WriterActionRow } from './WriterActionRow';
 import { useWriterSpeechModelDownload } from './useWriterSpeechModelDownload';
+import { isOllamaSummaryModel } from './modelDownload';
 import { LocalProcessingFlow } from './LocalProcessingFlow';
 import { selectWriterStatusRow, type WriterStatusAction } from './writerStatusRow';
 import { useUpdateControls } from './UpdateContext';
@@ -195,6 +196,8 @@ interface ModelStatus {
     token_available?: boolean;
     requires_token?: boolean;
     downloadable?: boolean;
+    configured_model?: string;
+    inventory_checked?: boolean;
 }
 
 interface ModelsPayload {
@@ -573,6 +576,7 @@ interface MeetingWriterProps {
 
 export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChange, analysisStatusTarget, analysisToastTarget, onOpenSettings, analysisStartBlocked = false, analysisStartBlockedReason = '진행 중인 분석이 끝나면 새 회의록을 만들 수 있습니다.', resumeDraftSelectionRequest, onRegisterLeaveGuard, onOpenTroubleshooting, onOpenAnalysisSettings, idleCompanion }) => {
     const appDialog = useAppDialog();
+    const { updateInstalling, reportSetup, setupGuideOpen } = useUpdateControls();
     const { snapshot: localEngineConnection, beginTransportCheck, reportTransport, probeLocalEngine } = useLocalEngineConnection();
     const [webConnectionRecoveryStarted, setWebConnectionRecoveryStarted] = useState(false);
     const [webConnectionCheckPending, setWebConnectionCheckPending] = useState(false);
@@ -991,14 +995,16 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                         setStatusMessage('');
                         setAnalysisPhase('idle');
                     }
-                    return;
+                    if (!setupGuideOpen) return;
                 }
 
+                const downloadPending = check.state === 'missing-models' && (check.models?.models || [])
+                    .some(model => model.required && !model.installed && model.downloadable);
                 if (check.state === 'missing-models') {
-                    // Only a model download can clear this on its own (a GPU or reinstall problem cannot), and it can
-                    // finish while Settings is closed: keep a slow check for that case only.
-                    const downloadPending = (check.models?.models || []).some(model => model.required && !model.installed && model.downloadable);
-                    if (!downloadPending) return;
+                    if (!setupGuideOpen && !downloadPending) return;
+                }
+                if (check.state === 'ready' || check.state === 'missing-models') {
+                    // The checklist also tracks optional models that can finish elsewhere after analysis is ready.
                     do {
                         await sleep(READINESS_SLOW_POLL_MS);
                     } while (!superseded() && document.visibilityState === 'hidden');
@@ -1024,7 +1030,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             window.removeEventListener('focus', syncReadiness);
             window.removeEventListener('analysis:settings-updated', handleSettingsUpdated);
         };
-    }, [localEngineAuthorizedForReadiness, localEngineConnectionRequired, readinessLoopKey, refreshReadiness]);
+    }, [localEngineAuthorizedForReadiness, localEngineConnectionRequired, readinessLoopKey, refreshReadiness, setupGuideOpen]);
 
     const missingRequiredModels = useMemo(
         () => (modelsPayload?.models || []).filter(model => model.required && !model.installed),
@@ -1145,7 +1151,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         return () => window.clearTimeout(timer);
     }, [readinessRound, watchReadinessResponse]);
     const writerStatusRef = useRef<HTMLDivElement | null>(null);
-    const { updateInstalling, reportSetup } = useUpdateControls();
     const writerStatusRow = selectWriterStatusRow({
         connection: localEngineConnectionRequired ? connectionControls.view : null,
         desktopApp,
@@ -1179,6 +1184,12 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
     const speechModelSetup = writerStatusRow.actions.some(action => action.kind === 'speech-model');
     const refreshAfterSpeechModel = useCallback(() => { window.dispatchEvent(new Event('analysis:settings-updated')); }, []);
     const speechDownload = useWriterSpeechModelDownload(speechModelSetup, refreshAfterSpeechModel);
+    const reportSpeechDownload = speechModelSetup || speechDownload.pending || speechDownload.status?.active;
+    const speechInstalled = modelsPayload?.models?.some(model => model.key === 'stt_faster_whisper' && model.installed);
+    const summaryModel = modelsPayload?.models?.find(model => model.key === 'llm');
+    const setupSummaryModel = summaryModel?.installed ? 'installed'
+        : summaryModel?.inventory_checked === true && isOllamaSummaryModel(summaryModel.configured_model) ? 'missing' : 'needs-settings';
+    const setupInventoryConfirmed = localEngineAuthorizedForReadiness && (readinessState === 'ready' || readinessState === 'missing-models');
     const uploadSectionRef = useRef<HTMLElement>(null);
     const lastUploadFocus = useRef<HTMLElement | null>(null);
     // Empty required fields point at the list of what is left (#writer-form-error) only while it is on screen.
@@ -2752,7 +2763,11 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
     useLayoutEffect(() => { statusRowActionRef.current = handleStatusRowAction; });
     useEffect(() => {
         // reportSetup ignores a row that has not changed, so reporting after every render is cheap.
-        if (localEngineConnectionRequired) reportSetup({ row: writerStatusRow, runAction: action => statusRowActionRef.current(action) });
+        if (localEngineConnectionRequired) reportSetup({ row: writerStatusRow,
+            speechDownload: reportSpeechDownload ? speechDownload : undefined,
+            speechInstalled: setupInventoryConfirmed && speechInstalled,
+            summaryModel: setupInventoryConfirmed && modelsPayload ? setupSummaryModel : undefined,
+            runAction: action => statusRowActionRef.current(action) });
     });
     useEffect(() => () => reportSetup(null), [reportSetup]);
 

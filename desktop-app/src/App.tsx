@@ -388,6 +388,7 @@ export const App: React.FC = () => {
             busy={analysisStatus.active || remoteAnalysisActive || backendTaskActive}
             isBusy={() => analysisStatus.active || remoteAnalysisActive || backendTaskActive
                 || [...backendTaskSourcesRef.current.values()].some(Boolean)}
+            onOpenSummaryModelSettings={startDownload => openSettings('general', startDownload ? 'summary-model-download' : 'summary-model')}
         >
             <AnalysisRecoveryCoordinator />
             <Layout
@@ -434,7 +435,7 @@ export const App: React.FC = () => {
                         onAnalysisViewChange={setAnalysisMeetingView}
                         analysisStatusTarget={activeTab === 'minutes' ? analysisStatusTarget : null}
                         analysisToastTarget={activeTab === 'minutes' ? analysisToastTarget : null}
-                        onOpenSettings={() => openSettings('models')}
+                        onOpenSettings={() => openSettings('general', 'speech-model')}
                         analysisStartBlocked={analysisStartBlocked}
                         analysisStartBlockedReason={newMeetingBlockedReason}
                         resumeDraftSelectionRequest={resumeDraftSelectionRequest}

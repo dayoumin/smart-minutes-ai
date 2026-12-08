@@ -14,7 +14,7 @@ import {
     XCircle,
 } from 'lucide-react';
 import { Button, ProgressBar, TooltipIconButton } from './components/common';
-import type { ModelDownloadStatus } from './modelDownload';
+import { getSpeechModelDownloadControls, type SpeechModelDownload } from './modelDownload';
 import { useUpdateControls } from './UpdateContext';
 import { getWriterVisibleActions, isWriterSetupRow, type WriterStatusAction, type WriterStatusRow } from './writerStatusRow';
 
@@ -28,7 +28,7 @@ interface WriterActionRowProps {
     recheckingReadiness?: boolean;
     /** The saved analyses are being checked again (상태 확인 spins the same way). */
     refreshingAnalysisStatus?: boolean;
-    speechDownload?: { status: ModelDownloadStatus | null; pending: boolean; error: string };
+    speechDownload?: Pick<SpeechModelDownload, 'status' | 'pending' | 'error'>;
     /** Start/resume appears last only after file selection and blocking issues are resolved. */
     children: React.ReactNode;
 }
@@ -81,10 +81,8 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
     const problem = !isWriterSetupRow(row);
     const speechSetup = row.actions.some(action => action.kind === 'speech-model');
     const modelStatus = speechSetup ? speechDownload?.status : null;
-    const speechDownloadActive = Boolean(modelStatus?.active);
-    const speechDownloadPending = Boolean(speechSetup && (speechDownload?.pending || modelStatus?.status === 'cancelling'));
-    const speechDownloadFailed = speechSetup && Boolean(speechDownload?.error || modelStatus?.status === 'failed');
-    const speechActionLabel = speechDownloadActive ? '중지' : modelStatus?.can_resume ? '이어받기' : speechDownloadFailed ? '다시 받기' : '모델 받기';
+    const { active: speechDownloadActive, pending: speechDownloadPending, failed: speechDownloadFailed, label: speechActionLabel } =
+        getSpeechModelDownloadControls(speechSetup ? speechDownload : undefined);
     const progress = modelStatus?.progress_percent;
     const title = modelStatus?.status === 'cancelling' ? '중지 중' : speechDownloadActive ? '모델 받는 중' : row.title;
     const message = (speechSetup && speechDownload?.error) || (speechDownloadActive ? null

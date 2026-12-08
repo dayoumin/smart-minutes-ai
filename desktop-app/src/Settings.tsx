@@ -17,7 +17,7 @@ import { OllamaModelSearch } from './OllamaModelSearch';
 import { SettingsHint } from './SettingsHint';
 import { LOCAL_ENGINE_NAME, withJosa } from './brand';
 import { beginSettingsUpdateActivity } from './updateActivity';
-import { getModelDownloadStatus, requestModelDownload, type ModelDownloadStatus } from './modelDownload';
+import { getModelDownloadStatus, isLocalSummaryModel, isOllamaSummaryModel, requestModelDownload, type ModelDownloadStatus } from './modelDownload';
 
 const SETTINGS_FETCH_TIMEOUT_MS = 20_000;
 // A stopped engine is retried quietly, backing off so an idle Settings dialog does not keep the network busy.
@@ -73,22 +73,6 @@ const normalizeSummaryModelName = (model?: string): string => {
     const trimmed = (model || '').trim();
     return SUMMARY_MODEL_ALIASES[trimmed] || trimmed;
 };
-
-const isLocalSummaryModel = (model?: string): boolean => {
-    const value = (model || '').trim();
-    return Boolean(
-        value
-        && (
-            value.startsWith('.')
-            || value.includes('\\')
-            || /^[A-Za-z]:/.test(value)
-            || value.endsWith('.gguf')
-            || value.endsWith('.bin')
-        ),
-    );
-};
-
-const isOllamaSummaryModel = (model?: string): boolean => Boolean(model && !isLocalSummaryModel(model));
 
 interface SummaryModelOption {
     model?: string;
@@ -255,7 +239,7 @@ interface SettingsProps {
 
 export type SettingsTab = 'general' | 'models';
 /** Where a writer shortcut lands inside 일반: 문제 해결 (재시작), 분석 장치, or 참석자 구분 실행. */
-export type SettingsSection = 'troubleshooting' | 'device' | 'diarization' | 'meeting-cleanup';
+export type SettingsSection = 'troubleshooting' | 'device' | 'diarization' | 'meeting-cleanup' | 'speech-model' | 'summary-model' | 'summary-model-download';
 
 const getUserModelLabel = (model: ModelStatus): string => {
     if (model.key === 'stt_faster_whisper') return '음성 인식 모델';
@@ -386,6 +370,7 @@ const fetchWithTimeout = (url: string, init: RequestInit = {}): Promise<Response
 );
 
 export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = false, initialTab = 'general', initialSection, onMeetingsDeleted }) => {
+    const summaryDownloadRequested = useRef(initialSection === 'summary-model-download');
     const [meetingCleanupOpen, setMeetingCleanupOpen] = useState(initialSection === 'meeting-cleanup');
     const [meetingCleanupBusy, setMeetingCleanupBusy] = useState(false);
     const openedToMeetingCleanup = useRef(initialSection === 'meeting-cleanup');
@@ -498,6 +483,13 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
 
 
     const initialSectionHandledRef = useRef(false);
+    const previousInitialSection = useRef(initialSection);
+    useEffect(() => {
+        if (previousInitialSection.current === initialSection) return;
+        previousInitialSection.current = initialSection;
+        initialSectionHandledRef.current = false;
+        summaryDownloadRequested.current = initialSection === 'summary-model-download';
+    }, [initialSection]);
     const [highlightedSetting, setHighlightedSetting] = useState<string | null>(null);
     const highlightFrameRef = useRef(0);
     const highlightSetting = useCallback((id: string) => {
@@ -558,23 +550,28 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
         highlightSetting(target === 'device' ? 'settings-analysis-device' : 'settings-analysis-diarization');
     };
     useEffect(() => {
-        // Scroll once when opened from a writer shortcut (문제 해결 / 분석 장치 / 참석자 구분), not on every return to the 일반 tab.
+        // Scroll once when entered from a shortcut.
         if (!initialSection || initialSection === 'meeting-cleanup' || initialSectionHandledRef.current) return undefined;
         // Analysis controls only exist once settings have loaded; 재시작 is there from the start.
         if (initialSection !== 'troubleshooting' && (!settings || isRestartingBackend)) return undefined;
         let focusFrame = 0;
         const frame = window.requestAnimationFrame(() => {
             // Mark done only once it runs: StrictMode's mount-unmount-mount cancels the first frame.
+            const opensSummaryModels = initialSection === 'summary-model' || initialSection === 'summary-model-download';
             const sectionId = initialSection === 'device'
                 ? 'settings-analysis-device'
-                : initialSection === 'diarization' ? 'settings-analysis-diarization' : 'settings-troubleshooting';
-            document.getElementById(sectionId)?.scrollIntoView({ block: 'center' });
+                : initialSection === 'diarization' ? 'settings-analysis-diarization'
+                    : initialSection === 'speech-model' ? 'settings-analysis-models'
+                        : opensSummaryModels ? 'settings-summary-models' : 'settings-troubleshooting';
+            const section = document.getElementById(sectionId);
+            section?.scrollIntoView({ block: 'center' });
             // The dialog focuses its close button on the first frame; the user came for this control, so move there next.
             focusFrame = window.requestAnimationFrame(() => {
                 const target = initialSection === 'device'
                     ? deviceSelectRef.current
                     : initialSection === 'diarization' ? diarizationToggleRef.current
-                        : isTauriRuntime() ? restartButtonRef.current : connectionHelpRef.current;
+                        : initialSection === 'speech-model' || opensSummaryModels ? section
+                            : isTauriRuntime() ? restartButtonRef.current : connectionHelpRef.current;
                 if (target && !target.matches(':disabled')) {
                     target.focus({ preventScroll: true });
                     highlightSetting(sectionId);
@@ -863,6 +860,12 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
     }, [apiBase, loadModelsStatus]);
 
     const updateModelDownloadStatus = useCallback((status: ModelDownloadStatus) => {
+        if (status.key === 'stt_faster_whisper' && status.status === 'completed') {
+            const focused = document.activeElement;
+            if (focused instanceof HTMLButtonElement && focused.hasAttribute('data-model-download-action')) {
+                focused.closest<HTMLElement>('#settings-analysis-models')?.focus({ preventScroll: true });
+            }
+        }
         setModelDownloads(previous => ({ ...previous, [status.key]: status }));
     }, []);
 
@@ -871,13 +874,25 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
     ), []);
 
     const pollModelDownloadStatus = useCallback(async (base: string, modelKey: string, requestId: number) => {
+        const retryNotice = '받기 상태를 다시 확인하고 있습니다.';
+        let statusFailures = 0;
         for (let attempt = 0; attempt < 7200; attempt += 1) {
             await new Promise(resolve => window.setTimeout(resolve, 2000));
             if (!isCurrentModelDownloadRequest(modelKey, requestId)) return;
-            const response = await getModelDownloadStatus(modelKey);
-            if (!response.ok) throw new Error('받기 상태를 확인하지 못했습니다. 다시 시도해 주세요.');
-            const status = await response.json() as ModelDownloadStatus;
+            let status: ModelDownloadStatus;
+            try {
+                const response = await getModelDownloadStatus(modelKey);
+                if (!response.ok) throw new Error('모델 받기 상태 조회 실패');
+                status = await response.json() as ModelDownloadStatus;
+            } catch {
+                if (!isCurrentModelDownloadRequest(modelKey, requestId)) return;
+                statusFailures += 1;
+                if (statusFailures === 3) setErrorMessage(current => current || retryNotice);
+                continue;
+            }
             if (!isCurrentModelDownloadRequest(modelKey, requestId)) return;
+            if (statusFailures >= 3) setErrorMessage(current => current === retryNotice ? '' : current);
+            statusFailures = 0;
             updateModelDownloadStatus(status);
             if (!status.active) {
                 if (status.status === 'completed') {
@@ -1419,15 +1434,16 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
         if (!apiBase || analysisModels.length === 0) return;
         analysisModels.forEach(model => {
             if (!model.downloadable || model.installed || modelDownloads[model.key]?.active) return;
+            const observedRequestId = modelDownloadRequestIdsRef.current[model.key];
             void (async () => {
                 const response = await getModelDownloadStatus(model.key);
                 if (!response.ok) return;
                 const status = await response.json() as ModelDownloadStatus;
-                if (!mountedRef.current) return;
+                if (!mountedRef.current || modelDownloadRequestIdsRef.current[model.key] !== observedRequestId) return;
                 if (!status.active) {
-                    // A download that failed while Settings was closed keeps its reason in the engine; show it instead of the
-                    // generic note. Anything already shown here (a new attempt, an earlier result) wins.
-                    if (status.status === 'failed') setModelDownloads(previous => (previous[model.key] ? previous : { ...previous, [model.key]: status }));
+                    if (status.status === 'failed' || (status.status === 'cancelled' && status.can_resume)) {
+                        setModelDownloads(previous => (previous[model.key] ? previous : { ...previous, [model.key]: status }));
+                    }
                     return;
                 }
                 const requestId = (modelDownloadRequestIdsRef.current[model.key] || 0) + 1;
@@ -1486,11 +1502,12 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
         candidateModels.forEach(modelName => {
             if (!isOllamaSummaryModel(modelName) || ollamaPulls[modelName]?.active || restoredOllamaPullsRef.current[modelName]) return;
             restoredOllamaPullsRef.current[modelName] = Date.now();
+            const observedRequestId = pullRequestIdsRef.current[modelName];
             void (async () => {
                 const response = await fetchWithTimeout(`${apiBase}/api/models/ollama/pull-status?model=${encodeURIComponent(modelName)}`);
                 if (!response.ok) return;
                 const status = await response.json() as OllamaPullStatus;
-                if (!mountedRef.current) return;
+                if (!mountedRef.current || pullRequestIdsRef.current[modelName] !== observedRequestId) return;
                 if (!status.active) {
                     // Same for a summary model. Old runtime failures (needs an update, Ollama missing) stay out: the runtime status
                     // reports those itself and they may be fixed by now.
@@ -2083,8 +2100,17 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
     const ollamaModelActionsReady = !ollamaRuntimeActive && (!ollamaRuntimeNeedsUpdate || !ollamaUsingManagedRuntime) && Boolean(ollamaServerReady || ollamaCanAutoStart);
     const showOllamaRuntimeAction = !ollamaRuntimeNeedsUpdate && Boolean(ollamaRuntimeActive || (!ollamaUsingManagedRuntime && ollamaMissing));
     const configuredSummaryModel = normalizeSummaryModelName(settings?.summary?.model);
+    const summaryDownloadModel = configuredSummaryModel || normalizeSummaryModelName(summaryModelStatus?.configured_model);
+    const canStartRequestedSummaryDownload = isOllamaSummaryModel(summaryDownloadModel) && ollamaModelActionsReady
+        && !summaryModelInventoryUnknown && !installedSummaryModels.has(summaryDownloadModel) && !ollamaPulls[summaryDownloadModel]?.active;
+    useEffect(() => {
+        if (!summaryDownloadRequested.current || !settings || !models || !apiBase) return;
+        summaryDownloadRequested.current = false;
+        if (canStartRequestedSummaryDownload) void handleDownloadOllamaModel(summaryDownloadModel);
+    }, [apiBase, canStartRequestedSummaryDownload, handleDownloadOllamaModel, initialSection, models, settings, summaryDownloadModel]);
     const isSummaryOptionInstalled = (modelName?: string) => Boolean(modelName && installedSummaryModels.has(modelName));
     const gpuStatusText = gpuUsable ? '음성 인식에 GPU 가속을 사용할 수 있습니다.' : gpuReason;
+    const showCpuChoiceHelp = sttDevice === 'cuda' && models?.stt_device_status?.gpu_usable === false;
     const modelStatusCanAutoRetry = Boolean(modelStatusErrorMessage && isModelStatusCheckFailure(modelStatusErrorMessage));
     const summaryModelOllamaHelp = ollamaRuntimePreparing ? 'AI 모델 사용을 준비하고 있습니다.'
         : showOllamaRuntimeAction && ollamaRuntimeStatus?.status === 'failed' ? getDownloadFailureMessage(ollamaRuntimeStatus.message)
@@ -2155,7 +2181,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
         const active = Boolean(status?.active);
         const stopping = status?.status === 'cancelling';
         if (model.downloadable || active) return (
-            <Button variant="outline" className="h-8 shrink-0 px-3 text-xs"
+            <Button variant="outline" className="h-8 shrink-0 px-3 text-xs" data-model-download-action
                 aria-label={`${getUserModelLabel(model)} ${active ? '중지' : status?.can_resume ? '이어받기' : '받기'}`}
                 disabled={stopping}
                 onClick={() => { if (active) void handleStopModelDownload(model.key); else void handleDownloadModel(model); }}>
@@ -2460,12 +2486,17 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
                                 <div className="settings-paired-row">
                                 <label id="settings-analysis-device" className="settings-row" data-settings-highlighted={highlightedSetting === 'settings-analysis-device'}>
                                     <span className="settings-row-copy">
-                                        <span className="settings-row-title settings-title-with-hint">분석 장치<SettingsHint label="분석 장치" text={gpuStatusText} /></span>
+                                        <span className="settings-row-title settings-title-with-hint"><span id="settings-analysis-device-label">분석 장치</span><SettingsHint label="분석 장치" text={gpuStatusText} /></span>
+                                        {showCpuChoiceHelp && <span id="settings-analysis-device-help" className="text-xs text-muted-foreground">
+                                            GPU 가속을 사용할 수 없습니다. CPU 기본 사용을 선택해 주세요.
+                                        </span>}
                                     </span>
                                     {renderEngineSetting(
                                         <select
                                             ref={deviceSelectRef}
                                             value={sttDevice}
+                                            aria-labelledby="settings-analysis-device-label"
+                                            aria-describedby={showCpuChoiceHelp ? 'settings-analysis-device-help' : undefined}
                                             onChange={event => setSttDevice(event.target.value as typeof sttDevice)}
                                             className="select-field settings-row-select"
                                         >
@@ -2619,7 +2650,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
                             </div>
                         </section>
 
-                        <section className="settings-group" id="settings-summary-models" aria-labelledby="settings-summary-title">
+                        <section className="settings-group" id="settings-summary-models" aria-labelledby="settings-summary-title" tabIndex={-1} data-settings-highlighted={highlightedSetting === 'settings-summary-models'}>
                             <div className="settings-group-heading">
                                 <h4 id="settings-summary-title">요약 모델</h4>
                             </div>

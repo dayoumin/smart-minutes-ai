@@ -3,9 +3,12 @@ import { createRoot } from 'react-dom/client';
 import { LocalEngineConnectionContext } from '../../src/LocalEngineConnectionContext';
 import type { LocalEngineConnectionContextValue } from '../../src/LocalEngineConnectionContext';
 import { UpdateProvider } from '../../src/UpdateProvider';
+import { Settings, type SettingsSection } from '../../src/Settings';
+import { AppDialogProvider } from '../../src/components/common';
 import { UpdateEntry } from '../../src/UpdateEntry';
-import { useUpdateControls } from '../../src/UpdateContext';
+import { useUpdateControls, type SetupSummaryModel } from '../../src/UpdateContext';
 import type { WriterStatusRow } from '../../src/writerStatusRow';
+import type { ModelDownloadStatus } from '../../src/modelDownload';
 import { WriterActionRow } from '../../src/WriterActionRow';
 import { createInitialLocalEngineConnection } from '../../src/localEngineConnection';
 import type { LocalEngineAuthorizationState } from '../../src/localEngineConnection';
@@ -16,17 +19,37 @@ import '../../src/index.css';
 const SetupReporter = () => {
     const { reportSetup } = useUpdateControls();
     const [row, setRow] = useState<WriterStatusRow | null>(null);
+    const [speechStatus, setSpeechStatus] = useState<ModelDownloadStatus | null>(null);
+    const [summaryModel, setSummaryModel] = useState<SetupSummaryModel>('missing');
     useEffect(() => {
-        Object.assign(window, { setSetupRow: setRow, __setupActions: [] as string[] });
+        Object.assign(window, { setSetupRow: (next: WriterStatusRow | null, model: SetupSummaryModel = 'missing') => {
+            setSpeechStatus(null);
+            setSummaryModel(model);
+            setRow(next);
+        }, __setupActions: [] as string[] });
     }, []);
     useEffect(() => {
-        reportSetup(row && { row, runAction: action => (window as unknown as { __setupActions: string[] }).__setupActions.push(action.kind) });
-    }, [reportSetup, row]);
+        reportSetup(row && {
+            row,
+            summaryModel,
+            runAction: action => (window as unknown as { __setupActions: string[] }).__setupActions.push(action.kind),
+            speechDownload: {
+                status: speechStatus, pending: false, error: '',
+                toggle: async stop => {
+                    setSpeechStatus({
+                        key: 'stt_faster_whisper', active: !stop, status: stop ? 'cancelled' : 'running',
+                        progress_percent: 42, can_resume: Boolean(stop), message: '',
+                    });
+                },
+            },
+        });
+    }, [reportSetup, row, speechStatus, summaryModel]);
     return null;
 };
 
 export const Harness = () => {
     const [busy, setBusy] = useState(false);
+    const [summarySettingsSection, setSummarySettingsSection] = useState<SettingsSection>();
     const [required, setRequired] = useState(false);
     const [authorization, setAuthorization] = useState<LocalEngineAuthorizationState>('authenticated');
     const [engineVersion, setEngineVersion] = useState<string | undefined>('0.1.8-beta-20261018');
@@ -41,13 +64,16 @@ export const Harness = () => {
         latestRelease: { version: '0.1.12-beta-20261026', downloadUrl: `${location.origin}/downloads/engine-test.exe` },
     } as LocalEngineConnectionContextValue;
     return <LocalEngineConnectionContext.Provider value={context}>
-        <UpdateProvider busy={busy} isBusy={() => busy}>
+        <UpdateProvider busy={busy} isBusy={() => busy} onOpenSummaryModelSettings={startDownload => setSummarySettingsSection(startDownload ? 'summary-model-download' : 'summary-model')}>
             <SetupReporter />
             <aside className="w-52"><UpdateEntry /></aside>
             <input aria-label="작성 중인 내용" defaultValue="저장 전 내용 유지" />
             <WriterActionRow row={{ actions: [{ kind: 'download', label: '설치 파일' }], stage: 'connection', state: engineVersion ? 'unreachable' : 'intro', tone: 'info', busy: false, title: '설치', message: '', help: null, blocksStart: true }}
                 statusRef={{ current: null }} onAction={() => undefined}
                 installerUrl={`${location.origin}/downloads/engine-test.exe`}><button>분석 시작</button></WriterActionRow>
+            {summarySettingsSection && <AppDialogProvider>
+                <Settings onClose={() => setSummarySettingsSection(undefined)} initialSection={summarySettingsSection} />
+            </AppDialogProvider>}
         </UpdateProvider>
     </LocalEngineConnectionContext.Provider>;
 };

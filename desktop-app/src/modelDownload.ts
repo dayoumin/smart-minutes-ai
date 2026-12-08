@@ -18,6 +18,32 @@ export interface ModelDownloadStatus {
     can_resume?: boolean;
 }
 
+export interface SpeechModelDownload {
+    status: ModelDownloadStatus | null;
+    pending: boolean;
+    error: string;
+    toggle: (stop?: boolean) => Promise<void>;
+}
+
+export const isLocalSummaryModel = (model?: string): boolean => {
+    const value = (model || '').trim();
+    return Boolean(value && (
+        value.startsWith('.') || value.includes('\\') || /^[A-Za-z]:/.test(value)
+        || value.endsWith('.gguf') || value.endsWith('.bin')
+    ));
+};
+
+export const isOllamaSummaryModel = (model?: string): boolean => Boolean(model && !isLocalSummaryModel(model));
+
+export const getSpeechModelDownloadControls = (download?: Pick<SpeechModelDownload, 'status' | 'pending' | 'error'>) => {
+    const status = download?.status;
+    const active = Boolean(status?.active);
+    const pending = Boolean(download?.pending || status?.status === 'cancelling');
+    const failed = Boolean(download?.error || status?.status === 'failed');
+    const label = active ? '중지' : status?.can_resume ? '이어받기' : failed ? '다시 받기' : '모델 받기';
+    return { active, pending, failed, label };
+};
+
 export const getModelDownloadStatus = (key: string, signal?: AbortSignal) =>
     requestFiniteEngineJson(localEngineClient, `/api/models/download-status?key=${encodeURIComponent(key)}`, { signal }, 20_000);
 

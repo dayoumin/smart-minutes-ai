@@ -78,6 +78,18 @@ export const Downloading: Story = {
     },
 };
 
+export const DownloadPaused: Story = {
+    name: '받기 중지됨 · 이어받기',
+    args: {
+        speechModelInstalled: false,
+        speechStatus: { key: 'stt_faster_whisper', active: false, status: 'cancelled', message: '', progress_percent: 42, can_resume: true },
+    },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('button', { name: '음성 인식 모델 이어받기' })).toBeVisible();
+    },
+};
+
 export const DownloadFailed: Story = {
     name: '저장 공간 부족 · 다시 받기',
     args: {

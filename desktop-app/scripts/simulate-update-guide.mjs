@@ -41,6 +41,9 @@ try {
         const page = await browser.newPage({ viewport: { width: 1100, height: 850 } });
         const errors = [];
         let backendBusy = false;
+        let summaryScenario = 'missing';
+        const summaryModel = 'gemma4:e4b';
+        const summaryPulls = [];
         let unknown = false;
         let unavailable = false;
         let requests = 0;
@@ -68,7 +71,28 @@ try {
         await page.route('**/downloads/desktop-beta.json', route => route.fulfill({ status: unavailable ? 503 : 200,
             headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify(latest) }));
         await page.route('**/api/**', async route => {
-            if (new URL(route.request().url()).pathname === '/api/update-activity') {
+            const url = new URL(route.request().url());
+            const runtimeReady = summaryScenario !== 'runtime-missing';
+            const installed = summaryScenario === 'installed';
+            const json = payload => route.fulfill({ json: payload });
+            if (url.pathname === '/api/settings') return json({ summary: { provider: 'ollama', model: summaryModel } });
+            if (url.pathname === '/api/models/status') return json({
+                ready: true,
+                models: [{ key: 'llm', configured_model: summaryModel, installed, installed_models: installed ? [summaryModel] : [], inventory_checked: runtimeReady, ollama_available: runtimeReady }],
+                ollama_connection: { status: runtimeReady ? 'managed_ready' : 'missing', executable_available: runtimeReady, server_ready: runtimeReady },
+            });
+            if (url.pathname === '/api/models/ollama/pull') {
+                const { model } = route.request().postDataJSON();
+                summaryPulls.push(model);
+                return json({ model, active: true, status: 'running', progress_percent: 42 });
+            }
+            if (url.pathname === '/api/models/ollama/pull-status') {
+                const model = url.searchParams.get('model');
+                const active = summaryScenario === 'missing' && summaryPulls.includes(model);
+                return json({ model, active, status: active ? 'running' : 'idle', progress_percent: active ? 42 : 0 });
+            }
+            if (url.pathname === '/api/models/ollama/runtime-status') return json({ available: runtimeReady, active: false });
+            if (url.pathname === '/api/update-activity') {
                 requests++;
                 if (hold) await gate;
                 return route.fulfill({ status: unknown ? 404 : 200, contentType: 'application/json', body: JSON.stringify({ busy: backendBusy }) });
@@ -291,7 +315,7 @@ try {
                 actions: [{ kind: 'download', label: '설치 파일' }, { kind: 'probe', label: '연결 확인' }] };
             const modelsMissing = { stage: 'readiness', state: 'models-missing', tone: 'info', busy: false,
                 title: '모델을 받아야 분석할 수 있습니다', message: '음성 인식', help: null, blocksStart: true,
-                actions: [{ kind: 'models', label: '모델 받기' }] };
+                actions: [{ kind: 'speech-model', label: '모델 받기' }] };
             const ready = { stage: 'ready', state: 'ready', tone: 'success', busy: false, title: '', message: null, help: null, actions: [], blocksStart: false };
             await page.evaluate(row => window.setSetupRow(row), intro);
             await dialog.getByRole('button', { name: '연결 확인', exact: true }).click();
@@ -304,17 +328,34 @@ try {
                 window.setUpdateAuthorization('authenticated');
                 window.setSetupRow(row);
             }, modelsMissing);
-            await dialog.getByRole('button', { name: '모델 받기', exact: true }).waitFor();
+            const requiredModel = dialog.getByRole('group', { name: '음성 인식 모델', exact: true });
+            const optionalModel = dialog.getByRole('group', { name: '기록 정리 모델', exact: true });
+            const modelPrepButton = requiredModel.getByRole('button', { name: '음성 인식 모델 받기', exact: true });
+            await modelPrepButton.waitFor();
+            assert.equal((await modelPrepButton.textContent()).trim(), '받기');
+            await requiredModel.getByText('필수', { exact: true }).waitFor();
+            await optionalModel.getByText('선택', { exact: true }).waitFor();
+            await dialog.getByRole('heading', { name: '분석 준비하기', exact: true }).waitFor();
+            const prepareAction = await modelPrepButton.boundingBox();
+            const optionalDownload = optionalModel.getByRole('button', { name: '기록 정리 모델 받기', exact: true });
+            assert.equal((await optionalDownload.textContent()).trim(), '받기');
+            const summaryAction = await optionalDownload.boundingBox();
+            assert.ok(Math.abs(prepareAction.x + prepareAction.width - summaryAction.x - summaryAction.width) <= 2,
+                'the required and optional buttons share a right edge');
+            assert.ok(prepareAction.y + prepareAction.height < summaryAction.y, 'the required action is first');
             if (output) await page.screenshot({ path: `${output}/web-install-models.png` });
-            await dialog.getByText('설치부터 분석 준비까지 차례로 안내합니다.', { exact: true }).waitFor();
+            await dialog.getByRole('list', { name: '처음 준비 단계' }).getByText('설치하고 연결하기').waitFor();
             assert.equal(await dialog.getByRole('checkbox').count(), 0);
             assert.equal(await dialog.getByRole('button', { name: '다시 받기', exact: true }).count(), 0, 'nothing to download once connected');
+            await optionalDownload.focus();
             await page.evaluate(row => window.setSetupRow(row), ready);
-            await dialog.getByText('준비가 끝났습니다', { exact: true }).waitFor();
+            await requiredModel.getByText('준비가 끝났습니다', { exact: true }).waitFor();
+            assert.equal(await dialog.getByRole('status').textContent(), '준비가 끝났습니다. 영상·음성 파일을 골라 분석할 수 있습니다.');
+            assert.equal(await optionalDownload.evaluate(element => element === document.activeElement), true, 'completion preserves focus on the optional row');
             assert.equal(await page.locator('.operation-toast').count(), 0, 'the open checklist shows completion itself');
             if (output) await page.screenshot({ path: `${output}/web-install-ready.png` });
-            await dialog.getByRole('button', { name: '닫기', exact: true }).click();
-            // Leaving for model settings closes the guide; finishing there is confirmed once.
+            await requiredModel.getByRole('button', { name: '완료', exact: true }).click();
+            // A user can close the guide while downloading; finishing afterwards is confirmed once.
             await page.evaluate(row => {
                 window.setUpdateEngineVersion(undefined);
                 window.setUpdateAuthorization('unpaired');
@@ -327,9 +368,13 @@ try {
                 window.setUpdateAuthorization('authenticated');
                 window.setSetupRow(row);
             }, modelsMissing);
-            await dialog.getByRole('button', { name: '모델 받기', exact: true }).click();
-            await until(async () => !(await dialog.isVisible()));
-            await until(async () => (await page.evaluate(() => window.__setupActions)).includes('models'));
+            await dialog.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).click();
+            const progress = dialog.getByRole('progressbar', { name: '음성 인식 모델 받기 진행률', exact: true });
+            await progress.waitFor();
+            assert.equal(await progress.getAttribute('aria-valuenow'), '42');
+            assert.equal(await page.getByRole('dialog', { name: '설정', exact: true }).count(), 0);
+            await dialog.getByRole('button', { name: '설치 안내 닫기', exact: true }).click();
+            await dialog.waitFor({ state: 'hidden' });
             await page.evaluate(row => window.setSetupRow(row), ready);
             await page.locator('.operation-toast').filter({ hasText: '준비가 끝났습니다. 이제 분석할 수 있습니다.' }).waitFor();
             if (output) await page.screenshot({ path: `${output}/web-install-ready-toast.png` });
@@ -375,6 +420,57 @@ try {
             await page.locator('.operation-toast')
                 .filter({ hasText: 'LMO 회의록 연결 업데이트가 끝났습니다 (0.1.8 → 0.1.12)' }).waitFor();
             if (output) await page.screenshot({ path: `${output}/web-update-done-toast.png` });
+            backendBusy = false;
+            for (const scenario of ['missing', 'installed', 'runtime-missing', 'inventory-unconfirmed']) {
+                summaryScenario = scenario;
+                const previousPulls = summaryPulls.length;
+                await page.evaluate(row => {
+                    window.setUpdateEngineVersion(undefined);
+                    window.setUpdateAuthorization('unpaired');
+                    window.setSetupRow(row);
+                }, intro);
+                await page.getByRole('button', { name: '설치', exact: true }).click();
+                await dialog.getByRole('list', { name: '처음 준비 단계' }).waitFor();
+                const getSummary = dialog.getByRole('button', { name: '기록 정리 모델 받기', exact: true });
+                assert.equal(await getSummary.count(), 0, 'the shortcut requires a connected engine');
+                await page.evaluate(({ row, model }) => {
+                    window.setUpdateEngineVersion('0.1.12-beta-20261026');
+                    window.setUpdateAuthorization('authenticated');
+                    window.setSetupRow(row, model);
+                }, { row: ready, model: ['missing', 'installed'].includes(scenario) ? scenario : 'needs-settings' });
+                await dialog.getByText('준비가 끝났습니다', { exact: true }).waitFor();
+                assert.equal(summaryPulls.length, previousPulls, 'optional preparation never starts on its own');
+                const summaryRow = dialog.getByRole('group', { name: '기록 정리 모델', exact: true });
+                if (scenario === 'installed') {
+                    await summaryRow.getByText('완료', { exact: true }).waitFor();
+                    assert.ok(await summaryRow.locator('svg[aria-hidden="true"]').isVisible());
+                    assert.equal(await summaryRow.getByRole('button').count(), 0, 'installed models have no receive action');
+                    if (output) await dialog.screenshot({ path: `${output}/web-install-summary-installed.png` });
+                    await dialog.getByRole('button', { name: '완료', exact: true }).click();
+                    continue;
+                }
+                if (output && scenario === 'missing') await page.screenshot({ path: `${output}/web-install-optional-summary.png` });
+                if (scenario === 'missing') {
+                    await getSummary.click();
+                } else {
+                    assert.equal(await getSummary.count(), 0, 'unknown inventory cannot offer a download');
+                    await summaryRow.getByRole('button', { name: '기록 정리 모델 설정', exact: true }).click();
+                }
+                const settings = page.getByRole('dialog', { name: '설정', exact: true });
+                await settings.getByRole('heading', { name: '요약 모델', exact: true }).waitFor();
+                if (scenario === 'missing') {
+                    await settings.getByRole('button', { name: summaryModel + ' 중지', exact: true }).waitFor();
+                    assert.deepEqual(summaryPulls.slice(previousPulls), [summaryModel], 'downloads the selected model once');
+                } else {
+                    if (scenario === 'runtime-missing') await settings.getByRole('button', { name: 'AI 모델 사용 준비', exact: true }).waitFor();
+                    else await settings.getByRole('button', { name: summaryModel + ' AI 모델 받기', exact: true }).waitFor();
+                    await until(() => settings.locator('#settings-summary-models').evaluate(section => section === document.activeElement));
+                    assert.equal(summaryPulls.length, previousPulls, 'opening settings never starts a download, even if the missing model is then confirmed');
+                }
+                await settings.getByRole('button', { name: '설정 닫기', exact: true }).click();
+                await settings.waitFor({ state: 'hidden' });
+            }
+            console.log('ok - optional summary model: configured download, installed badge, runtime preparation and unconfirmed inventory');
         } else {
             unavailable = true;
             await entry.click();

@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
-import { Settings } from '../src/Settings';
+import { Settings, type SettingsSection } from '../src/Settings';
 import { AppDialogProvider, Button } from '../src/components/common';
 
-function SettingsPreview() {
+function SettingsPreview({ initialSection }: { initialSection?: SettingsSection }) {
     const [open, setOpen] = useState(true);
     return <AppDialogProvider>
         <Button onClick={() => setOpen(true)}>설정 열기</Button>
-        {open && <Settings onClose={() => setOpen(false)} />}
+        {open && <Settings onClose={() => setOpen(false)} initialSection={initialSection} />}
     </AppDialogProvider>;
 }
 
@@ -20,7 +20,7 @@ const meta = {
         layout: 'fullscreen', settingsScenario: 'ready',
         docs: {
             story: { inline: false, height: '940px' },
-            description: { component: '실제 Settings.tsx와 제품 CSS를 사용합니다. API는 모의 응답이며 실제 모델·설정·파일에 접근하지 않습니다. 외부 설치 링크도 열지 않습니다. 진행률은0.3%입니다. 중지·실패 예제는 약2초 뒤 진행 상태에서 전환하며, 창을 새로 연 뒤의 중지 상태 복원이나 실제 다운로드 검증이 아닙니다. 넓은 창과 좁은 데스크톱 창에서 함께 확인합니다.' },
+            description: { component: '실제 Settings.tsx와 제품 CSS를 사용합니다. API는 모의 응답이며 실제 모델·설정·파일에 접근하지 않습니다. 외부 설치 링크도 열지 않습니다. 진행률은0.3%입니다. 음성 인식 중지 예제는 설정을 열 때 이전 상태를 복원합니다. 요약 모델 중지와 받기 실패 예제는 약 2초 뒤 진행 상태에서 전환합니다. 넓은 창과 좁은 데스크톱 창에서 함께 확인합니다.' },
         },
     },
 } satisfies Meta<typeof SettingsPreview>;
@@ -37,9 +37,23 @@ export const Ready: Story = {
     },
 };
 export const Missing: Story = { name: '처음 받기', parameters: { settingsScenario: 'missing' } };
+export const RequestedSummaryDownload: Story = {
+    name: '설치 안내에서 선택한 요약 모델 받기',
+    args: { initialSection: 'summary-model-download' },
+    parameters: { settingsScenario: 'missing' },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(await canvas.findByRole('button', { name: 'gemma4:e2b 중지' })).toBeVisible();
+    },
+};
 export const Downloading: Story = { name: '받는 중 · 0.3%', parameters: { settingsScenario: 'downloading' } };
 export const Paused: Story = {
     name: '중지됨 · 이어받기',
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(await canvas.findByRole('button', { name: '음성 인식 모델 이어받기' })).toBeVisible();
+        await expect(await canvas.findByRole('progressbar', { name: '음성 인식 모델 받기 진행률' })).toBeVisible();
+    },
     parameters: {
         settingsScenario: 'paused',
         docs: { description: { story: '요약 모델의 받기·중지·이어받기는 같은 32px 버튼을 유지합니다. 이어받기는 재개 아이콘과 마우스·키보드 도움말로 구분합니다. 중지 요청 후에는 실제 엔진처럼 중지 중 단계를 거치며, 반복 요청을 막고 키보드 선택 위치를 유지합니다.' } },

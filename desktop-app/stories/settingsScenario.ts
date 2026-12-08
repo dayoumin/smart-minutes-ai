@@ -118,7 +118,7 @@ export const configureSettingsScenario = (scenario?: SettingsScenario) => {
             ],
             stt_device_status: { gpu_detected: false, gpu_usable: false },
         });
-        if (path === '/api/models/download-status') return json(observe('stt_faster_whisper', stt));
+        if (path === '/api/models/download-status') return json(scenario === 'paused' ? stt : observe('stt_faster_whisper', stt));
         if (path === '/api/models/download') { stt = status('stt_faster_whisper', 'running'); return json(stt); }
         if (path === '/api/models/download/stop') { stt = status('stt_faster_whisper', 'cancelled'); return json(stt); }
         if (path === '/api/models/ollama/pull-status') {

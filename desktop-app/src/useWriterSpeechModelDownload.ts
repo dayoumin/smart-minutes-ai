@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { readApiErrorMessage } from './apiError';
-import { getModelDownloadStatus, requestModelDownload, type ModelDownloadStatus } from './modelDownload';
+import { getModelDownloadStatus, requestModelDownload, type ModelDownloadStatus, type SpeechModelDownload } from './modelDownload';
 import { beginSettingsUpdateActivity } from './updateActivity';
 
 const MODEL_KEY = 'stt_faster_whisper';
@@ -12,15 +12,18 @@ interface DownloadCommandError {
     previousUpdate?: string;
 }
 
-export const useWriterSpeechModelDownload = (enabled: boolean, onReady: () => void) => {
+export const useWriterSpeechModelDownload = (enabled: boolean, onReady: () => void): SpeechModelDownload => {
     const [status, setStatus] = useState<ModelDownloadStatus | null>(null);
     const [pending, setPending] = useState(false);
     const [commandError, setCommandError] = useState<DownloadCommandError | null>(null);
     const [pollVersion, setPollVersion] = useState(0);
     const mutation = useRef<AbortController | null>(null);
     const readyReported = useRef(false);
+    const activeDownload = useRef(false);
+    const tracking = enabled || Boolean(status?.active);
 
     const applyStatus = useCallback((next: ModelDownloadStatus) => {
+        activeDownload.current = next.active;
         setStatus(next);
         setCommandError(current => {
             if (!current) return null;
@@ -32,30 +35,29 @@ export const useWriterSpeechModelDownload = (enabled: boolean, onReady: () => vo
                 : next.active;
             return applied || reachedTerminalState ? null : current;
         });
-        if (next.status === 'completed' && !readyReported.current) {
-            readyReported.current = true;
-            onReady();
-        }
+        const completed = next.status === 'completed';
+        if (completed && !readyReported.current) onReady();
+        readyReported.current = completed;
     }, [onReady]);
 
     useEffect(() => () => mutation.current?.abort(), []);
 
     useEffect(() => {
-        if (!enabled) {
+        if (!tracking) {
             readyReported.current = false;
             return;
         }
         const controller = new AbortController();
         let timer: number | undefined;
         const check = async () => {
-            let interval = 10_000;
+            let interval = activeDownload.current ? 2_000 : 10_000;
             try {
                 if (mutation.current) return;
                 const response = await getModelDownloadStatus(MODEL_KEY, controller.signal);
                 if (response.ok) {
                     const next = await response.json() as ModelDownloadStatus;
                     if (!controller.signal.aborted && !mutation.current) applyStatus(next);
-                    if (next.active) interval = 2_000;
+                    interval = next.active ? 2_000 : 10_000;
                 }
             } catch {
                 // The existing progress stays visible during a temporary status outage.
@@ -68,11 +70,10 @@ export const useWriterSpeechModelDownload = (enabled: boolean, onReady: () => vo
             controller.abort();
             window.clearTimeout(timer);
         };
-    }, [applyStatus, enabled, pollVersion]);
+    }, [applyStatus, pollVersion, tracking]);
 
-    const toggle = useCallback(async () => {
-        if (!enabled || mutation.current || status?.status === 'cancelling') return;
-        const stop = Boolean(status?.active);
+    const toggle = useCallback(async (stop = Boolean(status?.active)) => {
+        if (!(enabled || (stop && status?.active)) || mutation.current || status?.status === 'cancelling') return;
         const controller = new AbortController();
         mutation.current = controller;
         const finishUpdateActivity = beginSettingsUpdateActivity();
@@ -103,5 +104,6 @@ export const useWriterSpeechModelDownload = (enabled: boolean, onReady: () => vo
         }
     }, [applyStatus, enabled, status]);
 
-    return { status, pending, error: commandError?.message ?? '', toggle };
+    const error = commandError?.message ?? '';
+    return useMemo(() => ({ status, pending, error, toggle }), [status, pending, error, toggle]);
 };

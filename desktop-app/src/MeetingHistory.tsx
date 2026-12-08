@@ -1,7 +1,8 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AudioLines, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Copy, Edit3, FileAudio, ListChecks, Loader2, MoreVertical, Pause, Play, Plus, Save, Search, Square, Tags, Target, Trash2, Users, X } from 'lucide-react';
 import type { LeaveGuard } from './appView';
-import { Button, IconButton, Input, StatusBanner, ProgressBar, AppToast, AppToastMessage, AppToastTone, useAppDialog } from './components/common';
+import { Button, IconButton, Input, StatusBanner, ProgressBar, AppToast, AppToastMessage, AppToastTone, getAppToastHost, useAppDialog } from './components/common';
 import { getAllMeetings, getMeetingById, MeetingRecord, MeetingSegment, MeetingSpeakerContextSummary, MeetingTopicSection, modifyMeeting } from './meetingRepository';
 import { isTauriRuntime, openSavedFileLocation } from './apiBase';
 import { localEngineClient } from './localEngineClient';
@@ -60,6 +61,7 @@ export type MeetingDetailTab = 'summary' | 'script' | 'report';
 export interface MeetingDetailOpenRequest {
     meetingId: string;
     detailTab: MeetingDetailTab;
+    focusHeading?: boolean;
 }
 
 interface MeetingHistoryProps {
@@ -70,6 +72,8 @@ interface MeetingHistoryProps {
     analysisStatusRef?: React.Ref<HTMLDivElement>;
     /** Slot at the end of the toast stack where the hidden writer places its toasts during the analysis view. */
     analysisToastRef?: React.Ref<HTMLDivElement>;
+    /** App keeps this surface mounted but hidden on other screens; its toasts live in the shared stack and must hide with it. */
+    surfaceHidden?: boolean;
     selectedMeetingId?: string | null;
     detailOpenRequest?: MeetingDetailOpenRequest | null;
     onCreateMeeting?: () => void;
@@ -148,17 +152,22 @@ interface SavedFileToast {
     path: string | null;
 }
 
-type TemplateUndoToast = {
-    id: number;
+type TemplateUndoTarget = {
     kind: 'context';
     template: ContextTemplate;
     meetingId: string;
     transcriptEditMeta: MeetingRecord['transcriptEditMeta'];
+    recordAfterDeleteUpdatedAt: MeetingRecord['updatedAt'];
 } | {
-    id: number;
     kind: 'report';
     template: ReportTemplate;
     meetingId: string;
+};
+
+type TemplateUndoToast = TemplateUndoTarget & {
+    id: number;
+    status: 'undo' | 'restoring' | 'failed';
+    templateSaved?: boolean;
 };
 
 interface ModelsStatusResponse {
@@ -874,6 +883,13 @@ const buildTranscriptOutdatedMeta = (
     speakerContextOutdated: Boolean((meeting.speakerContextSummaries?.length ?? 0) || (meeting.participantSummaries?.length ?? 0)),
 });
 
+const markContextOutputsOutdated = (meeting: MeetingRecord): NonNullable<MeetingRecord['transcriptEditMeta']> => ({
+    ...(meeting.transcriptEditMeta ?? {}),
+    summaryOutdated: Boolean(meeting.summary?.trim()),
+    topicSectionsOutdated: Boolean(meeting.topicSections?.length),
+    speakerContextOutdated: Boolean(meeting.speakerContextSummaries?.length || meeting.participantSummaries?.length),
+});
+
 const buildTranscriptFingerprint = (segments: MeetingSegment[]): string => JSON.stringify(
     normalizeTranscriptDrafts(segments).map(segment => ({
         start: segment.start,
@@ -1035,6 +1051,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     analysisFailed = false,
     analysisStatusRef,
     analysisToastRef,
+    surfaceHidden = false,
     selectedMeetingId,
     detailOpenRequest,
     onCreateMeeting,
@@ -1057,7 +1074,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const [noticeToast, setNoticeToast] = useState<AppToastMessage | null>(null);
     const [savedFileToast, setSavedFileToast] = useState<SavedFileToast | null>(null);
     const [operationToast, setOperationToast] = useState<AppToastMessage | null>(null);
-    const [templateUndoToast, setTemplateUndoToast] = useState<TemplateUndoToast | null>(null);
+    const [templateUndoToasts, setTemplateUndoToasts] = useState<TemplateUndoToast[]>([]);
+    const nextTemplateUndoId = useRef(0);
+    const temporaryTemplateUndo = templateUndoToasts.find(toast => toast.status === 'undo');
     const [storedSelectedMeeting, setSelectedMeeting] = useState<MeetingRecord | null>(null);
     const selectedMeeting = analysisMeeting && (analysisRunning || storedSelectedMeeting?.id !== analysisMeeting.id)
         ? analysisMeeting
@@ -1163,7 +1182,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const loadRecordsRequestIdRef = useRef(0);
     // Set when a requested meeting was missing; the follow-up reload that restores the open meeting keeps that notice.
     const missingMeetingNoticeRef = useRef(false);
-    const meetingUpdateQueuesRef = useRef<Record<string, Promise<void>>>({});
+    const meetingUpdateQueuesRef = useRef<Record<string, Promise<MeetingRecord>>>({});
     const hydratedMeetingIdRef = useRef<string | null>(null);
     const appDialog = useAppDialog();
     const diarizationProgressJobIdRef = useRef<string | null>(null);
@@ -1190,35 +1209,23 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         });
     }, []);
 
-    const showOperationToast = React.useCallback((message: string, tone: AppToastTone = 'neutral') => {
+    // echo: the failure also stays on a tab line or under 처리 상태, so the toast only points at it once.
+    const showOperationToast = React.useCallback((message: string, tone: AppToastTone = 'neutral', options: { echo?: boolean } = {}) => {
         setOperationToast({
             id: getCurrentTimeMs(),
             message,
             tone,
+            echo: options.echo,
         });
     }, []);
 
-    const showContextTemplateUndoToast = React.useCallback((
-        template: ContextTemplate,
-        meetingId: string,
-        transcriptEditMeta: MeetingRecord['transcriptEditMeta'],
-    ) => {
-        setTemplateUndoToast({
-            id: getCurrentTimeMs(),
-            kind: 'context',
-            template,
-            meetingId,
-            transcriptEditMeta,
-        });
-    }, []);
-
-    const showReportTemplateUndoToast = React.useCallback((template: ReportTemplate, meetingId: string) => {
-        setTemplateUndoToast({
-            id: getCurrentTimeMs(),
-            kind: 'report',
-            template,
-            meetingId,
-        });
+    const showTemplateUndoToast = React.useCallback((target: TemplateUndoTarget) => {
+        const toast: TemplateUndoToast = { ...target, id: ++nextTemplateUndoId.current, status: 'undo' };
+        setTemplateUndoToasts(current => [
+            ...current.filter(item => item.status !== 'undo'
+                && !(item.kind === target.kind && item.template.id === target.template.id)),
+            toast,
+        ]);
     }, []);
 
     const detailTabRef = useRef<MeetingDetailTab>('script');
@@ -1229,7 +1236,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         setDetailError(message ? { place, message, tone, reason } : null);
         // A long generation can finish while another tab is open; its line is out of sight, so say it once in a toast.
         if (message && place !== 'meeting' && detailTabRef.current !== place) {
-            showOperationToast(message, tone === 'error' ? 'error' : 'warning');
+            showOperationToast(message, tone === 'error' ? 'error' : 'warning', { echo: true });
         }
     }, [showOperationToast]);
     const clearDetailError = React.useCallback(() => setDetailError(null), []);
@@ -1274,8 +1281,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
 
     const loadRecords = React.useCallback(async () => {
         const requestedMeetingId = selectedMeetingId;
-        const currentMeetingBeforeLoad = selectedMeetingRef.current;
         const requestId = ++loadRecordsRequestIdRef.current;
+        if (surfaceHidden && !requestedMeetingId && !analysisMeeting) return;
+        const currentMeetingBeforeLoad = selectedMeetingRef.current;
         const requestedMeetingIsCached = Boolean(
             analysisMeeting?.id === requestedMeetingId
             || requestedMeetingId && recordsRef.current.some(record => record.id === requestedMeetingId),
@@ -1292,7 +1300,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 setLoadErrorMessage('');
             }
             if (changesSelectedMeeting) clearDetailError();
-            const data = await getAllMeetings();
+            const requestedMeeting = requestedMeetingId ? await getMeetingById(requestedMeetingId) : undefined;
+            const data = requestedMeetingId ? (requestedMeeting ? [requestedMeeting] : []) : await getAllMeetings();
             if (requestId !== loadRecordsRequestIdRef.current) return;
             const sorted = data.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
             const currentMeeting = selectedMeetingRef.current;
@@ -1328,7 +1337,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         } finally {
             if (requestId === loadRecordsRequestIdRef.current && shouldShowBlockingLoadingState) setIsLoading(false);
         }
-    }, [analysisMeeting, clearDetailError, onSelectMeetingId, selectedMeetingId]);
+    }, [analysisMeeting, clearDetailError, onSelectMeetingId, selectedMeetingId, surfaceHidden]);
 
     useEffect(() => {
         void loadRecords();
@@ -1370,9 +1379,10 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
 
     useEffect(() => {
         const request = detailOpenRequest;
-        if (!request || request.meetingId !== selectedMeeting?.id) return;
+        if (!request || surfaceHidden || request.meetingId !== selectedMeeting?.id) return;
         setDetailTab(request.detailTab);
-    }, [detailOpenRequest, selectedMeeting?.id]);
+        if (request.focusHeading) meetingDetailTitleRef.current?.focus();
+    }, [detailOpenRequest, selectedMeeting?.id, surfaceHidden]);
 
     useEffect(() => {
         let currentRequest: AbortController | null = null;
@@ -1531,7 +1541,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     if (diarizationFailureToastKeyRef.current !== failureKey) {
                         diarizationFailureToastKeyRef.current = failureKey;
                         // Short toast for someone scrolled away; the cause stays beside 처리 상태.
-                        showOperationToast('참석자 구분을 마치지 못했습니다.', 'error');
+                        showOperationToast('참석자 구분을 마치지 못했습니다.', 'error', { echo: true });
                         if (selectedMeetingRef.current?.jobId === jobId) {
                             showDetailError('meeting', toUserFacingError(
                                 payload.message,
@@ -1567,7 +1577,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     }, [noticeToast]);
 
     useEffect(() => {
-        if (!operationToast) return undefined;
+        // A failure the toast alone reports stays until closed (docs/design.md, 포커스와 표면 규칙). An echo of a
+        // failure that stays on its own line is said once (상세의 오류는 일어난 자리에 둔다), like every other tone.
+        if (!operationToast || (operationToast.tone === 'error' && !operationToast.echo)) return undefined;
         const timerId = window.setTimeout(() => {
             setOperationToast(current => (current?.id === operationToast.id ? null : current));
         }, 5000);
@@ -1575,12 +1587,14 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     }, [operationToast]);
 
     useEffect(() => {
-        if (!templateUndoToast) return undefined;
+        if (!temporaryTemplateUndo) return undefined;
         const timerId = window.setTimeout(() => {
-            setTemplateUndoToast(current => (current?.id === templateUndoToast.id ? null : current));
+            setTemplateUndoToasts(current => current.filter(
+                toast => toast.id !== temporaryTemplateUndo.id || toast.status !== 'undo',
+            ));
         }, 8000);
         return () => window.clearTimeout(timerId);
-    }, [templateUndoToast]);
+    }, [temporaryTemplateUndo]);
 
 
     useEffect(() => {
@@ -1618,6 +1632,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     return nextRecords;
                 });
                 window.dispatchEvent(new Event('meetings:updated'));
+                return nextMeeting;
             });
 
         const queuedTask = nextTask.finally(() => {
@@ -1627,15 +1642,15 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         });
 
         meetingUpdateQueuesRef.current[targetId] = queuedTask;
-        await queuedTask;
+        return queuedTask;
     };
 
-    const handleSelectContextTemplate = async (templateId: string) => {
+    const handleSelectContextTemplate = async (templateId: string, meetingId = selectedMeeting?.id) => {
         setIsContextTemplateMenuOpen(false);
         setContextTemplateError('');
         const template = contextTemplates.find(item => item.id === templateId) ?? getContextTemplateById(templateId);
         const selectedTermGlossaryIds = template.termGlossaryIds ?? [];
-        await updateSelectedMeeting(currentMeeting => {
+        return updateSelectedMeeting(currentMeeting => {
             const contextChanged = (currentMeeting.selectedContextTemplateId ?? 'general') !== template.id
                 || contextTemplateFingerprint(currentMeeting.contextTemplate) !== contextTemplateFingerprint(template);
             return {
@@ -1646,19 +1661,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     ...getTermGlossariesByIds(selectedTermGlossaryIds),
                     ...keepMeetingKeyTermsGlossary(currentMeeting.termGlossaries),
                 ],
-                transcriptEditMeta: contextChanged
-                    ? {
-                        ...(currentMeeting.transcriptEditMeta ?? {}),
-                        summaryOutdated: Boolean(currentMeeting.summary?.trim()),
-                        topicSectionsOutdated: Boolean(currentMeeting.topicSections?.length),
-                        speakerContextOutdated: Boolean(
-                            currentMeeting.speakerContextSummaries?.length
-                            || currentMeeting.participantSummaries?.length,
-                        ),
-                    }
-                    : currentMeeting.transcriptEditMeta,
+                transcriptEditMeta: contextChanged ? markContextOutputsOutdated(currentMeeting) : currentMeeting.transcriptEditMeta,
             };
-        });
+        }, meetingId);
     };
 
     // Key terms only guide 기록 정리 (2026-12-07), so a change marks the existing results as made before it.
@@ -1739,7 +1744,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         let template: ReturnType<typeof saveContextTemplate>;
         try {
             template = saveContextTemplate({
-                id: contextTemplateDraftId ?? `custom-context-${Date.now()}`,
+                id: contextTemplateDraftId ?? `custom-context-${getCurrentTimeMs()}`,
                 name,
                 purpose: prompt,
                 prompt,
@@ -1844,7 +1849,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         let template: ReturnType<typeof saveReportTemplate>;
         try {
             template = saveReportTemplate({
-                id: reportTemplateDraftId ?? `custom-report-${Date.now()}`,
+                id: reportTemplateDraftId ?? `custom-report-${getCurrentTimeMs()}`,
                 name,
                 purpose,
                 instructions: purpose,
@@ -1885,47 +1890,75 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         setTemplateDeleteError('');
     };
 
-    const handleRestoreDeletedTemplate = async () => {
-        if (!templateUndoToast) return;
-        const target = templateUndoToast;
-        setTemplateUndoToast(null);
+    const handleRestoreDeletedTemplate = async (target: TemplateUndoToast) => {
+        setTemplateUndoToasts(current => current.map(
+            toast => toast.id === target.id ? { ...toast, status: 'restoring' } : toast,
+        ));
         clearDetailError();
+        // Once the library write succeeds, retries only reattach a template that still exists.
+        let templateSaved = target.templateSaved ?? false;
 
         try {
             if (target.kind === 'context') {
-                const restoredTemplate = saveContextTemplate(target.template);
+                if (!templateSaved && !listContextTemplates().some(template => template.id === target.template.id)) {
+                    saveContextTemplate(target.template);
+                }
+                templateSaved = true;
                 setContextTemplates(listContextTemplates());
-                const selectedTermGlossaryIds = restoredTemplate.termGlossaryIds ?? [];
-                await updateSelectedMeeting(currentMeeting => ({
-                    selectedContextTemplateId: restoredTemplate.id,
-                    contextTemplate: restoredTemplate,
-                    selectedTermGlossaryIds,
-                    termGlossaries: [
-                        ...getTermGlossariesByIds(selectedTermGlossaryIds),
-                        ...keepMeetingKeyTermsGlossary(currentMeeting.termGlossaries),
-                    ],
-                    transcriptEditMeta: target.transcriptEditMeta,
-                }), target.meetingId);
-                showOperationToast('정리 맥락을 복원했습니다.', 'success');
-                return;
+                await updateSelectedMeeting(currentMeeting => {
+                    const restoredTemplate = listContextTemplates().find(template => template.id === target.template.id);
+                    if (!restoredTemplate) throw new Error('복원할 정리 맥락을 찾을 수 없습니다.');
+                    const templateFingerprint = contextTemplateFingerprint(restoredTemplate);
+                    const canRestoreOutputStatus = templateFingerprint === contextTemplateFingerprint(target.template)
+                        && currentMeeting.updatedAt === target.recordAfterDeleteUpdatedAt;
+                    const needsOutputRefresh = currentMeeting.selectedContextTemplateId !== restoredTemplate.id
+                        || contextTemplateFingerprint(currentMeeting.contextTemplate) !== templateFingerprint;
+                    const selectedTermGlossaryIds = restoredTemplate.termGlossaryIds ?? [];
+                    return {
+                        selectedContextTemplateId: restoredTemplate.id,
+                        contextTemplate: restoredTemplate,
+                        selectedTermGlossaryIds,
+                        termGlossaries: [
+                            ...getTermGlossariesByIds(selectedTermGlossaryIds),
+                            ...keepMeetingKeyTermsGlossary(currentMeeting.termGlossaries),
+                        ],
+                        transcriptEditMeta: canRestoreOutputStatus
+                            ? target.transcriptEditMeta
+                            : (needsOutputRefresh ? markContextOutputsOutdated(currentMeeting) : currentMeeting.transcriptEditMeta),
+                    };
+                }, target.meetingId);
+            } else {
+                if (!templateSaved && !listReportTemplates().some(template => template.id === target.template.id)) {
+                    saveReportTemplate(target.template);
+                }
+                templateSaved = true;
+                setReportTemplates(listReportTemplates());
+                await updateSelectedMeeting(currentMeeting => {
+                    const restoredTemplate = listReportTemplates().find(template => template.id === target.template.id);
+                    if (!restoredTemplate) throw new Error('복원할 보고 양식을 찾을 수 없습니다.');
+                    const templateFingerprint = reportTemplateFingerprint(restoredTemplate);
+                    const alreadySelected = currentMeeting.selectedReportTemplateId === restoredTemplate.id
+                        && reportTemplateFingerprint(currentMeeting.reportTemplate) === templateFingerprint;
+                    const reportIsCurrentAgain = templateFingerprint === reportTemplateFingerprint(target.template)
+                        && meetingReportIsCurrentForTemplate(currentMeeting, restoredTemplate.id);
+                    return {
+                        selectedReportTemplateId: restoredTemplate.id,
+                        reportTemplate: restoredTemplate,
+                        meetingReport: currentMeeting.meetingReport,
+                        generationStatus: alreadySelected
+                            ? currentMeeting.generationStatus
+                            : normalizeGenerationStatus(currentMeeting.generationStatus, {
+                                meetingReport: reportIsCurrentAgain ? 'completed' : 'not_started',
+                            }),
+                    };
+                }, target.meetingId);
             }
-
-            const restoredTemplate = saveReportTemplate(target.template);
-            setReportTemplates(listReportTemplates());
-            await updateSelectedMeeting(currentMeeting => {
-                const reportIsCurrentAgain = meetingReportIsCurrentForTemplate(currentMeeting, restoredTemplate.id);
-                return {
-                    selectedReportTemplateId: restoredTemplate.id,
-                    reportTemplate: restoredTemplate,
-                    meetingReport: currentMeeting.meetingReport,
-                    generationStatus: reportIsCurrentAgain
-                        ? normalizeGenerationStatus(currentMeeting.generationStatus, { meetingReport: 'completed' })
-                        : normalizeGenerationStatus(currentMeeting.generationStatus, { meetingReport: 'not_started' }),
-                };
-            }, target.meetingId);
-            showOperationToast('보고 양식을 복원했습니다.', 'success');
+            setTemplateUndoToasts(current => current.filter(toast => toast.id !== target.id));
+            showOperationToast(target.kind === 'context' ? '정리 맥락을 복원했습니다.' : '보고 양식을 복원했습니다.', 'success');
         } catch {
-            showOperationToast('복원하지 못했습니다. 잠시 후 다시 시도해 주세요.', 'error');
+            setTemplateUndoToasts(current => current.map(
+                toast => toast.id === target.id ? { ...toast, status: 'failed', templateSaved } : toast,
+            ));
         }
     };
 
@@ -1936,14 +1969,17 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         setTemplateDeleteError('');
         try {
             if (pendingTemplateDelete.kind === 'context') {
-                await handleSelectContextTemplate('general');
+                const recordAfterDelete = await handleSelectContextTemplate('general', pendingTemplateDelete.meetingId);
+                if (!recordAfterDelete) throw new Error('수정할 회의록을 찾을 수 없습니다.');
                 deleteContextTemplate(pendingTemplateDelete.id);
                 setContextTemplates(listContextTemplates());
-                showContextTemplateUndoToast(
-                    pendingTemplateDelete.template,
-                    pendingTemplateDelete.meetingId,
-                    pendingTemplateDelete.transcriptEditMeta,
-                );
+                showTemplateUndoToast({
+                    kind: 'context',
+                    template: pendingTemplateDelete.template,
+                    meetingId: pendingTemplateDelete.meetingId,
+                    transcriptEditMeta: pendingTemplateDelete.transcriptEditMeta,
+                    recordAfterDeleteUpdatedAt: recordAfterDelete.updatedAt,
+                });
             } else {
                 const defaultTemplate = getReportTemplateById(DEFAULT_REPORT_TEMPLATE_ID);
                 await updateSelectedMeeting(currentMeeting => ({
@@ -1954,7 +1990,11 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 }), pendingTemplateDelete.meetingId);
                 deleteReportTemplate(pendingTemplateDelete.id);
                 setReportTemplates(listReportTemplates());
-                showReportTemplateUndoToast(pendingTemplateDelete.template, pendingTemplateDelete.meetingId);
+                showTemplateUndoToast({
+                    kind: 'report',
+                    template: pendingTemplateDelete.template,
+                    meetingId: pendingTemplateDelete.meetingId,
+                });
             }
             setPendingTemplateDelete(null);
         } catch {
@@ -2337,7 +2377,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     message,
                     status: 'failed',
                 }));
-                showOperationToast('참석자 구분을 마치지 못했습니다.', 'error');
+                // The reason is saved under 처리 상태 or shown on the line below it.
+                showOperationToast('참석자 구분을 마치지 못했습니다.', 'error', { echo: true });
             }
             const skipReasonByDetail: Record<string, string> = {
                 audio_required_for_diarization: 'source_not_preserved',
@@ -4165,8 +4206,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     onSave={terms => handleSaveKeyTerms(keyTermsDialogMeetingId, terms)}
                 />
             )}
-            {(noticeToast || operationToast || templateUndoToast || analysisToastRef) && (
-                <div className="meeting-history-toast-stack">
+            {/* Portaled into the one shared stack so a sidebar or cleanup toast lines up with these instead of covering them. */}
+            {(noticeToast || operationToast || templateUndoToasts.length > 0 || analysisToastRef) && createPortal(
+                <div className={`meeting-history-toast-stack ${surfaceHidden ? 'hidden' : ''}`}>
                     {noticeToast && (
                         <AppToast
                             message={noticeToast.message}
@@ -4179,23 +4221,38 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                         <AppToast
                             message={operationToast.message}
                             tone={operationToast.tone}
+                            announce={operationToast.echo ? 'status' : undefined}
                             closeLabel="작업 알림 닫기"
                             onClose={() => setOperationToast(null)}
                         />
                     )}
-                    {templateUndoToast && (
-                        <AppToast
-                            message={templateUndoToast.kind === 'context' ? '정리 맥락을 삭제했습니다.' : '보고 양식을 삭제했습니다.'}
-                            tone="neutral"
-                            actionLabel="되돌리기"
-                            closeLabel="삭제 알림 닫기"
-                            onAction={() => void handleRestoreDeletedTemplate()}
-                            onClose={() => setTemplateUndoToast(null)}
-                        />
-                    )}
+                    {templateUndoToasts.map(toast => {
+                        const failed = toast.status === 'failed';
+                        const restoring = toast.status === 'restoring';
+                        const templateName = toast.template.name;
+                        let message = toast.kind === 'context' ? '정리 맥락을 삭제했습니다.' : '보고 양식을 삭제했습니다.';
+                        if (restoring) message = `“${templateName}” 복원 중입니다.`;
+                        if (failed) message = `“${templateName}” 복원에 실패했습니다.`;
+                        let actionLabel = '되돌리기';
+                        if (restoring) actionLabel = '복원 중';
+                        if (failed) actionLabel = '다시 시도';
+                        return (
+                            <AppToast
+                                key={toast.id}
+                                message={message}
+                                tone={failed ? 'error' : 'neutral'}
+                                actionLabel={actionLabel}
+                                actionDisabled={restoring}
+                                closeLabel={failed ? '복원 알림 닫기' : '삭제 알림 닫기'}
+                                onAction={() => void handleRestoreDeletedTemplate(toast)}
+                                onClose={restoring ? undefined : () => setTemplateUndoToasts(current => current.filter(item => item.id !== toast.id))}
+                            />
+                        );
+                    })}
                     {/* The writer's own toasts join this stack instead of covering it from a second fixed layer. */}
                     {analysisToastRef && <div ref={analysisToastRef} className="contents" />}
-                </div>
+                </div>,
+                getAppToastHost(),
             )}
 
             <article className="app-panel meeting-detail-frame">
@@ -4434,7 +4491,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                             </>
                                             ))}
                                             </div>
-                                            {!analysisRunning && !showDiarizationProgress && diarizationStatusTitle && (
+                                            {/* The analysis failure card above already says why 참석자 구분 stopped; the generic failure line would repeat it until 결과 보기 releases this slot. */}
+                                            {!analysisRunning && !showDiarizationProgress && diarizationStatusTitle && !(analysisLocked && selectedMeeting.analysisStatus === 'diarization_failed') && (
                                                 <div className="status-note meeting-diarization-guidance" role="status">
                                                     {diarizationStatusTitle}
                                                     {selectedMeeting.diarizationSkipReason === 'model_not_ready' && onOpenSettings && <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={onOpenSettings}>모델 준비</Button>}
@@ -5167,6 +5225,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                 <MeetingDownloadControl
                                                     meeting={selectedMeeting}
                                                     scope="report"
+                                                    reportArchived={meetingReportIsStoredButNotCurrent}
                                                     presentation="button"
                                                     label="파일 저장"
                                                     className="detail-context-button"
@@ -5337,6 +5396,13 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                                 <span>{renderSearchText(isUnassignedSpeaker(segment.speaker) ? '참석자 미확인' : segment.displaySpeaker || segment.speaker || '참석자')}</span>
                                                             </div>
                                                             <div className="script-badge-row">
+                                                                {/* The red edge alone is a colour-only signal; name what to check. It opens to its reason like the review marks beside it, so keyboard and touch reach it too. */}
+                                                                {warning && (
+                                                                    <details className="script-review-details">
+                                                                        <summary className="script-badge">인식 확인 필요</summary>
+                                                                        <p className="script-review-note">영문으로 인식된 부분이 많습니다. 실제 발언과 같은지 확인해 주세요.</p>
+                                                                    </details>
+                                                                )}
                                                                 <TranscriptReviewBadges key={`${selectedMeeting.id}:${segment.start}:${index}`} issues={reviewIssues} audioAvailable={Boolean(audioSourceUrl)} onListen={(start, end) => {
                                                                     const audio = reviewAudioRef.current;
                                                                     if (!audio) return;
@@ -5372,9 +5438,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                         </div>
                                     ) : (
                                         <InlineStateNote>
-                                            {isFiltering ? '검색과 일치하는 대화록이 없습니다. 검색어를 바꾸거나 지워 주세요.' : analysisRunning ? '대화록을 만들고 있습니다.' : analysisFailed && analysisMeeting?.id === selectedMeeting.id
-                                                ? '대화록 내용이 없습니다. 분석 안내에서 다음 단계를 확인해 주세요.'
-                                                : '대화록 내용이 없습니다. 새 회의록에서 음성 파일을 다시 분석해 주세요.'}
+                                            {/* While a stopped or failed analysis still owns 처리 상태, its card names the cause and the next step; do not send the user elsewhere. */}
+                                            {isFiltering ? '검색과 일치하는 대화록이 없습니다. 검색어를 바꾸거나 지워 주세요.' : analysisRunning ? '대화록을 만들고 있습니다.' : (analysisLocked || (analysisFailed && analysisMeeting?.id === selectedMeeting.id)) ? '분석을 마치지 못해 대화록이 없습니다. 처리 상태의 안내를 확인해 주세요.' : '대화록 내용이 없습니다. 새 회의록에서 음성 파일을 다시 분석해 주세요.'}
                                         </InlineStateNote>
                                     )}
                                 </section>

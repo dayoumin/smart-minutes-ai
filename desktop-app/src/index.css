@@ -515,7 +515,7 @@
   }
 
   .settings-group > h4,
-  .settings-model-heading h4 {
+  .settings-group-heading h4 {
     @apply text-sm leading-4 font-semibold text-foreground;
   }
 
@@ -572,7 +572,7 @@
     border-top: 1px solid var(--border-default);
   }
 
-  .settings-model-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .settings-group-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .settings-summary-model-list { --settings-model-row-height: 68px; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--settings-column-gap); margin-inline: calc(-1 * var(--settings-content-inset)); min-height: var(--settings-model-row-height); align-content: start; }
   .settings-summary-model-list[data-model-capacity="4"] { min-height: calc(2 * var(--settings-model-row-height)); }
   .settings-summary-model-list > .settings-model-row { min-width: 0; min-height: var(--settings-model-row-height); padding: 8px var(--settings-content-inset); border: 0; }
@@ -800,7 +800,7 @@
   }
 
   .meeting-cleanup-pc {
-    @apply flex min-h-14 items-center gap-5 px-4 py-3;
+    @apply flex min-h-14 flex-wrap items-center gap-3 px-4 py-3;
   }
 
   .meeting-cleanup-pc-copy {
@@ -814,6 +814,14 @@
   .meeting-cleanup-pc-description,
   .meeting-cleanup-pc-status {
     @apply text-xs leading-relaxed text-muted-foreground;
+  }
+
+  .meeting-cleanup-pc-delete {
+    @apply grid gap-2 border-t border-border px-4 py-3;
+  }
+
+  .meeting-cleanup-pc-delete summary {
+    @apply cursor-pointer text-sm text-foreground;
   }
 
   .settings-switch {
@@ -843,9 +851,11 @@
     transform: translateX(16px);
   }
 
+  /* The soft ring alone is 1.2:1 on white and a checked switch already has the brand border,
+     so the switch uses the solid 2px outline that buttons use. */
   .settings-switch:focus-visible {
-    box-shadow: 0 0 0 3px var(--focus-ring-soft);
-    outline: none;
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
   }
 
   @media (max-width: 639px) {
@@ -1070,14 +1080,18 @@
   }
 
   /* Fixed status area above settings: analysis progress and unfinished drafts. */
-  /* Sidebar grids use minmax(0, 1fr) columns: an auto column grows to the widest nowrap title and
-     pushes the sidebar sideways (folder records, resume cards; N3-LY-2). */
+  /* minmax(0,1fr): an implicit grid column grows to its longest nowrap title and pushes
+     the cards past the menu edge; a zero minimum lets titles truncate instead. */
   .sidebar-status-dock {
     @apply mt-2 grid grid-cols-[minmax(0,1fr)] gap-2 empty:hidden;
   }
 
   .sidebar-status-dock-list {
     @apply mt-2 grid max-h-[40vh] grid-cols-[minmax(0,1fr)] gap-1.5 overflow-y-auto overflow-x-hidden;
+  }
+
+  .sidebar-resume-draft-button .status-pill {
+    @apply shrink-0 whitespace-nowrap;
   }
 
   .sidebar-section-action {
@@ -1090,6 +1104,8 @@
     color: var(--color-foreground);
   }
 
+  /* Same zero-minimum column as the status dock: a long record title inside an open folder
+     must truncate, not widen the list and scroll the whole menu sideways. */
   .sidebar-folder-list {
     @apply mb-2 grid grid-cols-[minmax(0,1fr)] gap-0.5;
   }
@@ -1385,6 +1401,10 @@
     border-color: var(--color-neutral-200);
   }
 
+  .barorok-navigation[data-web-writer] {
+    background: var(--color-neutral-0);
+  }
+
   .barorok-workspace {
     background: var(--color-neutral-0);
   }
@@ -1473,6 +1493,16 @@
     @apply rounded-none border-0 bg-transparent shadow-none;
   }
 
+  /* Document surfaces break Korean between words, not syllables. keep-all alone lets an unspaced
+     string (a file-name title) overflow, so overflow-wrap:anywhere stays as the last resort; it also
+     keeps the min-content width at one glyph, as before, so flex rows shrink the way they did. */
+  .meeting-detail-title,
+  .meeting-meta-value,
+  .detail-work-surface {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
   /* Title row only: one hairline closes the header, then info panel and tabs share the width below it. */
   .meeting-detail-overview {
     @apply mb-3 border-0 border-b border-solid border-border bg-transparent px-0 pb-4 pt-0;
@@ -1497,7 +1527,9 @@
   }
 
   .meeting-detail-title {
-    @apply break-keep break-words text-[1.875rem] font-bold leading-10 tracking-[-0.02em] text-foreground;
+    @apply text-[1.875rem] font-bold leading-10 tracking-[-0.02em] text-foreground;
+    /* No single syllable alone on the second line of a long title. */
+    text-wrap: balance;
   }
 
   .meeting-meta-list {
@@ -1908,7 +1940,8 @@
   }
 
   .summary-block {
-    @apply rounded-[var(--radius-card)] border-l-4 border-primary/30 bg-primary/5 px-4 py-3 text-sm font-medium leading-relaxed text-foreground whitespace-pre-wrap break-words;
+    @apply rounded-[var(--radius-card)] border-l-4 border-primary/30 bg-primary/5 px-4 py-3 text-sm font-medium leading-relaxed text-foreground whitespace-pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .writer-shell {
@@ -2029,7 +2062,7 @@
   .writer-privacy > :not(.local-flow) { grid-column:1; }
   .writer-privacy .writer-local-promise { font-size:1rem;font-weight:600; }
   .writer-privacy .local-flow.local-flow-illustration { display:flex;grid-column:2;grid-row:1;width:100%;flex-direction:column;justify-content:center;gap:0;padding:0;background:transparent; }
-  .local-illustration-screen { position:relative;width:calc(100% - 24px);margin-inline:auto;aspect-ratio:1.55;border:5px solid var(--color-neutral-600);border-top-width:9px;border-radius:9px 9px 2px 2px;background:color-mix(in srgb,var(--brand-primary-soft) 50%,var(--color-neutral-0));display:flex;flex-direction:column;justify-content:center;padding:16px 10px; }
+  .local-illustration-screen { position:relative;width:calc(100% - 24px);margin-inline:auto;aspect-ratio:1.55;border:5px solid var(--color-neutral-600);border-top-width:9px;border-radius:9px 9px 2px 2px;background:var(--color-neutral-0);display:flex;flex-direction:column;justify-content:center;padding:16px 10px; }
   .local-illustration-screen::before { content:'';position:absolute;top:-6px;left:calc(50% - 1.5px);width:3px;height:3px;border-radius:50%;background:var(--color-neutral-900); }
   .local-illustration-steps { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;gap:12px;color:var(--brand-primary); }
   .local-illustration-step { position:relative;min-width:0;display:flex;align-items:center;flex-direction:column;gap:6px;color:var(--text-default);font-size:12px;text-align:center; }
@@ -2061,6 +2094,10 @@
 
   .writer-upload-section {
     gap: 0.75rem;
+  }
+
+  .writer-upload-section > .writer-action-row:not(.writer-action-row-model-setup) {
+    margin-block-start: 0.75rem;
   }
 
   .writer-local-promise > span {
@@ -2291,20 +2328,18 @@
     @apply text-sm font-semibold text-foreground;
   }
 
-  /* 2026-12-08 user decision: required fields carry a visual * (hidden from screen readers; aria-required says it). */
-  .writer-required-mark { margin-left:2px;font-size:14px;font-weight:600;color:var(--status-error-fg); }
+  .writer-required-mark { margin-inline-start:0.2em;font-size:0.75em;font-weight:600;color:var(--status-error-fg); }
 
   .file-drop-zone {
     @apply relative flex min-h-[13.75rem] cursor-pointer flex-col justify-center border border-dashed p-6 transition-colors;
     border-color: var(--color-neutral-300);
     border-radius: var(--radius-card);
-    background: color-mix(in srgb, var(--brand-primary-soft) 35%, var(--color-neutral-0));
+    background: var(--color-neutral-0);
   }
 
   .file-drop-zone:hover,
   .file-drop-zone-active {
     border-color: var(--brand-primary);
-    background: color-mix(in srgb, var(--brand-primary-soft) 55%, var(--color-neutral-0));
   }
 
   .file-drop-zone[aria-disabled="true"] {
@@ -2722,31 +2757,6 @@
     @apply mt-3 flex justify-end gap-2;
   }
 
-  .desktop-install-dialog {
-    margin: auto;
-    width: calc(100% - 2rem);
-    max-width: 36rem;
-    max-height: calc(100dvh - 2rem);
-    overflow-y: auto;
-    word-break: keep-all;
-  }
-
-  .desktop-install-dialog::backdrop {
-    background: var(--bg-overlay);
-  }
-
-  .desktop-install-content {
-    @apply mt-4 space-y-5;
-  }
-
-  .desktop-install-notes {
-    @apply space-y-2 border-t border-border pt-4;
-  }
-
-  .desktop-install-download-state {
-    @apply mt-4 min-h-12;
-  }
-
   .local-processing-backdrop {
     @apply fixed inset-0 z-[80] flex items-center justify-center p-4;
     background: var(--bg-overlay);
@@ -2890,6 +2900,61 @@
     align-items:center;
     gap:0.5rem;
     max-width:100%;
+  }
+
+  .writer-action-row-model-setup {
+    @apply min-h-[13.75rem] content-center border px-4 py-6;
+    border-color: var(--border-default);
+    border-radius: var(--radius-card);
+    background: var(--color-neutral-0);
+  }
+
+  .writer-action-row-model-setup .writer-issue-row {
+    @apply flex-col justify-center gap-3;
+  }
+
+  .writer-upload-main .writer-action-row-model-setup .writer-status-line {
+    min-height: 0;
+  }
+
+  .writer-action-row-model-setup .writer-action-buttons:empty {
+    display: none;
+  }
+
+  .writer-update-available {
+    position: relative;
+  }
+
+  .writer-update-available::after {
+    content: '';
+    position: absolute;
+    inset-block-start: 0.22rem;
+    inset-inline-end: 0.22rem;
+    width: 0.32rem;
+    height: 0.32rem;
+    border-radius: 50%;
+    background: var(--brand-primary);
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    [data-speech-model-attention] {
+      animation: writer-model-cue 750ms ease-out 1;
+    }
+
+    .writer-update-icon {
+      animation: writer-update-cue 560ms ease-out 1;
+    }
+  }
+
+  @keyframes writer-model-cue {
+    from { box-shadow: 0 0 0 0 var(--brand-primary); }
+    to { box-shadow: 0 0 0 0.45rem transparent; }
+  }
+
+  @keyframes writer-update-cue {
+    0%, 100% { transform: rotate(0); }
+    45% { transform: rotate(-24deg); }
   }
 
   .writer-upload-main .writer-action-buttons {
@@ -3404,7 +3469,9 @@
   .detail-report-result-section p,
   .detail-report-content,
   .detail-result-copy {
-    @apply whitespace-pre-line break-words text-[15px] leading-7 text-foreground;
+    @apply whitespace-pre-line text-[15px] leading-7 text-foreground;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
   }
 
   .context-template-modal-backdrop {
@@ -3658,12 +3725,16 @@
     flex-shrink: 1;
   }
 
+  /* anywhere, not break-words: with the surface's keep-all a card's minimum width is its longest
+     unspaced word, and only anywhere lets the card shrink below that instead of widening its grid. */
   .detail-section-panel {
-    @apply rounded-[var(--radius-card)] border border-border bg-background p-4 break-words;
+    @apply rounded-[var(--radius-card)] border border-border bg-background p-4;
+    overflow-wrap: anywhere;
   }
 
   .detail-subtle-card {
-    @apply rounded-[var(--radius-card)] border border-border bg-background p-4 break-words;
+    @apply rounded-[var(--radius-card)] border border-border bg-background p-4;
+    overflow-wrap: anywhere;
   }
 
   .detail-list {
@@ -3671,7 +3742,9 @@
   }
 
   .detail-inline-note {
-    @apply rounded-[var(--radius-card)] border border-border/70 bg-surface px-3 py-2 text-sm leading-relaxed text-muted-foreground break-words;
+    @apply rounded-[var(--radius-card)] border border-border/70 bg-surface px-3 py-2 text-sm leading-relaxed text-muted-foreground;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
   }
 
   .search-highlight {
@@ -3694,12 +3767,26 @@
     color: var(--status-current-fg);
   }
 
-  .meeting-history-toast-stack {
+  /* Every page-level toast portals here (getAppToastHost), so toasts from different surfaces stack instead of overlapping. */
+  .app-toast-stack {
     @apply fixed right-6 top-6 z-50 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2;
+    pointer-events: none;
   }
 
-  .meeting-history-toast-stack .operation-toast {
+  .meeting-history-toast-stack {
+    display: contents;
+  }
+
+  /* The detail screen is inert or covered behind the open 앱 메뉴 drawer, Settings and the update window, and so are
+     its toasts: they wait out of sight instead of floating over the window or being clicked past its backdrop. */
+  body:has(.context-template-modal-backdrop) .app-toast-stack,
+  body:has(.barorok-navigation[data-mode="overlay"], .settings-backdrop, .local-engine-pairing-backdrop) .meeting-history-toast-stack {
+    display: none;
+  }
+
+  .app-toast-stack .operation-toast {
     @apply static w-full max-w-none;
+    pointer-events: auto;
   }
 
   /* Settings warnings float inside the dialog so they never cover its header controls or push rows down. */
@@ -3756,12 +3843,17 @@
     color: var(--status-current-fg);
   }
 
-  .operation-toast-action:hover {
+  .operation-toast-action[aria-disabled="true"] {
+    @apply cursor-default opacity-60;
+  }
+
+  .operation-toast-action:not([aria-disabled="true"]):hover {
     background-color: color-mix(in srgb, var(--status-current-border) 24%, transparent);
   }
 
   .detail-micro-card {
-    @apply rounded-[var(--radius-card)] border border-border bg-background p-2 text-xs break-words;
+    @apply rounded-[var(--radius-card)] border border-border bg-background p-2 text-xs;
+    overflow-wrap: anywhere;
   }
 
   .empty-state {
@@ -4303,6 +4395,7 @@
   .script-review-details[open] { flex-basis: 100%; }
   .script-review-list { @apply mt-2 grid gap-3 rounded-md border border-border bg-background p-2 text-xs leading-5; }
   .script-review-list li { @apply grid min-w-0 gap-1; overflow-wrap: anywhere; }
+  .script-review-note { @apply m-0 mt-2 rounded-md border border-border bg-background p-2 text-xs leading-5 text-foreground; }
   .script-review-range { @apply font-mono tabular-nums; }
   .script-review-listen { @apply w-fit rounded px-1 py-0.5 text-xs font-medium underline underline-offset-2; color: var(--brand-primary); }
   .script-review-listen:disabled { @apply cursor-not-allowed opacity-50; }

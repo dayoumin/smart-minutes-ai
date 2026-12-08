@@ -91,6 +91,7 @@ export const configureSettingsScenario = (scenario?: SettingsScenario) => {
         const method = init.method ?? 'GET';
         const body = typeof init.body === 'string' && init.body ? JSON.parse(init.body) : {};
         if (path === '/api/health') return json({ ok: true });
+        if (path === '/api/stored-analyses' && method === 'GET') return json({ analyses: [] });
         if (path === '/api/settings') {
             if (scenario === 'loading') {
                 await new Promise((_, reject) => {

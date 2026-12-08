@@ -1,7 +1,16 @@
 export interface LocalEngineRelease {
     version: string;
     downloadUrl: string;
+    signed?: boolean;
+    testRelease?: boolean;
 }
+
+export const getLocalEngineInstallerNotice = (release: LocalEngineRelease | null, configuredTestRelease: boolean): string | undefined => {
+    const testRelease = release?.testRelease ?? configuredTestRelease;
+    const label = testRelease ? '시험용 설치 파일' : '설치 파일';
+    if (release?.signed === false) return `서명되지 않은 ${label}입니다. Windows 보안 경고가 나올 수 있습니다.`;
+    if (testRelease) return `${label}입니다. Windows 보안 경고가 나올 수 있습니다.`;
+};
 
 const parseVersion = (value: string) => {
     const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(value);
@@ -48,7 +57,10 @@ export const parseLocalEngineRelease = (value: unknown, origin: string): LocalEn
         || !/^\/downloads\/[A-Za-z0-9][A-Za-z0-9._-]*\.exe$/.test(payload.downloadPath)
         || !Number.isSafeInteger(payload.bytes) || Number(payload.bytes) <= 0
         || typeof payload.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(payload.sha256)) return null;
-    return { version: payload.engineVersion, downloadUrl: new URL(payload.downloadPath, origin).href };
+    const release: LocalEngineRelease = { version: payload.engineVersion, downloadUrl: new URL(payload.downloadPath, origin).href };
+    if (typeof payload.signed === 'boolean') release.signed = payload.signed;
+    if (typeof payload.testRelease === 'boolean') release.testRelease = payload.testRelease;
+    return release;
 };
 
 /** The website's public release metadata never receives local-engine credentials or meeting data. */

@@ -2,6 +2,58 @@
 
 > 경로 안내: 저장소 폴더 이름은 PC마다 다르다(예: `D:\Projects\audio`, `D:\Projects\LMO_audio`). 아래 실행 기록의 절대 경로는 당시 PC 기준이므로 그대로 복사하지 말고 저장소 기준 경로로 읽는다. Storybook 검사와 브라우저 시뮬레이션은 `desktop-app/scripts/playwrightBrowsers.mjs`로 저장소의 `.cache/ms-playwright`를 기본값으로 쓰므로 `PLAYWRIGHT_BROWSERS_PATH`를 따로 지정하지 않아도 된다. 다른 위치를 쓸 때만 지정한다.
 
+## 운영 웹과 작성 화면 배포 후보 비교 — 2026-12-08
+
+운영 Worker `e20028b7-9ef0-4372-b4b2-63f33bae030c`, 기존 `main` `13e11592`의 정적 빌드, 수정 후보를 새 Chromium 세션에서 각각 열었다. 860×720에서 같은 모의 엔진으로 음성 인식 모델 유무를 각각 비교했다. 관측 기록은 `.tmp/required-fields-20261208/parity-results.json`과 `parity-*-860.png`에 있다.
+
+| 항목 | 운영 웹 | 기존 `main` | 수정 후보 |
+| --- | --- | --- | --- |
+| 필수 입력 | 별표 네 곳 | `필수` 텍스트 세 곳 | 위첨자 별표 네 곳과 `* 필수 입력` 안내 |
+| 새 회의록의 데스크톱 앱 받기와 참석자·주요 용어 수동 입력 | 미표시 | 이전 진입점 표시 | 미표시 |
+| 음성 인식 모델 없음 | 파일 선택과 일반 `문제해결` | 파일 선택과 일반 `문제해결` | 파일 선택 자리에 `음성 인식 모델 받기` |
+| 음성 인식 모델 있음 | 파일 선택 | 파일 선택 | 파일 선택 |
+
+기존 `test:local-engine-connection-ui`의 `whisper-first-visit` 시나리오에서 양쪽 모델 상태에 대해 새 회의록의 필수 위첨자와 안내, 데스크톱 앱 받기 및 참석자·주요 용어 미표시를 검사한다. 다음 운영 배포 확인에서 같은 첫 화면 조건을 대조한다.
+
+## 필수 입력 안내와 분석 요청 차단 — 2026-12-08
+
+- `first-screen`에서 파일·제목·일시·목적의 `required`가 비어 있을 때 각각 누락으로 판정되는지 확인했다. 제목줄의 `* 필수 입력`과 데스크톱 앱 받기 버튼 미표시를 확인했다.
+- 파일 선택 전에는 `분석 시작`이 없다. 파일 선택 뒤 제목·일시·목적을 비우고 눌렀을 때 누락 목록이 화면에 보이고, 첫 빈 칸으로 초점이 이동한다. 순서대로 채우면 목록도 줄어든다. 빈 값 상태의 분석 요청은 0건, 모두 채운 상태의 요청은 1건이었다. 새 브라우저와 격리한 모의 엔진에서 검증했다.
+- 연결용 웹 빌드의 `input-stage`, `whisper-first-visit`, 데스크톱 모의 런타임의 `desktop`이 통과했다. 운영 URL을 다시 열어 필수 별표 네 곳과 데스크톱 앱 받기 버튼 미표시를 확인했다. 운영 화면에서는 `* 필수 입력` 안내를 관측하지 않았다.
+
+## 첫 접속의 음성 인식 모델 안내 — 2026-12-08
+
+- `simulate-local-engine-connection-ui.mjs`의 `whisper-first-visit`을 Windows Chromium과 `VITE_LOCAL_ENGINE_CONNECTION_UI=true` 정적 빌드에서 통과했다. 모의 엔진에 모델이 있으면 파일을 선택할 수 있고, 모델이 없으면 같은 자리에 `모델 받기`를 보여 준다. 저장 공간 부족 후 `다시 받기`, 시작·중지 응답 유실 후 상태 복구, 중지 중 중복 요청 차단, `이어받기`, 중지 요청 뒤 실제 실패 원인 표시를 확인했다. 준비가 끝나면 파일 선택으로 초점이 이동하고 동일한 상태 알림 요소를 유지한다. 브라우저의 동작 줄이기 설정에서 모델 버튼 애니메이션이 꺼지는 것도 확인했다. 캡처는 `.tmp/writer-recovery-20261208/writer/`에 있다.
+- `simulate-new-record-home-flow.mjs`의 `first-screen`에서 필수 위첨자 네 곳과 접근 가능한 필수 속성, 과거 접힘 설정이 있어도 참석자·주요 용어 입력이 표시되지 않는 상태, 파일 선택 뒤 용어집 사용을 확인했다. 기존 분석 이어하기에서는 참석자·용어를 보존했고 `selected-resume-fresh-start`에서는 이전 참석자·용어가 새 분석으로 전달되지 않음을 확인했다.
+- `simulate-local-engine-update.mjs`의 일곱 상태와 `simulate-update-guide.mjs`의 웹·모의 Tauri 검사를 통과했다. `설치 완료`의 엔진 조회와 연결, 작성 화면의 단일 업데이트 아이콘, 명시적 받기, 미서명 안내, 업데이트가 확인되어 아이콘이 사라진 뒤 작성 화면으로의 초점 복귀, 안내창의 키보드 이동과 작업 중 다운로드 차단을 확인했다. 실제 EXE 대신 소형 HTTP 응답과 모의 엔진을 사용했다. 캡처와 상태 보고서는 `.tmp/writer-recovery-20261208/{update,guide}/`에 있다. 타입 검사, 변경 파일 ESLint, Node 계약 검사 7개와 `WriterActionRow`의 Storybook 세 상태(저장 공간 부족·설치·선택 업데이트)도 통과했다.
+
+## 확정 일정과 보관용 보고서 저장 — 2026-12-08
+
+- 원문에 명시된 날짜와 시간을 전체 요약과 보고서의 응답과 대조한다. 같은 날짜의 시각 충돌, 다음 회의의 날짜 변경, 명시적으로 확정된 시각 누락은 기존 재시도 경로에서 다시 확인한다. 긴 요약은 분할 경계에서 확정 시각과 문구가 갈라지면 같은 입력 구간으로 묶는다. 상대 날짜와 오전·오후를 구분할 수 없는 시각은 별도로 추론하지 않는다.
+- 새 보고서와 보관용 보고서 저장을 `simulate-report-ui`의 1440px·1024px에서 확인했다. 엔진 저장이 실패하면 브라우저가 받은 TXT에 보관 표시, 별도 개요와 섹션 본문이 모두 남는다.
+- `test_export_record`에서 실제 Markdown·DOCX·HWPX와 보고서 범위 TXT를 검사했다. 보관용 보고서의 내용과 표기가 남고, 최신 보고서와 내용이 없는 보고서에는 보관 안내가 붙지 않는다. 기존 엔진 코드의 Markdown·DOCX·HWPX 렌더러도 브라우저가 보낸 `[보관용]` 문서 제목을 보존했다.
+- 재현에 사용했던 합성 회의 한 건을 로컬 Ollama 0.34.2의 `qwen3.5:4b`로 다시 처리했다. 전체 요약과 보고서의 결정사항에 모두 12월 21일 오전 10시가 남았다. 보관용 Markdown의 표기만 빼면 최신 보고서 파일의 본문과 동일했다.
+- 검증은 프로젝트 Windows Python 3.12.14의 관련 unittest 93개, 변경 파일 ESLint, `corepack pnpm --dir desktop-app typecheck`, `corepack pnpm --dir desktop-app test:export-consistency` 19개와 별도 Vite(54365)·모의 API 브라우저 검사로 수행했다. 근거는 `.tmp/report-integrity-20261208/`에 있다.
+
+## 양식 복원 재시도 — 2026-12-08
+
+- `simulate-template-selection-flow`에서 양식 저장 자체가 실패하면 8.5초가 지나도 `다시 시도`로 다시 요청할 수 있음을 확인했다. 두 번 실패하도록 한 뒤 저장을 복구하자 원래 양식 ID가 회의록에 저장되고 복원 오류가 사라졌다.
+- 브라우저 저장소(IndexedDB)의 회의록 저장만 한 번 실패시키고, 그사이 정리 맥락과 보고 양식을 화면에서 각각 수정했다. 재시도 뒤 양식 목록과 회의록에 새 편집이 남았고, 새 양식으로 저장된 보고서의 본문과 생성 완료 상태도 유지됐다.
+- 삭제 확인, 정리 맥락 수정, 보고 양식 추가 창을 각각 열어 이전 알림 좌표에 포인터 입력을 보냈다. 입력은 창 배경에 도달했고 Tab 초점은 창 안에 머물렀다. 창을 닫으면 해결되지 않은 재시도가 다시 표시됐다.
+- Windows Node에서 `desktop-app`을 작업 폴더로 `node scripts/simulate-template-selection-flow.mjs`를 실행했다. 별도 Vite 서버(54329)와 모의 API를 사용했고 종료 뒤 검사 서버를 정리했다.
+- Storybook을 빌드해 복원 실패와 복원 중 예제도 Chromium에서 확인했다. 실패는 `alert`와 활성 재시도 버튼을 표시하고, 진행 중에는 `status`와 비활성 버튼을 표시한다. 두 예제에서 외부 API 요청은 없었다.
+
+## UI 점검 0·1단계와 알림 한 줄 쌓기 — 2026-12-04
+
+사이드바 넘침·초점 고리·알림 유지 시간(0·1단계, `d072c925`)과 그 후속(화면 알림을 `body > .app-toast-stack` 한 곳에 쌓기, 정리 맥락 복원 실패 시 `되돌리기` 다시 표시, 좁은 창 `메뉴` 버튼 이름에 맞춘 시뮬레이션 수정)을 함께 확인했다.
+
+- Windows, `COREPACK_HOME=D:\Projects\LMO_audio\.cache\corepack`, `PLAYWRIGHT_BROWSERS_PATH=D:\Projects\LMO_audio\.cache\ms-playwright`, Vite 개발 서버(`APP_URL=http://127.0.0.1:5196/`)와 모의 API. `tsc --noEmit`, 변경 파일 ESLint, `git diff --check` 통과.
+- 시뮬레이션 9회 모두 통과: `simulate-template-selection-flow`, `simulate-new-record-home-flow`(기본 24항목, `NEW_RECORD_HOME_SCENARIO=sidebar-recovery` 3항목), `simulate-meeting-detail-layout`(6), `simulate-analysis-stop-flow`(19), `simulate-meeting-cleanup-flow`(9), `simulate-meeting-archive-flow`(4), `simulate-report-ui`(1440·1024), `simulate-sidebar-collapse`(3). `simulate-report-ui`와 `simulate-analysis-stop-flow`는 좁은 창에서 없어진 `새 회의록`·`메뉴 펼치기` 이름을 기다려 이번 변경 전부터 실패하던 것을 고쳤다.
+- `simulate-template-selection-flow`에 추가한 확인: 복원 실패 알림은 `role="alert"`로 8.5초 뒤에도 남고, `되돌리기`가 같은 묶음에 다시 나타나 바로 재시도하면 복원된다. 두 알림은 세로로 겹치지 않고 `body` 바로 아래에 따로 뜨는 알림이 없다. 설정 창이 열린 동안에는 상세 화면 알림이 숨고 닫으면 다시 보인다.
+- `capture-ui-audit.mjs` 60장면 실패 0·레이아웃 문제 0, `storybook:build` 후 `storybook:check` 26개 통과(실제 API 유출 0). 근거는 `.tmp/ui-review-20261204/`의 `after-fix/`, `sim/r5-*.log`, `capture-full-3.log`, `storybook-check.log`.
+- 독립 검토에서 P0/P1 없음. P2 1건(상세 화면 알림이 좁은 창 메뉴·설정 창 위로 뜸)과 P3 4건을 반영한 뒤 위 검사를 다시 돌렸다. 알림 묶음 폭이 24rem으로 통일된 것은 따로 화면 비교하지 않았다.
+- Vite와 모의 API의 브라우저 검사다. 운영 HTTPS, 설치형 로컬 엔진, Tauri 데스크톱 EXE에서는 확인하지 않았다.
+
 ## 요약 모델 조작 위치·키보드 선택 — 2026-11-19
 
 `Settings.tsx`의 요약 모델 받기·중지·이어받기를 같은 32px `TooltipIconButton`으로 유지한다. 이어받기는 재개 아이콘과 도움말·접근성 이름으로 구분한다. 실제 엔진은 중지 요청에 `active=true/status=cancelling`을 먼저 반환하므로 Storybook fixture도 중지 중→중지됨 단계를 거친다. 중지 중에는 `aria-disabled`와 클릭 실행 차단을 함께 써 초점을 유지하고 중복 요청을 막는다.
@@ -1249,6 +1301,13 @@ Playwright cache shown above. Use `APP_URL=http://127.0.0.1:5196/?view=minutes` 
 analysis-stop filters and the root URL for settings/edit guard. These are mocked Chromium UI
 checks; installed Chrome/Edge, real engine/model processing, native browser zoom and actual
 NVDA/Narrator reading remain separate release QA.
+
+## 회의록 100건 검색·프로필 복구 — 2026-12-08
+
+- `ARCHIVE_FLOW_SCENARIO=archive`는 실제 메뉴 진입, 결정·할 일·기간 필터와 빈 화면을 확인한다. `scale`은 1360×720의 20구간, 860×720의 600구간 회의를 각각 99→100→101건으로 저장하고 다시 연다. 50건 단위 표시, 기간 내 검색 결과가 없는 상태, 접힌 폴더 안 결정이 없는 가장 오래된 기록의 제목 검색과 키보드 초점을 확인한다. 실행 명령은 `corepack pnpm --dir desktop-app test:meeting-archive-flow`다.
+- `SIMULATE_MEETING_CLEANUP_SCENARIO=recovery`는 빈 프로필에서 완료 결과 100건의 복구를 시작한 뒤 중간 결과·다른 ID·연결 끊김을 검사한다. 다른 탭에서 만든 기존 연결을 덮어쓰거나 지우지 않고 다음 실행에서 남은 결과만 복구해야 한다. 구형 응답의 보고서와 화자 이름, 신형 응답의 원본·편집 대화록과 이전 요약 표시도 확인한다.
+- `SIMULATE_MEETING_CLEANUP_SCENARIO=panel`은 설정 진입·돌아가기 초점, 기간별 선택 삭제, 엔진 무응답, 작업 중 닫기 방지를 확인한다. `scale`은 101건 일괄 삭제에서 성공한 100건과 실행 중이라 보호된 1건을 확인한다. 기본 시나리오는 오프라인 삭제 대기열, 다시 열기, 두 탭 경합과 쓰기 실패 복구를 검사한다. 실행 명령은 `corepack pnpm --dir desktop-app test:meeting-cleanup-flow`다.
+- Windows Chromium의 격리 IndexedDB와 모의 엔진 응답을 썼다. 2026-12-08 소스 엔진 집중 검사 45개, 삭제 정책 30개, Storybook 29개가 통과했다. 소스 엔진에서는 결과 파일 쓰기·교체 실패, 복구 응답 권한과 편집 이력을 확인했다. 설치 후보 검증은 [회의록 복구와 삭제 중간 실패](release-checklist.md#최신-웹설치-엔진-조합-검증--2026-10-26) 항목을 따른다.
 
 ## Environment notes
 

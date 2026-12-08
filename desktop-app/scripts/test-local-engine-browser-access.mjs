@@ -173,12 +173,12 @@ const introWithHint = getLocalEngineConnectionView({
 });
 assert.equal(introWithHint.scene, 'intro', 'not a failure before the user has done anything');
 assert.equal(introWithHint.tone, 'info');
-assert.equal(introWithHint.title, `${withJosa(LOCAL_ENGINE_NAME, '이/가')} 필요합니다`);
-assert.equal(introWithHint.message, '연결 확인 후 Chrome이 물으면 ‘허용’을 눌러 주세요.');
+assert.equal(introWithHint.title, '연결 프로그램 설치');
+assert.equal(introWithHint.message, '설치한 뒤 이 화면으로 돌아오세요.');
 assert.equal(introWithHint.primaryAction, 'probe');
 assert.equal(introWithHint.secondaryAction, 'download');
 const plainIntro = getLocalEngineConnectionView({ snapshot: initial, pairingPhase: 'idle', connectionStarted: false, installerAvailable: true });
-assert.equal(plainIntro.message, '설치했다면 연결 확인을 눌러 주세요.', 'no permission talk once the browser has decided');
+assert.equal(plainIntro.message, '설치한 뒤 이 화면으로 돌아오세요.');
 const checkingWithPrompt = getLocalEngineConnectionView({
   snapshot: { ...awaitingPermission, transport: 'checking', blockedBy: undefined },
   pairingPhase: 'idle', connectionStarted: true, permissionPromptPending: true,

@@ -74,6 +74,7 @@ const stopServer = async child => {
 };
 
 const installBaseRoutes = async page => {
+  page.setDefaultNavigationTimeout(60000);
   await page.route('**/api/health', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -130,6 +131,14 @@ const assertNoHorizontalOverflow = async page => {
   assert.ok(overflow.workspace <= 0, `workspace overflowed by ${overflow.workspace}px`);
 };
 
+const openArchive = async page => {
+    const sidebar = page.locator('.barorok-navigation');
+    const archiveEntry = sidebar.getByRole('button', { name: '기록 찾기', exact: true });
+    if (!await archiveEntry.isVisible()) await page.getByRole('button', { name: '메뉴', exact: true }).click();
+    await archiveEntry.click();
+    await page.getByRole('heading', { name: '기록 찾기', exact: true }).waitFor({ timeout: 10000 });
+};
+
 const runArchiveFlow = async browser => {
   const context = await browser.newContext({ viewport: { width: 1100, height: 720 } });
   const page = await context.newPage();
@@ -141,7 +150,6 @@ const runArchiveFlow = async browser => {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
     // At 1100px the sidebar items sit in the closed 메뉴 drawer; the page heading shows the app is ready.
     await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor({ timeout: 10000 });
-    assert.equal(await page.locator('.barorok-navigation').getByRole('button', { name: '기록 찾기', exact: true }).count(), 0, 'archive entry is hidden from the sidebar for now');
     await putMeetings(page, [
       {
         id: 'archive-recent-meeting',
@@ -177,9 +185,8 @@ const runArchiveFlow = async browser => {
       },
     ]);
 
-    const archiveUrl = new URL('?view=archive', APP_URL).toString();
-    await page.goto(archiveUrl, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('heading', { name: '기록 찾기', exact: true }).waitFor({ timeout: 10000 });
+    await openArchive(page);
+    await page.getByRole('button', { name: '결정', exact: true }).click();
     await page.getByText('하반기 예산을 3천만 원으로 확정', { exact: true }).waitFor();
     await page.getByText('구형 장비를 1년 더 유지', { exact: true }).waitFor();
     assert.equal(await page.locator('.meeting-archive-item-decision').count(), 3);
@@ -208,8 +215,7 @@ const runArchiveFlow = async browser => {
     const recentDecision = page.locator('.meeting-archive-item-decision').filter({ hasText: '하반기 예산을 3천만 원으로 확정' });
     await recentDecision.getByRole('button').click();
     await page.locator('.meeting-detail-shell').getByRole('heading', { name: '하반기 운영 회의' }).waitFor({ timeout: 10000 });
-    await page.goto(archiveUrl, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('heading', { name: '기록 찾기', exact: true }).waitFor({ timeout: 10000 });
+    await openArchive(page);
     await page.setViewportSize({ width: 760, height: 720 });
     await assertNoHorizontalOverflow(page);
     console.log('ok - meeting archive search and decision timeline flow');
@@ -223,13 +229,76 @@ const runEmptyArchive = async browser => {
   const page = await context.newPage();
   await installBaseRoutes(page);
   try {
-    await page.goto(new URL('?view=archive', APP_URL).toString(), { waitUntil: 'domcontentloaded' });
-    await page.getByRole('heading', { name: '기록 찾기', exact: true }).waitFor({ timeout: 10000 });
-    await page.getByText('결정 기록이 없습니다.', { exact: true }).waitFor();
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor({ timeout: 10000 });
+    await openArchive(page);
+    await page.getByText('저장된 회의록이 없습니다.', { exact: true }).waitFor();
     await assertNoHorizontalOverflow(page);
     console.log('ok - meeting archive empty state');
   } finally {
     await context.close();
+  }
+};
+
+const runScaledArchiveFlow = async browser => {
+  for (const [width, segmentCount] of [[1360, 20], [860, 600]]) {
+    const context = await browser.newContext({ viewport: { width, height: 720 } });
+    const page = await context.newPage();
+    await installBaseRoutes(page);
+    try {
+      await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+      await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor({ timeout: 15000 });
+      const result = await page.evaluate(async segmentCount => {
+        const { addMeeting, addMeetingFolder, getAllMeetings, getMeetingById } = await import('/src/meetingRepository.ts');
+        const { upsertMeetingRecord } = await import('/src/analysisMeetingPersistence.ts');
+        const folder = await addMeetingFolder('오래된 기록 폴더');
+        const values = Array.from({ length: 101 }, (_, index) => {
+          const segments = Array.from({ length: segmentCount }, (_, segment) => ({
+            start: new Date(segment * 6000).toISOString().slice(11, 19),
+            end: new Date(segment * 6000 + 4000).toISOString().slice(11, 19),
+            speaker: 'SPEAKER_00', text: `합성 검증 발화 ${index}-${segment}. 운영과 자료 보존을 논의합니다.`,
+          }));
+          return {
+            id: `scale-${index}`, jobId: `scale-job-${index}`, folderId: folder.id,
+            title: index === 0 ? '오래된 검증 회의' : `검증 회의 ${index + 1}`,
+            date: new Date(Date.UTC(2026, 1, index + 1)).toISOString(),
+            participants: '', summary: '', segments, displaySegments: segments.map(item => ({ ...item })),
+            decisions: index === 0 ? [] : Array.from({ length: 8 }, (_, decision) => `결정 ${decision}`),
+            analysisStatus: 'completed', speakerLabels: { SPEAKER_00: '담당자' },
+          };
+        });
+        for (const meeting of values.slice(0, 99)) await addMeeting(meeting);
+        const counts = [(await getAllMeetings()).length];
+        for (const meeting of values.slice(99)) {
+          await upsertMeetingRecord(meeting);
+          counts.push((await getAllMeetings()).length);
+        }
+        return { counts, newest: (await getMeetingById('scale-100')).segments.length };
+      }, segmentCount);
+      assert.deepEqual(result, { counts: [99, 100, 101], newest: segmentCount });
+
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor({ timeout: 15000 });
+      await openArchive(page);
+      const results = page.getByRole('list', { name: '회의록 검색 결과' });
+      await results.getByRole('listitem').nth(49).waitFor({ timeout: 15000 });
+      assert.equal(await results.getByRole('listitem').count(), 50);
+      await page.getByText('101건', { exact: true }).waitFor();
+      await page.getByRole('button', { name: '검색 결과 더 보기' }).click();
+      assert.equal(await results.getByRole('listitem').count(), 100);
+      await page.getByLabel('기간').selectOption('30');
+      await page.getByText('검색 결과가 없습니다.', { exact: true }).waitFor();
+      await page.getByLabel('기간').selectOption('');
+      await page.getByRole('searchbox').fill('오래된 검증 회의');
+      await results.getByRole('button', { name: /오래된 검증 회의/ }).press('Enter');
+      const title = page.getByRole('heading', { name: '오래된 검증 회의', exact: true });
+      await title.waitFor();
+      assert.equal(await title.evaluate(element => element === document.activeElement), true);
+      await assertNoHorizontalOverflow(page);
+      console.log(`ok - ${width}px, 99→101 meetings with ${segmentCount} segments, oldest no-decision record opened`);
+    } finally {
+      await context.close();
+    }
   }
 };
 
@@ -560,6 +629,7 @@ try {
     await runArchiveFlow(browser);
     await runEmptyArchive(browser);
   }
+  if (process.env.ARCHIVE_FLOW_SCENARIO === 'scale') await runScaledArchiveFlow(browser);
 } finally {
   await browser.close();
   await stopServer(server);

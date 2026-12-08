@@ -227,6 +227,8 @@ export interface StoredAnalysesDeletion {
     deletedCount: number;
     /** Still running, so the engine kept them. */
     activeCount: number;
+    /** Now linked to a record or a draft, or storage could not confirm eligibility. */
+    protectedCount: number;
     /** The engine answered but could not delete them (a locked file, for example). */
     failedCount: number;
     /** The engine stopped answering or stopped accepting this browser part way; the rest were not tried. */
@@ -235,12 +237,21 @@ export interface StoredAnalysesDeletion {
 
 /** Deletes analyses on this PC that no record of this browser uses. */
 export const deleteStoredAnalyses = async (jobIds: string[]): Promise<StoredAnalysesDeletion> => {
-    const outcome: StoredAnalysesDeletion = { deletedCount: 0, activeCount: 0, failedCount: 0, interrupted: false };
+    const outcome: StoredAnalysesDeletion = { deletedCount: 0, activeCount: 0, protectedCount: 0, failedCount: 0, interrupted: false };
     for (const jobId of jobIds) {
-        const response = await localEngineClient.request(`/api/outputs/${encodeURIComponent(jobId)}`, {
-            method: 'DELETE',
-            timeoutMs: MEETING_CLEANUP_REQUEST_TIMEOUT_MS,
-        }).catch(() => null);
+        const response = await queueMeetingDeletion<Response | 'protected' | null>(jobId, () => 'protected', async () => {
+            if (isAnalysisJobClaimed(jobId) || readMeetingDeletionIntent(jobId) || getAnalysisResumeDraft(jobId)) return 'protected';
+            const records = await getAllMeetings().catch(() => null);
+            if (!records || records.some(record => record.id === jobId || record.jobId === jobId)) return 'protected';
+            return localEngineClient.request(`/api/outputs/${encodeURIComponent(jobId)}`, {
+                method: 'DELETE',
+                timeoutMs: MEETING_CLEANUP_REQUEST_TIMEOUT_MS,
+            }).catch(() => null);
+        }).catch(() => 'protected' as const);
+        if (response === 'protected') {
+            outcome.protectedCount += 1;
+            continue;
+        }
         if (!response || response.status === 401 || response.status === 403) {
             outcome.interrupted = true;
             break;

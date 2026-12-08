@@ -1,0 +1,32 @@
+name: Cloudflare release candidate handoff
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Release candidate to build and transfer to private R2 staging
+        type: choice
+        default: web
+        options:
+          - web
+          - engine
+          - both
+      engine_version:
+        description: Engine installer version (required when transferring the installer)
+        type: string
+
+concurrency:
+  group: cloudflare-release-handoff-${{ github.ref }}-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  handoff:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/cloud-build-jobs.yml
+    with:
+      target: ${{ inputs.target }}
+      handoff: true
+      engine_version: ${{ inputs.engine_version }}

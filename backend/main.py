@@ -2900,7 +2900,7 @@ async def get_asr_benchmark(file_id: str) -> dict:
 
 
 @app.get("/api/outputs/{job_id}/{kind}")
-async def download_output(job_id: str, kind: str, request: Request) -> FileResponse:
+async def download_output(job_id: str, kind: str, request: Request, for_recovery: bool = False) -> Response:
     job_id = _validate_job_id(job_id)
     allowed = {
         "json": (f"{job_id}_result.json", "application/json"),
@@ -2928,6 +2928,12 @@ async def download_output(job_id: str, kind: str, request: Request) -> FileRespo
         _refresh_hwpx_output_if_needed(output_dir, job_id, file_path)
     if not file_path.startswith(output_dir + os.sep) or not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="Output file not found")
+    if kind == "json" and for_recovery:
+        _raise_if_active_analysis_job(job_id)
+        result_data = _load_saved_analysis_result(file_path)
+        if result_data is None or result_data.get("job_id") not in (job_id, None, ""):
+            raise HTTPException(status_code=404, detail="Recoverable analysis result not found")
+        return JSONResponse(_analysis_saved_result_for_ui(job_id, result_data, partial=False, include_recovery_metadata=True))
 
     return FileResponse(file_path, filename=filename, media_type=media_type)
 
@@ -3442,24 +3448,27 @@ def _load_or_rebuild_job_result(job_id: str, payload: dict | None = None, *, per
         if exc.status_code != 404 or not payload:
             raise
         result_data = _meeting_record_to_export_result({**payload, "jobId": job_id})
-        if not get_transcript_segments(result_data):
-            raise HTTPException(status_code=404, detail="Output result not found")
+        if _payload_segments(payload, "editedDisplaySegments", "edited_display_segments"):
+            result_data["display_segments"] = result_data.get("segments", [])
         existed = False
-        if persist_rebuilt:
-            _save_job_result(job_id, result_data)
-        return result_data, existed
 
     result_data = _apply_payload_transcript_override(result_data, payload)
     if not get_transcript_segments(result_data):
         raise HTTPException(status_code=404, detail="Output result not found")
+    if not existed and persist_rebuilt:
+        _save_job_result(job_id, result_data)
     return result_data, existed
 
 
 def _save_job_result(job_id: str, result_data: dict) -> None:
-    result_path = _get_job_result_path(job_id)
-    with open(result_path, "w", encoding="utf-8") as f:
-        json.dump(result_data, f, ensure_ascii=False, indent=2)
-        f.write("\n")
+    atomic_write_json(_get_job_result_path(job_id), result_data)
+
+
+def _clear_recovery_edit_flags(result_data: dict, *fields: str) -> None:
+    edit_meta = result_data.get("transcript_edit_meta")
+    if isinstance(edit_meta, dict):
+        for field in fields:
+            edit_meta[field] = False
 
 
 def _configured_summary_model(config: dict) -> str:
@@ -3986,6 +3995,12 @@ def _raise_if_generation_stopped(generation_key: tuple[str, str] | None) -> None
     raise HTTPException(status_code=409, detail=detail)
 
 
+def _update_diarization_display_segments(result_data: dict, segments: list) -> None:
+    # A later alignment updates the original the browser can revert to. Edits remain effective in exports.
+    field = "original_display_segments" if result_data.get("original_display_segments") else "display_segments"
+    result_data[field] = segments
+
+
 def _apply_diarization_stop_to_result(job_id: str, result_data: dict, action: str) -> bool:
     if not os.path.exists(_get_job_result_path(job_id)):
         return False
@@ -3994,7 +4009,7 @@ def _apply_diarization_stop_to_result(job_id: str, result_data: dict, action: st
     if isinstance(raw_segments, list) and raw_segments:
         latest_result["segments"] = raw_segments
         latest_result["aligned_segments"] = raw_segments
-        latest_result["display_segments"] = raw_segments
+        _update_diarization_display_segments(latest_result, raw_segments)
     latest_settings = latest_result.setdefault("settings", {})
     is_deferred = action == "defer"
     latest_settings.update({
@@ -4538,7 +4553,7 @@ async def generate_output_diarization(job_id: str, payload: dict | None = Body(N
             latest_result = _load_latest_generation_result(job_id, result_data)
             latest_result["segments"] = aligned_segments
             latest_result["aligned_segments"] = aligned_segments
-            latest_result["display_segments"] = display_segments
+            _update_diarization_display_segments(latest_result, display_segments)
             latest_result.setdefault("raw_stt_segments", raw_segments)
             latest_settings = latest_result.setdefault("settings", {})
             latest_settings.update({
@@ -4599,7 +4614,7 @@ async def generate_output_diarization(job_id: str, payload: dict | None = Body(N
         return {
             "job_id": job_id,
             "segments": segments_for_ui(result_data.get("segments", [])),
-            "display_segments": segments_for_ui(result_data.get("display_segments", [])),
+            "display_segments": segments_for_ui(display_segments),
             "diarization_applied": True,
             "diarization_requested": True,
             "diarization_skipped": False,
@@ -4792,6 +4807,7 @@ async def generate_output_summary(job_id: str, payload: dict | None = Body(None)
             if summary_state == "completed":
                 latest_status["topic_sections"] = "not_started"
                 latest_status["speaker_context_summaries"] = "not_started"
+                _clear_recovery_edit_flags(latest_result, "summaryOutdated", "topicSectionsOutdated", "speakerContextOutdated")
                 _mark_meeting_report_outdated(latest_result, latest_status)
             elif summary_state == "skipped":
                 latest_status["topic_sections"] = "skipped"
@@ -4909,6 +4925,7 @@ async def generate_output_topic_sections(job_id: str, payload: dict | None = Bod
             generated_topics = [section["topic"] for section in topic_sections if section.get("topic")]
             latest_summary["topics"] = list(dict.fromkeys(existing_topics + generated_topics))
             latest_status["topic_sections"] = "completed"
+            _clear_recovery_edit_flags(latest_result, "topicSectionsOutdated", "speakerContextOutdated")
             _clear_speaker_context_after_topic_change(latest_summary, latest_status)
             _mark_meeting_report_outdated(latest_result, latest_status)
             latest_summary["generation_status"] = latest_status
@@ -5060,6 +5077,7 @@ async def generate_output_topic_section(job_id: str, payload: dict | None = Body
             existing_topics = [topic for topic in latest_summary.get("topics", []) if isinstance(topic, str) and topic.strip()]
             latest_summary["topics"] = list(dict.fromkeys(existing_topics + [section["topic"] for section in next_sections if section.get("topic")]))
             latest_status["topic_sections"] = "completed" if len(next_sections) >= 1 else "not_started"
+            _clear_recovery_edit_flags(latest_result, "topicSectionsOutdated", "speakerContextOutdated")
             _clear_speaker_context_after_topic_change(latest_summary, latest_status)
             _mark_meeting_report_outdated(latest_result, latest_status)
             latest_summary["generation_status"] = latest_status
@@ -5181,6 +5199,7 @@ async def generate_output_speaker_context(job_id: str, payload: dict | None = Bo
             latest_summary["speaker_context_summaries"] = speaker_context_summaries
             latest_summary["participant_summaries"] = _participant_summaries_from_speaker_context(speaker_context_summaries)
             latest_status["speaker_context_summaries"] = "completed"
+            _clear_recovery_edit_flags(latest_result, "speakerContextOutdated")
             _mark_meeting_report_outdated(latest_result, latest_status)
             latest_summary["generation_status"] = latest_status
             _clear_generation_error(latest_summary)
@@ -5781,9 +5800,26 @@ def _auto_save_completed_outputs(
 
 def _export_record_to_path(kind: str, payload: dict, output_path: str) -> dict:
     result_data = _meeting_record_to_export_result(payload)
+    selection = payload.get("selectedReportTemplateId") or payload.get("selected_report_template_id")
+    template = result_data["report_template"]
+    if not selection and isinstance(template, dict):
+        selection = template.get("id")
+    report = result_data["meeting_report"]
+    saved_template_id = (report.get("templateId") or report.get("template_id")) if isinstance(report, dict) else None
+    edit_meta = payload.get("transcriptEditMeta") or payload.get("transcript_edit_meta")
+    organized_record_outdated = isinstance(edit_meta, dict) and any(
+        edit_meta.get(key) is True for key in (
+            "summaryOutdated", "topicSectionsOutdated", "speakerContextOutdated",
+            "summary_outdated", "topic_sections_outdated", "speaker_context_outdated",
+        )
+    )
+    if payload.get("reportArchived") is True or organized_record_outdated or (
+        isinstance(selection, str) and selection and saved_template_id and saved_template_id != selection
+    ):
+        result_data["report_archived"] = True
     if kind == "txt":
         requested_scope = payload.get("exportScope") or payload.get("export_scope")
-        if requested_scope and result_data.get("export_scope") == "full":
+        if requested_scope and result_data["export_scope"] in {"full", "report"}:
             from pipeline.export_markdown import export_markdown
 
             export_markdown(result_data, output_path, plain_text=True)
@@ -6013,6 +6049,7 @@ def _apply_payload_metadata_override(result_data: dict, payload: dict | None) ->
         result_data["source_file"] = payload.get("sourceFile") or payload.get("source_file") or ""
     if "date" in payload:
         result_data["created_at"] = payload.get("date") or result_data.get("created_at") or ""
+        result_data["meeting_date"] = result_data["created_at"]
     if "participants" in payload:
         result_data["participants"] = payload.get("participants") or ""
     if "meetingPurpose" in payload or "meeting_purpose" in payload:
@@ -6038,6 +6075,7 @@ def _apply_payload_metadata_override(result_data: dict, payload: dict | None) ->
     if "title" in payload:
         summary = result_data.setdefault("summary", {})
         summary["title"] = payload.get("title") or summary.get("title") or "회의록"
+        result_data["meeting_title"] = summary["title"]
     return result_data
 
 
@@ -6079,6 +6117,18 @@ def _apply_payload_transcript_override(result_data: dict, payload: dict | None) 
     speaker_labels = _payload_speaker_labels(payload)
     edited_payload_segments = _payload_segments(payload, "editedDisplaySegments", "edited_display_segments")
     base_display_segments = _payload_segments(payload, "displaySegments", "display_segments", "sentenceSegments", "sentence_segments")
+    if _payload_has_key(payload, "transcriptEditMeta", "transcript_edit_meta"):
+        edit_meta = payload.get("transcriptEditMeta") or payload.get("transcript_edit_meta")
+        result_data["transcript_edit_meta"] = edit_meta if isinstance(edit_meta, dict) else {}
+    if _payload_has_key(payload, "editedDisplaySegments", "edited_display_segments"):
+        if edited_payload_segments:
+            original = (base_display_segments or result_data.get("original_display_segments")
+                        or result_data.get("display_segments") or result_data.get("segments", []))
+            result_data["original_display_segments"] = _normalize_payload_segments(
+                original, speaker_labels, speaker_fallback_when_unlabeled=has_speaker_labels,
+            )
+        else:
+            result_data.pop("original_display_segments", None)
     has_display_override = _payload_has_key(
         payload,
         "editedDisplaySegments",
@@ -6674,10 +6724,10 @@ async def analyze_draft_statuses(payload: dict = Body(...)) -> dict:
     return {"drafts": drafts}
 
 
-def _analysis_saved_result_for_ui(job_id: str, result_data: dict, *, partial: bool) -> dict:
+def _analysis_saved_result_for_ui(job_id: str, result_data: dict, *, partial: bool, include_recovery_metadata: bool = False) -> dict:
     summary = result_data.get("summary", {})
     settings = result_data.get("settings", {})
-    return {
+    response = {
         "job_id": job_id,
         "source_file": result_data.get("source_file", ""),
         "summary": (
@@ -6717,6 +6767,20 @@ def _analysis_saved_result_for_ui(job_id: str, result_data: dict, *, partial: bo
         "outputs": {"job_id": job_id} if partial else _result_outputs(job_id),
         "partial": partial,
     }
+    if include_recovery_metadata:
+        summary_title = summary.get("title") if isinstance(summary, dict) else ""
+        response["recovery_metadata"] = {
+            "title": result_data.get("meeting_title") or (summary_title if summary_title != "회의록" else ""),
+            "date": result_data.get("meeting_date") or result_data.get("created_at"),
+            "participants": result_data.get("participants", ""),
+            "meeting_purpose": result_data.get("meeting_purpose", ""),
+            "meeting_report": result_data.get("meeting_report"),
+            "transcript_edit_meta": result_data.get("transcript_edit_meta"),
+            "original_display_segments": segments_for_ui(result_data.get("original_display_segments", [])),
+        }
+        if "speaker_labels" in result_data:
+            response["recovery_metadata"]["speaker_labels"] = result_data["speaker_labels"]
+    return response
 
 
 def _load_saved_analysis_result(result_path: str) -> dict | None:
@@ -6754,7 +6818,7 @@ async def get_analysis_recoverable_result(job_id: str) -> dict:
         if not result_path.startswith(output_dir + os.sep) or not os.path.exists(result_path):
             continue
         result_data = _load_saved_analysis_result(result_path)
-        if result_data is not None:
+        if result_data is not None and result_data.get("job_id") in (job_id, None, ""):
             return _analysis_saved_result_for_ui(job_id, result_data, partial=partial)
     raise HTTPException(status_code=404, detail="Recoverable analysis result not found")
 
@@ -8045,6 +8109,8 @@ def process_audio_pipeline(
     _raise_if_cancelled()
     result_data = {
         "job_id": job_id,
+        "meeting_title": (meeting_context or {}).get("title", ""),
+        "meeting_date": (meeting_context or {}).get("date", ""),
         "source_file": (meeting_context or {}).get("source_filename") or os.path.basename(input_file),
         "created_at": datetime.now().isoformat(),
         "language": config["stt"]["language"],

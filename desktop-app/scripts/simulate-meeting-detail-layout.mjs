@@ -399,9 +399,16 @@ const runErrorPlacementScenario = async browser => {
     await organizeStatus.getByText('전체 요약을 정리하는 중입니다.', { exact: true }).waitFor({ timeout: 10000 });
     await page.getByRole('tab', { name: '대화록', exact: true }).click();
     releaseSummary();
-    await page.locator('.meeting-history-toast-stack').getByText('전체 요약을 만들지 못했습니다. 잠시 뒤 다시 정리해 주세요.', { exact: true }).waitFor({ timeout: 10000 });
+    const failureEcho = page.locator('.meeting-history-toast-stack .operation-toast').filter({ hasText: '전체 요약을 만들지 못했습니다. 잠시 뒤 다시 정리해 주세요.' });
+    await failureEcho.waitFor({ timeout: 10000 });
+    // The tab line is the alert; its echo is polite and closes on its own, so it cannot outlive a retry.
+    assert.equal(await failureEcho.getAttribute('role'), 'status', 'the echo of a line failure is not a second alert');
+    assert.equal(await failureEcho.getAttribute('aria-live'), 'polite');
     await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
     await organizeStatus.getByText('전체 요약을 만들지 못했습니다. 잠시 뒤 다시 정리해 주세요.', { exact: true }).waitFor({ timeout: 10000 });
+    assert.equal(await failureEcho.count(), 1, 'the echo is still up right after the tab change');
+    await failureEcho.waitFor({ state: 'detached', timeout: 8000 });
+    assert.equal(await organizeStatus.getByText('전체 요약을 만들지 못했습니다. 잠시 뒤 다시 정리해 주세요.', { exact: true }).count(), 1, 'the line keeps the failure after its echo closes');
     console.log('ok - detail errors stay in their tab line and nothing above them moves');
   } finally {
     releaseSummary();

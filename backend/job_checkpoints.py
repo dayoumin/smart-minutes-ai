@@ -75,11 +75,13 @@ def atomic_write_json(path: str, payload: dict[str, Any]) -> None:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     temp_path = target.with_name(f"{target.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
-    with temp_path.open("w", encoding="utf-8") as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=2)
-        handle.flush()
-        os.fsync(handle.fileno())
+    created = False
     try:
+        with temp_path.open("x", encoding="utf-8") as handle:
+            created = True
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
         for attempt in range(5):
             try:
                 os.replace(temp_path, target)
@@ -89,9 +91,9 @@ def atomic_write_json(path: str, payload: dict[str, Any]) -> None:
                     raise
                 time.sleep(0.05 * (attempt + 1))
     finally:
-        if temp_path.exists():
+        if created:
             try:
-                temp_path.unlink()
+                temp_path.unlink(missing_ok=True)
             except OSError:
                 pass
 

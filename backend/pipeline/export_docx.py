@@ -10,6 +10,7 @@ from docx.shared import RGBColor
 
 from pipeline.summary_display import get_display_topics
 from pipeline.transcript_display import get_transcript_segments
+from .export_report import archived_report_notice
 from .transcript_review import format_review_notes
 
 
@@ -238,6 +239,9 @@ def _add_meeting_report(doc: Document, result: dict, section_no: int, *, include
 
     doc.add_heading(f"{section_no}. 회의록 보고서", level=1)
     section_no += 1
+    notice = archived_report_notice(result)
+    if notice:
+        _apply_run_font(doc.add_paragraph(notice), size=10)
     template_name = _meeting_report_template_name(result)
     if template_name:
         paragraph = doc.add_paragraph(f"보고 양식: {template_name}")

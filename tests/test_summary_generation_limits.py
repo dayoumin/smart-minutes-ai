@@ -37,6 +37,46 @@ class SummaryGenerationLimitsTest(unittest.TestCase):
         self.assertTrue(result["generation_error"]["retryable"])
         self.assertNotIn("PRIVATE TRANSCRIPT", result["overview"])
 
+    def test_long_summary_retries_the_source_unit_that_omitted_its_confirmed_decision(self):
+        source = "다음 회의는 12월 21일 오전 10시로 확정하겠습니다."
+        expected = "다음 회의는 12월 21일 오전 10시입니다."
+        with patch.object(summarize, "MAX_DIRECT_SUMMARY_CHARS", 1), patch.object(
+            summarize, "generate_ollama_text", side_effect=map(json.dumps, [
+                evidence_notes(source, text="다음 회의를 논의합니다."),
+                evidence_notes(source, kind="decision", text=expected),
+            ]),
+        ) as generate:
+            result = summarize.summarize_meeting([{"text": source}], "test-model")
+        self.assertEqual(generate.call_count, 2)
+        self.assertIn(expected, result["decisions"])
+
+    def test_long_split_keeps_the_time_and_confirmation_in_one_source_unit(self):
+        anchor = "다음 회의는 12월 21일 오전 10시로"
+        unit_size = summary_evidence.SOURCE_UNIT_CHARS
+        source = "가" * (unit_size - len(f"A:  {anchor}")) + f" {anchor} 확정하겠습니다."
+        original_units = summarize._split_text_for_summary(f"A: {source}", max_chars=unit_size)
+        self.assertFalse(any("오전 10시로 확정하겠습니다" in unit for unit in original_units))
+        captured = []
+        expected = "다음 회의는 12월 21일 오전 10시입니다."
+
+        def generate(_model, prompt):
+            if "Notes:\n" in prompt:
+                return json.dumps(grouping_plan(prompt))
+            body = prompt.split("Source unit ", 1)[1].split(":\n", 1)[1]
+            source_doc, _ = json.JSONDecoder().raw_decode(body)
+            unit = "\n".join(span["quote"] for span in source_doc["spans"])
+            captured.append(unit)
+            if "오전 10시로 확정하겠습니다" in unit:
+                return json.dumps(evidence_notes(unit, kind="decision", text=expected))
+            return json.dumps(evidence_notes(unit, text="앞선 안건을 논의했습니다."))
+
+        with patch.object(summarize, "MAX_DIRECT_SUMMARY_CHARS", 1), patch.object(
+            summarize, "generate_ollama_text", side_effect=generate,
+        ):
+            result = summarize.summarize_meeting([{"speaker": "A", "text": source}], "test-model")
+        self.assertTrue(any("오전 10시로 확정하겠습니다" in unit for unit in captured))
+        self.assertIn(expected, result["decisions"])
+
     def test_empty_or_unsupported_json_never_becomes_completed_transcript_prefix(self):
         for value in ({}, [], None, False, 123, "unsupported root", {"title": "title only"},
                       {"unrelated": "value"}, {"overview": " "},

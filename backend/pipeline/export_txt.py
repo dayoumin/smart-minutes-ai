@@ -1,13 +1,11 @@
 import os
-import json
 from typing import List, Dict, Any
+from job_checkpoints import atomic_write_json
 from .transcript_review import format_review_notes
 
 def save_result_json(result_data: Dict[str, Any], output_path: str) -> str:
     """Save the full intermediate result as JSON."""
-    os.makedirs(os.path.dirname(output_path), exist_ok=True)
-    with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(result_data, f, ensure_ascii=False, indent=2)
+    atomic_write_json(output_path, result_data)
     return output_path
 
 

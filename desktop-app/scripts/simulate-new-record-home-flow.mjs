@@ -171,15 +171,34 @@ const meetingAt = (id, title, time, meetingPurpose = '') => {
   };
 };
 
+const glossaryDisclosureOf = page => page.getByText('용어집 (선택)', { exact: true });
+
+const assertManualFieldsAbsent = async page => {
+  assert.equal(await page.locator('#meeting-participants, #meeting-key-terms').count(), 0);
+  assert.equal(await page.getByRole('button', { name: /참석자·주요 용어/ }).count(), 0);
+};
+
 const runEmptyHomeScene = async browser => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await context.addInitScript(() => localStorage.setItem('writerOptionalInfoOpen', '1'));
   const page = await context.newPage();
+  let analysisRequests = 0;
+  await page.route('**/api/**', route => route.fulfill({ status: 404, json: {} }));
   await installBaseRoutes(page);
+  await page.route('**/api/analyze/draft-statuses', route => route.fulfill({ json: { drafts: [] } }));
+  await page.route('**/api/analyze/resume-candidates', route => route.fulfill({ json: { candidates: [] } }));
+  await page.route('**/api/analyze/preflight', route => route.fulfill({ json: { ok: true, level: 'ok', reason: 'enough_storage' } }));
+  await page.route('**/api/analyze', route => {
+    analysisRequests += 1;
+    return route.fulfill({ status: 400, json: { detail: '외부 전송 없이 분석 요청을 확인했습니다.' } });
+  });
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor({ timeout: 10000 });
     assert.equal(await page.locator('.ocean-backdrop, .start-workspace, [data-shell-variant]').count(), 0);
     assert.equal(await page.getByRole('button', { name: `${BRAND_NAME} 첫 화면` }).getAttribute('aria-current'), 'page');
+    await page.locator('.writer-header').getByText('* 필수 입력', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: '데스크톱 앱 받기', exact: true }).count(), 0);
     // Saved records are listed only in the sidebar, even when the work area is empty.
     assert.equal(await page.getByRole('region', { name: '최근 회의록' }).count(), 0);
     assert.equal(await page.locator('.recent-meeting-row, .writer-recovery').count(), 0);
@@ -197,12 +216,18 @@ const runEmptyHomeScene = async browser => {
       assert.ok(layout.date.width >= 190 && layout.dateOverflow <= 1 && layout.date.right <= layout.info.right, 'date and time input fits without clipping');
       assert.equal(await page.locator('.writer-work-column .writer-local-promise').count(), 1, 'privacy guidance belongs to the file work area');
       await assertNoHorizontalOverflow(page);
+      await assertManualFieldsAbsent(page);
+      assert.equal(await glossaryDisclosureOf(page).count(), 0, 'the prior open preference does not put glossary controls on the first screen');
     }
 
     // Missing input is a recoverable validation action, never an unreachable disabled button.
     await page.getByLabel('회의 제목', { exact: true }).fill('');
     await page.getByLabel('일시', { exact: true }).fill('');
     await page.getByLabel('회의 목적', { exact: true }).fill('');
+    const requiredIds = ['meeting-title', 'meeting-date', 'meeting-purpose', 'meeting-file-input'];
+    for (const id of requiredIds) {
+      assert.deepEqual(await page.locator(`#${id}`).evaluate(input => [input.required, input.validity.valueMissing]), [true, true]);
+    }
     assert.equal(await page.getByRole('button', { name: '분석 시작', exact: true }).count(), 0, 'choose a file before offering analysis');
     await page.setInputFiles('#meeting-file-input', homeAudioFixture());
     await page.getByLabel('회의 제목', { exact: true }).fill('');
@@ -212,17 +237,23 @@ const runEmptyHomeScene = async browser => {
     await start.click();
     await page.locator('.writer-action-row[data-state="required-fields"]').waitFor();
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'meeting-title');
-    const missing = await page.locator('#writer-form-error').innerText();
-    assert.ok(missing.indexOf('회의 제목') < missing.indexOf('일시') && missing.indexOf('일시') < missing.indexOf('회의 목적'), 'missing-field message follows the new reading order after file selection');
+    const missing = page.locator('#writer-form-error');
+    await missing.waitFor({ state: 'visible' });
+    assert.equal(await missing.innerText(), '회의 제목, 일시, 회의 목적', 'missing fields are visible in reading order');
+    assert.equal(await page.locator('#meeting-title').getAttribute('aria-describedby'), 'writer-form-error');
     await page.getByLabel('회의 제목', { exact: true }).fill('두 열 입력 검증');
     await start.click();
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'meeting-date');
+    assert.equal(await missing.innerText(), '일시, 회의 목적');
     await page.getByLabel('일시', { exact: true }).fill('2026-10-23T10:00');
     await start.click();
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'meeting-purpose');
+    assert.equal(await missing.innerText(), '회의 목적');
     await page.getByLabel('회의 목적', { exact: true }).fill('입력 순서 확인');
+    await missing.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'weekly-meeting.wav 제거', exact: true }).click();
     assert.equal(await start.count(), 0, 'removing the file removes analysis start');
+    assert.equal(analysisRequests, 0, 'missing input never reaches the analysis API');
 
     // Below 1200px the navigation is a top bar, so the 50rem writer container stacks only below ~848px.
     await page.setViewportSize({ width: 820, height: 768 });
@@ -230,6 +261,11 @@ const runEmptyHomeScene = async browser => {
     const stacked = await readHomeLayout(page);
     assert.ok(stacked.info.bottom <= stacked.work.top + 1, 'below the supported two-column threshold the information stacks above the file area');
     await assertNoHorizontalOverflow(page);
+    await page.setInputFiles('#meeting-file-input', homeAudioFixture());
+    const response = page.waitForResponse(candidate => candidate.request().method() === 'POST' && new URL(candidate.url()).pathname === '/api/analyze');
+    await start.click();
+    assert.ok((await response).request().postDataBuffer()?.length, 'a complete form sends an analysis request');
+    assert.equal(analysisRequests, 1);
     console.log('ok - new-record home keeps desktop columns, stable work controls, validation order and narrow fallback');
   } finally {
     await context.close();
@@ -302,11 +338,13 @@ const runIHomeLayoutScene = async browser => {
             };
             return {
               info: rect('.writer-info-column'), content: rect('.writer-upload-layout'), upload: rect('.writer-upload-section'), guide: rect('.writer-privacy'),
+              file: rect('.file-drop-zone, .selected-file-card'),
               action: rect('.writer-action-row'), cta: rect('.writer-action-buttons'), status: rect('.writer-status-line'),
             };
           });
           assert.ok(Math.abs(layout.info.width - 248) <= 1, 'metadata reserves 224px for inputs and 24px padding');
-          assert.ok(layout.upload.bottom <= layout.action.top + 1, 'file selection and analysis action stay connected');
+          const fileActionGap = layout.action.top - layout.file.bottom;
+          assert.ok(fileActionGap > 0 && fileActionGap <= 32, 'analysis follows the file controls without overlap');
           if (viewport.width >= 1440) {
             assert.ok(layout.upload.width > layout.guide.width && layout.guide.width === 288, 'the illustration supports the wider upload column');
             assert.ok(Math.abs(layout.guide.left - layout.upload.right - 32) <= 1, 'the PC illustration sits on the right with a stable gap');
@@ -331,9 +369,11 @@ const runIHomeLayoutScene = async browser => {
             `the picture has symmetric side margins and equally spaced processing nodes: ${JSON.stringify(balance)}`);
           await guidance.getByText('회의 요약', { exact: false }).waitFor();
           for (const id of ['meeting-title', 'meeting-date', 'meeting-purpose']) {
-            assert.equal(await page.locator(`label[for="${id}"] .writer-required-mark`).innerText(), '*');
+            assert.equal(await page.locator(`label[for="${id}"] sup.writer-required-mark`).innerText(), '*');
             assert.equal(await page.locator(`#${id}`).getAttribute('aria-required'), 'true');
           }
+          assert.equal(await page.locator('.writer-upload-section h3 sup.writer-required-mark').innerText(), '*');
+          assert.equal(await page.locator('#meeting-file-input').getAttribute('aria-required'), 'true');
           if (!hasFile) await page.getByText('최대 2시간', { exact: true }).waitFor();
           assert.equal(await guidance.getByText('영상·음성 파일과 대화록을 외부 AI 서버로 보내지 않습니다.', { exact: true }).count(), 0, 'the approved layout omits the subtitle');
           assert.equal(await guidance.getByRole('button', { name: '처리·보관 방식 자세히', exact: true }).count(), 0, 'the persistent details link is removed');
@@ -354,6 +394,8 @@ const runIHomeLayoutScene = async browser => {
             });
             assert.ok(filename.overflow > 0 && filename.textOverflow === 'ellipsis' && filename.overflowX === 'hidden', 'long names stay available in title while visually truncated');
           }
+          await assertManualFieldsAbsent(page);
+          assert.equal(await glossaryDisclosureOf(page).count(), 0);
           if (process.env.NEW_RECORD_HOME_SCREENSHOTS) {
             await mkdir(process.env.NEW_RECORD_HOME_SCREENSHOTS, { recursive: true });
             await settleHomePaint(page);
@@ -641,6 +683,8 @@ const runPrivacyNoteWithoutEngineScene = async browser => {
     const startBottom = await page.evaluate(() => Math.round(document.querySelector('.writer-action-buttons').getBoundingClientRect().bottom));
     assert.ok(startBottom <= 720, `analysis start stays on the first 1280x720 screen (${startBottom})`);
     console.log('ok - new-record home asks only for the required meeting information');
+    await assertManualFieldsAbsent(page);
+    assert.equal(await glossaryDisclosureOf(page).count(), 0);
   } finally {
     await context.close();
   }
@@ -723,6 +767,10 @@ const runEngineDownDeleteScene = async browser => {
     // The refusal is an error toast that stays until closed, not a browser alert.
     const storageToast = page.locator('.operation-toast.status-error').filter({ hasText: '기억하지 못해 회의록을 삭제하지 않았습니다' });
     await storageToast.waitFor({ timeout: 10000 });
+    // Every page-level toast shares one stack, so a sidebar toast cannot cover a detail toast in the same corner.
+    assert.equal(await page.locator('.app-toast-stack').count(), 1);
+    assert.equal(await page.locator('.app-toast-stack .operation-toast.status-error').filter({ hasText: '기억하지 못해 회의록을 삭제하지 않았습니다' }).count(), 1);
+    assert.equal(await page.locator('body > .operation-toast').count(), 0, 'no toast floats in a fixed layer of its own');
     assert.deepEqual(dialogs.map(dialog => dialog.type), ['confirm', 'confirm']);
     await storageToast.getByRole('button', { name: '알림 닫기' }).click();
     assert.deepEqual(await readMeetingIds(page), ['engine-down-blocked', 'engine-down-keep']);
@@ -802,9 +850,8 @@ const runStartVisibilityScene = async browser => {
       await page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
       await waitState('models-missing');
       assert.equal(await start.count(), 0);
-      await assertAdjacentRecovery();
       await page.waitForFunction(() => document.activeElement?.id === 'writer-local-engine-requirement');
-      await page.locator('.writer-action-row').getByRole('button', { name: '문제해결', exact: true }).click();
+      await page.locator('.writer-upload-section').getByRole('button', { name: '음성 인식 모델 받기', exact: true }).click();
       const settings = page.getByRole('dialog', { name: '설정', exact: true });
       await settings.locator('#settings-analysis-models').waitFor();
       mode = 'ready';
@@ -841,6 +888,11 @@ const run = async () => {
   const server = await startServer();
   const browser = await chromium.launch({ headless: true });
   try {
+    if (process.env.NEW_RECORD_HOME_SCENARIO === 'first-screen') {
+      await runEmptyHomeScene(browser);
+      await runIHomeLayoutScene(browser);
+      return;
+    }
     if (process.env.NEW_RECORD_HOME_SCENARIO === 'start-visibility') {
       await runStartVisibilityScene(browser);
       return;

@@ -12,6 +12,7 @@ import type {
 
 export type WriterStatusActionKind =
     | LocalEngineConnectionAction
+    | 'speech-model'
     | 'models'
     | 'device'
     | 'diarization'
@@ -38,6 +39,8 @@ export const isWriterSetupRow = (row: WriterStatusRow): boolean =>
 
 export const getWriterVisibleActions = (row: WriterStatusRow): WriterStatusAction[] => {
     if (isWriterSetupRow(row)) return row.actions;
+    const speechSetup = row.actions.find(candidate => candidate.kind === 'speech-model');
+    if (speechSetup) return [speechSetup];
     const action = row.actions.find(candidate => candidate.kind === 'troubleshoot')
         ?? [...row.actions].reverse().find(candidate => !candidate.disabled)
         ?? row.actions.at(-1);
@@ -114,8 +117,6 @@ export interface SelectWriterStatusRowInput {
     installerAvailable: boolean;
     canOpenModelSettings: boolean;
     canOpenAnalysisSettings: boolean;
-    /** Appended where the installer is offered (test releases warn about Windows security prompts). */
-    installerNotice?: string;
     /** An engine update was downloaded here and the new version has not answered yet (web only). */
     updateInstalling?: boolean;
     input?: WriterInputState;
@@ -129,14 +130,6 @@ const getShortModelLabel = (model: WriterMissingModel): string => {
     if (model.key === 'stt_faster_whisper') return '음성 인식';
     if (model.key === 'diarization') return '참석자 구분';
     return model.label;
-};
-
-const withInstallerNotice = (row: WriterStatusRow, notice: string | undefined): WriterStatusRow => {
-    if (!notice || !row.actions.some(action => action.kind === 'download' || action.kind === 'update')) return row;
-    // With a `?`, the warning moves into its help so the line stays short.
-    return row.help
-        ? { ...row, help: `${row.help} ${notice}` }
-        : { ...row, message: [row.message, notice].filter(Boolean).join(' ') };
 };
 
 const connectionRow = (connection: LocalEngineConnectionViewModel): WriterStatusRow => {
@@ -232,6 +225,15 @@ const selectReadinessRow = (input: SelectWriterStatusRowInput): WriterStatusRow 
     }
 
     const missing = input.missingModels;
+    if (missing.some(model => model.key === 'stt_faster_whisper' && model.downloadable)) {
+        return readinessRow({
+            state: 'models-missing',
+            tone: 'info',
+            title: '음성 인식 준비',
+            message: '녹음을 글로 바꾸는 파일입니다.',
+            actions: input.canOpenModelSettings ? [{ kind: 'speech-model', label: '음성 인식 모델 받기' }] : [],
+        });
+    }
     // A model Settings can download is fixed first, even when the GPU is also unusable.
     if (missing.some(model => model.downloadable)) {
         return readinessRow({
@@ -400,11 +402,11 @@ export const selectWriterStatusRow = (input: SelectWriterStatusRowInput): Writer
             blocksStart: false,
         });
     if (row.state === 'ready' && input.connection?.scene === 'update-available') {
-        return withInstallerNotice({
+        return {
             ...connectionRow(input.connection),
             stage: 'ready',
             blocksStart: false,
-        }, input.installerNotice);
+        };
     }
     if (input.updateInstalling && !input.desktopApp && UPDATE_INSTALL_STATES.has(row.state)) {
         return {
@@ -435,5 +437,5 @@ export const selectWriterStatusRow = (input: SelectWriterStatusRowInput): Writer
             actions: [{ kind: 'troubleshoot', label: '연결 문제 해결' }],
         };
     }
-    return withInstallerNotice(row, input.installerNotice);
+    return row;
 };

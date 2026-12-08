@@ -31,8 +31,7 @@ import {
     upsertAnalysisResumeDraft,
 } from './analysisResumeDrafts';
 import type { LeaveGuard } from './appView';
-import { Button, IconButton, Input, ProgressBar, StatusBanner, AppToast, AppToastMessage, AppToastTone, useAppDialog } from './components/common';
-import { DESKTOP_INSTALL_DOWNLOAD_ENABLED, DesktopInstallDownload } from './DesktopInstallDownload';
+import { Button, IconButton, Input, ProgressBar, StatusBanner, AppToast, AppToastMessage, AppToastTone, getAppToastHost, useAppDialog } from './components/common';
 import type { MeetingRecord } from './meetingRepository';
 import { getApiBase, isTauriRuntime, openSavedFileLocation, writeFrontendLog } from './apiBase';
 import { BRAND_NAME, LOCAL_ENGINE_NAME, withJosa } from './brand';
@@ -71,6 +70,7 @@ import type { LocalEngineProbePayload } from './localEngineConnection';
 import { LocalEngineCodeDialog } from './LocalEngineCodeDialog';
 import { useLocalEngineConnectionControls } from './useLocalEngineConnectionControls';
 import { WriterActionRow } from './WriterActionRow';
+import { useWriterSpeechModelDownload } from './useWriterSpeechModelDownload';
 import { LocalProcessingFlow } from './LocalProcessingFlow';
 import { selectWriterStatusRow, type WriterStatusAction } from './writerStatusRow';
 import { useUpdateControls } from './UpdateContext';
@@ -589,7 +589,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
     const [meetingPurpose, setMeetingPurpose] = useState('');
     // 참석자 (2026-12-08) and key terms (2026-12-07) are entered in the meeting detail, after the analysis: both
     // are only a reference for 기록 정리. A resumed draft still carries what it was started with.
-    const [participants, setParticipants] = useState('');
     const [keyTerms, setKeyTerms] = useState<string[]>([]);
     const analysisSttHotwordsRef = useRef<string[] | undefined>(undefined);
     const submittedKeyTerms = useMemo(() => normalizeMeetingKeyTerms(keyTerms), [keyTerms]);
@@ -777,12 +776,11 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
     const hasDraftableInput = useMemo(() => (
         Boolean(title.trim())
         || Boolean(meetingPurpose.trim())
-        || Boolean(participants.trim())
         || selectedReportTemplateId !== DEFAULT_REPORT_TEMPLATE_ID
         || Boolean(file)
         || Boolean(selectedResumeDraftId)
         || date !== initialDateValue
-    ), [date, file, initialDateValue, meetingPurpose, participants, selectedReportTemplateId, selectedResumeDraftId, title]);
+    ), [date, file, initialDateValue, meetingPurpose, selectedReportTemplateId, selectedResumeDraftId, title]);
     const hasWriterCloseRisk = isAnalyzing || isExtractingAudio || hasDraftableInput;
 
     useEffect(() => {
@@ -808,7 +806,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
     }, [hasWriterCloseRisk]);
 
     useEffect(() => {
-        if (!operationToast) return undefined;
+        // A failed action stays until the user closes it (docs/design.md, 포커스와 표면 규칙); other tones close on their own.
+        if (!operationToast || operationToast.tone === 'error') return undefined;
         const timerId = window.setTimeout(() => {
             setOperationToast(current => (current?.id === operationToast.id ? null : current));
         }, 5000);
@@ -1082,13 +1081,14 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         () => resumeDrafts.find(draft => draft.jobId === selectedResumeDraftId) ?? null,
         [resumeDrafts, selectedResumeDraftId],
     );
+    // Older drafts without meetingPurpose kept the purpose in the participants slot.
+    const participants = selectedResumeDraft?.meetingPurpose ? selectedResumeDraft.participants || '' : '';
     // Key terms and participants exist only as a draft's hidden values. When the selection goes away by any path
     // (cleared, refused, or the draft removed in another tab), they must not ride along with a new analysis.
     const hasSelectedResumeDraft = selectedResumeDraft !== null;
     useEffect(() => {
         if (hasSelectedResumeDraft) return;
         setKeyTerms(current => (current.length ? [] : current));
-        setParticipants(current => (current ? '' : current));
     }, [hasSelectedResumeDraft]);
     const resumeTermsChanged = selectedResumeDraft !== null
         && !sameSttHotwords(submittedKeyTerms, getMeetingKeyTerms(selectedResumeDraft.termGlossaries));
@@ -1161,7 +1161,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         installerAvailable: Boolean(connectionControls.installerUrl),
         canOpenModelSettings: Boolean(onOpenSettings),
         canOpenAnalysisSettings: Boolean(onOpenAnalysisSettings),
-        installerNotice: connectionControls.installerNotice,
         updateInstalling: localEngineConnectionRequired && updateInstalling,
         input: {
             resumeUnavailable: selectedResumeDraftActive ? 'running'
@@ -1177,6 +1176,11 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             missingRequired: hasAttemptedStart ? missingRequiredInputs.map(input => input.label) : [],
         },
     });
+    const speechModelSetup = writerStatusRow.actions.some(action => action.kind === 'speech-model');
+    const refreshAfterSpeechModel = useCallback(() => { window.dispatchEvent(new Event('analysis:settings-updated')); }, []);
+    const speechDownload = useWriterSpeechModelDownload(speechModelSetup, refreshAfterSpeechModel);
+    const uploadSectionRef = useRef<HTMLElement>(null);
+    const lastUploadFocus = useRef<HTMLElement | null>(null);
     // Empty required fields point at the list of what is left (#writer-form-error) only while it is on screen.
     const requiredFieldsDescribed = writerStatusRow.state === 'required-fields';
     // A check the user started replaces the button they pressed; focus moves to the line that reports
@@ -1212,6 +1216,13 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         || analysisStartBlocked;
 
     const showStartAction = Boolean(file) && !writerStatusRow.blocksStart;
+    useLayoutEffect(() => {
+        const previous = lastUploadFocus.current;
+        if (!previous || previous.isConnected || document.activeElement !== document.body) return;
+        lastUploadFocus.current = null;
+        const nextSelector = speechModelSetup ? '[data-speech-model-action]' : '#meeting-file-drop, .writer-start-button';
+        uploadSectionRef.current?.querySelector<HTMLElement>(nextSelector)?.focus({ preventScroll: true });
+    }, [speechModelSetup, showStartAction]);
     const startActionFocusedRef = useRef(false);
     useEffect(() => {
         if (showStartAction || !startActionFocusedRef.current) return;
@@ -1388,7 +1399,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         setSelectedResumeDraftId(null);
         // The form cannot show a draft's key terms or participants, so they do not outlive its selection.
         setKeyTerms([]);
-        setParticipants('');
         setErrorMessage(current => current.includes('이전 분석 기록') || current.includes('이어받기 기록') ? '' : current);
         setStatusMessage(current => (
             current.includes('이전 음성 인식 진행분 재사용')
@@ -1421,8 +1431,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         setTitle(draft.title);
         setDate(draft.date);
         setMeetingPurpose(draft.meetingPurpose || draft.participants || '');
-        // Older drafts kept the purpose in participants; only a draft with its own purpose has real names there.
-        setParticipants(draft.meetingPurpose ? draft.participants || '' : '');
         setKeyTerms(getMeetingKeyTerms(draft.termGlossaries));
         setSelectedReportTemplateId(draft.selectedReportTemplateId || DEFAULT_REPORT_TEMPLATE_ID);
         setSelectedResumeDraftId(draft.jobId);
@@ -1453,6 +1461,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         const draft = drafts.find(item => item.jobId === resumeDraftSelectionJobId);
         if (!draft) {
             setSelectedResumeDraftId(null);
+            setKeyTerms([]);
             setErrorMessage('선택한 이어서 할 분석을 찾지 못했습니다.');
             return;
         }
@@ -1891,6 +1900,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             if (selectedResumeDraft) {
                 if (!canResumeDraft(selectedResumeDraft)) {
                     setSelectedResumeDraftId(null);
+                    setKeyTerms([]);
                     setAnalysisPhase('error');
                     setErrorMessage(getResumeStartErrorMessage(selectedResumeDraft));
                     setStatusMessage('');
@@ -2387,7 +2397,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             autoDerivedTitleRef.current = null;
             setTitle('');
             setMeetingPurpose('');
-            setParticipants('');
             setKeyTerms([]);
             setSelectedReportTemplateId(DEFAULT_REPORT_TEMPLATE_ID);
             const nextInitialDate = toLocalDateTimeInputValue();
@@ -2695,6 +2704,9 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             case 'focus-required':
                 document.getElementById(missingRequiredInputs[0]?.focusId ?? 'meeting-title')?.focus();
                 return;
+            case 'speech-model':
+                void speechDownload.toggle();
+                return;
             case 'models':
                 onOpenSettings?.();
                 return;
@@ -2773,7 +2785,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         autoDerivedTitleRef.current = null;
         setTitle('');
         setMeetingPurpose('');
-        setParticipants('');
         setKeyTerms([]);
         setSelectedReportTemplateId(DEFAULT_REPORT_TEMPLATE_ID);
         const nextInitialDate = toLocalDateTimeInputValue();
@@ -2969,7 +2980,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         || storedErrorMessage === fileDurationLimitError
         ? ''
         : storedErrorMessage;
-    const operationToastTarget = analysisToastTarget ?? document.body;
     const operationToastNode = operationToast && (
         <AppToast
             message={operationToast.message}
@@ -2979,11 +2989,38 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         />
     );
 
+    const writerActions = (
+        <WriterActionRow
+            row={writerStatusRow}
+            statusRef={writerStatusRef}
+            onAction={handleStatusRowAction}
+            installerUrl={connectionControls.installerUrl}
+            updateUrl={connectionControls.updateUrl}
+            recheckingReadiness={isRecheckingEngine}
+            refreshingAnalysisStatus={analysisStatusRefreshPending}
+            speechDownload={speechDownload}
+        >
+            {showStartAction && <Button
+                className="writer-start-button"
+                onFocus={() => { startActionFocusedRef.current = true; }}
+                onBlur={() => { startActionFocusedRef.current = false; }}
+                onClick={handleStartClick}
+                aria-disabled={startButtonOperationallyDisabled || undefined}
+                aria-describedby="writer-local-engine-requirement"
+                data-incomplete={missingFields.length > 0 ? 'true' : undefined}
+                data-settings-focus-fallback
+            >
+                {isAnalyzing && <Loader2 size={15} className="animate-spin" aria-hidden="true" />}
+                {isAnalyzing ? '분석 중' : resumeSelectionActive ? '이어하기' : '분석 시작'}
+            </Button>}
+        </WriterActionRow>
+    );
+
     return (
         <div className={`writer-shell ${showInputForm ? 'writer-shell-input' : ''}`} data-settings-focus-scope>
             {/* App hides this writer surface while the analysis meeting view is shown, so its toasts would render
-                unseen: during that view they join the detail screen's toast stack, otherwise they go to the page. */}
-            {operationToastNode && createPortal(operationToastNode, operationToastTarget)}
+                unseen: during that view they join the detail screen's toasts, otherwise they go straight to the shared stack. */}
+            {operationToastNode && createPortal(operationToastNode, analysisToastTarget ?? getAppToastHost())}
             {showLocalProcessingIntro && (
                 <LocalProcessingNotice
                     runtime={localEngineConnection.runtime}
@@ -2993,7 +3030,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             )}
             <div className="writer-header">
                 <h2 className="page-title" tabIndex={-1}>{writerHeading}</h2>
-                {!desktopApp && DESKTOP_INSTALL_DOWNLOAD_ENABLED && <DesktopInstallDownload />}
+                {showInputForm && <p className="m-0 text-xs text-muted-foreground"><span aria-hidden="true">*</span> 필수 입력</p>}
             </div>
 
             <div className="writer-panel">
@@ -3002,7 +3039,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                     <section className="writer-section writer-info-section" aria-label="회의 정보">
                     <div className="writer-field-grid">
                         <div className="writer-field writer-field-wide">
-                            <label htmlFor="meeting-title">회의 제목 <span className="writer-required-mark" aria-hidden="true">*</span></label>
+                            <label htmlFor="meeting-title">회의 제목<sup className="writer-required-mark" aria-hidden="true">*</sup></label>
                             <Input
                                 id="meeting-title"
                                 aria-label="회의 제목"
@@ -3020,11 +3057,11 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                             />
                         </div>
                         <div className="writer-field">
-                            <label htmlFor="meeting-date">일시 <span className="writer-required-mark" aria-hidden="true">*</span></label>
+                            <label htmlFor="meeting-date">일시<sup className="writer-required-mark" aria-hidden="true">*</sup></label>
                             <Input id="meeting-date" aria-label="일시" type="datetime-local" value={date} onChange={e => setDate(e.target.value)} required aria-required="true" aria-invalid={hasAttemptedStart && !date} aria-describedby={requiredFieldsDescribed && !date ? 'writer-form-error' : undefined} disabled={isAnalyzing} />
                         </div>
                         <div className="writer-field">
-                            <label htmlFor="meeting-purpose">회의 목적 <span className="writer-required-mark" aria-hidden="true">*</span></label>
+                            <label htmlFor="meeting-purpose">회의 목적<sup className="writer-required-mark" aria-hidden="true">*</sup></label>
                             <textarea rows={3} className="input-field writer-purpose-input" id="meeting-purpose" aria-label="회의 목적" value={meetingPurpose} onChange={e => setMeetingPurpose(e.target.value)} placeholder="예: 월간 현황 점검, 후속 조치 중심" required aria-required="true" aria-invalid={hasAttemptedStart && !meetingPurpose.trim()} aria-describedby={requiredFieldsDescribed && !meetingPurpose.trim() ? 'writer-form-error' : undefined} disabled={isAnalyzing} />
                         </div>
                     </div>
@@ -3033,11 +3070,22 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                 <div className="writer-work-column">
                 <div className="writer-upload-layout">
                 <div className="writer-upload-main">
-                <section className="writer-section writer-upload-section">
+                <section
+                    className="writer-section writer-upload-section"
+                    ref={uploadSectionRef}
+                    onFocus={event => {
+                        const target = event.target;
+                        if (target.id === 'meeting-file-drop' || target.hasAttribute('data-speech-model-action')) lastUploadFocus.current = target;
+                    }}
+                    onBlur={event => {
+                        if (event.target !== lastUploadFocus.current) return;
+                        if (event.relatedTarget || event.target.isConnected) lastUploadFocus.current = null;
+                    }}
+                >
                     {/* Resuming: the status row says what to do (choose the same file, or why it cannot continue), so
                         the heading line only carries the two ways out, small enough not to push the form down. */}
                     <div className={`writer-section-heading ${selectedResumeDraft ? 'writer-section-heading-split' : ''}`}>
-                        <h3>{resumeSelectionActive ? '같은 영상·음성 파일 선택' : '영상·음성 파일'}<span className="writer-required-mark" aria-hidden="true">*</span></h3>
+                        <h3>{resumeSelectionActive ? '같은 영상·음성 파일 선택' : '영상·음성 파일'}<sup className="writer-required-mark" aria-hidden="true">*</sup></h3>
                         {selectedResumeDraft && (
                             <div className="writer-resume-actions">
                                 {!selectedResumeDraftActive && (
@@ -3085,7 +3133,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                         tabIndex={-1}
                         hidden
                     />)}
-                    {!file ? (
+                    {!file ? !speechModelSetup && (
                         <div
                             id="meeting-file-drop"
                             role="button"
@@ -3221,30 +3269,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                         </div>
                     )}
                     </div>
+                    {writerActions}
                 </section>
-                    <WriterActionRow
-                        row={writerStatusRow}
-                        statusRef={writerStatusRef}
-                        onAction={handleStatusRowAction}
-                        installerUrl={connectionControls.installerUrl}
-                        updateUrl={connectionControls.updateUrl}
-                        recheckingReadiness={isRecheckingEngine}
-                        refreshingAnalysisStatus={analysisStatusRefreshPending}
-                    >
-                        {showStartAction && <Button
-                            className="writer-start-button"
-                            onFocus={() => { startActionFocusedRef.current = true; }}
-                            onBlur={() => { startActionFocusedRef.current = false; }}
-                            onClick={handleStartClick}
-                            aria-disabled={startButtonOperationallyDisabled || undefined}
-                            aria-describedby="writer-local-engine-requirement"
-                            data-incomplete={missingFields.length > 0 ? 'true' : undefined}
-                            data-settings-focus-fallback
-                        >
-                            {isAnalyzing && <Loader2 size={15} className="animate-spin" aria-hidden="true" />}
-                            {isAnalyzing ? '분석 중' : resumeSelectionActive ? '이어하기' : '분석 시작'}
-                        </Button>}
-                    </WriterActionRow>
                     {localEngineConnectionRequired && connectionControls.codeDialogOpen && (
                         <LocalEngineCodeDialog onClose={connectionControls.closeCodeDialog} />
                     )}

@@ -36,6 +36,7 @@ interface MeetingDownloadControlProps {
     onError?: (message: string) => void;
     onSaved?: (savedPath: string | null) => void;
     onDownloadingChange?: (isDownloading: boolean) => void;
+    reportArchived?: boolean;
     beforeDownload?: () => boolean;
     disabled?: boolean;
 }
@@ -203,7 +204,7 @@ const resolveReportTemplateName = (meeting: MeetingRecord): string => {
     return '';
 };
 
-const buildReportText = (meeting: MeetingRecord): string => {
+const buildReportText = (meeting: MeetingRecord, reportArchived: boolean): string => {
     const report = meeting.meetingReport;
     const sections = report?.sections ?? [];
     const reportTemplateName = resolveReportTemplateName(meeting);
@@ -214,9 +215,17 @@ const buildReportText = (meeting: MeetingRecord): string => {
         reportTemplateName ? `보고 양식: ${reportTemplateName}` : '',
         '',
         '[회의록 보고서]',
+        reportArchived ? '이전 기준으로 생성된 보고서 (보관용)' : '',
     ];
 
     if (sections.length) {
+        const overview = report?.content?.trim() ?? '';
+        const overviewKey = overview.replace(/\s+/g, '');
+        const sectionBodyKey = sections.map(section => section.content || '').join('').replace(/\s+/g, '');
+        const sectionTitleAndBodyKey = sections.map(section => `${section.title || '보고서'}${section.content || ''}`).join('').replace(/\s+/g, '');
+        if (overviewKey && overviewKey !== sectionBodyKey && overviewKey !== sectionTitleAndBodyKey) {
+            lines.push('[보고서 개요]', overview);
+        }
         sections.forEach(section => {
             lines.push('', `[${section.title || '보고서'}]`, section.content || '');
         });
@@ -227,24 +236,26 @@ const buildReportText = (meeting: MeetingRecord): string => {
     return lines.filter(Boolean).join('\n');
 };
 
-const buildFullText = (meeting: MeetingRecord): string => [
+const buildFullText = (meeting: MeetingRecord, reportArchived: boolean): string => [
     buildOrganizedText(meeting),
-    meeting.meetingReport?.content || meeting.meetingReport?.sections?.length ? buildReportText(meeting) : '',
+    meeting.meetingReport?.content || meeting.meetingReport?.sections?.length ? buildReportText(meeting, reportArchived) : '',
     '',
     buildTranscriptText(meeting),
 ].filter(Boolean).join('\n');
 
-const buildFallbackText = (meeting: MeetingRecord, scope: DownloadScope): string => {
+const buildFallbackText = (meeting: MeetingRecord, scope: DownloadScope, reportArchived = false): string => {
     if (scope === 'transcript') return buildTranscriptText(meeting);
     if (scope === 'organized') return buildOrganizedText(meeting);
-    if (scope === 'report') return buildReportText(meeting);
-    return buildFullText(meeting);
+    if (scope === 'report') return buildReportText(meeting, reportArchived);
+    return buildFullText(meeting, reportArchived);
 };
 
-const buildExportPayload = (meeting: MeetingRecord, scope: DownloadScope, downloadFilename: string) => ({
+const buildExportPayload = (meeting: MeetingRecord, scope: DownloadScope, downloadFilename: string, reportArchived = false) => ({
     ...meeting,
-    title: scopedMeetingTitle(meeting, scope),
+    // Older installed engines still include the document title in their exports.
+    title: `${reportArchived && scope === 'report' ? '[보관용] ' : ''}${scopedMeetingTitle(meeting, scope)}`,
     exportScope: scope,
+    reportArchived,
     downloadFilename: safeFileName(downloadFilename),
     displaySegments: transcriptSegmentsForExport(meeting),
 });
@@ -282,6 +293,7 @@ export const MeetingDownloadControl: React.FC<MeetingDownloadControlProps> = ({
     onError,
     onSaved,
     onDownloadingChange,
+    reportArchived = false,
     beforeDownload,
     disabled = false,
 }) => {
@@ -405,14 +417,14 @@ export const MeetingDownloadControl: React.FC<MeetingDownloadControlProps> = ({
 
     const downloadLocalText = () => {
         downloadBlob(
-            buildFallbackText(meeting, scope),
+            buildFallbackText(meeting, scope, reportArchived),
             `${safeFileName(downloadFilename)}.txt`,
             'text/plain;charset=utf-8;',
         );
         markSaved(null);
     };
 
-    const canUseStoredOutputFallback = scope === 'full' || scope === 'transcript';
+    const canUseStoredOutputFallback = scope === 'transcript' || (scope === 'full' && !reportArchived);
 
     const tryDownloadFromUrl = async (url: string, fallbackName: string): Promise<boolean> => {
         try {
@@ -434,7 +446,7 @@ export const MeetingDownloadControl: React.FC<MeetingDownloadControlProps> = ({
             const response = await localEngineClient.request(`/api/export-record/${downloadKind}/save-copy`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(buildExportPayload(meeting, scope, downloadFilename)),
+                body: JSON.stringify(buildExportPayload(meeting, scope, downloadFilename, reportArchived)),
             });
             if (!response.ok) return false;
             const data = await response.json().catch(() => null) as SaveCopyResponse | null;
@@ -466,7 +478,7 @@ export const MeetingDownloadControl: React.FC<MeetingDownloadControlProps> = ({
             const response = await localEngineClient.request(`/api/export-record/${downloadKind}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(buildExportPayload(meeting, scope, downloadFilename)),
+                body: JSON.stringify(buildExportPayload(meeting, scope, downloadFilename, reportArchived)),
             });
 
             if (response.ok) {

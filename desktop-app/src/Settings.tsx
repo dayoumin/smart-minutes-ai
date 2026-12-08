@@ -12,10 +12,12 @@ import { localEngineClient, toLocalEngineApiPath } from './localEngineClient';
 import { requestFiniteEngineJson } from './localEngineClientCore';
 import { readApiErrorMessage, toUserFacingError } from './apiError';
 import { LocalEngineConnectionHelp } from './LocalEngineConnectionHelp';
+import { MeetingCleanupPanel } from './MeetingCleanupPanel';
 import { OllamaModelSearch } from './OllamaModelSearch';
 import { SettingsHint } from './SettingsHint';
 import { LOCAL_ENGINE_NAME, withJosa } from './brand';
 import { beginSettingsUpdateActivity } from './updateActivity';
+import { getModelDownloadStatus, requestModelDownload, type ModelDownloadStatus } from './modelDownload';
 
 const SETTINGS_FETCH_TIMEOUT_MS = 20_000;
 // A stopped engine is retried quietly, backing off so an idle Settings dialog does not keep the network busy.
@@ -206,23 +208,6 @@ interface OllamaPullStatus {
     can_resume?: boolean;
 }
 
-interface ModelDownloadStatus {
-    key: string;
-    active: boolean;
-    status: 'idle' | 'starting' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled';
-    message: string;
-    target_path?: string;
-    started_at?: string;
-    updated_at?: string;
-    error?: string;
-    downloaded_bytes?: number;
-    expected_bytes?: number;
-    progress_percent?: number | null;
-    eta_seconds?: number | null;
-    cancel_requested?: boolean;
-    can_resume?: boolean;
-}
-
 interface OllamaRuntimeDownloadStatus {
     key: string;
     available: boolean;
@@ -265,13 +250,12 @@ interface SettingsProps {
     initialTab?: SettingsTab;
     /** Scroll a section into view on open (the writer's 문제 해결 button). */
     initialSection?: SettingsSection;
-    /** Retained for callers using the former cleanup surface. */
     onMeetingsDeleted?: (ids: string[]) => void;
 }
 
 export type SettingsTab = 'general' | 'models';
 /** Where a writer shortcut lands inside 일반: 문제 해결 (재시작), 분석 장치, or 참석자 구분 실행. */
-export type SettingsSection = 'troubleshooting' | 'device' | 'diarization';
+export type SettingsSection = 'troubleshooting' | 'device' | 'diarization' | 'meeting-cleanup';
 
 const getUserModelLabel = (model: ModelStatus): string => {
     if (model.key === 'stt_faster_whisper') return '음성 인식 모델';
@@ -401,7 +385,15 @@ const fetchWithTimeout = (url: string, init: RequestInit = {}): Promise<Response
     requestFiniteEngineJson(localEngineClient, toLocalEngineApiPath(url), init, SETTINGS_FETCH_TIMEOUT_MS)
 );
 
-export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = false, initialTab = 'general', initialSection }) => {
+export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = false, initialTab = 'general', initialSection, onMeetingsDeleted }) => {
+    const [meetingCleanupOpen, setMeetingCleanupOpen] = useState(initialSection === 'meeting-cleanup');
+    const [meetingCleanupBusy, setMeetingCleanupBusy] = useState(false);
+    const openedToMeetingCleanup = useRef(initialSection === 'meeting-cleanup');
+    const cleanupTriggerRef = useRef<HTMLButtonElement>(null);
+    const closeMeetingCleanup = () => {
+        setMeetingCleanupOpen(false);
+        window.requestAnimationFrame(() => cleanupTriggerRef.current?.focus());
+    };
     const [settings, setSettings] = useState<SettingsPayload | null>(null);
     // Status side requests wait until the engine has answered once; a stopped engine only gets the settings retry.
     const engineAnswered = Boolean(settings);
@@ -567,7 +559,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
     };
     useEffect(() => {
         // Scroll once when opened from a writer shortcut (문제 해결 / 분석 장치 / 참석자 구분), not on every return to the 일반 tab.
-        if (!initialSection || initialSectionHandledRef.current) return undefined;
+        if (!initialSection || initialSection === 'meeting-cleanup' || initialSectionHandledRef.current) return undefined;
         // Analysis controls only exist once settings have loaded; 재시작 is there from the start.
         if (initialSection !== 'troubleshooting' && (!settings || isRestartingBackend)) return undefined;
         let focusFrame = 0;
@@ -599,7 +591,9 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
     useEffect(() => {
         const previouslyFocusedElement = previouslyFocusedElementRef.current;
         const returnFocusScope = previouslyFocusedElement?.closest<HTMLElement>('[data-settings-focus-scope]');
-        const focusFrame = window.requestAnimationFrame(() => closeButtonRef.current?.focus());
+        const focusFrame = window.requestAnimationFrame(() => {
+            if (!openedToMeetingCleanup.current) closeButtonRef.current?.focus();
+        });
         return () => {
             window.cancelAnimationFrame(focusFrame);
             const canRestoreFocus = (element: HTMLElement) => (
@@ -880,7 +874,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
         for (let attempt = 0; attempt < 7200; attempt += 1) {
             await new Promise(resolve => window.setTimeout(resolve, 2000));
             if (!isCurrentModelDownloadRequest(modelKey, requestId)) return;
-            const response = await fetchWithTimeout(`${base}/api/models/download-status?key=${encodeURIComponent(modelKey)}`);
+            const response = await getModelDownloadStatus(modelKey);
             if (!response.ok) throw new Error('받기 상태를 확인하지 못했습니다. 다시 시도해 주세요.');
             const status = await response.json() as ModelDownloadStatus;
             if (!isCurrentModelDownloadRequest(modelKey, requestId)) return;
@@ -920,11 +914,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
             const base = apiBase || await getApiBase();
             if (!isCurrentModelDownloadRequest(model.key, requestId)) return;
             setApiBase(base);
-            const response = await fetchWithTimeout(`${base}/api/models/download`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ key: model.key }),
-            });
+            const response = await requestModelDownload(model.key);
             if (!isCurrentModelDownloadRequest(model.key, requestId)) return;
             if (!response.ok) {
                 throw new Error(await readApiErrorMessage(response, '음성 인식 모델 받기를 시작하지 못했습니다. 다시 시도해 주세요.'));
@@ -964,11 +954,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
         try {
             const base = apiBase || await getApiBase();
             setApiBase(base);
-            const response = await fetchWithTimeout(`${base}/api/models/download/stop`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ key: modelKey }),
-            });
+            const response = await requestModelDownload(modelKey, true);
             if (!response.ok) {
                 throw new Error(await readApiErrorMessage(response, '음성 인식 모델 받기를 중지하지 못했습니다. 다시 시도해 주세요.'));
             }
@@ -1434,7 +1420,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
         analysisModels.forEach(model => {
             if (!model.downloadable || model.installed || modelDownloads[model.key]?.active) return;
             void (async () => {
-                const response = await fetchWithTimeout(`${apiBase}/api/models/download-status?key=${encodeURIComponent(model.key)}`);
+                const response = await getModelDownloadStatus(model.key);
                 if (!response.ok) return;
                 const status = await response.json() as ModelDownloadStatus;
                 if (!mountedRef.current) return;
@@ -1706,7 +1692,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
                 const dialog = dialogRef.current;
                 if (!dialog) return;
                 const focusableElements = Array.from(dialog.querySelectorAll<HTMLElement>(
-                    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+                    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])',
                 )).filter(element => (
                     element.getAttribute('aria-hidden') !== 'true'
                     && element.getClientRects().length > 0
@@ -1729,7 +1715,11 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
                 return;
             }
 
-            if (event.key !== 'Escape') return;
+            if (event.key !== 'Escape' || event.defaultPrevented) return;
+            if (meetingCleanupBusy) {
+                event.preventDefault();
+                return;
+            }
             if (modelDeleteConfirmationRef.current) {
                 event.preventDefault();
                 finishModelDeleteConfirmation(false);
@@ -1760,7 +1750,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
             document.body.style.overflow = previousOverflow;
             window.removeEventListener('keydown', handleKeyDown);
         };
-    }, [closeSupportContact, finishModelDeleteConfirmation, onClose, openSummaryModelMenu, searchView, supportContactVisible]);
+    }, [closeSupportContact, finishModelDeleteConfirmation, meetingCleanupBusy, onClose, openSummaryModelMenu, searchView, supportContactVisible]);
 
     const saveGeneralSettings = useCallback(async () => {
         if (!settings) {
@@ -2319,6 +2309,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
                             className="icon-button btn-outline h-8 w-8"
                             aria-label="설정 닫기"
                             title="닫기"
+                            disabled={meetingCleanupBusy}
                             ref={closeButtonRef}
                         >
                             <X size={16} aria-hidden="true" />
@@ -2326,7 +2317,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
                     </div>
                 </div>
 
-                {showWarningPopup && (
+                {showWarningPopup && !meetingCleanupOpen && (
                     <div className="settings-toast-slot">
                         {showWarningPopup && <AppToast
                             message={warningText}
@@ -2367,7 +2358,9 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
                 )}
 
                 <div className="settings-content custom-scrollbar">
-                    {modelDeleteConfirmation ? <section className="settings-page" aria-labelledby="settings-model-delete-title">
+                    {meetingCleanupOpen ? (
+                        <MeetingCleanupPanel onBack={closeMeetingCleanup} onBusyChange={setMeetingCleanupBusy} onMeetingsDeleted={onMeetingsDeleted} />
+                    ) : modelDeleteConfirmation ? <section className="settings-page" aria-labelledby="settings-model-delete-title">
                         <h3 id="settings-model-delete-title" className="text-sm font-semibold text-foreground">
                             {modelDeleteConfirmation.deleteFiles ? 'PC에서 모델 삭제' : '모델 목록에서 제거'}
                         </h3>
@@ -2627,7 +2620,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
                         </section>
 
                         <section className="settings-group" id="settings-summary-models" aria-labelledby="settings-summary-title">
-                            <div className="settings-model-heading">
+                            <div className="settings-group-heading">
                                 <h4 id="settings-summary-title">요약 모델</h4>
                             </div>
                             <div className="settings-panel settings-summary-panel">
@@ -2829,8 +2822,13 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
 
                             </div>
                         </section>
-                        <section className="settings-group settings-storage" aria-labelledby="settings-storage-title">
-                            <h4 id="settings-storage-title">저장</h4>
+                        <section className="settings-group settings-storage gap-0" aria-labelledby="settings-storage-title">
+                            <div className="settings-group-heading">
+                                <h4 id="settings-storage-title">저장</h4>
+                                <Button ref={cleanupTriggerRef} variant="ghost" className="h-6 shrink-0 px-2 py-0" onClick={() => setMeetingCleanupOpen(true)}>
+                                    회의록 정리
+                                </Button>
+                            </div>
                             <div className="settings-list">
                                 <div className="settings-paired-row">
                                     <label className="settings-row">

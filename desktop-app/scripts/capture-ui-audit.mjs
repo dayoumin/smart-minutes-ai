@@ -85,6 +85,9 @@ const stopServer = async child => {
 // ---------------------------------------------------------------------------
 
 const iso = offsetMs => new Date(NOW - offsetMs).toISOString();
+// MeetingRecord.date is the writer's datetime-local value with a space ("2026-10-18 20:26"), not an ISO
+// string; an ISO seed puts a raw timestamp into titles and accessible names that real records never show.
+const localStamp = offsetMs => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul', dateStyle: 'short', timeStyle: 'short' }).format(new Date(NOW - offsetMs));
 const clock = seconds => {
   const pad = value => String(value).padStart(2, '0');
   return `${pad(Math.floor(seconds / 3600))}:${pad(Math.floor((seconds % 3600) / 60))}:${pad(seconds % 60)}`;
@@ -152,7 +155,7 @@ const REPORT_CONTENT = [
 const completeMeeting = {
   id: 'audit-main',
   title: '3분기 연근해 자원조사 결과 보고',
-  date: iso(2 * HOUR),
+  date: localStamp(2 * HOUR),
   createdAt: iso(2 * HOUR),
   updatedAt: iso(2 * HOUR),
   participants: '',
@@ -191,7 +194,7 @@ const unorganizedMeeting = {
   title: '주간 운영 회의',
   meetingPurpose: '이번 주 업무 점검',
   jobId: 'audit-unorganized-job',
-  date: iso(5 * HOUR),
+  date: localStamp(5 * HOUR),
   createdAt: iso(5 * HOUR),
   updatedAt: iso(5 * HOUR),
   summary: '',
@@ -211,18 +214,21 @@ const outdatedMeeting = {
   id: 'audit-outdated',
   title: '자원조사 보고 (대화록 수정됨)',
   jobId: 'audit-outdated-job',
-  date: iso(1 * DAY + 3 * HOUR),
+  date: localStamp(1 * DAY + 3 * HOUR),
   createdAt: iso(1 * DAY + 3 * HOUR),
   updatedAt: iso(1 * HOUR),
   editedDisplaySegments: editedSegments,
   transcriptEditMeta: { edited: true, editedAt: iso(1 * HOUR), summaryOutdated: true, topicSectionsOutdated: true, speakerContextOutdated: true },
 };
 
-const singleSpeakerSegments = buildSegments(18, []);
+// One mostly-English row so D2 also shows the 인식 확인 필요 mark (looksLikeKoreanMisrecognition).
+const singleSpeakerSegments = buildSegments(18, []).map((segment, index) => (index === 2
+  ? { ...segment, text: 'so the survey station moves to the second week of november 네' }
+  : segment));
 const singleSpeakerMeeting = {
   id: 'audit-single',
   title: '현장 메모 녹음',
-  date: iso(2 * DAY),
+  date: localStamp(2 * DAY),
   createdAt: iso(2 * DAY),
   updatedAt: iso(2 * DAY),
   participants: '',
@@ -247,7 +253,7 @@ const longMeeting = {
   title: '상반기 사업 점검 워크숍 (2시간 40분)',
   meetingPurpose: '상반기 사업 현황 점검과 하반기 계획',
   jobId: 'audit-long-job',
-  date: iso(4 * DAY),
+  date: localStamp(4 * DAY),
   createdAt: iso(4 * DAY),
   updatedAt: iso(4 * DAY),
   segments: longSegments,
@@ -264,7 +270,7 @@ const failedDiarizationMeeting = {
   analysisStatus: 'diarization_failed',
   diarizationRequested: true,
   jobId: 'audit-diar-failed-job',
-  date: iso(7 * DAY),
+  date: localStamp(7 * DAY),
   createdAt: iso(7 * DAY),
   updatedAt: iso(7 * DAY),
 };
@@ -276,7 +282,7 @@ const manySpeakersMeeting = {
   id: 'audit-many',
   title: '분기 합동 회의 (10명)',
   jobId: 'audit-many-job',
-  date: iso(12 * DAY),
+  date: localStamp(12 * DAY),
   createdAt: iso(12 * DAY),
   updatedAt: iso(12 * DAY),
   segments: manySegments,
@@ -293,7 +299,7 @@ const FOLDERS = [
 const fillerMeeting = (id, title, offsetMs, extra = {}) => ({
   id,
   title,
-  date: iso(offsetMs),
+  date: localStamp(offsetMs),
   createdAt: iso(offsetMs),
   updatedAt: iso(offsetMs),
   participants: '',
@@ -314,6 +320,26 @@ const FILLERS = [
   fillerMeeting('audit-f6', '신규 과제 기획 1차', 70 * DAY),
   fillerMeeting('audit-f7', '데이터 관리 지침 검토', 85 * DAY),
 ];
+
+// Words written without spaces: word-break:keep-all gives each one the width of the whole word, so a
+// card or grid column that is not allowed to break inside it grows past the work surface.
+const UNSPACED = '제3차연근해수산자원조사결과보고및차기조사정점조정방안협의안건검토';
+const unspacedMeeting = {
+  ...completeMeeting,
+  id: 'audit-unspaced',
+  jobId: 'audit-unspaced-job',
+  title: `${UNSPACED}회의`,
+  meetingPurpose: `${UNSPACED}${UNSPACED}`,
+  summary: `${UNSPACED}${UNSPACED}${UNSPACED} 결과를 공유했다.`,
+  topics: [UNSPACED, '음향 장비 교정'],
+  decisions: [`${UNSPACED}${UNSPACED}한다.`],
+  actions: [`${UNSPACED}${UNSPACED}(이선장)`],
+  needsCheck: [`${UNSPACED}${UNSPACED}가능여부`],
+  topicSections: [
+    { topic: UNSPACED, summary: `${UNSPACED}${UNSPACED}${UNSPACED}한다.`, evidence: [`${UNSPACED}${UNSPACED}`], actions: [`${UNSPACED}${UNSPACED}`] },
+    { topic: '음향 장비 교정', summary: '다음 조사 전에 교정을 마친다.', evidence: [], actions: [] },
+  ],
+};
 
 const ALL_MEETINGS = [
   { ...completeMeeting, folderId: 'folder-survey' },
@@ -494,7 +520,7 @@ const fillWriter = async page => {
 const stoppedDraft = () => ({
   jobId: 'audit-draft-stopped',
   title: '10월 셋째 주 운영 회의',
-  date: iso(26 * HOUR).slice(0, 16),
+  date: localStamp(26 * HOUR).replace(' ', 'T'),
   meetingPurpose: '운영 현안 점검',
   sourceFilename: '10월_셋째주_운영회의.mp4',
   sourceSize: 52_428_800,
@@ -533,6 +559,8 @@ const hangForever = () => new Promise(() => {});
 // Captures
 // ---------------------------------------------------------------------------
 
+// Sub-pixel rounding only; anything larger is a visible overflow.
+const LAYOUT_TOLERANCE_PX = 1;
 const WIDE = { width: 1280, height: 720 };
 const NARROW = { width: 800, height: 720 };
 const LARGE = { width: 1920, height: 1080 };
@@ -618,7 +646,18 @@ const captures = [
     },
   },
   { id: 'D1@800', viewport: NARROW, note: '상세 대화록, 좁은 창', steps: async page => { await seedAndReload(page); await openMeeting(page, completeMeeting.title); } },
-  { id: 'D2', note: '참석자 구분 없음·화자 하나', steps: async page => { await seedAndReload(page); await openMeeting(page, singleSpeakerMeeting.title); } },
+  {
+    id: 'D2', note: '참석자 구분 없음·화자 하나, 인식 확인 이유 펼침',
+    steps: async page => {
+      await seedAndReload(page);
+      await openMeeting(page, singleSpeakerMeeting.title);
+      const mark = page.locator('.script-review-details > summary', { hasText: '인식 확인 필요' });
+      await mark.focus();
+      await page.keyboard.press('Enter');
+      await page.getByText('영문으로 인식된 부분이 많습니다. 실제 발언과 같은지 확인해 주세요.', { exact: true }).waitFor({ state: 'visible' });
+      return { recognitionMarks: await mark.count() };
+    },
+  },
   {
     id: 'D3', note: '긴 대화록 중간 스크롤',
     steps: async page => {
@@ -667,6 +706,29 @@ const captures = [
       await page.waitForTimeout(1500);
     },
   },
+  ...[['O1', '전체 요약', null], ['O5', '주제별 정리', '#organize-mode-tab-topics']].map(([base, label, modeTab]) => ({
+    id: `${base}@unspaced`, viewport: NARROW, note: `기록 정리: ${label}, 띄어쓰기 없는 긴 낱말`,
+    steps: async page => {
+      await seedAndReload(page, [unspacedMeeting]);
+      await openMeeting(page, unspacedMeeting.title);
+      await openTab(page, '기록 정리');
+      if (modeTab) await page.locator(modeTab).click();
+      await page.waitForTimeout(300);
+      // Nothing inside the work surface may end to the right of it, clipped or not.
+      const past = await page.locator('.detail-work-surface').last().evaluate(surface => {
+        const edge = surface.getBoundingClientRect().right;
+        return [...surface.querySelectorAll('*')]
+          .map(node => ({ px: Math.round(node.getBoundingClientRect().right - edge), name: `${node.tagName.toLowerCase()}.${String(node.className?.baseVal ?? node.className).trim().split(' ').filter(Boolean).slice(0, 2).join('.')}` }))
+          .filter(item => item.px > 0).sort((a, b) => b.px - a.px);
+      });
+      const pastSurfacePx = past[0]?.px ?? 0;
+      if (pastSurfacePx > LAYOUT_TOLERANCE_PX) {
+        const names = [...new Set(past.map(item => item.name))].slice(0, 6).join(', ');
+        throw new Error(`작업면 안 내용이 오른쪽으로 ${pastSurfacePx}px 넘침: ${names}`);
+      }
+      return { pastSurfacePx };
+    },
+  })),
   { id: 'O5', note: '기록 정리: 주제별 정리', steps: async page => { await seedAndReload(page); await openMeeting(page, completeMeeting.title); await openTab(page, '기록 정리'); await page.locator('#organize-mode-tab-topics').click(); await page.waitForTimeout(300); } },
   { id: 'O6', note: '기록 정리: 참석자별 정리', steps: async page => { await seedAndReload(page); await openMeeting(page, completeMeeting.title); await openTab(page, '기록 정리'); await page.locator('#organize-mode-tab-speakers').click(); await page.waitForTimeout(300); } },
   { id: 'O7', note: '기록 정리: 대화록 수정 후 이전 기준', steps: async page => { await seedAndReload(page); await openMeeting(page, outdatedMeeting.title); await openTab(page, '기록 정리'); } },
@@ -689,7 +751,7 @@ const captures = [
       await page.getByRole('button', { name: '설정', exact: true }).first().click();
       await page.getByRole('dialog').waitFor();
       await page.waitForTimeout(500);
-      await page.getByRole('dialog').getByRole('heading', { name: '저장', exact: true }).evaluate(element => {
+      await page.getByRole('dialog').locator('#settings-storage-title').evaluate(element => {
         let node = element.parentElement;
         while (node && node.scrollHeight <= node.clientHeight + 1) node = node.parentElement;
         if (node) node.scrollTop = node.scrollHeight;
@@ -711,12 +773,13 @@ const captures = [
     steps: async page => {
       await seedAndReload(page);
       await page.getByRole('button', { name: '설정', exact: true }).first().click();
+      // The switch replaces its 불러오는 중 placeholder only after the settings response arrives.
       const toggle = page.getByRole('dialog').getByRole('checkbox', { name: '참석자 구분 실행', exact: true });
       const started = Date.now();
-      await page.waitForFunction(element => element.checked, await toggle.elementHandle(), { timeout: 20000 });
+      await toggle.waitFor({ state: 'visible', timeout: 20000 });
       const settingsLoadedAfterMs = Date.now() - started;
       await page.waitForTimeout(300);
-      return { settingsLoadedAfterMs };
+      return { settingsLoadedAfterMs, diarizationChecked: await toggle.isChecked() };
     },
   },
   {
@@ -807,6 +870,7 @@ const captures = [
   { id: 'C0', path: '?view=minutes&localEngineConnection=1', routes: { engineDown: true }, note: '웹 첫 방문 처리 방식 안내', steps: async page => { await page.getByRole('dialog').waitFor(); await page.waitForTimeout(400); } },
   { id: 'C0@800', viewport: NARROW, path: '?view=minutes&localEngineConnection=1', routes: { engineDown: true }, note: '웹 첫 방문 처리 방식 안내, 좁은 창', steps: async page => { await page.getByRole('dialog').waitFor(); await page.waitForTimeout(400); } },
   { id: 'C1', path: '?view=minutes&localEngineConnection=1', routes: { engineDown: true }, note: '웹 연결 화면 (연결 없음)', init: () => window.localStorage.setItem('localProcessingIntroSeen', '1'), steps: async page => { await page.waitForTimeout(4000); } },
+  { id: 'C1@800', viewport: NARROW, path: '?view=minutes&localEngineConnection=1', routes: { engineDown: true }, note: '웹 연결 화면 (연결 없음), 좁은 창 첫 화면', init: () => window.localStorage.setItem('localProcessingIntroSeen', '1'), steps: async page => { await page.waitForTimeout(4000); } },
   { id: 'C2', path: '?view=minutes&localEngineConnection=1', routes: { engineDown: true }, note: '웹 연결 실패 (연결 확인 뒤)', init: () => window.localStorage.setItem('localProcessingIntroSeen', '1'), steps: async page => { await page.getByRole('button', { name: '연결 확인' }).click(); await page.locator('#writer-local-engine-requirement').getByText('연결하지 못했습니다', { exact: true }).waitFor(); await page.waitForTimeout(400); } },
   { id: 'C2@800', viewport: NARROW, path: '?view=minutes&localEngineConnection=1', routes: { engineDown: true }, note: '웹 연결 실패, 좁은 창', init: () => window.localStorage.setItem('localProcessingIntroSeen', '1'), steps: async page => { await page.getByRole('button', { name: '연결 확인' }).click(); await page.locator('#writer-local-engine-requirement').getByText('연결하지 못했습니다', { exact: true }).waitFor(); await page.waitForTimeout(400); } },
   { id: 'F1', path: '?view=archive', note: '기록 찾기 (개발용 진입)', steps: async page => { await seedAndReload(page); } },
@@ -818,9 +882,27 @@ const captures = [
 
 const measure = page => page.evaluate(() => {
   const overflow = element => (element ? element.scrollWidth - element.clientWidth : 0);
+  // The app menu clips its own overflow, so a row wider than the menu never shows up as document
+  // overflow. Measure the scrolling list and how far any in-flow descendant passes the menu's right edge.
+  const navigation = document.querySelector('.barorok-navigation');
+  const sidebarScroll = navigation?.querySelector('.sidebar-content-scroll') ?? null;
+  let sidebarClippedRightPx = 0;
+  if (navigation) {
+    const navigationRight = navigation.getBoundingClientRect().right;
+    for (const element of navigation.querySelectorAll('*')) {
+      if (element.closest('[data-sidebar-record-menu], [data-sidebar-folder-menu], .sr-only')) continue;
+      const rect = element.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      if (getComputedStyle(element).position === 'fixed') continue;
+      sidebarClippedRightPx = Math.max(sidebarClippedRightPx, Math.round(rect.right - navigationRight));
+    }
+  }
   return {
     documentOverflowX: overflow(document.documentElement),
     workspaceOverflowX: overflow(document.querySelector('.barorok-workspace')),
+    sidebarOverflowX: overflow(sidebarScroll),
+    sidebarScrollLeft: sidebarScroll ? Math.round(sidebarScroll.scrollLeft) : 0,
+    sidebarClippedRightPx,
     activeElement: document.activeElement ? `${document.activeElement.tagName.toLowerCase()}${document.activeElement.id ? `#${document.activeElement.id}` : ''} ${(document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent ?? '').trim().slice(0, 40)}` : null,
   };
 });
@@ -873,8 +955,17 @@ try {
       entry.captureError = String(error?.message ?? error).split('\n')[0];
     }
     entry.consoleErrors = [...new Set(consoleErrors)].slice(0, 8);
+    entry.layoutIssues = [
+      ['documentOverflowX', '문서 가로 넘침'],
+      ['workspaceOverflowX', '작업면 가로 넘침'],
+      ['sidebarOverflowX', '사이드바 목록 가로 넘침'],
+      ['sidebarScrollLeft', '사이드바 목록 가로 밀림'],
+      ['sidebarClippedRightPx', '사이드바 오른쪽 잘림'],
+    ].filter(([key]) => entry[key] > LAYOUT_TOLERANCE_PX).map(([key, label]) => `${label} ${entry[key]}px`);
     manifest.push(entry);
     console.log(`${entry.ok ? 'ok ' : 'ERR'} ${capture.id} ${entry.ok ? '' : entry.error}`);
+    if (entry.captureError) console.log(`  ERR ${capture.id} 측정·캡처 실패: ${entry.captureError}`);
+    if (entry.layoutIssues.length) console.log(`  WARN ${capture.id} ${entry.layoutIssues.join(', ')}`);
     await context.close();
   }
 } finally {
@@ -882,4 +973,11 @@ try {
   await stopServer(server);
   const manifestPath = join(OUT_DIR, ONLY.size ? `manifest-${[...ONLY].join('_').replace(/@/g, '-')}.json` : 'manifest.json');
   await writeFile(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+  // A scene whose measurement or screenshot threw has no overflow numbers, so it cannot count as checked.
+  const failed = manifest.filter(entry => !entry.ok || entry.captureError).map(entry => entry.id);
+  const withLayoutIssues = manifest.filter(entry => entry.layoutIssues?.length).map(entry => entry.id);
+  console.log(`captures ${manifest.length}, failed ${failed.length}${failed.length ? ` (${failed.join(', ')})` : ''}, layout issues ${withLayoutIssues.length}${withLayoutIssues.length ? ` (${withLayoutIssues.join(', ')})` : ''}`);
+  if (!manifest.length) console.log(`no scene matched${ONLY.size ? `: ${[...ONLY].join(', ')}` : ''}`);
+  // A run with a broken scene, a measured overflow, or no scene at all (a mistyped id) must not look green.
+  if (failed.length || withLayoutIssues.length || !manifest.length) process.exitCode = 1;
 }

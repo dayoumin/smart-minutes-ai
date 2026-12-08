@@ -219,7 +219,8 @@ const runWriterLayoutScenario = async (browser) => {
           viewportHeight: window.innerHeight,
           grid: grid && { left: grid.left, right: grid.right, width: grid.width },
           work: work && { left: work.left, right: work.right, top: work.top },
-          upload: upload && { left: upload.left, top: upload.top, bottom: upload.bottom },
+          upload: upload && { left: upload.left, top: upload.top },
+          fileBottom: fileButton?.bottom,
           info: info && { left: info.left, right: info.right, top: info.top, bottom: info.bottom, width: info.width },
           action: action && { left: action.left, right: action.right, top: action.top, bottom: action.bottom },
           workspace: workspaceRect && { left: workspaceRect.left, right: workspaceRect.right },
@@ -242,7 +243,8 @@ const runWriterLayoutScenario = async (browser) => {
       assert.ok(Math.abs(metrics.info.width - 248) <= 1, `${viewport.width}px meeting information keeps a 248px column`);
       assert.ok(metrics.info.right <= metrics.work.left + 1, `${viewport.width}px meeting information sits left of the file work column`);
       assert.ok(metrics.upload.left >= metrics.work.left - 1 && metrics.upload.top <= metrics.action.top, `${viewport.width}px upload leads the file work column`);
-      assert.ok(metrics.action.top >= metrics.upload.bottom - 1, `${viewport.width}px action row should follow the upload zone`);
+      assert.ok(typeof metrics.fileBottom === 'number' && metrics.action.top >= metrics.fileBottom - 1,
+        `${viewport.width}px action row should follow the file picker`);
       assert.ok(metrics.action.left >= metrics.work.left - 1 && metrics.action.right <= metrics.work.right + 1, `${viewport.width}px action row stays in the file work column`);
       assert.ok(['auto', 'scroll'].includes(metrics.overflowY), 'workspace should keep normal vertical scrolling');
       assert.ok(
@@ -1975,6 +1977,11 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload) => {
     title: '새 분석 선택 회의',
     date: '2026-05-14T10:00',
     meetingPurpose: '이어하기 대신 새 분석 확인',
+    participants: '이전 참석자 이름',
+    termGlossaries: [{
+      id: 'meeting-key-terms', name: '주요 용어', category: '회의',
+      entries: [{ id: 'old-term', canonical: '이전 분석 전용 용어', use: 'summary', active: true }],
+    }],
     sourceFilename: fixtureUpload.name,
     sourceSize: fixtureUpload.size,
     sourceLastModified: fixtureUpload.lastModified,
@@ -2072,6 +2079,7 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload) => {
     assert.equal(await page.getByRole('button', { name: '결과 보기', exact: true }).count(), 0, 'completion already shows the detail');
     assert.equal(dialogShown, false);
     assert.doesNotMatch(analyzeRequestSnapshot ?? '', /name="job_id"\r\n\r\nfresh-choice-draft-job/);
+    assert.doesNotMatch(analyzeRequestSnapshot ?? '', /이전 참석자 이름|이전 분석 전용 용어/, 'starting fresh does not silently reuse the old draft context');
     assert.match(analyzeRequestSnapshot ?? '', /name="resume_requested"\r\n\r\nfalse/);
     await page.getByRole('tab', { name: '대화록' }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('tab', { name: '대화록' }).getAttribute('aria-selected'), 'true');

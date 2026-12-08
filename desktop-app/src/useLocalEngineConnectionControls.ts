@@ -22,8 +22,6 @@ export interface LocalEngineConnectionControls {
     view: LocalEngineConnectionViewModel;
     installerUrl?: string;
     updateUrl?: string;
-    /** Test releases warn that Windows may question the installer. */
-    installerNotice?: string;
     showHelp: boolean;
     setShowHelp: React.Dispatch<React.SetStateAction<boolean>>;
     runAction: (action: LocalEngineConnectionAction) => Promise<void>;
@@ -146,15 +144,10 @@ export const useLocalEngineConnectionControls = ({
         // WriterActionRow opens the explicit installation/update guide for these actions.
     }, [beginPairing, probe]);
 
-    const installerNotice = import.meta.env.VITE_LOCAL_ENGINE_TEST_RELEASE === 'true' && installerUrl
-        ? '테스트 설치 파일이라 Windows 보안 경고가 나올 수 있습니다.'
-        : undefined;
-
     return {
         view,
         installerUrl,
         updateUrl,
-        installerNotice,
         showHelp,
         setShowHelp,
         runAction,

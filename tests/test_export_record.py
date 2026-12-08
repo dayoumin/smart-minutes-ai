@@ -138,6 +138,7 @@ class ExportRecordTest(unittest.TestCase):
         self.assertEqual(md_response.status_code, 200, md_response.text)
         md_text = md_response.content.decode("utf-8")
         self.assertIn("회의록 보고서", md_text)
+        self.assertIn("이전 기준으로 생성된 보고서", md_text)
         self.assertIn("보고 양식", md_text)
         self.assertIn("생성 당시 보고 양식", md_text)
         self.assertNotIn("현재 선택 보고 양식", md_text)
@@ -161,6 +162,8 @@ class ExportRecordTest(unittest.TestCase):
         self.assertIn("1.2 후속 조치", preview_text)
         self.assertIn("보고서 전용 배경입니다.", section_xml)
         self.assertIn("보고서 전용 조치입니다.", preview_text)
+        self.assertIn("이전 기준으로 생성된 보고서", preview_text)
+        self.assertIn("이전 기준으로 생성된 보고서", section_xml)
         self.assertNotIn("테스트 발화입니다.", section_xml)
 
         docx_response = self.client.post("/api/export-record/docx", json=payload)
@@ -176,6 +179,7 @@ class ExportRecordTest(unittest.TestCase):
         self.assertIn("1.1 검토 배경", document_xml)
         self.assertIn("1.2 후속 조치", document_xml)
         self.assertIn("보고서 전용 조치입니다.", document_xml)
+        self.assertIn("이전 기준으로 생성된 보고서", document_xml)
         self.assertNotIn("테스트 발화입니다.", document_xml)
 
     def test_report_scope_uses_content_when_sections_are_blank(self):
@@ -192,7 +196,48 @@ class ExportRecordTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         md_text = response.content.decode("utf-8")
         self.assertIn("빈 섹션 대신 살아야 하는 보고서 본문입니다.", md_text)
+        self.assertNotIn("이전 기준으로 생성된 보고서", md_text)
         self.assertNotIn("내용 없음", md_text)
+
+    def test_export_marks_a_report_with_current_template_when_browser_marks_it_archived(self):
+        payload = legacy_meeting_payload(
+            exportScope="report",
+            selectedReportTemplateId="standard-minutes",
+            meetingReport={"templateId": "standard-minutes", "content": "이전 기록으로 만든 본문입니다."},
+            generationStatus={"summary": "completed", "meetingReport": "completed"},
+        )
+        current = self.client.post("/api/export-record/md", json=payload)
+        archived = self.client.post("/api/export-record/md", json={**payload, "reportArchived": True})
+        for response in (current, archived):
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertIn("이전 기록으로 만든 본문입니다.", response.text)
+        self.assertNotIn("이전 기준으로 생성된 보고서", current.text)
+        self.assertIn("이전 기준으로 생성된 보고서", archived.text)
+        # A browser also uses the existing document title for older installed engines.
+        title_labeled = self.client.post("/api/export-record/md", json={
+            **payload, "title": "[보관용] 기존 보고서", "reportArchived": True,
+        })
+        self.assertEqual(title_labeled.status_code, 200, title_labeled.text)
+        self.assertIn("# [보관용] 기존 보고서", title_labeled.text)
+        self.assertNotIn("이전 기준으로 생성된 보고서 (보관용)", title_labeled.text)
+        text = self.client.post("/api/export-record/txt", json={**payload, "reportArchived": True})
+        self.assertEqual(text.status_code, 200, text.text)
+        self.assertIn("이전 기준으로 생성된 보고서", text.text)
+        self.assertIn("이전 기록으로 만든 본문입니다.", text.text)
+        self.assertNotIn("테스트 발화입니다.", text.text)
+
+        without_browser_flag = self.client.post("/api/export-record/md", json={
+            **payload, "transcriptEditMeta": {"summaryOutdated": True},
+        })
+        self.assertEqual(without_browser_flag.status_code, 200, without_browser_flag.text)
+        self.assertIn("이전 기준으로 생성된 보고서", without_browser_flag.text)
+
+        empty = self.client.post("/api/export-record/md", json={
+            **payload, "meetingReport": {}, "generationStatus": {"meetingReport": "not_started"},
+        })
+        self.assertEqual(empty.status_code, 200, empty.text)
+        self.assertIn("보고서 내용이 없습니다.", empty.text)
+        self.assertNotIn("이전 기준으로 생성된 보고서", empty.text)
 
     def test_full_scope_exports_meeting_report_and_transcript(self):
         payload = legacy_meeting_payload(

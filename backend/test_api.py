@@ -5401,6 +5401,59 @@ class AnalyzeApiTest(unittest.TestCase):
             self.assertTrue(partial_recovered_payload["partial"])
             self.assertEqual(partial_recovered_payload["segments"][0]["text"], "saved transcript")
 
+    def test_recoverable_result_preserves_edited_record_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as work_dir:
+            job_id = "unit_recoverable_metadata"
+            edited = {"start": 0.0, "end": 5.0, "speaker": "SPEAKER_00", "text": "수정한 대화록"}
+            original = {**edited, "text": "원래 대화록"}
+            stopped_base = {**edited, "text": "구분 전 대화록"}
+            report = {"templateId": "standard-minutes", "generatedAt": "2026-12-01T09:00", "content": "복구할 보고서"}
+            atomic_write_json(os.path.join(work_dir, f"{job_id}_result.json"), {
+                "job_id": job_id, "source_file": "meeting.wav", "created_at": "2026-12-01T18:00:00",
+                "meeting_title": "정확한 회의 제목", "meeting_date": "2026-12-01T09:00:00", "participants": "담당자",
+                "meeting_purpose": "이전 기록 확인", "speaker_labels": {}, "meeting_report": report,
+                "segments": [original], "raw_stt_segments": [stopped_base], "summary": {"title": "회의록"},
+            })
+            with (
+                patch("main.load_config", return_value={"paths": {"output_dir": work_dir, "temp_dir": work_dir}}),
+                patch("main._refresh_transcript_and_summary_exports", return_value={}),
+            ):
+                synced = self.client.post(f"/api/outputs/{job_id}/sync-record", json={
+                    "editedDisplaySegments": [edited], "transcriptEditMeta": {"edited": True, "summaryOutdated": True},
+                })
+                self.assertEqual(synced.status_code, 200, synced.text)
+                before_stop = self.client.get(f"/api/outputs/{job_id}/json?for_recovery=true")
+                self.assertEqual(before_stop.json()["recovery_metadata"]["original_display_segments"][0]["text"], "원래 대화록")
+                self.assertTrue(main._apply_diarization_stop_to_result(job_id, {}, "defer"))
+                response = self.client.get(f"/api/outputs/{job_id}/json?for_recovery=true")
+                analysis = self.client.get(f"/api/analyze/{job_id}/recoverable-result")
+
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(analysis.status_code, 200, analysis.text)
+            self.assertNotIn("recovery_metadata", analysis.json())
+            self.assertFalse(response.json()["partial"])
+            metadata = response.json()["recovery_metadata"]
+            self.assertEqual(metadata.pop("original_display_segments")[0]["text"], "구분 전 대화록")
+            self.assertEqual(metadata, {
+                "title": "정확한 회의 제목", "date": "2026-12-01T09:00:00", "participants": "담당자",
+                "meeting_purpose": "이전 기록 확인", "speaker_labels": {}, "meeting_report": report,
+                "transcript_edit_meta": {"edited": True, "summaryOutdated": True},
+            })
+            self.assertEqual(response.json()["display_segments"][0]["text"], "수정한 대화록")
+
+    def test_rebuild_result_keeps_transcript_original_and_edited_text(self) -> None:
+        with tempfile.TemporaryDirectory() as work_dir:
+            segment = {"start": 0.0, "end": 5.0, "speaker": "SPEAKER_00", "text": "원래 대화록"}
+            with patch("main._get_job_result_path", return_value=os.path.join(work_dir, "rebuild_result.json")):
+                rebuilt, existed = main._load_or_rebuild_job_result("rebuild", {
+                    "segments": [segment], "editedDisplaySegments": [{**segment, "text": "수정한 대화록"}],
+                    "transcriptEditMeta": {"edited": True, "summaryOutdated": True},
+                }, persist_rebuilt=False)
+            self.assertFalse(existed)
+            self.assertEqual(rebuilt["original_display_segments"][0]["text"], "원래 대화록")
+            self.assertEqual(rebuilt["display_segments"][0]["text"], "수정한 대화록")
+            self.assertTrue(rebuilt["transcript_edit_meta"]["summaryOutdated"])
+
     def test_recoverable_result_falls_back_when_final_json_is_corrupt(self) -> None:
         with tempfile.TemporaryDirectory() as work_dir:
             job_id = "unit_corrupt_final_result"

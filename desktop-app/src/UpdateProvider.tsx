@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, Download, Loader2, RefreshCw, X, XCircle } from 'lucide-react';
-import { AppToast, Button, IconButton, StatusBanner, type AppToastMessage } from './components/common';
-import { UpdateContext, type SetupProgress } from './UpdateContext';
+import { AppToast, Button, IconButton, StatusBanner, getAppToastHost, type AppToastMessage } from './components/common';
+import { UpdateContext, type SetupProgress, type UpdateControls } from './UpdateContext';
 import type { WriterStatusAction, WriterStatusRow } from './writerStatusRow';
 import { useLocalEngineConnection } from './LocalEngineConnectionContext';
-import { isNewerEngineVersion } from './localEngineRelease';
+import { getLocalEngineInstallerNotice, isNewerEngineVersion } from './localEngineRelease';
 import { getDistributionUrl } from './localEngineDistribution';
 import { getRuntimeEnvironment, getTauriInvoke } from './runtimeEnvironment';
 import { openExternalUrl } from './apiBase';
@@ -97,6 +97,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
     const [updateInstall, setUpdateInstall] = useState<{ from: string; at: number } | null>(null);
     const [toast, setToast] = useState<AppToastMessage | null>(null);
     const [lastUpdate, setLastUpdate] = useState<{ from: string; to: string } | null>(null);
+    const [confirmInstallation, setConfirmInstallation] = useState(false);
     const [message, setMessage] = useState('');
     const [downloadStarted, setDownloadStarted] = useState(false);
     const [activity, setActivity] = useState<BackendUpdateActivity>({ busy: false, verified: false });
@@ -111,6 +112,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
     const guideEpochRef = useRef(0);
     const dialogRef = useRef<HTMLDivElement>(null);
     const openerRef = useRef<HTMLElement | null>(null);
+    const openerScopeRef = useRef<Element | null>(null);
     const requestRef = useRef<AbortController | null>(null);
     const lastCheckRef = useRef(0);
 
@@ -152,13 +154,15 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
         ? Boolean(release && installed && isNewerDesktopRelease(release, installed))
         : Boolean(snapshot.updateRequired || (latestRelease && snapshot.engineVersion
             && isNewerEngineVersion(latestRelease.version, snapshot.engineVersion)));
-    const openGuide = useCallback((nextPurpose: 'install' | 'update' = 'update') => {
+    const openGuide = useCallback<UpdateControls['openGuide']>((nextPurpose = 'update', options) => {
         openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        openerScopeRef.current = openerRef.current?.closest('[data-settings-focus-scope]') ?? null;
         setPurpose(nextPurpose);
         const firstInstall = !desktop && nextPurpose === 'install' && !snapshot.engineVersion;
         setFirstEngineInstall(firstInstall);
         // Opening the first-install guide is the evidence that this PC is being set up here.
         if (firstInstall) setupPendingRef.current = true;
+        setConfirmInstallation(Boolean(options?.confirmInstallation));
         setDownloadStarted(false);
         guideEpochRef.current += 1;
         manualCheckRef.current = false;
@@ -237,9 +241,14 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
         downloadRequestRef.current = null;
         setRequestingDownload(false);
         setOpen(false);
+        const opener = openerRef.current;
+        const scope = openerScopeRef.current;
         window.requestAnimationFrame(() => {
-            if (openerRef.current?.isConnected) openerRef.current.focus();
-            else document.querySelector<HTMLElement>('[data-update-entry]')?.focus();
+            const fallbacks = scope?.querySelectorAll<HTMLElement>('[data-settings-focus-fallback]') ?? [];
+            const targets = [opener, ...fallbacks, scope?.querySelector<HTMLElement>('.writer-header .page-title'),
+                document.querySelector<HTMLElement>('[data-update-entry]')];
+            targets.find(element => element?.isConnected && element.getClientRects().length
+                && !element.matches(':disabled, [aria-disabled="true"]') && !element.closest('[inert]'))?.focus();
         });
     }, []);
 
@@ -250,12 +259,14 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
             if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
             if (event.key !== 'Tab') return;
             event.stopPropagation();
-            const items = [...(dialogRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], [tabindex="0"]') ?? [])];
+            const items = [...(dialogRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), a[href], summary:first-of-type, [tabindex="0"]') ?? [])]
+                .filter(item => item.getClientRects().length > 0);
             const first = items[0];
             const last = items[items.length - 1];
-            if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
+            const outsideItems = !items.some(item => item === document.activeElement);
+            if (event.shiftKey && (document.activeElement === first || outsideItems)) {
                 event.preventDefault(); last?.focus();
-            } else if (!event.shiftKey && (document.activeElement === last || document.activeElement === dialogRef.current)) {
+            } else if (!event.shiftKey && (document.activeElement === last || outsideItems)) {
                 event.preventDefault(); first?.focus();
             }
         };
@@ -303,6 +314,10 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
         ?? getDistributionUrl(import.meta.env.VITE_LOCAL_ENGINE_UPDATE_URL);
     const downloadUrl = desktop ? (available ? release?.downloadUrl : undefined)
         : purpose === 'install' ? installerUrl : available ? engineUpdateUrl : undefined;
+    const installerNotice = !desktop && downloadUrl
+        ? getLocalEngineInstallerNotice(latestRelease, import.meta.env.VITE_LOCAL_ENGINE_TEST_RELEASE === 'true') : undefined;
+    const showEngineVersions = purpose === 'update' && snapshot.engineVersion && latestRelease
+        && isNewerEngineVersion(latestRelease.version, snapshot.engineVersion);
     const blocked = busy || activity.busy;
 
     const download = async () => {
@@ -406,7 +421,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
         [available, open, openGuide, reportSetup, updateInstall]);
     const title = desktop ? '데스크톱 앱 업데이트' : purpose === 'install' ? `${LOCAL_ENGINE_NAME} 설치` : `${LOCAL_ENGINE_NAME} 업데이트`;
     return <UpdateContext.Provider value={controls}>
-        {toast && !settingsOpen && createPortal(<AppToast message={toast.message} tone={toast.tone} closeLabel="알림 닫기" onClose={() => setToast(null)} />, document.body)}
+        {toast && !settingsOpen && createPortal(<AppToast message={toast.message} tone={toast.tone} closeLabel="알림 닫기" onClose={() => setToast(null)} />, getAppToastHost())}
         <div className="contents" inert={open || undefined}>{children}</div>
         {open && createPortal(<div className="local-engine-pairing-backdrop" onMouseDown={event => {
             if (event.target === event.currentTarget) close();
@@ -432,8 +447,11 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
                                 </>}
                             </SetupStep>
                             <SetupStep status={setupConnected ? 'done' : downloadDone ? 'current' : 'pending'} title="설치하고 연결하기">
-                                <p>받은 파일을 실행해 설치한 뒤 ‘연결 확인’을 눌러 주세요. Chrome이 물으면 ‘허용’을 눌러 주세요.</p>
-                                <p className="text-muted-foreground">‘Windows의 PC 보호’ 화면이 뜨면 <strong>추가 정보 → 실행</strong>을 눌러 주세요.</p>
+                                <p>받은 파일을 실행해 설치한 뒤 이 창의 ‘연결 확인’을 눌러 주세요. {confirmInstallation && '창을 닫았다면 작성 화면의 ‘설치 완료’를 눌러 주세요. '}Chrome이 물으면 ‘허용’을 눌러 주세요.</p>
+                                <details>
+                                    <summary>Windows 보안 경고</summary>
+                                    <p>받은 사이트와 파일을 확인하세요. 회사 PC라면 관리자에게 문의하세요.</p>
+                                </details>
                                 <SetupStepDetail line={setupLine} actions={setupActions} allowPrimary onAction={runSetupAction} />
                             </SetupStep>
                             <SetupStep status={setupDone ? 'done' : setupConnected ? 'current' : 'pending'} title="분석 준비하기">
@@ -467,15 +485,16 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
                             : updateFinished && lastUpdate
                                 ? `업데이트가 끝났습니다 (${shortVersions(lastUpdate.from, lastUpdate.to)}). 이 창을 닫아도 됩니다.`
                             : '새 업데이트가 확인되지 않았습니다. 웹 화면은 작업을 마친 뒤 직접 새로고침하면 최신 버전으로 열립니다.'}</p>}
+                        {showEngineVersions && <p>설치 버전 {snapshot.engineVersion} → 새 버전 {latestRelease.version}</p>}
                         <ol className="list-decimal space-y-1 pl-5">
                             <li>작업을 저장하고 이 PC의 모든 {LOCAL_ENGINE_NAME} 창을 종료한 뒤 설치 파일을 실행합니다.</li>
                             {/* The installer starts the engine itself; the page reconnects on its own. */}
                             <li>설치가 끝나면 자동으로 다시 연결합니다. 웹 페이지는 닫지 않아도 됩니다.</li>
                         </ol>
-                        <div>
-                            <p className="font-medium">설치할 때 보안 경고가 뜨면</p>
-                            <p>‘Windows의 PC 보호’ 화면에서 <strong>추가 정보 → 실행</strong>을 눌러 주세요.</p>
-                        </div>
+                        <details>
+                            <summary>Windows 보안 경고</summary>
+                            <p>받은 사이트와 파일을 확인하세요. 회사 PC라면 관리자에게 문의하세요.</p>
+                        </details>
                     </>}
                     {blocked && <StatusBanner tone="warning" heading="작업이 끝난 뒤 다운로드할 수 있습니다">
                         분석·요약·모델 준비가 끝난 뒤 다시 눌러 주세요.
@@ -492,6 +511,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
                     {/* In the checklist the ticked first step says the same once the engine is connected. */}
                     {message && !(firstEngineInstall && setupConnected) && !updateFinished && <p role="status">{message}</p>}
                     {!downloadUrl && !checking && <p>받을 파일이 확인되면 다운로드 버튼이 활성화됩니다.</p>}
+                    {installerNotice && <p>{installerNotice}</p>}
                 </div>
                 <div className="local-engine-pairing-actions flex-wrap">
                     {desktop && <Button variant="ghost" disabled={checking} onClick={() => void checkDesktop(true)}><RefreshCw size={15} />다시 확인</Button>}

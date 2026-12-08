@@ -102,6 +102,17 @@ try {
         const closeGuide = dialog.getByRole('button', { name: '업데이트 안내 닫기', exact: true });
         await closeGuide.focus();
         await page.keyboard.press('Tab');
+        if (!desktop) {
+            const warning = dialog.locator('summary', { hasText: 'Windows 보안 경고' });
+            assert.equal(await warning.evaluate(element => element === document.activeElement), true);
+            const details = dialog.getByText('받은 사이트와 파일을 확인하세요. 회사 PC라면 관리자에게 문의하세요.', { exact: true });
+            assert.equal(await details.isVisible(), false);
+            await page.keyboard.press('Enter');
+            assert.equal(await details.isVisible(), true);
+            await page.keyboard.press('Space');
+            assert.equal(await details.isVisible(), false);
+            await page.keyboard.press('Tab');
+        }
         assert.equal(await dialog.getByRole('button', { name: desktop ? '다시 확인' : '나중에', exact: true })
             .evaluate(element => element === document.activeElement), true, 'Tab moves within the active guide');
         await closeGuide.focus();
@@ -257,13 +268,13 @@ try {
                 'a reload of a ready PC stays silent');
             await page.evaluate(() => window.setSetupRow(null));
             const beforeInstallRequests = requests;
-            await page.getByRole('button', { name: '설치 안내', exact: true }).click();
+            await page.getByRole('button', { name: '설치', exact: true }).click();
             await dialog.getByRole('heading', { name: /설치$/ }).waitFor();
             assert.equal(await countDownloads(), 2, 'first-install guidance also waits for a receive click');
             assert.equal(await dialog.getByRole('checkbox').count(), 0, 'first install has no task-confirmation gate');
             await until(() => receive.isEnabled());
             await dialog.getByRole('list', { name: '처음 준비 단계' }).waitFor();
-            assert.equal(await dialog.getByText(/Windows의 PC 보호/).count(), 0, 'install steps open once the file is requested');
+            assert.equal(await dialog.locator('summary', { hasText: 'Windows 보안 경고' }).count(), 0, 'install steps open once the file is requested');
             await page.setViewportSize({ width: 860, height: 720 });
             if (output) await page.screenshot({ path: `${output}/web-install-guide.png` });
             assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
@@ -273,7 +284,7 @@ try {
             assert.equal(page.url(), fixture);
             assert.equal(await page.getByRole('textbox', { name: '작성 중인 내용', exact: true }).inputValue(), '저장 전 내용 유지');
             // The checklist follows the writer's row from installation to analysis-ready.
-            await dialog.getByText(/Windows의 PC 보호/).waitFor();
+            await dialog.locator('summary', { hasText: 'Windows 보안 경고' }).waitFor();
             if (output) await page.screenshot({ path: `${output}/web-install-downloaded.png` });
             const intro = { stage: 'connection', state: 'intro', tone: 'info', busy: false, title: 'LMO 회의록 연결이 필요합니다',
                 message: '연결 확인 후 Chrome이 물으면 ‘허용’을 눌러 주세요.', help: null, blocksStart: true,
@@ -309,7 +320,7 @@ try {
                 window.setUpdateAuthorization('unpaired');
                 window.setSetupRow(row);
             }, intro);
-            await page.getByRole('button', { name: '설치 안내', exact: true }).click();
+            await page.getByRole('button', { name: '설치', exact: true }).click();
             await dialog.getByRole('list', { name: '처음 준비 단계' }).waitFor();
             await page.evaluate(row => {
                 window.setUpdateEngineVersion('0.1.8-beta-20261018');
@@ -327,7 +338,7 @@ try {
                 window.setUpdateEngineVersion(undefined);
                 window.setUpdateAuthorization('unpaired');
             });
-            await page.getByRole('button', { name: '설치 안내', exact: true }).click();
+            await page.getByRole('button', { name: '설치', exact: true }).click();
             await dialog.getByRole('list', { name: '처음 준비 단계' }).waitFor();
             await page.keyboard.press('Escape');
             // Repair also opens the install guide, but a known installed engine retains its safeguards.

@@ -30,7 +30,9 @@ try {
     const origin = `http://127.0.0.1:${server.address().port}`;
     const index = await (await fetch(`${origin}/index.json`)).json();
     const required = ['common-button--primary', 'common-feedback--recovery', 'common-progress--beginning', 'common-icon-action--download-action',
-        ...['ready', 'missing', 'downloading', 'paused', 'failed', 'runtime-missing', 'loading', 'normalization-off', 'paginated'].map(name => `settings-screen--${name}`)];
+        'common-feedback--transient', 'common-feedback--failed-action', 'common-feedback--repeated-failure',
+        'meeting-archive--full-archive', 'meeting-archive--read-failure',
+        ...['ready', 'missing', 'downloading', 'paused', 'failed', 'runtime-missing', 'loading', 'normalization-off', 'paginated', 'meeting-management'].map(name => `settings-screen--${name}`)];
     for (const id of required) assert.ok(index.entries[id], `registered story: ${id}`);
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
@@ -84,6 +86,15 @@ try {
             `${label}: ${key} stays fixed (${before[key]} → ${after[key]})`);
         assert.equal(after.width, 32, 'download actions keep their square footprint');
     };
+    // An undefined CSS variable once removed this ring without any error, so read the drawn outline itself.
+    const assertFocusRing = async (locator, label) => {
+        const ring = await locator.evaluate(element => {
+            const style = getComputedStyle(element);
+            return { active: element === document.activeElement, visible: element.matches(':focus-visible'), style: style.outlineStyle, width: Number.parseFloat(style.outlineWidth) };
+        });
+        assert.deepEqual({ active: ring.active, visible: ring.visible, style: ring.style }, { active: true, visible: true, style: 'solid' }, `${label}: keyboard focus draws a solid ring`);
+        assert.ok(ring.width >= 2, `${label}: focus ring is at least 2px (${ring.width})`);
+    };
     for (const [width, height] of [[1360, 900], [860, 720]]) {
         await page.setViewportSize({ width, height });
         for (const key of ['Enter', 'Space']) {
@@ -133,6 +144,14 @@ try {
             assert.equal(await next.evaluate(el => Boolean(el) && el === document.activeElement), true, 'Tab continues to the next enabled control');
             await page.keyboard.press('Shift+Tab');
             assert.equal(await resume.evaluate(el => el === document.activeElement), true, 'Shift+Tab returns to resume');
+            await assertFocusRing(resume, 'summary model action');
+            const choice = page.getByRole('radio', { name: 'gemma4:e2b 요약 모델로 선택', exact: true });
+            await choice.focus();
+            await assertFocusRing(choice, 'summary model choice');
+            const diarizationSwitch = page.getByRole('checkbox', { name: '참석자 구분 실행', exact: true });
+            await diarizationSwitch.focus();
+            await assertFocusRing(diarizationSwitch, 'settings switch');
+            await resume.focus();
             await page.keyboard.press(key);
             await stop.waitFor();
             assert.equal(await stop.evaluate(el => el === document.activeElement), true, `${key} resume retains focus on stop`);
@@ -156,6 +175,15 @@ try {
         }
     }
     if (!downloadActionsOnly) {
+    for (const [id, label] of [
+        ['meeting-archive--full-archive', '처음 작성한 회의록'],
+        ['meeting-archive--read-failure', '저장된 회의 기록을 불러오지 못했습니다.'],
+        ['settings-screen--meeting-management', '연결되지 않은 분석 파일이 없습니다.'],
+    ]) {
+        await visit(id);
+        await page.getByText(label, { exact: id !== 'meeting-archive--full-archive' }).first().waitFor();
+        results.push({ story: id, passed: true });
+    }
     for (const name of ['ready', 'missing', 'downloading', 'paused', 'failed', 'runtime-missing', 'loading']) {
         await visit(`settings-screen--${name}`);
         await page.getByRole('dialog', { name: '설정', exact: true }).waitFor();
@@ -381,6 +409,16 @@ try {
         await dialog.waitFor({ state: 'hidden' });
         await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '확인창 열기');
         results.push({ story: `${id}-860x540`, dialog: box, passed: true });
+    }
+    // A toast-only failure interrupts; a result, or a failure that is already an alert on its own line, does not.
+    for (const [id, role, other] of [['transient', 'status', 'alert'], ['failed-action', 'alert', 'status'], ['repeated-failure', 'status', 'alert']]) {
+        await visit(`common-feedback--${id}`);
+        const toast = page.locator('.operation-toast');
+        await toast.waitFor();
+        assert.equal(await toast.getAttribute('role'), role, `${id} toast role`);
+        assert.equal(await toast.getAttribute('aria-live'), role === 'alert' ? 'assertive' : 'polite', `${id} toast live politeness`);
+        assert.equal(await page.locator('#storybook-root').getByRole(other).count(), 0, `${id} toast is not also a ${other}`);
+        results.push({ story: `common-feedback--${id}`, passed: true });
     }
     await page.goto(`${origin}/iframe.html?id=settings-screen--docs&viewMode=docs`, { waitUntil: 'domcontentloaded' });
     await page.locator('#story--settings-screen--ready--primary iframe').scrollIntoViewIfNeeded();

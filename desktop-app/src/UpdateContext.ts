@@ -9,7 +9,7 @@ export interface SetupProgress {
 
 export interface UpdateControls {
     available: boolean;
-    openGuide: (purpose?: 'install' | 'update') => void;
+    openGuide: (purpose?: 'install' | 'update', options?: { confirmInstallation?: boolean }) => void;
     /** The installation or update guide is open (it reports setup completion itself). */
     guideOpen: boolean;
     /** An engine update was downloaded here and the installed version has not changed yet. */

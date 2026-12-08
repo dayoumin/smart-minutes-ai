@@ -3,6 +3,7 @@ import re
 
 from pipeline.summary_display import get_display_topics
 from pipeline.transcript_display import get_transcript_segments
+from .export_report import archived_report_notice
 from .transcript_review import format_review_notes
 
 
@@ -93,6 +94,9 @@ def _render_meeting_report(result: dict, section_no: int, *, include_empty: bool
     h2, h3, strong = ("", "", "") if plain_text else ("## ", "### ", "**")
     content = f"{h2}{section_no}. 회의록 보고서\n\n"
     section_no += 1
+    notice = archived_report_notice(result)
+    if notice:
+        content += f"{strong}{notice}{strong}\n\n"
     template_name = _meeting_report_template_name(result)
     if template_name:
         content += f"{strong}보고 양식:{strong} {template_name}\n\n"

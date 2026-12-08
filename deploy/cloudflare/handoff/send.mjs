@@ -1,0 +1,146 @@
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { appendFile, open, readFile, stat } from 'node:fs/promises';
+import { basename } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { audience, limits, partSize, sessionPattern } from './contract.mjs';
+
+async function digest(stream) {
+    const hash = createHash('sha256');
+    let size = 0;
+    for await (const chunk of stream) {
+        hash.update(chunk);
+        size += chunk.length;
+    }
+    return { size, sha256: hash.digest('hex') };
+}
+
+function githubSender(env) {
+    const credential = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+    if (!credential || !env.ACTIONS_ID_TOKEN_REQUEST_URL) throw new Error('GitHub OIDC is required');
+    const identityUrl = new URL(env.ACTIONS_ID_TOKEN_REQUEST_URL);
+    identityUrl.searchParams.set('audience', audience);
+    let identity;
+    let refreshAt = 0;
+    return async (route, options = {}) => {
+        if (Date.now() >= refreshAt) {
+            const result = await fetch(identityUrl, {
+                headers: { authorization: `Bearer ${credential}` }, redirect: 'error',
+                signal: AbortSignal.timeout(30_000),
+            });
+            if (!result.ok) throw new Error(`GitHub OIDC returned HTTP ${result.status}`);
+            ({ value: identity } = await result.json());
+            if (!identity || typeof identity !== 'string') throw new Error('GitHub did not return an OIDC token');
+            refreshAt = Date.now() + 120_000;
+        }
+        return fetch(new URL(route, audience), {
+            ...options, headers: { ...options.headers, authorization: `Bearer ${identity}` },
+            redirect: 'error', signal: AbortSignal.timeout(180_000),
+        });
+    };
+}
+
+async function check(response, operation) {
+    if (response.ok) return response;
+    await response.body?.cancel();
+    throw new Error(`${operation} failed with HTTP ${response.status}`);
+}
+
+async function sendPart(send, route, body, headers) {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            const response = await send(route, { method: 'PUT', headers, body });
+            if (attempt < 3 && (response.status >= 500 || response.status === 429)) {
+                await response.body?.cancel();
+            } else {
+                return (await check(response, 'Upload part')).json();
+            }
+        } catch (error) {
+            if (attempt === 3 || !(error instanceof TypeError || error.name === 'TimeoutError')) throw error;
+        }
+        await delay(attempt * 1000);
+    }
+}
+
+export async function uploadCandidate(kind, path, send, expected) {
+    const file = await stat(path);
+    if (!limits.has(kind) || !file.isFile() || file.size < 1 || file.size > limits.get(kind)) {
+        throw new Error('Invalid handoff candidate type or file size');
+    }
+    const { size, sha256 } = await digest(createReadStream(path));
+    if (size !== file.size) throw new Error('Candidate file size changed during hashing');
+    if (expected && (expected.bytes !== size || expected.sha256 !== sha256 || expected.file !== basename(path))) {
+        throw new Error('Installer differs from the build manifest before transfer');
+    }
+
+    const manifest = { 'x-release-size': String(size), 'x-release-sha256': sha256 };
+    const started = await check(await send(`/v1/${kind}/start`, { method: 'POST', headers: manifest }), 'Start upload');
+    const { session, uploadId, key } = await started.json();
+    if (!sessionPattern.test(session ?? '') || typeof uploadId !== 'string' || typeof key !== 'string') {
+        throw new Error('Invalid handoff session response');
+    }
+    const route = `/v1/${kind}/${session}`;
+    const headers = { ...manifest, 'x-upload-id': uploadId };
+    let completed = false;
+    try {
+        const parts = [];
+        const handle = await open(path, 'r');
+        try {
+            for (let position = 0; position < size; position += partSize) {
+                const buffer = Buffer.allocUnsafe(Math.min(partSize, size - position));
+                let offset = 0;
+                while (offset < buffer.length) {
+                    const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, position + offset);
+                    if (!bytesRead) throw new Error('Candidate file ended during upload');
+                    offset += bytesRead;
+                }
+                parts.push(await sendPart(send, `${route}/parts/${parts.length + 1}`, buffer, headers));
+            }
+        } finally {
+            await handle.close();
+        }
+        const receipt = await check(await send(`${route}/complete`, {
+            method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(parts),
+        }), 'Complete upload');
+        completed = true;
+        const staged = await receipt.json();
+        if (staged.key !== key || staged.size !== size || staged.sha256 !== sha256) {
+            throw new Error('Cloudflare receipt differs from the transferred candidate');
+        }
+
+        const remote = await check(await send(route), 'Read back staged object');
+        const readBack = await digest(remote.body);
+        if (readBack.size !== size || readBack.sha256 !== sha256 || remote.headers.get('x-release-sha256') !== sha256) {
+            throw new Error('Staged object failed the full size and SHA-256 check');
+        }
+        return { key, size, sha256 };
+    } finally {
+        if (!completed) {
+            try {
+                const aborted = await send(route, { method: 'DELETE', headers });
+                await aborted.body?.cancel();
+            } catch {
+                // R2 expires unfinished uploads even if the runner cannot send an abort.
+            }
+        }
+    }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    try {
+        const [, , kind, path, manifestPath] = process.argv;
+        const expected = kind === 'engine.exe' && JSON.parse(await readFile(manifestPath, 'utf8')).installer;
+        if (kind === 'engine.exe' && !expected) throw new Error('Installer build manifest is required');
+        const { key, size, sha256 } = await uploadCandidate(kind, path, githubSender(process.env), expected);
+        const { GITHUB_SHA, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT } = process.env;
+        if (!key.startsWith(`${GITHUB_SHA}/${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}/`)) {
+            throw new Error('Cloudflare receipt does not identify this GitHub run');
+        }
+        const summary = `## Cloudflare handoff\n\n- R2 staging key: \`${key}\`\n- Bytes: ${size}\n- SHA-256 after full read-back: \`${sha256}\`\n`;
+        await appendFile(process.env.GITHUB_STEP_SUMMARY, summary, 'utf8');
+    } catch (error) {
+        console.error(`Cloudflare handoff failed: ${error.message}`);
+        process.exitCode = 1;
+    }
+}

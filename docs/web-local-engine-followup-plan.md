@@ -159,6 +159,7 @@
 - 웹 제품에서는 로컬 엔진 SQLite만 기준 저장소(canonical storage)로 두고 React UI는 API를 통해 조회·수정한다. 결과 JSON, HWPX와 다른 파일은 SQLite revision에서 재생성 가능한 파생 산출물이다.
 - 데스크톱 MeetingRecord, backend 결과 JSON, /sync-record, /export-record 계약을 먼저 정리한 뒤 같은 저장 계약을 웹에서 재사용한다.
 - 브라우저 캐시 삭제, 다른 브라우저 사용, 웹 origin 변경 후에도 로컬 회의 기록이 남아 있어야 한다.
+- 2026-12-08 소스는 같은 PC에 보존된 완료 결과의 수동 복구를 지원한다. 제목·일시·대화록·요약·보고서와 음성 연결은 엔진에 저장된 범위만 가져온다. 브라우저의 폴더·고정 상태와 엔진에 동기화되지 않은 편집은 기존 SQLite 전환 범위에 남는다. 결과 조회에 기존 `export` 권한을 그대로 사용하며 구형 엔진에서는 기존 JSON과 대화록 정규화 응답을 함께 사용한다.
 
 ## 7. 웹 우선 착수 게이트
 
@@ -311,6 +312,30 @@ pairing/session 최소 PoC를 먼저 통과한다.
 Wrangler `4.151.1`은 별도 의존성으로 고정했다. 설치는 저장소 루트에서 `corepack pnpm --dir deploy/cloudflare install --store-dir .cache/pnpm-cloudflare`로 한다. Windows 인증 저장소 모듈이 없으면 `.cache/cloudflare-auth/.wrangler/native/keyring` 폴더를 만든 뒤 `corepack pnpm --dir .cache/cloudflare-auth/.wrangler/native/keyring add @napi-rs/keyring@1.3.0 --store-dir .cache/pnpm-cloudflare`로 준비한다. 전역 설치나 인증 저장소 비활성화로 우회하지 않는다.
 
 `wrangler.mjs`는 `XDG_CONFIG_HOME=<저장소>/.cache/cloudflare-auth`, `XDG_CACHE_HOME=<저장소>/.cache/cloudflare-auth/cache`, `WRANGLER_LOG_PATH=<저장소>/.tmp/cloudflare-web/wrangler.log`, `WRANGLER_SEND_METRICS=false`, `CLOUDFLARE_AUTH_USE_KEYRING=true`를 적용한다. 인증 파일·로그·캐시는 Git에 포함하지 않는다. 사용자의 기존 `~/.wrangler`가 있으면 Wrangler의 legacy 우선순위가 적용될 수 있으므로 계정 확인 결과를 확인한다.
+
+### GitHub Actions에서 수동 빌드와 결과 확인
+
+`main`에 [워크플로 파일](../.github/workflows/manual-cloud-build.yml)이 있으면 GitHub의 **Actions → Web and Windows engine build → Run workflow**에서 `web`, `engine`, `both` 중 필요한 대상을 선택한다. 웹만 바뀌었으면 `web`으로 실행한다. 실행 화면에서 소스 커밋, 단계별 시간과 검사 결과, 파일 크기와 SHA-256을 확인할 수 있다. 웹은 정렬한 파일별 SHA-256 목록의 해시를 표시한다. 빌드 파일은 GitHub 실행 환경에서만 사용하고 작업이 끝나면 폐기한다.
+
+웹 작업은 Cloudflare용 테스트 정적 자산을 만든다. Windows 작업은 격리 프로필에서 엔진 실행과 연결을 검사한 뒤 미서명 설치 EXE를 만들어 매니페스트와 대조한다. 운영 웹은 위의 Cloudflare 절차로 배포하고, 배포 검증을 통과한 Windows 파일은 비공개 R2에 올린다. `/downloads/` 주소는 웹 Worker가 제공한다. 실제 Windows 설치·업데이트·롤백과 사용자 자료 보존 검사는 [릴리스 체크리스트](release-checklist.md)를 따른다.
+
+| 출시 전 확인 | 상태·마지막 확인 | 필요한 증거·종료 기준 |
+| --- | --- | --- |
+| GitHub Windows 실행 환경의 첫 수동 빌드 | 통과 · 2026-12-08 · `dab06b5c` | [실행 #1](https://github.com/dayoumin/smart-minutes-ai/actions/runs/47984990911)에서 웹 48초, Windows 엔진 8분 59초. 엔진 실행·연결과 설치 파일 매니페스트 대조가 통과했다. 실행 요약에 크기와 해시를 기록했고 보관된 빌드 파일은 0개다. |
+| 정식 FFmpeg Windows 빌드의 미디어 호환성 | GitHub 실행 확인 대기 · 2026-12-08 | [Gyan의 FFmpeg 9.1](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) ZIP과 SHA-256을 고정한다. 새 엔진에 포함된 실행 파일로 합성 MP4 음성 추출, MP3와 WAV 변환의 16 kHz 모노 PCM 결과를 확인하고 실행 링크를 기록한다. |
+
+### GitHub Actions에서 Cloudflare로 배포 후보 전달
+
+[Cloudflare release candidate handoff](../.github/workflows/cloudflare-release-handoff.yml)를 `main`에서 수동 실행한다. 웹은 운영 설정으로 빌드한 정적 자산 ZIP을, Windows는 입력한 버전으로 빌드하고 매니페스트를 검사한 설치 EXE를 전송한다. 현재 설치 빌드의 매니페스트는 `signed=false`, `distributionReady=false`다. 기존 **Web and Windows engine build** 작업은 결과 요약을 남기는 수동 검사에 사용한다.
+
+설정 대상은 비공개 R2 `barorok-release-staging`과 별도 [수신 Worker](../deploy/cloudflare/handoff/wrangler.jsonc) `barorok-release-handoff`다. R2의 공개 URL과 버킷 도메인은 꺼 두고, 활성화 전에 전용 버킷의 완료 객체와 전송 예약에 7일 만료 규칙을 설정한다. 수신 Worker는 두 고정 워크플로와 `main`을 확인할 수 있는 GitHub 실행 신원(OIDC)만 받아들이고 실행 시도당 파일 종류별로 한 번만 업로드를 시작한다. OIDC는 전달 워크플로의 빌드 작업에 부여되므로 실행하는 소스와 빌드 의존성을 신뢰해야 한다. GitHub에는 Cloudflare 토큰이 필요하지 않다.
+
+파일은 GitHub에서 R2로 전송한다. GitHub에서 R2 파일 전체를 다시 읽어 빌드의 크기와 SHA-256과 대조한 뒤 실행 요약에 객체 키·크기·해시를 기록한다. 승격에 사용할 후보는 이 단계까지 성공한 실행에서 고른다. 수신 Worker는 운영 다운로드 버킷과 운영 Worker에 연결하지 않는다.
+
+| 확인 항목 | 상태·마지막 확인 | 필요한 증거·종료 기준 |
+| --- | --- | --- |
+| Cloudflare로 후보 전달 | 로컬 Node 모의 R2·Worker 번들 검사 통과, 실제 전송 대기 · 2026-12-08 | 전용 비공개 버킷과 수신 Worker를 승인된 PC 절차로 만든 뒤 `main` 수동 실행에서 웹과 설치 파일의 전체 SHA-256 일치와 익명 접근 거부를 기록한다. |
+| 후보 파일을 운영 경로에 연결 | 연결 대기 · 2026-12-08 | 웹 ZIP에서 같은 자산을 Cloudflare에서 Workers 정적 자산 버전으로 올리고 버전 ID와 소스 SHA를 확인한다. 설치 파일은 기존 설치·업데이트·롤백 검증을 통과한 뒤 비공개 운영 버킷에 사본을 만들고 크기·해시를 확인한다. 승인된 Worker 버전에서만 새 다운로드 정보를 적용한다. |
 
 ### 일반 사용자 배포까지의 상태와 남은 일
 

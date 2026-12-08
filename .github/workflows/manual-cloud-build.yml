@@ -1,0 +1,26 @@
+name: Web and Windows engine build
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Build target
+        type: choice
+        default: web
+        options:
+          - web
+          - engine
+          - both
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manual-cloud-build-${{ github.ref }}-${{ inputs.target }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    uses: ./.github/workflows/cloud-build-jobs.yml
+    with:
+      target: ${{ inputs.target }}

@@ -2076,6 +2076,10 @@
     gap: 0.75rem;
   }
 
+  .writer-upload-section > .writer-action-row:not(.writer-action-row-model-setup) {
+    margin-block-start: 0.75rem;
+  }
+
   .writer-local-promise > span {
     min-width: 0;
   }
@@ -2223,19 +2227,16 @@
     margin-block: -0.25rem;
   }
 
-  /* Optional fields expand only inside the information column. */
-  .writer-optional-toggle {
-    @apply inline-flex min-h-8 items-center gap-1 self-start rounded-sm p-0 text-sm font-medium leading-5 text-left;
-    border: 0;
-    background: transparent;
+  .writer-glossary summary {
+    @apply min-h-8 cursor-pointer rounded-sm py-1.5 text-sm font-medium leading-5;
     color: var(--brand-primary);
   }
 
-  .writer-optional-toggle:hover {
+  .writer-glossary summary:hover {
     color: var(--brand-primary-hover);
   }
 
-  .writer-optional-toggle:focus-visible {
+  .writer-glossary summary:focus-visible {
     outline: 2px solid var(--focus-ring-color);
     outline-offset: 2px;
   }
@@ -2245,31 +2246,8 @@
     color: var(--text-muted);
   }
 
-  .writer-optional-fields {
-    @apply grid gap-6 border-t pt-6;
-    border-color: var(--border-default);
-  }
-
-  .writer-optional-fields[hidden] {
-    display: none;
-  }
-
-  /* Key terms: chips inside an input-looking box, with numeric commas preserved. */
-  .writer-term-input {
-    @apply flex h-auto min-h-10 flex-wrap items-center gap-1.5 py-1.5;
-  }
-
-  .writer-term-input:focus-within {
-    border-color: var(--brand-primary);
-    box-shadow: 0 0 0 3px var(--focus-ring-soft);
-  }
-
-  .writer-term-input-disabled {
-    @apply cursor-not-allowed opacity-50;
-  }
-
-  .writer-term-input input {
-    @apply min-w-[8rem] flex-1 border-0 bg-transparent p-0 text-sm outline-none placeholder:text-muted;
+  .writer-term-list {
+    @apply flex flex-wrap gap-1.5;
   }
 
   .writer-term-chip {
@@ -2335,7 +2313,7 @@
     @apply text-sm font-semibold text-foreground;
   }
 
-  .writer-required-mark { margin-left:4px;font-size:12px;font-weight:400;color:var(--text-muted); }
+  .writer-required-mark { margin-inline-start:0.2em;font-size:0.75em;font-weight:600;color:var(--text-default); }
 
   .file-drop-zone {
     @apply relative flex min-h-[13.75rem] cursor-pointer flex-col justify-center border border-dashed p-6 transition-colors;
@@ -2765,31 +2743,6 @@
     @apply mt-3 flex justify-end gap-2;
   }
 
-  .desktop-install-dialog {
-    margin: auto;
-    width: calc(100% - 2rem);
-    max-width: 36rem;
-    max-height: calc(100dvh - 2rem);
-    overflow-y: auto;
-    word-break: keep-all;
-  }
-
-  .desktop-install-dialog::backdrop {
-    background: var(--bg-overlay);
-  }
-
-  .desktop-install-content {
-    @apply mt-4 space-y-5;
-  }
-
-  .desktop-install-notes {
-    @apply space-y-2 border-t border-border pt-4;
-  }
-
-  .desktop-install-download-state {
-    @apply mt-4 min-h-12;
-  }
-
   .local-processing-backdrop {
     @apply fixed inset-0 z-[80] flex items-center justify-center p-4;
     background: var(--bg-overlay);
@@ -2933,6 +2886,25 @@
     align-items:center;
     gap:0.5rem;
     max-width:100%;
+  }
+
+  .writer-action-row-model-setup {
+    @apply min-h-[13.75rem] content-center border px-4 py-6;
+    border-color: var(--border-default);
+    border-radius: var(--radius-card);
+    background: color-mix(in srgb, var(--brand-primary-soft) 35%, var(--color-neutral-0));
+  }
+
+  .writer-action-row-model-setup .writer-issue-row {
+    @apply flex-col justify-center gap-3;
+  }
+
+  .writer-upload-main .writer-action-row-model-setup .writer-status-line {
+    min-height: 0;
+  }
+
+  .writer-action-row-model-setup .writer-action-buttons:empty {
+    display: none;
   }
 
   .writer-upload-main .writer-action-buttons {

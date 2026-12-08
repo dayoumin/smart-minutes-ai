@@ -177,7 +177,7 @@ const installBaseRoutes = async (page) => {
 };
 
 const multipartField = (body, name) => {
-  const match = body.match(new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r]+)`));
+  const match = body.match(new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r]*)`));
   return match?.[1] ?? null;
 };
 
@@ -398,25 +398,13 @@ const runScenario = async (
 
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
     await assertProjectPage(page);
-    const writerSectionHeadings = await page.locator('.writer-section-heading h3').allTextContents();
     // Meeting information is a labelled region without a visible heading since a1307b8.
-    assert.equal(writerSectionHeadings[0], '영상·음성 파일');
+    await page.getByRole('heading', { name: '영상·음성 파일', exact: true, level: 3 }).waitFor();
     await page.getByRole('region', { name: '회의 정보' }).waitFor({ timeout: 10000 });
     await page.locator('.writer-local-promise').getByText(LOCAL_PROMISE, { exact: true }).waitFor({ timeout: 10000 });
     const titleInput = page.getByLabel('회의 제목', { exact: true });
     await page.getByLabel('회의 목적', { exact: true }).fill('분석 중 중지와 취소 동작 확인');
-    // Combine a selected glossary with a term left in the input field.
-    await page.getByRole('button', { name: '참석자·주요 용어 (선택)' }).click();
-    await page.getByLabel('참석자 (선택)').fill('김수산, 이자원');
-    await page.getByRole('button', { name: '새 용어집', exact: true }).click();
-    const glossaryDialog = page.getByRole('dialog', { name: '새 용어집' });
-    await glossaryDialog.getByLabel('용어집 이름').fill('분석 중지 실험');
-    await glossaryDialog.getByRole('button', { name: '용어 추가' }).click();
-    await glossaryDialog.getByRole('textbox', { name: '용어 1', exact: true }).fill('연근해 자원조사');
-    await glossaryDialog.getByRole('button', { name: '저장', exact: true }).click();
-    await glossaryDialog.waitFor({ state: 'hidden' });
-    const keyTermInput = page.getByLabel('주요 용어 (선택)');
-    await keyTermInput.fill('수산과학원');
+    assert.equal(await page.getByText('용어집 (선택)', { exact: true }).count(), 0);
     const fileChooserPromise = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: /영상 또는 음성 파일 선택/ }).press('Enter');
     const fileChooser = await fileChooserPromise;
@@ -491,6 +479,16 @@ const runScenario = async (
     assert.equal(await titleInput.inputValue(), `${action} 분석 중지 테스트`, 'removing a file should preserve a user-edited title');
     await page.setInputFiles('#meeting-file-input', fixture.path);
     assert.equal(await titleInput.inputValue(), `${action} 분석 중지 테스트`, 'replacing a file should preserve a user-edited title');
+    await page.getByText('용어집 (선택)', { exact: true }).click();
+    await page.getByRole('button', { name: '새 용어집', exact: true }).click();
+    const glossaryDialog = page.getByRole('dialog', { name: '새 용어집' });
+    await glossaryDialog.getByLabel('용어집 이름').fill('분석 중지 실험');
+    for (const [index, term] of ['연근해 자원조사', '수산과학원'].entries()) {
+      await glossaryDialog.getByRole('button', { name: '용어 추가' }).click();
+      await glossaryDialog.getByRole('textbox', { name: `용어 ${index + 1}`, exact: true }).fill(term);
+    }
+    await glossaryDialog.getByRole('button', { name: '저장', exact: true }).click();
+    await glossaryDialog.waitFor({ state: 'hidden' });
     await page.unroute('**/api/models/status');
     await page.route('**/api/models/status', async route => {
       markModelStatusRequested();
@@ -517,14 +515,14 @@ const runScenario = async (
     assert.equal(analyzeJobId, null, 'analysis request should wait for model status');
     releaseModelStatusResponse();
     await analyzeStarted;
-    // The analysis request carries both optional inputs; key terms travel as the reserved per-meeting glossary.
-    assert.equal(analyzeOptionalFields.participants, '김수산, 이자원');
+    // A new analysis has no manual participants; the selected glossary travels as the reserved per-meeting glossary.
+    assert.equal(analyzeOptionalFields.participants, '');
     assert.equal(analyzeOptionalFields.termGlossaries.length, 1);
     assert.equal(analyzeOptionalFields.termGlossaries[0].id, 'meeting-key-terms');
     assert.deepEqual(analyzeOptionalFields.termGlossaries[0].entries.map(entry => entry.canonical), ['연근해 자원조사', '수산과학원']);
     assert.deepEqual(analyzeOptionalFields.sttHotwords, ['연근해 자원조사', '수산과학원']);
     const runningDraft = (await readLocalStorageJson(page, 'analysisResumeDrafts') ?? []).find(draft => draft.jobId === analyzeJobId);
-    assert.equal(runningDraft?.participants, '김수산, 이자원', 'the resume draft keeps participants');
+    assert.equal(runningDraft?.participants, '');
     assert.deepEqual(runningDraft?.termGlossaries?.[0]?.entries?.map(entry => entry.canonical), ['연근해 자원조사', '수산과학원']);
     assert.deepEqual(runningDraft?.sttHotwords, ['연근해 자원조사', '수산과학원']);
     if (delayPartialDuringCancel) await partialRequested;
@@ -793,9 +791,12 @@ const runFailureScenario = async (browser, fixture) => {
 // leave its browser record and local resume progress untouched (API is mocked).
 const runAdmissionScenario = async (browser, fixture, action, { terminalFirst = false, existing = true, missingTerminal = false } = {}) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const legacyTerm = '연근해 자원조사';
   const draft = {
     jobId: 'admission-existing-job', title: '이전 진행분 보존', date: '2026-10-18T09:30',
-    meetingPurpose: '인수 전 중지 검사', participants: '', sourceFilename: fixture.name,
+    meetingPurpose: '인수 전 중지 검사', participants: '김수산, 이자원', sourceFilename: fixture.name,
+    termGlossaries: [{ id: 'meeting-key-terms', name: '해당 회의의 용어', entries: [{ canonical: legacyTerm, active: true }] }],
+    sttHotwords: [legacyTerm],
     sourceSize: fixture.size, sourceLastModified: fixture.lastModified, status: 'stopped', stage: 'stopped',
     completedChunkCount: 2, lastProgress: 42, lastMessage: 'Transcribing chunk 2/4...',
     resumeEligible: true, createdAt: '2026-10-18T00:30:00.000Z', updatedAt: '2026-10-18T00:35:00.000Z',
@@ -807,6 +808,7 @@ const runAdmissionScenario = async (browser, fixture, action, { terminalFirst = 
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   let analyzeJobId;
+  let resumedMetadata;
   let deletes = 0;
   let markAnalyze;
   const analyzeStarted = new Promise(resolve => { markAnalyze = resolve; });
@@ -836,16 +838,26 @@ const runAdmissionScenario = async (browser, fixture, action, { terminalFirst = 
       job_id: draft.jobId, status: 'stopped', stage: 'stopped', resume_supported: true, active: false,
       completed_chunk_count: 2, last_progress: { progress: 42, message: draft.lastMessage, status: 'stopped' },
     }] : [] }) }));
-    await page.route('**/api/analyze/resume-candidates', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
-      recommended_job_id: existing ? draft.jobId : null,
-      candidates: existing ? [{ job_id: draft.jobId, stage: 'stopped', active: false, resume_supported: true, chunk_count: 4, completed_chunk_count: 2 }] : [],
-    }) }));
+    await page.route('**/api/analyze/resume-candidates', route => {
+      const requestedTerms = route.request().postDataJSON()?.stt_hotwords;
+      const termsMatch = requestedTerms?.length === 1 && requestedTerms[0] === legacyTerm;
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+        recommended_job_id: existing ? draft.jobId : null,
+        candidates: existing ? [{ job_id: draft.jobId, stage: 'stopped', active: false, resume_supported: true, chunk_count: 4, completed_chunk_count: 2, stt_hotwords_match: termsMatch }] : [],
+      }) });
+    });
     await page.route(/\/api\/analyze\/drafts\/[^/]+$/, route => {
       deletes += 1;
       return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
     });
     await page.route('**/api/analyze', async route => {
-      analyzeJobId = multipartField(route.request().postDataBuffer().toString('utf8'), 'job_id');
+      const body = route.request().postDataBuffer().toString('utf8');
+      analyzeJobId = multipartField(body, 'job_id');
+      resumedMetadata = {
+        participants: multipartField(body, 'participants'),
+        termGlossaries: JSON.parse(multipartField(body, 'term_glossaries') ?? 'null'),
+        sttHotwords: JSON.parse(multipartField(body, 'stt_hotwords') ?? 'null'),
+      };
       markAnalyze();
       await analyzeCanFinish;
       const status = action === 'stop' ? 'stopped' : 'cancelled';
@@ -876,7 +888,8 @@ const runAdmissionScenario = async (browser, fixture, action, { terminalFirst = 
           tx.oncomplete = () => { db.close(); resolve(); };
           tx.onerror = () => reject(tx.error);
         };
-      }), { id: draft.jobId, jobId: draft.jobId, title: draft.title, date: draft.date, participants: '',
+      }), { id: draft.jobId, jobId: draft.jobId, title: draft.title, date: draft.date, participants: draft.participants,
+        termGlossaries: draft.termGlossaries, sttHotwords: draft.sttHotwords,
         summary: '이전 요약 보존', segments: [{ start: '00:00', end: '00:02', speaker: 'SPEAKER_00', text: '이전 대화록 보존' }],
         speakerLabels: { SPEAKER_00: '기존 참석자' }, analysisStatus: 'diarization_stopped', createdAt: draft.createdAt, updatedAt: draft.updatedAt });
       await page.getByRole('button', { name: /이어서 할 분석 1건/ }).click();
@@ -893,9 +906,17 @@ const runAdmissionScenario = async (browser, fixture, action, { terminalFirst = 
     });
     const beforeDrafts = await readLocalStorageJson(page, 'analysisResumeDrafts') ?? [];
     const beforeMeetings = await readMeetings();
-    await page.locator('.writer-start-button').click();
+    await Promise.all([
+      page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/analyze', { timeout: 15000 }),
+      page.locator('.writer-start-button').click(),
+    ]);
     await analyzeStarted;
-    if (existing) assert.equal(analyzeJobId, draft.jobId);
+    if (existing) {
+      assert.equal(analyzeJobId, draft.jobId);
+      assert.equal(resumedMetadata.participants, draft.participants);
+      assert.deepEqual(resumedMetadata.termGlossaries?.[0]?.entries?.map(entry => entry.canonical), [legacyTerm]);
+      assert.deepEqual(resumedMetadata.sttHotwords, draft.sttHotwords);
+    }
     await page.getByRole('button', { name: '중지/취소', exact: true }).click();
     await page.locator('.analysis-stop-panel').getByRole('button', { name: action === 'stop'
       ? '이어하기 기록을 남기고 분석 중지' : '진행 중 기록을 끝내고 분석 취소' }).click();

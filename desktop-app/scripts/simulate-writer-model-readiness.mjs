@@ -465,7 +465,7 @@ const verifyDesktopStatusRow = async (browser) => {
     await page.clock.runFor(11_000);
     await waitForRowState(page, 'models-missing');
     assert.deepEqual(await readRow(page), {
-      state: 'models-missing', title: '모델을 받아야 분석할 수 있습니다', message: null, buttons: ['문제해결'],
+      state: 'models-missing', title: '음성 인식 모델이 필요합니다', message: null, buttons: ['음성 인식 모델 받기'],
     });
     await assertDesktopSurfaces();
 
@@ -549,12 +549,12 @@ const verifyDesktopStatusRow = async (browser) => {
     await startButtonOf(page).click();
     await waitForRowState(page, 'required-fields');
     assert.deepEqual(await readRow(page), {
-      state: 'required-fields', title: '필수 항목이 비어 있습니다', message: null, buttons: ['문제해결'],
+      state: 'required-fields', title: '필수 항목이 비어 있습니다', message: '회의 제목, 회의 목적', buttons: ['문제해결'],
     });
     await page.waitForFunction(() => document.activeElement?.id === 'meeting-title');
     assert.equal(await page.locator('#writer-form-error').count(), 1, 'one list, in the status line');
     assert.equal(await page.locator('#writer-form-error').textContent(), '회의 제목, 회의 목적');
-    assert.match(await page.locator('#writer-form-error').getAttribute('class'), /(?:^|\s)sr-only(?:\s|$)/, 'the required-field list stays available to assistive technology without visible helper copy');
+    await page.locator('#writer-form-error').waitFor({ state: 'visible' });
     assert.equal(await page.locator('#meeting-title').getAttribute('aria-describedby'), 'writer-form-error');
     await rowOf(page).getByRole('button', { name: '문제해결', exact: true }).click();
     await page.waitForFunction(() => document.activeElement?.id === 'meeting-title');
@@ -871,12 +871,13 @@ const run = async () => {
     const state = await installRoutes(page);
     await page.goto(APP_URL, { waitUntil: 'networkidle', timeout: PAGE_GOTO_TIMEOUT_MS });
 
-    // One uniform recovery action opens model preparation without an unusable analysis action.
+    // The direct speech-model action opens model preparation without an unusable analysis action.
     await waitForRowState(page, 'models-missing');
     assert.deepEqual(await readRow(page), {
-      state: 'models-missing', title: '모델을 받아야 분석할 수 있습니다', message: null, buttons: ['문제해결'],
+      state: 'models-missing', title: '음성 인식 모델이 필요합니다', message: null, buttons: ['음성 인식 모델 받기'],
     });
-    assert.equal(await rowOf(page).getByRole('button', { name: '문제해결', exact: true }).count(), 1);
+    const speechModelAction = rowOf(page).getByRole('button', { name: '음성 인식 모델 받기', exact: true });
+    assert.equal(await speechModelAction.count(), 1);
     assert.equal(await page.getByRole('button', { name: '모델 준비', exact: true }).count(), 0);
     assert.equal(await page.getByText('models 폴더', { exact: false }).count(), 0, 'the writer should not mention the models folder');
     assert.equal(await startButtonOf(page).count(), 0, 'missing models show only their recovery action');
@@ -892,7 +893,7 @@ const run = async () => {
     assert.equal(await startButtonOf(page).count(), 0, 'selecting a file does not show analysis start while required models are missing');
     await assertNoOldSurfaces(page);
 
-    await rowOf(page).getByRole('button', { name: '문제해결', exact: true }).click();
+    await speechModelAction.click();
     const integratedSettings = page.locator('#settings-general-panel');
     await integratedSettings.waitFor({ state: 'visible', timeout: 10000 });
     assert.equal(await page.getByRole('dialog').getByRole('tab').count(), 0, 'model guidance opens integrated settings');
@@ -902,10 +903,10 @@ const run = async () => {
 
     await page.keyboard.press('Escape');
     await page.getByRole('dialog').waitFor({ state: 'detached' });
-    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '문제해결');
+    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '음성 인식 모델 받기');
 
     const prepareModel = async () => {
-      await rowOf(page).getByRole('button', { name: '문제해결', exact: true }).click();
+      await speechModelAction.click();
       const dialog = page.getByRole('dialog');
       await dialog.locator('#settings-analysis-models').waitFor();
       state.ready = true;
@@ -939,7 +940,7 @@ const run = async () => {
     // settings event is sent, and the line clears within one slow interval.
     state.ready = false;
     await page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
-    await rowOf(page).getByRole('button', { name: '문제해결', exact: true }).waitFor({ timeout: 10000 });
+    await speechModelAction.waitFor({ timeout: 10000 });
     await page.evaluate(() => {
       window.__readinessEvents = 0;
       window.addEventListener('focus', () => { window.__readinessEvents += 1; });

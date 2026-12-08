@@ -257,7 +257,7 @@ for (const overrides of [
 }
 assert.deepEqual(selectWriterStatusRow(rowInput({
   readinessState: 'missing-models', missingModels: [sttMissing], canOpenTroubleshooting: true,
-})).actions, [{ kind: 'models', label: '모델 받기' }], 'known missing models go directly to model preparation');
+})).actions, [{ kind: 'speech-model', label: '음성 인식 모델 받기' }], 'confirmed missing speech model goes directly to model preparation');
 const diarizationMissing = { key: 'diarization', label: 'pyannote', downloadable: false };
 const readyRow = selectWriterStatusRow(rowInput({}));
 assert.deepEqual(
@@ -312,10 +312,16 @@ const modelsRow = selectWriterStatusRow(rowInput({
 }));
 assert.deepEqual(
   [modelsRow.state, modelsRow.tone, modelsRow.title, modelsRow.message, modelsRow.help],
-  ['models-missing', 'info', '모델을 받아야 분석할 수 있습니다', '음성 인식, 참석자 구분', null],
-  'a downloadable model is named first, as a list without a period, even with a GPU problem',
+  ['models-missing', 'info', '음성 인식 모델이 필요합니다', null, null],
+  'the missing speech model comes first even when speaker separation and GPU are also blocked',
 );
-assert.deepEqual(modelsRow.actions, [{ kind: 'models', label: '모델 받기' }]);
+assert.deepEqual(getWriterVisibleActions(modelsRow), [{ kind: 'speech-model', label: '음성 인식 모델 받기' }]);
+assert.deepEqual(getWriterVisibleActions(selectWriterStatusRow(rowInput({
+  readinessState: 'missing-models', missingModels: [{ ...diarizationMissing, downloadable: true }],
+}))), [{ kind: 'models', label: '문제해결' }], 'other downloadable models keep the ordinary recovery action');
+assert.equal(selectWriterStatusRow(rowInput({
+  readinessState: 'missing-models', missingModels: [{ ...sttMissing, downloadable: false }],
+})).state, 'models-reinstall', 'a model unavailable for download keeps the repair path');
 assert.deepEqual(selectWriterStatusRow(rowInput({
   readinessState: 'missing-models', missingModels: [sttMissing], canOpenModelSettings: false,
 })).actions, [], 'no button that cannot open Settings');

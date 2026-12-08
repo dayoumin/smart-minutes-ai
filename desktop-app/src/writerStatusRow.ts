@@ -12,6 +12,7 @@ import type {
 
 export type WriterStatusActionKind =
     | LocalEngineConnectionAction
+    | 'speech-model'
     | 'models'
     | 'device'
     | 'diarization'
@@ -38,6 +39,8 @@ export const isWriterSetupRow = (row: WriterStatusRow): boolean =>
 
 export const getWriterVisibleActions = (row: WriterStatusRow): WriterStatusAction[] => {
     if (isWriterSetupRow(row)) return row.actions;
+    const speechSetup = row.actions.find(candidate => candidate.kind === 'speech-model');
+    if (speechSetup) return [speechSetup];
     const action = row.actions.find(candidate => candidate.kind === 'troubleshoot')
         ?? [...row.actions].reverse().find(candidate => !candidate.disabled)
         ?? row.actions.at(-1);
@@ -227,6 +230,15 @@ const selectReadinessRow = (input: SelectWriterStatusRowInput): WriterStatusRow 
     }
 
     const missing = input.missingModels;
+    if (missing.some(model => model.key === 'stt_faster_whisper' && model.downloadable)) {
+        return readinessRow({
+            state: 'models-missing',
+            tone: 'info',
+            title: '음성 인식 모델이 필요합니다',
+            message: null,
+            actions: input.canOpenModelSettings ? [{ kind: 'speech-model', label: '음성 인식 모델 받기' }] : [],
+        });
+    }
     // A model Settings can download is fixed first, even when the GPU is also unusable.
     if (missing.some(model => model.downloadable)) {
         return readinessRow({

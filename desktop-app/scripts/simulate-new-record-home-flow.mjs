@@ -170,15 +170,34 @@ const meetingAt = (id, title, time, meetingPurpose = '') => {
   };
 };
 
+const glossaryDisclosureOf = page => page.getByText('용어집 (선택)', { exact: true });
+
+const assertManualFieldsAbsent = async page => {
+  assert.equal(await page.locator('#meeting-participants, #meeting-key-terms').count(), 0);
+  assert.equal(await page.getByRole('button', { name: /참석자·주요 용어/ }).count(), 0);
+};
+
 const runEmptyHomeScene = async browser => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await context.addInitScript(() => localStorage.setItem('writerOptionalInfoOpen', '1'));
   const page = await context.newPage();
+  let analysisRequests = 0;
+  await page.route('**/api/**', route => route.fulfill({ status: 404, json: {} }));
   await installBaseRoutes(page);
+  await page.route('**/api/analyze/draft-statuses', route => route.fulfill({ json: { drafts: [] } }));
+  await page.route('**/api/analyze/resume-candidates', route => route.fulfill({ json: { candidates: [] } }));
+  await page.route('**/api/analyze/preflight', route => route.fulfill({ json: { ok: true, level: 'ok', reason: 'enough_storage' } }));
+  await page.route('**/api/analyze', route => {
+    analysisRequests += 1;
+    return route.fulfill({ status: 400, json: { detail: '외부 전송 없이 분석 요청을 확인했습니다.' } });
+  });
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor({ timeout: 10000 });
     assert.equal(await page.locator('.ocean-backdrop, .start-workspace, [data-shell-variant]').count(), 0);
     assert.equal(await page.getByRole('button', { name: `${BRAND_NAME} 첫 화면` }).getAttribute('aria-current'), 'page');
+    await page.locator('.writer-header').getByText('* 필수 입력', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: '데스크톱 앱 받기', exact: true }).count(), 0);
     // Saved records are listed only in the sidebar, even when the work area is empty.
     assert.equal(await page.getByRole('region', { name: '최근 회의록' }).count(), 0);
     assert.equal(await page.locator('.recent-meeting-row, .writer-recovery').count(), 0);
@@ -196,22 +215,18 @@ const runEmptyHomeScene = async browser => {
       assert.ok(layout.date.width >= 190 && layout.dateOverflow <= 1 && layout.date.right <= layout.info.right, 'date and time input fits without clipping');
       assert.equal(await page.locator('.writer-work-column .writer-local-promise').count(), 1, 'privacy guidance belongs to the file work area');
       await assertNoHorizontalOverflow(page);
-      const optional = page.getByRole('button', { name: '참석자·주요 용어 (선택)' });
-      await optional.click();
-      await assertLongTermFits(page);
-      // Typing the term scrolls the short 1024x768 workspace; compare positions at the same scroll offset.
-      await page.locator('.barorok-workspace').evaluate(element => element.scrollTo(0, 0));
-      await settleHomePaint(page);
-      const expanded = await readHomeLayout(page);
-      assert.deepEqual(expanded.drop, layout.drop, 'opening optional information does not move file selection');
-      assert.deepEqual(expanded.cta, layout.cta, 'opening optional information does not move analysis start');
-      await page.getByRole('button', { name: '참석자·주요 용어 접기' }).click();
+      await assertManualFieldsAbsent(page);
+      assert.equal(await glossaryDisclosureOf(page).count(), 0, 'the prior open preference does not put glossary controls on the first screen');
     }
 
     // Missing input is a recoverable validation action, never an unreachable disabled button.
     await page.getByLabel('회의 제목', { exact: true }).fill('');
     await page.getByLabel('일시', { exact: true }).fill('');
     await page.getByLabel('회의 목적', { exact: true }).fill('');
+    const requiredIds = ['meeting-title', 'meeting-date', 'meeting-purpose', 'meeting-file-input'];
+    for (const id of requiredIds) {
+      assert.deepEqual(await page.locator(`#${id}`).evaluate(input => [input.required, input.validity.valueMissing]), [true, true]);
+    }
     assert.equal(await page.getByRole('button', { name: '분석 시작', exact: true }).count(), 0, 'choose a file before offering analysis');
     await page.setInputFiles('#meeting-file-input', homeAudioFixture());
     await page.getByLabel('회의 제목', { exact: true }).fill('');
@@ -221,17 +236,23 @@ const runEmptyHomeScene = async browser => {
     await start.click();
     await page.locator('.writer-action-row[data-state="required-fields"]').waitFor();
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'meeting-title');
-    const missing = await page.locator('#writer-form-error').innerText();
-    assert.ok(missing.indexOf('회의 제목') < missing.indexOf('일시') && missing.indexOf('일시') < missing.indexOf('회의 목적'), 'missing-field message follows the new reading order after file selection');
+    const missing = page.locator('#writer-form-error');
+    await missing.waitFor({ state: 'visible' });
+    assert.equal(await missing.innerText(), '회의 제목, 일시, 회의 목적', 'missing fields are visible in reading order');
+    assert.equal(await page.locator('#meeting-title').getAttribute('aria-describedby'), 'writer-form-error');
     await page.getByLabel('회의 제목', { exact: true }).fill('두 열 입력 검증');
     await start.click();
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'meeting-date');
+    assert.equal(await missing.innerText(), '일시, 회의 목적');
     await page.getByLabel('일시', { exact: true }).fill('2026-10-23T10:00');
     await start.click();
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'meeting-purpose');
+    assert.equal(await missing.innerText(), '회의 목적');
     await page.getByLabel('회의 목적', { exact: true }).fill('입력 순서 확인');
+    await missing.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'weekly-meeting.wav 제거', exact: true }).click();
     assert.equal(await start.count(), 0, 'removing the file removes analysis start');
+    assert.equal(analysisRequests, 0, 'missing input never reaches the analysis API');
 
     // Below 1200px the navigation is a top bar, so the 50rem writer container stacks only below ~848px.
     await page.setViewportSize({ width: 820, height: 768 });
@@ -239,6 +260,11 @@ const runEmptyHomeScene = async browser => {
     const stacked = await readHomeLayout(page);
     assert.ok(stacked.info.bottom <= stacked.work.top + 1, 'below the supported two-column threshold the information stacks above the file area');
     await assertNoHorizontalOverflow(page);
+    await page.setInputFiles('#meeting-file-input', homeAudioFixture());
+    const response = page.waitForResponse(candidate => candidate.request().method() === 'POST' && new URL(candidate.url()).pathname === '/api/analyze');
+    await start.click();
+    assert.ok((await response).request().postDataBuffer()?.length, 'a complete form sends an analysis request');
+    assert.equal(analysisRequests, 1);
     console.log('ok - new-record home keeps desktop columns, stable work controls, validation order and narrow fallback');
   } finally {
     await context.close();
@@ -275,16 +301,12 @@ const homeAudioFixture = () => {
   return { name: 'weekly-meeting.wav', mimeType: 'audio/wav', buffer: audio };
 };
 
-const assertLongTermFits = async page => {
-  const term = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCD';
-  const input = page.getByLabel('주요 용어 (선택)');
-  await input.fill(term);
-  await input.press('Enter');
+const assertLongTermFits = async (page, term) => {
   await page.getByRole('button', { name: `${term} 용어 삭제`, exact: true }).waitFor();
   const metrics = await page.evaluate(() => {
-    const field = document.querySelector('.writer-term-input');
     const info = document.querySelector('.writer-info-column');
     const chip = document.querySelector('.writer-term-chip');
+    const field = chip.parentElement;
     const remove = chip.querySelector('button');
     const fieldRect = field.getBoundingClientRect(), infoRect = info.getBoundingClientRect(), chipRect = chip.getBoundingClientRect(), removeRect = remove.getBoundingClientRect();
     const hit = document.elementFromPoint(removeRect.left + removeRect.width / 2, removeRect.top + removeRect.height / 2);
@@ -300,8 +322,6 @@ const assertLongTermFits = async page => {
   console.log(`40-character term layout: ${JSON.stringify(metrics)}`);
   assert.ok(metrics.fieldOverflow <= 1 && metrics.railOverflow <= 1 && metrics.chipInside && metrics.removeInside && metrics.removeReachable,
     `a supported 40-character term and its delete action must fit the information column: ${JSON.stringify(metrics)}`);
-  await page.getByRole('button', { name: `${term} 용어 삭제`, exact: true }).click();
-  assert.equal(await page.evaluate(() => document.activeElement?.id), 'meeting-key-terms');
 };
 
 const runLongTermScene = async browser => {
@@ -311,33 +331,30 @@ const runLongTermScene = async browser => {
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor();
-    await page.getByRole('button', { name: '참석자·주요 용어 (선택)' }).click();
-    await assertLongTermFits(page);
-    console.log('ok - the 40-character term and its delete action fit the information column');
-    const termInput = page.getByLabel('주요 용어 (선택)');
+    assert.equal(await glossaryDisclosureOf(page).count(), 0);
+    await page.setInputFiles('#meeting-file-input', homeAudioFixture());
+    await glossaryDisclosureOf(page).click();
+    await assertManualFieldsAbsent(page);
     const chips = page.locator('.writer-term-chip');
-    await termInput.pressSequentially('A2,');
-    await termInput.press('Enter');
-    assert.deepEqual(await chips.allTextContents(), ['A2'], 'Enter commits a term without its trailing separator');
-    await page.getByRole('button', { name: 'A2 용어 삭제', exact: true }).click();
-    await termInput.pressSequentially('1,000,');
-    await termInput.press('Tab');
-    assert.deepEqual(await chips.allTextContents(), ['1,000']);
-
+    const longTerm = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCD';
     const addGlossary = page.getByRole('button', { name: '새 용어집', exact: true });
     await addGlossary.click();
     const dialog = page.getByRole('dialog', { name: '새 용어집' });
     await dialog.getByLabel('용어집 이름').fill('기술 회의');
     await dialog.getByRole('button', { name: '용어 추가' }).click();
-    await dialog.getByRole('textbox', { name: '용어 1', exact: true }).fill('1,000톤');
+    await dialog.getByRole('textbox', { name: '용어 1', exact: true }).fill(longTerm);
+    await dialog.getByRole('button', { name: '용어 추가' }).click();
+    await dialog.getByRole('textbox', { name: '용어 2', exact: true }).fill('1,000톤');
     await dialog.getByRole('button', { name: '저장', exact: true }).click();
     await dialog.waitFor({ state: 'hidden' });
     const glossary = page.getByRole('combobox', { name: '용어집', exact: true });
     assert.equal(await glossary.locator('option:checked').textContent(), '기술 회의');
-    assert.deepEqual(await chips.allTextContents(), ['1,000톤', '1,000']);
-    await page.getByRole('button', { name: '1,000톤 용어 삭제', exact: true }).click();
-    assert.deepEqual(await chips.allTextContents(), ['1,000']);
-    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('meetingTermGlossaries'))[0].entries[0].canonical), '1,000톤');
+    assert.deepEqual(await chips.allTextContents(), [longTerm, '1,000톤']);
+    await assertLongTermFits(page, longTerm);
+    await page.getByRole('button', { name: `${longTerm} 용어 삭제`, exact: true }).click();
+    assert.deepEqual(await chips.allTextContents(), ['1,000톤']);
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), '용어집');
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('meetingTermGlossaries'))[0].entries.map(entry => entry.canonical)), [longTerm, '1,000톤']);
 
     await page.getByRole('button', { name: '용어집 편집', exact: true }).click();
     const editor = page.getByRole('dialog', { name: '용어집 편집' });
@@ -345,7 +362,7 @@ const runLongTermScene = async browser => {
     await editor.getByRole('button', { name: '저장', exact: true }).click();
     await editor.waitFor({ state: 'hidden' });
     assert.equal(await glossary.locator('option:checked').textContent(), '수정한 기술 회의');
-    assert.deepEqual(await chips.allTextContents(), ['1,000'], 'saving the same glossary preserves an excluded term');
+    assert.deepEqual(await chips.allTextContents(), ['1,000톤'], 'saving the same glossary preserves an excluded term');
     await page.getByRole('button', { name: '용어집 편집', exact: true }).click();
     await editor.getByRole('textbox', { name: '용어 1', exact: true }).fill('A-007');
     await page.evaluate(() => {
@@ -360,9 +377,15 @@ const runLongTermScene = async browser => {
     assert.equal(await editor.getByRole('textbox', { name: '용어 1', exact: true }).inputValue(), 'A-007');
     await page.keyboard.press('Escape');
     await editor.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'weekly-meeting.wav 제거', exact: true }).click();
+    assert.equal(await glossaryDisclosureOf(page).count(), 0);
     await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor();
+    assert.equal(await glossaryDisclosureOf(page).count(), 0);
+    await page.setInputFiles('#meeting-file-input', homeAudioFixture());
+    await glossaryDisclosureOf(page).click();
     await glossary.selectOption({ label: '수정한 기술 회의' });
-    assert.deepEqual(await chips.allTextContents(), ['1,000톤']);
+    assert.deepEqual(await chips.allTextContents(), [longTerm, '1,000톤']);
     await page.getByRole('button', { name: '용어집 편집', exact: true }).click();
     await editor.getByRole('button', { name: '삭제', exact: true }).click();
     await editor.getByRole('button', { name: '용어집 삭제 확인' }).click();
@@ -410,11 +433,13 @@ const runIHomeLayoutScene = async browser => {
             };
             return {
               info: rect('.writer-info-column'), content: rect('.writer-upload-layout'), upload: rect('.writer-upload-section'), guide: rect('.writer-privacy'),
+              file: rect('.file-drop-zone, .selected-file-card'),
               action: rect('.writer-action-row'), cta: rect('.writer-action-buttons'), status: rect('.writer-status-line'),
             };
           });
           assert.ok(Math.abs(layout.info.width - 248) <= 1, 'metadata reserves 224px for inputs and 24px padding');
-          assert.ok(layout.upload.bottom <= layout.action.top + 1, 'file selection and analysis action stay connected');
+          const fileActionGap = layout.action.top - layout.file.bottom;
+          assert.ok(fileActionGap > 0 && fileActionGap <= 32, 'analysis follows the file controls without overlap');
           if (viewport.width >= 1440) {
             assert.ok(layout.upload.width > layout.guide.width && layout.guide.width === 288, 'the illustration supports the wider upload column');
             assert.ok(Math.abs(layout.guide.left - layout.upload.right - 32) <= 1, 'the PC illustration sits on the right with a stable gap');
@@ -439,9 +464,11 @@ const runIHomeLayoutScene = async browser => {
             `the picture has symmetric side margins and equally spaced processing nodes: ${JSON.stringify(balance)}`);
           await guidance.getByText('회의 요약', { exact: false }).waitFor();
           for (const id of ['meeting-title', 'meeting-date', 'meeting-purpose']) {
-            assert.equal(await page.locator(`label[for="${id}"] .writer-required-mark`).innerText(), '필수');
+            assert.equal(await page.locator(`label[for="${id}"] sup.writer-required-mark`).innerText(), '*');
             assert.equal(await page.locator(`#${id}`).getAttribute('aria-required'), 'true');
           }
+          assert.equal(await page.locator('.writer-upload-section h3 sup.writer-required-mark').innerText(), '*');
+          assert.equal(await page.locator('#meeting-file-input').getAttribute('aria-required'), 'true');
           if (!hasFile) await page.getByText('최대 2시간', { exact: true }).waitFor();
           assert.equal(await guidance.getByText('영상·음성 파일과 대화록을 외부 AI 서버로 보내지 않습니다.', { exact: true }).count(), 0, 'the approved layout omits the subtitle');
           assert.equal(await guidance.getByRole('button', { name: '처리·보관 방식 자세히', exact: true }).count(), 0, 'the persistent details link is removed');
@@ -462,11 +489,18 @@ const runIHomeLayoutScene = async browser => {
             });
             assert.ok(filename.overflow > 0 && filename.textOverflow === 'ellipsis' && filename.overflowX === 'hidden', 'long names stay available in title while visually truncated');
           }
-          const beforeOptional = await readHomeLayout(page);
-          await page.getByRole('button', { name: '참석자·주요 용어 (선택)' }).click();
-          const afterOptional = await readHomeLayout(page);
-          assert.deepEqual(afterOptional.cta, beforeOptional.cta, 'optional inputs do not move analysis start');
-          await page.getByRole('button', { name: '참석자·주요 용어 접기' }).click();
+          await assertManualFieldsAbsent(page);
+          const glossaryDisclosure = glossaryDisclosureOf(page);
+          assert.equal(await glossaryDisclosure.count(), hasFile ? 1 : 0, 'glossary options follow file selection');
+          if (hasFile) {
+            const beforeGlossary = await readHomeLayout(page);
+            await glossaryDisclosure.click();
+            await page.getByRole('combobox', { name: '용어집', exact: true }).waitFor();
+            await page.locator('.barorok-workspace').evaluate(element => element.scrollTo(0, 0));
+            const afterGlossary = await readHomeLayout(page);
+            assert.deepEqual(afterGlossary.cta, beforeGlossary.cta, 'glossary options do not move analysis start');
+            await glossaryDisclosure.click();
+          }
           if (process.env.NEW_RECORD_HOME_SCREENSHOTS) {
             await mkdir(process.env.NEW_RECORD_HOME_SCREENSHOTS, { recursive: true });
             await settleHomePaint(page);
@@ -745,68 +779,8 @@ const runPrivacyNoteWithoutEngineScene = async browser => {
     await settleHomePaint(page);
     console.log('ok - new-record home keeps the local processing note without a repeated details link');
 
-    // 참석자·주요 용어 fold beside the 회의 정보 heading: closed by default, so the form keeps its height.
-    const optionalToggle = page.getByRole('button', { name: '참석자·주요 용어 (선택)' });
-    assert.equal(await optionalToggle.getAttribute('aria-expanded'), 'false');
-    assert.equal(await page.getByLabel('참석자 (선택)').isVisible(), false, 'optional fields start folded');
-    const readStartPosition = () => page.evaluate(() => {
-      const button = document.querySelector('.writer-action-buttons');
-      const scrollingAncestors = [];
-      let parent = button.parentElement;
-      while (parent) {
-        if (parent.scrollTop) scrollingAncestors.push({ className: parent.className, scrollTop: parent.scrollTop });
-        parent = parent.parentElement;
-      }
-      const bottom = Math.round(button.getBoundingClientRect().bottom);
-      return { bottom, scrollingAncestors, contentBottom: bottom + scrollingAncestors.reduce((sum, ancestor) => sum + ancestor.scrollTop, 0) };
-    });
-    const startPositionFolded = await readStartPosition();
-    const startBottomFolded = startPositionFolded.bottom;
-    await optionalToggle.click();
-    const foldButton = page.getByRole('button', { name: '참석자·주요 용어 접기' });
-    assert.equal(await foldButton.getAttribute('aria-expanded'), 'true');
-    assert.equal(await page.evaluate(() => Math.round(document.querySelector('.writer-action-buttons').getBoundingClientRect().bottom)), startBottomFolded, 'expanding optional inputs leaves the work action in place');
-    assert.equal(await page.evaluate(() => window.localStorage.getItem('writerOptionalInfoOpen')), '1');
-    await page.getByLabel('참석자 (선택)').fill('김수산, 이자원, 박해양');
-    const keyTermInput = page.getByLabel('주요 용어 (선택)');
-    await keyTermInput.fill('연근해 자원조사');
-    await keyTermInput.press('Enter');
-    // A comma turns the text before it into a chip; a repeat is not added twice.
-    await keyTermInput.fill('수산과학원,연근해 자원조사,체장');
-    const chips = page.locator('.writer-term-chip');
-    assert.deepEqual(await chips.allTextContents(), ['연근해 자원조사', '수산과학원']);
-    assert.equal(await keyTermInput.inputValue(), '체장');
-    await keyTermInput.press('Enter');
-    assert.deepEqual(await chips.allTextContents(), ['연근해 자원조사', '수산과학원', '체장']);
-    // Backspace on an empty box removes the last chip; the x button removes a chosen one.
-    await keyTermInput.press('Backspace');
-    assert.deepEqual(await chips.allTextContents(), ['연근해 자원조사', '수산과학원']);
-    await page.getByRole('button', { name: '연근해 자원조사 용어 삭제' }).click();
-    assert.deepEqual(await chips.allTextContents(), ['수산과학원']);
-    assert.equal(await page.evaluate(() => document.activeElement?.id), 'meeting-key-terms', 'removing a chip keeps focus in the term box');
-    const toggleBox = await page.getByRole('button', { name: '참석자·주요 용어 접기' }).boundingBox();
-    assert.ok(toggleBox && toggleBox.height >= 24, `the toggle keeps a 24px target (${toggleBox?.height})`);
-    // Folding keeps the values and says what is inside instead of the plain label.
-    await foldButton.click();
-    const summaryToggle = page.getByRole('button', { name: '참석자 3명 · 용어 1개' });
-    assert.equal(await summaryToggle.getAttribute('aria-expanded'), 'false');
-    assert.equal(await page.getByRole('button', { name: '참석자·주요 용어 (선택)' }).count(), 0);
-    await settleHomePaint(page);
-    const startPositionRefolded = await readStartPosition();
-    console.log(`optional action position: ${JSON.stringify({ before: startPositionFolded, after: startPositionRefolded })}`);
-    assert.equal(startPositionRefolded.contentBottom, startPositionFolded.contentBottom,
-      'folding preserves the action layout while allowing browser focus scrolling');
-    assert.ok(startBottomFolded <= 720, `analysis start stays on the first 1280x720 screen while folded (${startBottomFolded})`);
-    // The open state is remembered for the next visit; typed values are not.
-    await summaryToggle.click();
-    // Clear the inputs first so the unsaved-input guard does not hold the reload.
-    await page.getByLabel('참석자 (선택)').fill('');
-    await page.getByRole('button', { name: '수산과학원 용어 삭제' }).click();
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '참석자·주요 용어 접기' }).waitFor({ timeout: 10000 });
-    assert.equal(await page.getByLabel('참석자 (선택)').inputValue(), '');
-    assert.equal(await page.locator('.writer-term-chip').count(), 0);
-    console.log('ok - new-record home folds optional participants and key terms');
+    await assertManualFieldsAbsent(page);
+    assert.equal(await glossaryDisclosureOf(page).count(), 0);
   } finally {
     await context.close();
   }
@@ -972,9 +946,8 @@ const runStartVisibilityScene = async browser => {
       await page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
       await waitState('models-missing');
       assert.equal(await start.count(), 0);
-      await assertAdjacentRecovery();
       await page.waitForFunction(() => document.activeElement?.id === 'writer-local-engine-requirement');
-      await page.locator('.writer-action-row').getByRole('button', { name: '문제해결', exact: true }).click();
+      await page.locator('.writer-upload-section').getByRole('button', { name: '음성 인식 모델 받기', exact: true }).click();
       const settings = page.getByRole('dialog', { name: '설정', exact: true });
       await settings.locator('#settings-analysis-models').waitFor();
       mode = 'ready';
@@ -1011,6 +984,12 @@ const run = async () => {
   const server = await startServer();
   const browser = await chromium.launch({ headless: true });
   try {
+    if (process.env.NEW_RECORD_HOME_SCENARIO === 'first-screen') {
+      await runEmptyHomeScene(browser);
+      await runIHomeLayoutScene(browser);
+      await runLongTermScene(browser);
+      return;
+    }
     if (process.env.NEW_RECORD_HOME_SCENARIO === 'start-visibility') {
       await runStartVisibilityScene(browser);
       return;

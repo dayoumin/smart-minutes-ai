@@ -108,6 +108,37 @@ const statusRowOf = page => page.locator('.writer-action-row');
 const statusOf = page => page.locator('#writer-local-engine-requirement');
 const rowState = page => statusRowOf(page).getAttribute('data-state');
 const isAriaDisabled = async locator => (await locator.getAttribute('aria-disabled')) === 'true';
+const whisperSetupAction = page => page.getByRole('button', { name: '음성 인식 모델 받기', exact: true });
+const assertWebWriterFirstScreen = async page => {
+  const header = page.locator('.writer-header');
+  await header.getByText('* 필수 입력', { exact: true }).waitFor();
+  assert.equal(await header.getByRole('button', { name: '데스크톱 앱 받기', exact: true }).count(), 0);
+  assert.equal(await header.getByRole('link', { name: '데스크톱 앱 받기', exact: true }).count(), 0);
+  assert.deepEqual(await page.locator('.writer-panel sup.writer-required-mark').allTextContents(), ['*', '*', '*', '*']);
+  assert.equal(await page.locator('#meeting-participants, #meeting-key-terms').count(), 0);
+  assert.equal(await page.getByRole('button', { name: /참석자·주요 용어/ }).count(), 0);
+};
+const dismissFirstVisitNotice = async page => {
+  const notice = page.getByRole('dialog', { name: '회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다' });
+  await notice.getByRole('button', { name: '시작하기', exact: true }).click();
+  await notice.waitFor({ state: 'hidden' });
+};
+const captureWhisperFirstVisit = async (page, action, modelState) => {
+  const screenshots = process.env.LOCAL_PROCESSING_SCREENSHOTS;
+  if (screenshots) await mkdir(screenshots, { recursive: true });
+  const originalViewport = page.viewportSize();
+  try {
+    for (const viewport of [originalViewport, { width: 860, height: 720 }]) {
+      await page.setViewportSize(viewport);
+      const bounds = await action.boundingBox();
+      assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= viewport.height,
+        `the first action fits the initial viewport with the Whisper model ${modelState} at ${viewport.width}px`);
+      if (screenshots) await page.screenshot({ path: join(screenshots, `whisper-${modelState}-${viewport.width}.png`), animations: 'disabled' });
+    }
+  } finally {
+    await page.setViewportSize(originalViewport);
+  }
+};
 const expectQuietReady = async (page, timeout = 15000) => {
   await page.waitForFunction(() => document.querySelector('.writer-action-row')?.dataset.state === 'ready', null, { timeout });
   assert.equal(await statusOf(page).getByText('이 PC와 연결됨', { exact: true }).count(), 0, 'normal readiness needs no connection notice');
@@ -250,7 +281,7 @@ const verifyDefaultWriterGuidance = async browser => {
           modelReady = false;
           holdAuthenticatedModels = false;
           releaseModels();
-          await rail.getByRole('button', { name: '문제해결', exact: true }).waitFor();
+          await whisperSetupAction(page).waitFor();
           assert.equal(await analyze.count(), 0, 'missing models expose only the model preparation action');
           assert.equal(await page.getByRole('button', { name: '준비 필요', exact: true }).count(), 0);
           modelReady = true;
@@ -372,14 +403,13 @@ const verifySummaryReadinessAfterPairing = async browser => {
   }
 };
 
-// A missing model offers the common recovery action, which opens the model settings directly (WR-2).
+// A confirmed missing Whisper model offers its setup action in the upload area on a fresh visit.
 const verifyMissingModelsAfterPairing = async browser => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(15000);
-  // The first-visit notice is covered by the main flow; this scenario starts from a returning browser.
-  await page.addInitScript(() => window.localStorage.setItem('localProcessingIntroSeen', '1'));
   const sessionToken = 'missing-models-ui-test-session-token';
   let modelInstalled = false;
+  let downloadRequests = 0;
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/api/**', route => {
@@ -398,7 +428,7 @@ const verifyMissingModelsAfterPairing = async browser => {
     if (path === '/api/probe') return json({
       product_id: 'barorok-local-engine', engine_version: '0.1.0-test', api_contract_version: 1,
       capabilities: ['analysis', 'model-management', 'meeting-storage', 'export'],
-      auth_state: 'pairing-required', pairing_available: true, update_required: false,
+      auth_state: 'pairing-required', pairing_available: true, pairing_mode: 'browser-connection', update_required: false,
     });
     if (path === '/api/pair/start') return json({ mode: 'browser-connection', pairing_id: 'missing-models-pairing', expires_in_seconds: 120 });
     if (path === '/api/pair/complete') {
@@ -408,43 +438,69 @@ const verifyMissingModelsAfterPairing = async browser => {
     if (path === '/api/settings') return json({});
     if (path === '/api/health') return json({ ok: true });
     if (path === '/api/analyze/draft-statuses') return json({ drafts: [] });
+    if (path === '/api/models/download-status') return json({ key: 'stt_faster_whisper', status: 'idle', active: false });
+    if (path === '/api/models/download') {
+      downloadRequests += 1;
+      return json({ detail: 'this regression does not request a real download' }, 400);
+    }
     return json({ detail: 'not used by missing-model regression' }, 404);
   });
   try {
-    await page.goto(APP_URL, { waitUntil: 'networkidle', timeout: PAGE_GOTO_TIMEOUT_MS });
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+    await dismissFirstVisitNotice(page);
     const rail = statusRowOf(page);
-    await rail.getByRole('button', { name: '문제해결', exact: true }).click();
     assert.equal(await page.getByLabel('연결 코드', { exact: true }).count(), 0);
-    const status = statusOf(page);
-    await status.getByText('모델을 받아야 분석할 수 있습니다', { exact: true }).waitFor({ timeout: 10000 });
+    const upload = page.locator('.writer-upload-section');
+    const action = whisperSetupAction(upload);
+    const picker = upload.locator('#meeting-file-drop');
+    await action.waitFor();
+    const firstLiveRegion = await statusOf(page).elementHandle();
     assert.equal(await rowState(page), 'models-missing');
-    assert.equal(await status.locator('.writer-status-message').count(), 0, 'the first screen shows only the issue title');
+    await upload.getByText('음성 인식 모델이 필요합니다', { exact: true }).waitFor();
+    assert.equal(await whisperSetupAction(page).count(), 1, 'there is one setup action');
+    assert.equal(await picker.isVisible(), false, 'the setup action takes the file picker position');
     assert.equal(await page.getByText('분석 준비 완료', { exact: true }).count(), 0, 'connected is not ready while a required model is missing');
-    assert.equal(await statusOf(page).getByText('이 PC와 연결됨', { exact: true }).count(), 0, 'only the first blocked step is named');
-    assert.equal(await page.getByText('준비할 모델', { exact: true }).count(), 0, 'no readiness banner below the form');
-    assert.equal(await page.locator('.status-banner').count(), 0);
-    assert.equal(await rail.getByRole('button', { name: '문제 해결 도움말' }).count(), 0, 'the common recovery action replaces a separate help popup');
-    assert.deepEqual(await rail.locator('.writer-status-actions > :is(button, a)').allInnerTexts(), ['문제해결']);
-    assert.equal(await rail.getByRole('button', { name: '문제해결', exact: true }).locator('svg.lucide-settings').count(), 1, 'recovery uses the shared settings icon');
+    assert.equal(await rail.getByRole('button', { name: '문제해결', exact: true }).count(), 0, 'the specific action replaces generic recovery');
     const start = rail.getByRole('button', { name: '분석 시작', exact: true });
     assert.equal(await start.count(), 0, 'missing models expose their recovery action without a start button');
     assert.equal(await page.getByRole('dialog', { name: '설정', exact: true }).count(), 0);
-    await rail.getByRole('button', { name: '문제해결', exact: true }).click();
+    await assertWebWriterFirstScreen(page);
+    await captureWhisperFirstVisit(page, action, 'missing');
+    await action.click();
     const settingsDialog = page.getByRole('dialog', { name: '설정', exact: true });
     await settingsDialog.waitFor({ state: 'visible', timeout: 10000 });
-    await settingsDialog.locator('#settings-analysis-models').waitFor();
+    await whisperSetupAction(settingsDialog.locator('#settings-analysis-models')).waitFor();
     await page.waitForFunction(() => document.activeElement?.closest('#settings-analysis-models') !== null);
     assert.equal(await settingsDialog.getByRole('tab').count(), 0, 'the common recovery action targets analysis models in the integrated settings');
     assert.equal(await rail.getByRole('button', { name: '다시 확인', exact: true }).count(), 0, 'a missing model has a download destination, not a retry');
     await settingsDialog.getByRole('button', { name: '설정 닫기', exact: true }).click();
+    await page.waitForFunction(() => document.activeElement?.hasAttribute('data-speech-model-action'));
+    assert.equal(downloadRequests, 0, 'the first screen opens settings without starting a download');
     modelInstalled = true;
     await expectQuietReady(page);
+    await picker.waitFor();
+    await page.waitForFunction(() => document.activeElement?.id === 'meeting-file-drop');
+    assert.equal(await firstLiveRegion.evaluate(node => node === document.getElementById('writer-local-engine-requirement')), true,
+      'the same live region reports both missing and ready states');
+    assert.equal(await action.count(), 0, 'confirmed installation clears the setup action');
     assert.equal(await start.count(), 0, 'readiness alone does not expose start before selecting a file');
+
+    // A new settings check can discover a missing model while focus is still on the file picker.
+    modelInstalled = false;
+    await page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
+    await action.waitFor();
+    await page.waitForFunction(() => document.activeElement?.hasAttribute('data-speech-model-action'));
+    assert.equal(await picker.isVisible(), false);
+    modelInstalled = true;
+    await expectQuietReady(page);
+    await picker.waitFor();
+    await page.waitForFunction(() => document.activeElement?.id === 'meeting-file-drop');
+
     await page.setInputFiles('#meeting-file-input', { name: 'prepared.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('model readiness fixture') });
     await start.waitFor({ state: 'visible' });
     assert.equal(await isAriaDisabled(start), false, 'a completed model installation is detected without a retry or focus event');
     assert.deepEqual(errors, []);
-    console.log('ok - missing models open model settings through the common recovery action');
+    console.log('ok - a fresh visit with missing Whisper offers model setup, then file selection after installation');
   } catch (error) {
     console.error('missing models body:', (await page.locator('body').innerText()).slice(0, 2000));
     throw error;
@@ -714,6 +770,7 @@ const verifyPermissionPromptWaitsForUser = async browser => {
       .waitFor({ timeout: PAGE_GOTO_TIMEOUT_MS });
     await status.getByText(`${withJosa(LOCAL_ENGINE_NAME, '이/가')} 필요합니다`, { exact: true }).waitFor();
     assert.equal(await rowState(page), 'intro', 'an undecided permission is not shown as a failure');
+    assert.equal(await whisperSetupAction(page).count(), 0, 'connection permission pending is not a confirmed missing model');
     assert.doesNotMatch(await rail.innerText(), /자동/, 'the first visit does not promise an automatic connection');
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await sleep(2500);
@@ -755,7 +812,6 @@ const verifyPermissionPromptWaitsForUser = async browser => {
 const verifyAutomaticEngineConnection = async browser => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(15000);
-  await page.addInitScript(() => window.localStorage.setItem('localProcessingIntroSeen', '1'));
   let starts = 0;
   let restores = 0;
   let browserToken;
@@ -782,24 +838,36 @@ const verifyAutomaticEngineConnection = async browser => {
       return json(grant);
     }
     if (path === '/api/models/status') return route.request().headers().authorization === `Bearer ${grant.session_token}`
-      ? json({ ready: true, models: [], errors: [] }) : json({}, 401);
+      ? json({ ready: true, models: [{ key: 'stt_faster_whisper', label: 'faster-whisper', required: true, installed: true, downloadable: true }], errors: [] })
+      : json({}, 401);
     if (path === '/api/health') return json({ ok: true });
     if (path === '/api/settings') return json({});
     if (path === '/api/analyze/draft-statuses') return json({ drafts: [] });
     return json({}, 404);
   });
   try {
-    await page.goto(APP_URL, { waitUntil: 'networkidle', timeout: PAGE_GOTO_TIMEOUT_MS });
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+    await dismissFirstVisitNotice(page);
     await expectQuietReady(page);
-    assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'BODY', 'a connection the page made itself does not move focus');
+    const picker = page.locator('#meeting-file-drop');
+    await picker.waitFor();
+    assert.equal(await whisperSetupAction(page).count(), 0, 'a confirmed installed model needs no setup action on the first visit');
+    assert.equal(await page.getByRole('dialog', { name: '설정', exact: true }).count(), 0);
+    await assertWebWriterFirstScreen(page);
+    await captureWhisperFirstVisit(page, picker, 'installed');
     assert.equal(starts, 1);
     assert.equal(await page.getByLabel('연결 코드', { exact: true }).count(), 0);
     assert.equal(await page.getByRole('dialog', { name: '이 브라우저 연결' }).count(), 0);
-    await page.reload({ waitUntil: 'networkidle', timeout: PAGE_GOTO_TIMEOUT_MS });
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
     await expectQuietReady(page);
+    assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'BODY', 'a connection the page made itself does not move focus');
     assert.equal(starts, 1, 'reload restores the same browser instead of creating another connection');
     assert.ok(restores > 0);
-    console.log('ok - installed engine connects automatically and survives reload without code or confirmation');
+    await page.setInputFiles('#meeting-file-input', { name: 'first-visit.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('installed model fixture') });
+    const start = statusRowOf(page).getByRole('button', { name: '분석 시작', exact: true });
+    await start.waitFor();
+    assert.equal(await isAriaDisabled(start), false);
+    console.log('ok - a fresh visit with installed Whisper connects automatically and can start after file selection');
   } finally { await page.close(); }
 };
 
@@ -887,11 +955,11 @@ const verifyInputStage = async browser => {
   const expectRow = async (state, title, message) => {
     await waitState(state);
     assert.equal(await status.locator('.writer-status-title').innerText(), title, `${state}: title`);
-    assert.equal(await status.locator('.writer-status-message:not(.sr-only)').count(), 0, `${state}: no visible problem sub-line`);
+    assert.equal(await status.locator('.writer-status-message').count(), state === 'required-fields' ? 1 : 0, `${state}: only required fields need a visible list`);
     assert.equal(await rail.locator('.writer-status-help-toggle, #writer-status-help').count(), 0, `${state}: details live at the recovery destination`);
     if (state === 'required-fields') {
       assert.equal(await page.locator('#writer-form-error').textContent(), message, 'missing fields remain available to field descriptions');
-      assert.ok((await page.locator('#writer-form-error').getAttribute('class')).split(/\s+/).includes('sr-only'));
+      await page.locator('#writer-form-error').waitFor({ state: 'visible' });
     }
   };
   const fixButtons = () => rail.locator('.writer-hint-action').allInnerTexts();
@@ -1226,6 +1294,11 @@ const run = async () => {
   try {
     server = await startServer();
     browser = await chromium.launch({ headless: true });
+    if (process.env.LOCAL_ENGINE_UI_SCENARIO === 'whisper-first-visit') {
+      await verifyMissingModelsAfterPairing(browser);
+      await verifyAutomaticEngineConnection(browser);
+      return;
+    }
     if (process.env.LOCAL_ENGINE_UI_SCENARIO === 'automatic') {
       await verifyAutomaticEngineConnection(browser);
       return;

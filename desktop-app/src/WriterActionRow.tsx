@@ -42,6 +42,7 @@ const actionIcon = (action: WriterStatusAction, spinning: boolean, problem: bool
     switch (action.kind) {
         case 'download':
         case 'update':
+        case 'speech-model':
         case 'models':
             return <Download size={15} aria-hidden="true" />;
         case 'pair':
@@ -73,7 +74,8 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
 }) => {
     const { openGuide } = useUpdateControls();
     const problem = !isWriterSetupRow(row);
-    return <div className="writer-action-row" data-stage={row.stage} data-state={row.state}>
+    const speechSetup = row.actions.some(action => action.kind === 'speech-model');
+    return <div className={`writer-action-row${speechSetup ? ' writer-action-row-model-setup' : ''}`} data-stage={row.stage} data-state={row.state}>
         <div className="writer-issue-row">
             <div className={`writer-status-line writer-status-${row.busy ? 'busy' : row.tone}`}>
                 <div
@@ -92,7 +94,7 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                             <strong className="writer-status-title">{row.title}</strong>
                         </>
                     )}
-                    {row.message && (!problem || row.messageId) && <span id={row.messageId} className={problem ? 'sr-only' : 'writer-status-message'}>{row.message}</span>}
+                    {row.message && (!problem || row.messageId) && <span id={row.messageId} className="writer-status-message">{row.message}</span>}
                 </div>
             </div>
             <div className="writer-status-actions">
@@ -118,12 +120,13 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                     return (
                         <Button
                             key={action.kind}
-                            variant="outline"
-                            className="writer-hint-action"
+                            variant={speechSetup ? 'primary' : 'outline'}
+                            className={speechSetup ? undefined : 'writer-hint-action'}
+                            data-speech-model-action={speechSetup ? '' : undefined}
                             onClick={() => onAction(action)}
                             disabled={action.disabled || rechecking}
                         >
-                            {actionIcon(action, spinning, problem)}
+                            {actionIcon(action, spinning, problem && !speechSetup)}
                             {action.label}
                         </Button>
                     );

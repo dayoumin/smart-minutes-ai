@@ -1312,7 +1312,7 @@ const runResumeDraftScenario = async (browser, fixtureUpload, blockStart = false
     await page.getByRole('heading', { name: '이어하기' }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByText('이어하기-전-선택.mp3', { exact: true }).count(), 0);
     await page.getByRole('button', { name: /영상 또는 음성 파일 선택/ }).waitFor({ timeout: 10000 });
-    await page.getByText('같은 영상·음성 파일 선택', { exact: true }).waitFor({ timeout: 10000 });
+    await page.getByRole('heading', { name: '같은 영상·음성 파일 선택', exact: true }).waitFor({ timeout: 10000 });
     // The status row says what to do; the heading line only carries 새 분석 and 삭제, without a sentence above the form.
     assert.deepEqual(await page.locator('.writer-resume-actions').getByRole('button').allInnerTexts(), ['새 분석', '삭제']);
     assert.equal(await page.getByText('이전 분석 기록을 이어서 진행합니다', { exact: false }).count(), 0);
@@ -1974,6 +1974,11 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload) => {
     title: '새 분석 선택 회의',
     date: '2026-05-14T10:00',
     meetingPurpose: '이어하기 대신 새 분석 확인',
+    participants: '이전 참석자 이름',
+    termGlossaries: [{
+      id: 'meeting-key-terms', name: '주요 용어', category: '회의',
+      entries: [{ id: 'old-term', canonical: '이전 분석 전용 용어', use: 'summary', active: true }],
+    }],
     sourceFilename: fixtureUpload.name,
     sourceSize: fixtureUpload.size,
     sourceLastModified: fixtureUpload.lastModified,
@@ -2071,6 +2076,7 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload) => {
     assert.equal(await page.getByRole('button', { name: '결과 보기', exact: true }).count(), 0, 'completion already shows the detail');
     assert.equal(dialogShown, false);
     assert.doesNotMatch(analyzeRequestSnapshot ?? '', /name="job_id"\r\n\r\nfresh-choice-draft-job/);
+    assert.doesNotMatch(analyzeRequestSnapshot ?? '', /이전 참석자 이름|이전 분석 전용 용어/, 'starting fresh does not silently reuse the old draft context');
     assert.match(analyzeRequestSnapshot ?? '', /name="resume_requested"\r\n\r\nfalse/);
     await page.getByRole('tab', { name: '대화록' }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('tab', { name: '대화록' }).getAttribute('aria-selected'), 'true');

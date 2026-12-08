@@ -312,6 +312,16 @@ Wrangler `4.151.1`은 별도 의존성으로 고정했다. 설치는 저장소 �
 
 `wrangler.mjs`는 `XDG_CONFIG_HOME=<저장소>/.cache/cloudflare-auth`, `XDG_CACHE_HOME=<저장소>/.cache/cloudflare-auth/cache`, `WRANGLER_LOG_PATH=<저장소>/.tmp/cloudflare-web/wrangler.log`, `WRANGLER_SEND_METRICS=false`, `CLOUDFLARE_AUTH_USE_KEYRING=true`를 적용한다. 인증 파일·로그·캐시는 Git에 포함하지 않는다. 사용자의 기존 `~/.wrangler`가 있으면 Wrangler의 legacy 우선순위가 적용될 수 있으므로 계정 확인 결과를 확인한다.
 
+### GitHub Actions에서 수동 빌드와 결과 확인
+
+`main`에 [워크플로 파일](../.github/workflows/manual-cloud-build.yml)이 있으면 GitHub의 **Actions → Web and Windows engine build → Run workflow**에서 `web`, `engine`, `both` 중 필요한 대상을 선택한다. 웹만 바뀌었으면 `web`으로 실행한다. 실행 화면에서 소스 커밋, 단계별 시간과 검사 결과, 파일 크기와 SHA-256을 확인할 수 있다. 웹은 정렬한 파일별 SHA-256 목록의 해시를 표시한다. 빌드 파일은 GitHub 실행 환경에서만 사용하고 작업이 끝나면 폐기한다.
+
+웹 작업은 Cloudflare용 테스트 정적 자산을 만든다. Windows 작업은 격리 프로필에서 엔진 실행과 연결을 검사한 뒤 미서명 설치 EXE를 만들어 매니페스트와 대조한다. 운영 웹은 위의 Cloudflare 절차로 배포하고, 배포 검증을 통과한 Windows 파일은 비공개 R2에 올린다. `/downloads/` 주소는 웹 Worker가 제공한다. 실제 Windows 설치·업데이트·롤백과 사용자 자료 보존 검사는 [릴리스 체크리스트](release-checklist.md)를 따른다.
+
+| 출시 전 확인 | 상태·마지막 확인 | 필요한 증거·종료 기준 |
+| --- | --- | --- |
+| GitHub Windows 실행 환경의 첫 수동 빌드 | 원격 실행 대기 · 2026-12-08 | `main`의 같은 소스 커밋에서 웹과 엔진이 통과한 실행 링크, 작업별 소요 시간, 크기·해시를 기록한다. |
+
 ### 일반 사용자 배포까지의 상태와 남은 일
 
 1. Cloudflare 로그인·계정 확인과 웹 최초 배포는 완료했다. 배포 version은 `905f8ae3-c3d6-43b8-a637-be8810f399e5`이며 실제 HTTPS에서 웹 자산 6개를 다시 받아 SHA-256 일치를 확인했다(`.tmp/cloudflare-web/deployment-verification.json`). 타입 검사·변경 ESLint·URL 경계 8개·HTTP URL 빌드 전 거부·Vite 웹 빌드·Wrangler dry run·독립 agent 검토도 통과했다. 실제 분석 모드를 명시적으로 고정한다. 웹 공개 자체가 설치·분석 전체 흐름 통과를 뜻하지 않는다.

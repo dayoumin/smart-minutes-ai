@@ -5090,6 +5090,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                 <MeetingDownloadControl
                                                     meeting={selectedMeeting}
                                                     scope="report"
+                                                    reportArchived={meetingReportIsStoredButNotCurrent}
                                                     presentation="button"
                                                     label="파일 저장"
                                                     className="detail-context-button"

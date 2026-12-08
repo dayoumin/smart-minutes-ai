@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
 const appUrl = process.env.APP_URL;
@@ -149,6 +149,7 @@ const run = async (browser, width) => {
   const failure = record('failed-report');
   const attempts = new Map(), generationBodies = [], exportBodies = [];
   let ready = false;
+  let failEngineExport = false;
   let releaseRetry, releaseExisting;
   const retryGate = new Promise(resolve => { releaseRetry = resolve; });
   const existingGate = new Promise(resolve => { releaseExisting = resolve; });
@@ -172,10 +173,11 @@ const run = async (browser, width) => {
   });
   await page.route('**/api/export-record/**', route => {
     exportBodies.push(JSON.parse(route.request().postData() ?? '{}'));
+    if (failEngineExport) return route.fulfill(json({ detail: 'Simulated export failure' }, 503));
     return route.fulfill(json({ saved_path: `C:\\Downloads\\report-${width}.md` }));
   });
   try {
-    await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
+    await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
     // Below 1200px the navigation is a top bar without 새 회의록; 메뉴 opens the drawer.
     await page.locator('.barorok-navigation').getByRole('button', { name: /^(새 회의록|메뉴)$/ }).first().waitFor();
     await putRecords(page, [fresh, existing, archived, refresh, failure]);
@@ -253,8 +255,20 @@ const run = async (browser, width) => {
       await page.getByRole('dialog', { name: '보고서 파일 이름 지정' }).getByRole('button', { name: '파일 저장', exact: true }).click();
       await page.waitForFunction(() => document.querySelector('#meeting-detail-panel-report .detail-download-control > button')?.textContent.includes('저장됨'));
       assert.equal(exportBodies.at(-1).exportScope, 'report');
+      assert.equal(exportBodies.at(-1).reportArchived, meeting.id === archived.id);
+      assert.equal(exportBodies.at(-1).title.startsWith('[보관용] '), meeting.id === archived.id);
       assert.deepEqual(exportBodies.at(-1).meetingReport, stored.meetingReport, 'export uses the latest locally stored report');
     }
+    failEngineExport = true;
+    const downloadEvent = page.waitForEvent('download');
+    await save.click();
+    await page.getByRole('dialog', { name: '보고서 파일 이름 지정' }).getByRole('button', { name: '파일 저장', exact: true }).click();
+    const download = await downloadEvent;
+    assert.match(download.suggestedFilename(), /[.]txt$/);
+    const savedText = await readFile(await download.path(), 'utf8');
+    assert.ok(savedText.includes('이전 기준으로 생성된 보고서 (보관용)'));
+    assert.ok(savedText.includes(archived.meetingReport.content));
+    assert.ok(savedText.includes(report.sections[0].content));
     console.log(`ok - report UI ${width}px (preparation/retry, preservation, readiness, failure, export, typography)`);
   } finally {
     releaseRetry(); releaseExisting();

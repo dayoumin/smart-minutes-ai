@@ -5779,9 +5779,26 @@ def _auto_save_completed_outputs(
 
 def _export_record_to_path(kind: str, payload: dict, output_path: str) -> dict:
     result_data = _meeting_record_to_export_result(payload)
+    selection = payload.get("selectedReportTemplateId") or payload.get("selected_report_template_id")
+    template = result_data["report_template"]
+    if not selection and isinstance(template, dict):
+        selection = template.get("id")
+    report = result_data["meeting_report"]
+    saved_template_id = (report.get("templateId") or report.get("template_id")) if isinstance(report, dict) else None
+    edit_meta = payload.get("transcriptEditMeta") or payload.get("transcript_edit_meta")
+    organized_record_outdated = isinstance(edit_meta, dict) and any(
+        edit_meta.get(key) is True for key in (
+            "summaryOutdated", "topicSectionsOutdated", "speakerContextOutdated",
+            "summary_outdated", "topic_sections_outdated", "speaker_context_outdated",
+        )
+    )
+    if payload.get("reportArchived") is True or organized_record_outdated or (
+        isinstance(selection, str) and selection and saved_template_id and saved_template_id != selection
+    ):
+        result_data["report_archived"] = True
     if kind == "txt":
         requested_scope = payload.get("exportScope") or payload.get("export_scope")
-        if requested_scope and result_data.get("export_scope") == "full":
+        if requested_scope and result_data["export_scope"] in {"full", "report"}:
             from pipeline.export_markdown import export_markdown
 
             export_markdown(result_data, output_path, plain_text=True)

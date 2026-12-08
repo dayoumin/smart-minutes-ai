@@ -7,6 +7,7 @@ from typing import Any
 
 from pipeline.summary_display import get_display_topics
 from pipeline.transcript_display import get_transcript_segments
+from .export_report import archived_report_notice
 
 
 XML_NAMESPACES = '''xmlns:ha="http://www.hancom.co.kr/hwpml/2011/app"
@@ -67,6 +68,9 @@ def _meeting_report_text_items(title: str, result: dict, *, include_empty: bool 
         return []
 
     lines = [title]
+    notice = archived_report_notice(result)
+    if notice:
+        lines.append(notice)
     template_name = _meeting_report_template_name(result)
     if template_name:
         lines.append(f"보고 양식  {template_name}")

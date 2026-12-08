@@ -321,6 +321,7 @@ Wrangler `4.151.1`은 별도 의존성으로 고정했다. 설치는 저장소 �
 | 출시 전 확인 | 상태·마지막 확인 | 필요한 증거·종료 기준 |
 | --- | --- | --- |
 | GitHub Windows 실행 환경의 첫 수동 빌드 | 통과 · 2026-12-08 · `dab06b5c` | [실행 #1](https://github.com/dayoumin/smart-minutes-ai/actions/runs/47984990911)에서 웹 48초, Windows 엔진 8분 59초. 엔진 실행·연결과 설치 파일 매니페스트 대조가 통과했다. 실행 요약에 크기와 해시를 기록했고 보관된 빌드 파일은 0개다. |
+| 정식 FFmpeg Windows 빌드의 미디어 호환성 | GitHub 실행 확인 대기 · 2026-12-08 | [Gyan의 FFmpeg 9.1](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) ZIP과 SHA-256을 고정한다. 새 엔진에 포함된 실행 파일로 합성 MP4 음성 추출, MP3와 WAV 변환의 16 kHz 모노 PCM 결과를 확인하고 실행 링크를 기록한다. |
 
 ### GitHub Actions에서 Cloudflare로 배포 후보 전달
 

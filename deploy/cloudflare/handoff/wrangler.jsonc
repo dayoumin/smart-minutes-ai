@@ -1,0 +1,10 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "barorok-release-handoff",
+  "account_id": "57140ab2a81a65bf7507b8de95334a06",
+  "compatibility_date": "2026-12-08",
+  "main": "worker.mjs",
+  "workers_dev": true,
+  "preview_urls": false,
+  "r2_buckets": [{ "binding": "STAGING", "bucket_name": "barorok-release-staging" }]
+}

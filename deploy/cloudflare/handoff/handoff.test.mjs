@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { audience, issuer, partSize } from './contract.mjs';
+import { uploadCandidate } from './send.mjs';
+import { handoffWorker } from './worker.mjs';
+
+const { publicKey, privateKey } = await generateKeyPair('RS256', { extractable: true });
+const worker = handoffWorker(createLocalJWKSet({ keys: [await exportJWK(publicKey)] }));
+const repository = 'dayoumin/smart-minutes-ai';
+const branch = 'refs/heads/main';
+const claims = {
+    repository, repository_id: '1221304062', repository_owner_id: '66450859',
+    sub: `repo:${repository}:ref:${branch}`, ref: branch, event_name: 'workflow_dispatch',
+    workflow_ref: `${repository}/.github/workflows/cloudflare-release-handoff.yml@${branch}`,
+    job_workflow_ref: `${repository}/.github/workflows/cloud-build-jobs.yml@${branch}`,
+    runner_environment: 'github-hosted', sha: 'a'.repeat(40), job_workflow_sha: 'a'.repeat(40),
+    run_id: '21', run_attempt: '1',
+};
+
+async function token(overrides = {}, options = {}) {
+    return new SignJWT({ ...claims, ...overrides })
+        .setProtectedHeader({ alg: 'RS256' }).setIssuer(issuer).setAudience(options.aud ?? audience)
+        .setIssuedAt().setExpirationTime(options.exp ?? '3 minutes').sign(privateKey);
+}
+
+function sender(bucket, identity, onRequest) {
+    return async (route, options = {}) => {
+        const headers = new Headers(options.headers);
+        if (options.body) headers.set('content-length', Buffer.byteLength(options.body));
+        if (identity) headers.set('authorization', `Bearer ${identity}`);
+        onRequest?.(route, options);
+        return worker.fetch(new Request(new URL(route, audience), { ...options, headers }), { STAGING: bucket });
+    };
+}
+
+function bucketFixture({ corrupt = false } = {}) {
+    const pending = new Map();
+    const objects = new Map();
+    const reservations = new Map();
+    return {
+        pending, objects,
+        async put(key, body, { onlyIf }) {
+            assert.equal(onlyIf.get('if-none-match'), '*');
+            if (reservations.has(key)) return null;
+            const value = { json: async () => JSON.parse(body) };
+            reservations.set(key, value);
+            return value;
+        },
+        async createMultipartUpload(key, { customMetadata }) {
+            const uploadId = crypto.randomUUID();
+            pending.set(uploadId, { key, customMetadata, parts: new Map() });
+            return { uploadId };
+        },
+        resumeMultipartUpload(key, uploadId) {
+            const upload = pending.get(uploadId);
+            assert.equal(upload?.key, key);
+            return {
+                async uploadPart(partNumber, stream) {
+                    const bytes = Buffer.from(await new Response(stream).arrayBuffer());
+                    const etag = createHash('md5').update(bytes).digest('hex');
+                    upload.parts.set(partNumber, { bytes, etag });
+                    return { partNumber, etag };
+                },
+                async complete(parts) {
+                    const content = Buffer.concat(parts.map(({ partNumber, etag }) => {
+                        const part = upload.parts.get(partNumber);
+                        assert.equal(part.etag, etag);
+                        return part.bytes;
+                    }));
+                    const object = { size: content.length, customMetadata: upload.customMetadata };
+                    if (corrupt) content[0] ^= 1;
+                    objects.set(key, { ...object, body: content });
+                    pending.delete(uploadId);
+                    return object;
+                },
+                async abort() { pending.delete(uploadId); },
+            };
+        },
+        async head(key) { return objects.get(key) ?? null; },
+        async get(key) { return reservations.get(key) ?? objects.get(key) ?? null; },
+    };
+}
+
+test('only a main-branch handoff workflow identity can stage a candidate', async () => {
+    const bucket = bucketFixture();
+    const headers = { 'x-release-size': '10', 'x-release-sha256': 'f'.repeat(64) };
+    const start = async (identity) => sender(bucket, identity)('/v1/web.zip/start', { method: 'POST', headers });
+    assert.equal((await start()).status, 401);
+    assert.equal((await start(await token({}, { aud: 'https://other.example' }))).status, 401);
+    assert.equal((await start(await token({}, { exp: '1 minute ago' }))).status, 401);
+    for (const override of [
+        { workflow_ref: `${repository}/.github/workflows/manual-cloud-build.yml@${branch}` },
+        { job_workflow_ref: `${repository}/.github/workflows/other.yml@${branch}` },
+        { job_workflow_sha: 'b'.repeat(40) },
+        { repository_id: '1' }, { ref: 'refs/heads/feature' }, { event_name: 'pull_request' },
+    ]) assert.equal((await start(await token(override))).status, 403);
+    assert.equal(bucket.pending.size, 0);
+    assert.equal((await start(await token())).status, 201);
+    assert.equal((await start(await token())).status, 409);
+    assert.equal(bucket.pending.size, 1);
+});
+
+test('two-part installer transfer checks the full SHA-256 and isolates the run', async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'handoff-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const path = join(dir, 'fixture.exe');
+    const content = Buffer.alloc(partSize + 9, 0xab);
+    await writeFile(path, content);
+    const bucket = bucketFixture();
+    const send = sender(bucket, await token());
+    const expected = { file: 'fixture.exe', bytes: content.length, sha256: createHash('sha256').update(content).digest('hex') };
+    await assert.rejects(uploadCandidate('engine.exe', path, send, { ...expected, sha256: '0'.repeat(64) }),
+        /differs from the build manifest/);
+    assert.equal(bucket.pending.size, 0);
+    const transfer = await uploadCandidate('engine.exe', path, send, expected);
+    assert.equal(transfer.size, content.length);
+    assert.equal(transfer.sha256, expected.sha256);
+    assert.ok(transfer.key.startsWith(`${claims.sha}/21/1/`));
+    const session = transfer.key.split('/')[3];
+    assert.equal((await sender(bucket)(`/v1/engine.exe/${session}`)).status, 401);
+    assert.equal((await sender(bucket, await token({ run_id: '22' }))(`/v1/engine.exe/${session}`)).status, 404);
+    assert.equal(bucket.pending.size, 0);
+});
+
+test('invalid part length aborts and corrupted read-back cannot pass', async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'handoff-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const path = join(dir, 'fixture.zip');
+    await writeFile(path, 'web asset fixture');
+    const identity = await token();
+    const bucket = bucketFixture();
+    const send = sender(bucket, identity);
+    const truncated = (route, options) => send(route,
+        options?.method === 'PUT' ? { ...options, body: Buffer.from('x') } : options);
+    await assert.rejects(uploadCandidate('web.zip', path, truncated), /Upload part failed with HTTP 400/);
+    assert.equal(bucket.pending.size, 0);
+    assert.equal(bucket.objects.size, 0);
+    await assert.rejects(uploadCandidate('web.zip', path, sender(bucketFixture({ corrupt: true }), identity)),
+        /failed the full size and SHA-256 check/);
+});

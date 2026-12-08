@@ -322,6 +322,19 @@ Wrangler `4.151.1`은 별도 의존성으로 고정했다. 설치는 저장소 �
 | --- | --- | --- |
 | GitHub Windows 실행 환경의 첫 수동 빌드 | 통과 · 2026-12-08 · `dab06b5c` | [실행 #1](https://github.com/dayoumin/smart-minutes-ai/actions/runs/47984990911)에서 웹 48초, Windows 엔진 8분 59초. 엔진 실행·연결과 설치 파일 매니페스트 대조가 통과했다. 실행 요약에 크기와 해시를 기록했고 보관된 빌드 파일은 0개다. |
 
+### GitHub Actions에서 Cloudflare로 배포 후보 전달
+
+[Cloudflare release candidate handoff](../.github/workflows/cloudflare-release-handoff.yml)를 `main`에서 수동 실행한다. 웹은 운영 설정으로 빌드한 정적 자산 ZIP을, Windows는 입력한 버전으로 빌드하고 매니페스트를 검사한 설치 EXE를 전송한다. 현재 설치 빌드의 매니페스트는 `signed=false`, `distributionReady=false`다. 기존 **Web and Windows engine build** 작업은 결과 요약을 남기는 수동 검사에 사용한다.
+
+설정 대상은 비공개 R2 `barorok-release-staging`과 별도 [수신 Worker](../deploy/cloudflare/handoff/wrangler.jsonc) `barorok-release-handoff`다. R2의 공개 URL과 버킷 도메인은 꺼 두고, 활성화 전에 전용 버킷의 완료 객체와 전송 예약에 7일 만료 규칙을 설정한다. 수신 Worker는 두 고정 워크플로와 `main`을 확인할 수 있는 GitHub 실행 신원(OIDC)만 받아들이고 실행 시도당 파일 종류별로 한 번만 업로드를 시작한다. OIDC는 전달 워크플로의 빌드 작업에 부여되므로 실행하는 소스와 빌드 의존성을 신뢰해야 한다. GitHub에는 Cloudflare 토큰이 필요하지 않다.
+
+파일은 GitHub에서 R2로 전송한다. GitHub에서 R2 파일 전체를 다시 읽어 빌드의 크기와 SHA-256과 대조한 뒤 실행 요약에 객체 키·크기·해시를 기록한다. 승격에 사용할 후보는 이 단계까지 성공한 실행에서 고른다. 수신 Worker는 운영 다운로드 버킷과 운영 Worker에 연결하지 않는다.
+
+| 확인 항목 | 상태·마지막 확인 | 필요한 증거·종료 기준 |
+| --- | --- | --- |
+| Cloudflare로 후보 전달 | 로컬 Node 모의 R2·Worker 번들 검사 통과, 실제 전송 대기 · 2026-12-08 | 전용 비공개 버킷과 수신 Worker를 승인된 PC 절차로 만든 뒤 `main` 수동 실행에서 웹과 설치 파일의 전체 SHA-256 일치와 익명 접근 거부를 기록한다. |
+| 후보 파일을 운영 경로에 연결 | 연결 대기 · 2026-12-08 | 웹 ZIP에서 같은 자산을 Cloudflare에서 Workers 정적 자산 버전으로 올리고 버전 ID와 소스 SHA를 확인한다. 설치 파일은 기존 설치·업데이트·롤백 검증을 통과한 뒤 비공개 운영 버킷에 사본을 만들고 크기·해시를 확인한다. 승인된 Worker 버전에서만 새 다운로드 정보를 적용한다. |
+
 ### 일반 사용자 배포까지의 상태와 남은 일
 
 1. Cloudflare 로그인·계정 확인과 웹 최초 배포는 완료했다. 배포 version은 `905f8ae3-c3d6-43b8-a637-be8810f399e5`이며 실제 HTTPS에서 웹 자산 6개를 다시 받아 SHA-256 일치를 확인했다(`.tmp/cloudflare-web/deployment-verification.json`). 타입 검사·변경 ESLint·URL 경계 8개·HTTP URL 빌드 전 거부·Vite 웹 빌드·Wrangler dry run·독립 agent 검토도 통과했다. 실제 분석 모드를 명시적으로 고정한다. 웹 공개 자체가 설치·분석 전체 흐름 통과를 뜻하지 않는다.

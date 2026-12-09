@@ -40,6 +40,8 @@
 
 ### GitHub Actions에서 데스크톱 신규 설치 후보 만들기
 
+- 웹의 위치·문구만 바뀌면 웹 후보만 새로 빌드한다. 기존 데스크톱 ZIP과 조합할 때는 승격 도구에 `--desktop-run <run-id> [attempt]`를 넘긴다. 두 실행의 성공 여부, 각 소스 커밋, ZIP 파일명과 SHA-256을 따로 확인하고 이미 전송된 ZIP을 Cloudflare 안에서 복사한다.
+
 `Cloudflare release candidate handoff`의 `desktop` 대상은 검증된 `main`에서 수동 실행한다. Windows 러너가 포터블과 `lmo_audio_install_<전체 commit>.zip`을 만들고, 새 폴더에 풀어 매니페스트·프로그램 파일·로컬 백엔드 기동을 확인한다. 웹 자산과 ZIP은 같은 실행에서 비공개 R2 저장소로 보내고 다시 읽어 각각 SHA-256을 대조한다. `Web, Windows engine and desktop build`의 `desktop` 대상은 동일한 포터블 검사만 수행한다.
 
 - 러너는 공개 모델 저장소의 고정 리비전과 파일별 SHA-256을 사용한다. Faster Whisper는 포터블 원본 검사에만 쓰고 신규 설치 ZIP에는 포함하지 않는다. ZIP에는 공개 `pyannote-community` 원본의 참석자 구분 모델과 출처·라이선스 고지가 들어간다. 로컬 PC의 모델 폴더나 개인 설정을 옮기지 않는다.

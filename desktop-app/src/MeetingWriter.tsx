@@ -3046,10 +3046,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             )}
             <div className="writer-header">
                 <h2 className="page-title" tabIndex={-1}>{writerHeading}</h2>
-                {showInputForm && <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
-                    <p className="m-0 shrink-0 text-xs text-muted-foreground"><span aria-hidden="true">*</span> 필수 입력</p>
-                    {!desktopApp && <DesktopInstallDownload />}
-                </div>}
+                {showInputForm && !desktopApp && <DesktopInstallDownload />}
             </div>
 
             <div className="writer-panel">
@@ -3082,6 +3079,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                         <div className="writer-field">
                             <label htmlFor="meeting-purpose">회의 목적<sup className="writer-required-mark" aria-hidden="true">*</sup></label>
                             <textarea rows={3} className="input-field writer-purpose-input" id="meeting-purpose" aria-label="회의 목적" value={meetingPurpose} onChange={e => setMeetingPurpose(e.target.value)} placeholder="예: 월간 현황 점검, 후속 조치 중심" required aria-required="true" aria-invalid={hasAttemptedStart && !meetingPurpose.trim()} aria-describedby={requiredFieldsDescribed && !meetingPurpose.trim() ? 'writer-form-error' : undefined} disabled={isAnalyzing} />
+                            <p className="m-0 text-xs text-muted-foreground"><span aria-hidden="true">*</span> 필수 입력</p>
                         </div>
                     </div>
                     </section>

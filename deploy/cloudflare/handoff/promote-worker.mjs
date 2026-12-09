@@ -1,0 +1,177 @@
+import { unzipSync } from 'fflate';
+import { desktopInstallKind } from './contract.mjs';
+import { apiRoot, approvalPrefix, desktopDescriptor, hex, installerName, sha, validateCandidate } from './promotion-contract.mjs';
+
+const maxExpandedBytes = 32 * 1024 * 1024;
+const maxFiles = 256;
+const types = {
+    html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8',
+    svg: 'image/svg+xml', png: 'image/png', ico: 'image/x-icon', webp: 'image/webp', json: 'application/json',
+    woff2: 'font/woff2', woff: 'font/woff', wasm: 'application/wasm', txt: 'text/plain; charset=utf-8',
+};
+const noOverwrite = new Headers({ 'if-none-match': '*' });
+
+class Rejected extends Error {
+    constructor(status, message) {
+        super(message);
+        this.status = status;
+    }
+}
+
+async function digest(bytes) {
+    return hex(await crypto.subtle.digest('SHA-256', bytes));
+}
+
+export async function unpackWeb(bytes) {
+    let size = 0;
+    const entries = new Set();
+    const files = unzipSync(bytes, { filter({ name, originalSize }) {
+        const path = name.replace(/^\.\//, '');
+        if (!path || path.endsWith('/')) return false;
+        const safePath = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(path) &&
+            !path.split('/').some(segment => segment === '.' || segment === '..' || segment === '__proto__');
+        size += originalSize;
+        if (!safePath || entries.has(path) || ['_headers', '_redirects', '.assetsignore'].includes(path) ||
+            entries.size >= maxFiles || originalSize > 25 * 1024 * 1024 || size > maxExpandedBytes) {
+            throw new Rejected(422, 'Unsupported or oversized web asset archive');
+        }
+        entries.add(path);
+        return true;
+    } });
+    const manifest = Object.create(null);
+    const bodies = new Map();
+    for (const [name, content] of Object.entries(files)) {
+        const path = name.replace(/^\.\//, '');
+        const extension = path.split('/').at(-1).split('.').slice(1).at(-1) ?? '';
+        const base64 = Buffer.from(content).toString('base64');
+        const hash = (await digest(new TextEncoder().encode(base64 + extension))).slice(0, 32);
+        manifest[`/${path}`] = { hash, size: content.byteLength };
+        bodies.set(hash, { base64, type: types[extension] ?? 'application/octet-stream' });
+    }
+    if (!manifest['/index.html'] || Object.keys(manifest).length !== entries.size) {
+        throw new Rejected(422, 'Web archive must contain index.html and each listed file exactly once');
+    }
+    return { manifest, bodies };
+}
+
+async function staged(bucket, record, kind) {
+    validateCandidate(record, kind);
+    const file = await bucket.get(record.key);
+    if (!file?.body || file.size !== record.size || file.customMetadata?.sha256 !== record.sha256 ||
+        (kind === desktopInstallKind && (file.customMetadata?.name !== record.name || file.customMetadata?.generatedAt !== record.generatedAt))) {
+        throw new Rejected(409, 'Staging object does not match the approved receipt');
+    }
+    return file;
+}
+
+function matchingDownload(object, record) {
+    return object?.size === record.size && object.customMetadata?.sha256 === record.sha256 &&
+        object.checksums?.sha256 && hex(object.checksums.sha256) === record.sha256;
+}
+
+async function copyDownload(env, record, kind) {
+    if (kind === desktopInstallKind) {
+        desktopDescriptor(record);
+    } else if (typeof record?.name !== 'string' || !installerName.test(record.name)) {
+        throw new Rejected(400, 'Invalid installer file name');
+    }
+    validateCandidate(record, kind);
+    const key = env.TRIAL === 'true' ? `trial-downloads/${record.name}` : record.name;
+    const existing = await env.OUTPUT.head(key);
+    if (matchingDownload(existing, record)) return { key, size: record.size, sha256: record.sha256 };
+    if (existing) throw new Rejected(409, 'A different download already uses this name');
+    const file = await staged(env.STAGING, record, kind);
+    const stream = new FixedLengthStream(record.size);
+    await Promise.all([
+        file.body.pipeTo(stream.writable),
+        env.OUTPUT.put(key, stream.readable, {
+            onlyIf: noOverwrite,
+            sha256: record.sha256,
+            httpMetadata: { contentType: kind === desktopInstallKind ? 'application/zip' : 'application/octet-stream' },
+            customMetadata: { sha256: record.sha256 },
+        }),
+    ]);
+    if (!matchingDownload(await env.OUTPUT.head(key), record)) {
+        throw new Rejected(409, 'Destination failed the full download checksum');
+    }
+    return { key, size: record.size, sha256: record.sha256 };
+}
+
+async function uploadAssets(bodies, upload) {
+    const { jwt, buckets } = upload;
+    if (typeof jwt !== 'string' || !/^[\w.-]{1,8192}$/.test(jwt) || !Array.isArray(buckets) || !buckets.length ||
+        buckets.length > maxFiles || buckets.some(bucket => !Array.isArray(bucket) || !bucket.length ||
+            bucket.length > maxFiles || bucket.some(hash => !bodies.has(hash)))) {
+        throw new Rejected(400, 'Invalid static asset upload session');
+    }
+    let completion;
+    for (const bucket of buckets) {
+        const form = new FormData();
+        for (const hash of bucket) {
+            const asset = bodies.get(hash);
+            form.set(hash, new Blob([asset.base64], { type: asset.type }), hash);
+        }
+        let response;
+        try {
+            response = await fetch(`${apiRoot}/workers/assets/upload?base64=true`, {
+                method: 'POST', headers: { authorization: `Bearer ${jwt}` }, body: form, redirect: 'manual',
+            });
+        } catch (error) {
+            const name = /^[A-Za-z]+$/.test(error?.name ?? '') ? error.name : 'Error';
+            throw new Rejected(502, `Cloudflare asset transport failed (${name})`);
+        }
+        const payload = await response.json().catch(() => null);
+        if (!response.ok || !payload || payload.success === false) {
+            const code = payload?.errors?.[0]?.code;
+            throw new Rejected(502, `Cloudflare asset upload HTTP ${response.status}${Number.isInteger(code) ? ` (code ${code})` : ''}`);
+        }
+        completion = payload.result?.jwt ?? completion;
+    }
+    if (!completion) throw new Rejected(502, 'Cloudflare did not complete the asset upload');
+    return { jwt: completion };
+}
+
+export async function promote(request, env) {
+    try {
+        const route = new URL(request.url).pathname.match(/^\/v1\/promotion\/([a-f0-9]{32})\/(manifest|assets|installer|desktop-install)$/);
+        if (!route || request.method !== 'POST' || !env.APPROVALS || !env.OUTPUT) {
+            throw new Rejected(404, 'Unknown promotion route');
+        }
+        const secret = (request.headers.get('authorization') ?? '').match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+        const [, id, action] = route;
+        if (!secret) throw new Rejected(401, 'Release approval required');
+        const approval = await env.APPROVALS.get(approvalPrefix + id);
+        const data = approval && await approval.json();
+        if (!data || !Number.isSafeInteger(data.expires) || Date.now() >= data.expires ||
+            !sha.test(data.secretHash ?? '') || await digest(new TextEncoder().encode(secret)) !== data.secretHash) {
+            throw new Rejected(401, 'Release approval expired or invalid');
+        }
+        let result;
+        if (action === 'installer') {
+            result = await copyDownload(env, data.engine, 'engine.exe');
+        } else if (action === 'desktop-install') {
+            result = await copyDownload(env, data.desktop, desktopInstallKind);
+        } else {
+            const file = await staged(env.STAGING, data.web, 'web.zip');
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            if (await digest(bytes) !== data.web.sha256) throw new Rejected(409, 'Web archive failed SHA-256');
+            const { manifest, bodies } = await unpackWeb(bytes);
+            if (action === 'manifest') {
+                result = manifest;
+            } else {
+                const length = Number(request.headers.get('content-length'));
+                if (!Number.isSafeInteger(length) || length < 1 || length > 65536) {
+                    throw new Rejected(400, 'Invalid asset session size');
+                }
+                result = await uploadAssets(bodies, await request.json());
+            }
+        }
+        return Response.json(result, { headers: { 'cache-control': 'no-store' } });
+    } catch (error) {
+        return Response.json({ error: error instanceof Rejected ? error.message : 'Cloud release promotion failed' }, {
+            status: error instanceof Rejected ? error.status : 502, headers: { 'cache-control': 'no-store' },
+        });
+    }
+}
+
+export default { fetch: promote };

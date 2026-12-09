@@ -220,7 +220,8 @@ const runEmptyHomeScene = async browser => {
     await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor({ timeout: 10000 });
     assert.equal(await page.locator('.ocean-backdrop, .start-workspace, [data-shell-variant]').count(), 0);
     assert.equal(await page.getByRole('button', { name: `${BRAND_NAME} 첫 화면` }).getAttribute('aria-current'), 'page');
-    await page.locator('.writer-header').getByText('* 필수 입력', { exact: true }).waitFor();
+    await page.locator('#meeting-purpose + p').getByText('* 필수 입력', { exact: true }).waitFor();
+    assert.equal(await page.locator('.writer-header').getByText('* 필수 입력', { exact: true }).count(), 0);
     const desktopDownload = page.locator('.writer-header').getByRole('button', { name: '데스크톱 앱 받기', exact: true });
     await desktopDownload.waitFor();
     assert.equal(desktopMetadataRequests, 0, 'opening the writer does not fetch desktop release metadata');

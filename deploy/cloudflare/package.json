@@ -12,6 +12,7 @@
     "deploy": "node wrangler.mjs deploy"
   },
   "dependencies": {
+    "fflate": "0.8.2",
     "jose": "6.3.0"
   },
   "devDependencies": {

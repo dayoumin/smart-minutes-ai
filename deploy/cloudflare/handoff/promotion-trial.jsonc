@@ -1,0 +1,16 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "barorok-release-promotion-trial",
+  "account_id": "57140ab2a81a65bf7507b8de95334a06",
+  "compatibility_date": "2026-12-08",
+  "compatibility_flags": ["nodejs_compat"],
+  "main": "promote-worker.mjs",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": { "TRIAL": "true" },
+  "r2_buckets": [
+    { "binding": "APPROVALS", "bucket_name": "barorok-release-staging" },
+    { "binding": "STAGING", "bucket_name": "barorok-release-staging" },
+    { "binding": "OUTPUT", "bucket_name": "barorok-release-staging" }
+  ]
+}

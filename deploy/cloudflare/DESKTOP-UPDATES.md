@@ -45,7 +45,8 @@
 3. 운영 전환 전에 비공개 R2에서 해당 실행 시도(attempt)의 산출물과 해시를 확인한다. 웹과 ZIP은 같은 시도에 있어야 한다. 일부 작업만 재실행해 시도가 갈렸거나 전송 완료 후 7일이 지났으면 시작 명령이 완전한 후보를 다시 요청한다. 전송 내역이 성공인데 R2 실물이 없으면 해당 커밋의 작업 전체를 다시 실행한다. `production-candidate`의 `webIndexHash`를 사용해 `corepack pnpm --dir deploy/cloudflare run check:public <Worker-버전-ID> <webIndexHash>`로 트래픽 0% 후보를 확인한다. 승인된 버전을 100%로 전환한 뒤에도 `corepack pnpm --dir deploy/cloudflare run check:public live <webIndexHash>`로 같은 HTML을 대조한다. 웹 해시를 생략하면 운영 상태를 조회할 수 있으며 웹 동일성 판정은 `identityVerified: false`로 남는다. 결과 JSON에 웹 자산 이름, 신규 설치 ZIP·업데이트 ZIP 커밋, 연결용 엔진 버전과 파일 해시가 나온다. ZIP 목록은 부분 다운로드로 확인하며, 전체 해시 근거는 Actions와 Cloudflare의 재검증 결과를 사용한다.
 
 - 웹의 위치·문구만 바뀌면 웹 후보만 새로 빌드한다. 기존 데스크톱 ZIP과 조합할 때는 승격 도구에 `--desktop-run <run-id> [attempt]`를 넘긴다. 두 실행의 성공 여부, 각 소스 커밋, ZIP 파일명과 SHA-256을 따로 확인하고 이미 전송된 ZIP을 Cloudflare 안에서 복사한다.
-- 연결용 엔진만 바꿀 때는 현재 운영 웹의 실행·시도와 새 엔진 전용 실행을 지정한다. `node deploy/cloudflare/handoff/promote.mjs production-candidate <웹-실행> <웹-시도> --engine-run <엔진-실행> <엔진-시도> <엔진-버전>`으로 준비한다. 도구는 트래픽 100%를 받는 Worker 버전에서 보관된 웹 ZIP을 찾고 해당 실행·시도, 실제 웹 HTML과 데스크톱 설치·업데이트 공개 정보를 대조한다. 웹과 데스크톱을 다시 빌드할 필요가 없다. 결과의 `previousWorkerVersion`이 운영과 여전히 같은지 100% 전환 직전에 대조한다.
+- 모든 운영 후보는 준비할 때의 운영 버전을 `previousWorkerVersion`에 기록한다. Windows PowerShell에서는 후보 준비 명령 끝에 `| Out-File -Encoding utf8 (Join-Path $env:TEMP 'barorok-candidate.json')`을 붙여 출력 JSON을 보관할 수 있다. 후보 검증과 운영 전환 승인 뒤 `node deploy/cloudflare/handoff/promote.mjs activate-production <후보-결과.json>`으로 전환한다. 그사이 운영 버전이 바뀌었으면 도구가 전환을 중단한다. 운영 전환은 한 번에 하나씩 실행한다.
+- 연결용 엔진만 바꿀 때는 현재 운영 웹의 실행·시도와 새 엔진 전용 실행을 지정한다. `node deploy/cloudflare/handoff/promote.mjs production-candidate <웹-실행> <웹-시도> --engine-run <엔진-실행> <엔진-시도> <엔진-버전>`으로 준비한다. 도구는 트래픽 100%를 받는 Worker 버전에서 보관된 웹 ZIP을 찾고 해당 실행·시도, 실제 웹 HTML과 데스크톱 설치·업데이트 공개 정보를 대조한다. 이 경로는 기존 웹과 데스크톱 산출물을 재사용한다.
 
 #### 운영 웹 ZIP의 보관
 

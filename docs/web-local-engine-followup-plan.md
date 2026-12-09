@@ -337,7 +337,7 @@ Wrangler `4.151.1`은 별도 의존성으로 고정했다. 설치는 저장소 �
 - `node deploy/cloudflare/handoff/promote.mjs inspect <run-id> <attempt>`는 GitHub 성공 이력과 R2 객체의 크기·SHA-256만 가져온다. `trial` 모드는 별도 `barorok-release-promotion-trial`의 트래픽 없는 새 버전과 준비 버킷 내의 시험 설치 사본을 만든다.
 - `node deploy/cloudflare/handoff/promote.mjs production-candidate <run-id> <attempt> <engine-version>`은 승인된 PC에서 실행한다. 웹 전용이면 엔진 버전 인자를 생략한다. 운영 모드에서는 [운영 후보 준비 Worker](../deploy/cloudflare/handoff/promotion-production.jsonc)를 별도로 설정하고 비공개 `barorok-release-control`의 승인 객체에 만료 규칙을 둔다. PC의 Wrangler OAuth는 계정 API 요청에만 쓴다. 짧게 유효한 승인 정보와 정적 자산 업로드 세션은 Cloudflare 내부 전송에 사용하고 GitHub에 넣지 않는다.
 - Windows 후보를 함께 준비할 때는 GitHub 빌드에서 기록한 설치 파일명과 `release.json`의 커밋된 버전·크기·해시를 일치시킨다. 현재 빌드는 미서명 테스트 파일이므로 `testRelease` 안내를 유지한다. Cloudflare 내부에서 설치 파일 전체 체크섬 검증을 거쳐 운영 비공개 R2의 새 키로 복사한다. 웹 ZIP은 Cloudflare Worker에서 풀어 Workers 정적 자산으로 등록하고, PC 명령은 소스에서 묶은 작은 Worker 모듈과 자산 세션을 사용해 새 version ID를 등록한다.
-- 새 version ID는 기존 운영 트래픽을 받지 않는다. 실제 설치·업데이트와 사용자 자료 보존 QA를 마치고 현재 운영 version ID를 기록한 뒤, 별도로 승인된 운영 전환에서 `node deploy/cloudflare/wrangler.mjs versions deploy <version-id>@100% --name barorok`로 같은 버전을 사용한다. [Cloudflare 버전 생성과 트래픽 전환](https://developers.cloudflare.com/workers/versions-and-deployments/)
+- 새 version ID는 기존 운영 트래픽을 받지 않는다. `production-candidate`가 출력한 JSON을 검증한 후보의 기록으로 저장한다. 실제 설치·업데이트와 사용자 자료 보존 QA를 마치고 운영 전환 승인을 받으면 `node deploy/cloudflare/handoff/promote.mjs activate-production <후보-결과.json>`을 실행한다. 준비 당시 운영 버전과 달라졌으면 후보를 다시 준비하고 확인한다. 운영 전환은 한 번에 하나씩 실행한다. [Cloudflare 버전 생성과 트래픽 전환](https://developers.cloudflare.com/workers/versions-and-deployments/)
 
 | 확인 항목 | 상태·마지막 확인 | 필요한 증거·종료 기준 |
 | --- | --- | --- |

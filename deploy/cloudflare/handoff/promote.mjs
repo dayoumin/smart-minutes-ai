@@ -89,11 +89,42 @@ async function candidates(cf, id, attempt) {
 export async function activeWorkerVersion(cf) {
     const { result } = await data(await cf(`${productionRoute}/deployments?per_page=1`), 'Active Worker deployment');
     const versions = result?.deployments?.[0]?.versions;
-    if (!Array.isArray(versions) || versions.length !== 1 || versions[0]?.percentage !== 100 ||
-        !workerVersionId.test(versions[0]?.version_id ?? '')) {
-        throw new Error('Engine-only preparation requires a single active Worker version at 100%');
+    const receivingTraffic = Array.isArray(versions) ? versions.filter(version => version?.percentage !== 0) : [];
+    if (receivingTraffic.length !== 1 || receivingTraffic[0]?.percentage !== 100 ||
+        !workerVersionId.test(receivingTraffic[0]?.version_id ?? '')) {
+        throw new Error('Production release requires a single active Worker version serving 100% of traffic');
     }
-    return versions[0].version_id;
+    return receivingTraffic[0].version_id;
+}
+
+export async function requireProductionBaseline(cf, expected) {
+    const activeVersion = await activeWorkerVersion(cf);
+    if (expected !== undefined && activeVersion !== expected) {
+        throw new Error('The active Worker version changed; prepare and verify a new production candidate');
+    }
+    return activeVersion;
+}
+
+export async function activateProductionCandidate(cf, candidate) {
+    const { worker, version, previousWorkerVersion } = candidate ?? {};
+    if (worker !== production || typeof version !== 'string' || !workerVersionId.test(version) ||
+        typeof previousWorkerVersion !== 'string' || !workerVersionId.test(previousWorkerVersion) ||
+        previousWorkerVersion === version) {
+        throw new Error('Use the receipt from production-candidate for the barorok Worker');
+    }
+    const active = await activeWorkerVersion(cf);
+    if (active === version) return { worker, version, previousWorkerVersion, alreadyActive: true };
+    if (active !== previousWorkerVersion) {
+        throw new Error('The active Worker version changed; prepare and verify a new production candidate');
+    }
+    await data(await cf(`${productionRoute}/deployments`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ strategy: 'percentage', versions: [{ version_id: version, percentage: 100 }] }),
+    }), 'Activate verified Worker candidate');
+    if (await activeWorkerVersion(cf) !== version) {
+        throw new Error('The candidate is not confirmed at 100% of traffic; check the active deployment');
+    }
+    return { worker, version, previousWorkerVersion, alreadyActive: false };
 }
 
 export async function engineWebBaseline(cf, id, attempt, readStaging = candidates) {
@@ -177,6 +208,7 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
     const target = isTrial ? relay : production;
     const controls = isTrial ? stagingBucket : 'barorok-release-control';
     if (!receipt.web) throw new Error('A matching web build is required to prepare a Worker version');
+    const previousWorkerVersion = isTrial ? undefined : await requireProductionBaseline(cf, receipt.activeVersion);
     if (!isTrial) run('git', ['diff', '--quiet', 'HEAD', '--', 'deploy/cloudflare/release.json']);
     if (receipt.engine) {
         const name = `Barorok-Local-Engine-Setup-${engineVersion}.exe`;
@@ -241,9 +273,6 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
             const base64 = Buffer.from(await response.arrayBuffer()).toString('base64');
             const liveWebHash = createHash('sha256').update(base64 + 'html').digest('hex').slice(0, 32);
             if (liveWebHash !== webIndexHash) throw new Error('The engine-only candidate would change the operating web assets');
-            if (await activeWorkerVersion(cf) !== receipt.activeVersion) {
-                throw new Error('The active Worker version changed during engine-only preparation');
-            }
         }
         const session = (await data(await cf(`${route}/assets-upload-session`, {
             method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ manifest }),
@@ -268,17 +297,16 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
         };
         form.set('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }), 'metadata.json');
         form.set(main, new Blob([contents], { type: 'application/javascript+module' }), main);
-        if (receipt.activeVersion && await activeWorkerVersion(cf) !== receipt.activeVersion) {
-            throw new Error('The active Worker version changed during engine-only preparation');
-        }
+        if (!isTrial) await requireProductionBaseline(cf, previousWorkerVersion);
         const version = (await data(await cf(`${route}/versions`, { method: 'POST', body: form }), 'Worker version upload')).result;
         if (!isTrial && !isDeepStrictEqual(await relayCall('web-version', { version: version.id }), approvedWebReceipt(receipt.web))) {
             throw new Error('The Worker version did not retain the verified web archive');
         }
+        if (!isTrial) await requireProductionBaseline(cf, previousWorkerVersion);
         return { source: receipt.source, ...(receipt.engineSource ? { engineSource: receipt.engineSource } : {}),
             worker: target, version: version.id, webIndexHash, assetCount: Object.keys(manifest).length, installer, desktop,
             ...(!isTrial ? { webArchive: approvedWebReceipt(receipt.web) } : {}),
-            ...(receipt.activeVersion ? { previousWorkerVersion: receipt.activeVersion } : {}) };
+            ...(previousWorkerVersion ? { previousWorkerVersion } : {}) };
     } finally {
         try {
             const response = await cf(approvalPath, { method: 'DELETE' });
@@ -290,6 +318,12 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
 }
 
 async function main() {
+    if (process.argv[2] === 'activate-production') {
+        if (process.argv.length !== 4) throw new Error('Usage: node promote.mjs activate-production <candidate-receipt.json>');
+        const candidate = JSON.parse((await readFile(resolve(process.argv[3]), 'utf8')).replace(/^\uFEFF/, ''));
+        console.log(JSON.stringify(await activateProductionCandidate(cloudflare(), candidate), null, 2));
+        return;
+    }
     const [, , mode, id, attempt = '1', releaseOption = '', pairedRun, pairedAttempt = '1', pairedEngineVersion, ...extra] = process.argv;
     const counter = /^[1-9]\d{0,19}$/;
     const pairDesktop = releaseOption === '--desktop-run';

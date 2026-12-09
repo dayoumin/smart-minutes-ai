@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
 import { requireUnchangedDesktopPublication } from './check-published-desktop.mjs';
 import { promote, unpackWeb } from './promote-worker.mjs';
-import { engineWebBaseline, verifyProductionDesktopFeeds } from './promote.mjs';
+import { activateProductionCandidate, engineWebBaseline, requireProductionBaseline, verifyProductionDesktopFeeds } from './promote.mjs';
 import { desktopInstallFile, desktopInstallKind } from './contract.mjs';
 import { approvedWebArchiveKey, approvedWebVersionKey, combineDesktopPublication, combineEnginePublication,
     desktopDescriptor, engineHandoffInstallerName } from './promotion-contract.mjs';
@@ -18,6 +18,55 @@ const prefix = `${'3'.repeat(40)}/100/1/11111111-1111-1111-1111-111111111111`;
 const webRecord = { key: `${prefix}/web.zip`, size: web.length, sha256: digest(web) };
 const engineRecord = { key: `${prefix}/engine.exe`, name: 'Barorok-Local-Engine-Setup-0.0.0-handoff-check.exe',
     size: installer.length, sha256: digest(installer) };
+
+const previousVersion = '11111111-1111-1111-1111-111111111111';
+const candidateVersion = '22222222-2222-2222-2222-222222222222';
+const interveningVersion = '33333333-3333-3333-3333-333333333333';
+
+function productionDeployment(initial, { deployResult = candidateVersion } = {}) {
+    let active = initial;
+    const deployments = [];
+    const cf = async (path, options) => {
+        if (path === '/workers/scripts/barorok/deployments?per_page=1') {
+            return Response.json({ result: { deployments: [{ versions: [
+                { version_id: active, percentage: 100 }, { version_id: candidateVersion, percentage: 0 },
+            ] }] } });
+        }
+        assert.equal(path, '/workers/scripts/barorok/deployments');
+        assert.equal(options.method, 'POST');
+        deployments.push(JSON.parse(options.body));
+        active = deployResult;
+        return Response.json({ success: true });
+    };
+    return { cf, deployments, setActive: version => { active = version; } };
+}
+
+test('production preparation captures the active baseline and detects a change when rechecking it', async () => {
+    const { cf, setActive } = productionDeployment(previousVersion);
+    const baseline = await requireProductionBaseline(cf);
+    assert.equal(baseline, previousVersion);
+    assert.equal(await requireProductionBaseline(cf, baseline), baseline);
+    setActive(interveningVersion);
+    await assert.rejects(requireProductionBaseline(cf, baseline), /active Worker version changed/);
+});
+
+test('production activation cannot switch a stale candidate or replay a completed activation', async () => {
+    const candidate = { worker: 'barorok', version: candidateVersion, previousWorkerVersion: previousVersion };
+    const { cf, deployments, setActive } = productionDeployment(interveningVersion);
+    await assert.rejects(activateProductionCandidate(cf, candidate), /active Worker version changed/);
+    await assert.rejects(activateProductionCandidate(cf, { ...candidate, worker: 'trial' }), /production-candidate/);
+    assert.deepEqual(deployments, []);
+    setActive(previousVersion);
+    assert.equal((await activateProductionCandidate(cf, candidate)).alreadyActive, false);
+    assert.equal((await activateProductionCandidate(cf, candidate)).alreadyActive, true);
+    assert.deepEqual(deployments, [{ strategy: 'percentage', versions: [{ version_id: candidateVersion, percentage: 100 }] }]);
+});
+
+test('production activation does not report success when the candidate is not serving 100% after the request', async () => {
+    const candidate = { worker: 'barorok', version: candidateVersion, previousWorkerVersion: previousVersion };
+    const { cf } = productionDeployment(previousVersion, { deployResult: interveningVersion });
+    await assert.rejects(activateProductionCandidate(cf, candidate), /not confirmed at 100%/);
+});
 
 function request(action, token = secret, payload) {
     const body = payload === undefined ? undefined : JSON.stringify(payload);

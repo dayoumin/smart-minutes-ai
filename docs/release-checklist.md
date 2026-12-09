@@ -937,7 +937,7 @@ portable 앱은 프로그램과 사용자 자료가 같은 `lmo_audio` 폴더 �
 
 이 절은 Windows Tauri 데스크톱 EXE와 portable 패키지에 적용한다. HTTPS 웹 배포와 웹 연결용 Windows 설치형 엔진의 제작·배포 절차는 문서 첫머리의 대상별 링크를 따른다. 여러 대상을 함께 배포할 때도 대상별 산출물과 검증 결과를 각각 남긴다.
 
-- GitHub Actions 신규 설치 ZIP 경로는 **공개 HTTPS 검증 완료 · 2026-12-09**다. [실행 48209112676](https://github.com/dayoumin/smart-minutes-ai/actions/runs/48209112676)의 포터블 후보 `09828592`가 PyAV 17.0.1로 합성 음성 전사와 저장 결과 조회를 통과했다. Cloudflare에서 ZIP 전체의 SHA-256 `be51d03aa7b03b90ebcd824eca1c20173ad3431009bb07d1227ede04e09dee20`와 크기 481078537바이트를 검증했다. 공개 HTTPS에서 다운로드 버튼, ZIP 헤더, 처음 4바이트 부분 응답과 회의 목적 아래 필수 입력 안내를 확인했다. [데스크톱 후보 절차](../deploy/cloudflare/DESKTOP-UPDATES.md#github-actions에서-데스크톱-신규-설치-후보-만들기)를 따른다.
+- GitHub Actions 신규 설치 ZIP 경로는 **공개 HTTPS 검증 완료 · 2026-12-09**다. [실행 48235960299](https://github.com/dayoumin/smart-minutes-ai/actions/runs/48235960299)의 포터블 후보 `17ca2f93`가 PyAV 17.0.1로 합성 음성을 전사하고 저장 결과에 참석자 라벨을 남겼다. Cloudflare에서 ZIP 전체의 SHA-256 `bc54a1bb5d9f23c1ab75e9d47f725a2a784689f4991e383f8e45b004654f6ddb`와 크기 481080337바이트를 검증했다. 공개 HTTPS에서 다운로드 버튼, ZIP 부분 응답과 참석자 구분 파일 5개, 회의 목적 아래 필수 입력 안내를 확인했다. 브라우저 모의 검사에서 모델 조회 오류와 엔진 재시작 뒤 작성 화면이 자동으로 복구됐다. [데스크톱 후보 절차](../deploy/cloudflare/DESKTOP-UPDATES.md#github-actions에서-데스크톱-신규-설치-후보-만들기)를 따른다.
 
 혼돈을 줄이기 위해 실제 배포 기준은 `releases\lmo_audio` 폴더 하나로 고정한다. Tauri target 폴더는 중간 산출물이며 사용자가 직접 실행할 기준 폴더가 아니다.
 
@@ -1060,7 +1060,7 @@ corepack pnpm package:handoff
 슬림 zip 검수 기준:
 
 - zip 안에 `lmo_audio\models\speaker-diarization-community-1\config.yaml`이 있어야 한다.
-- **회사 PC 참석자 구분 인식 재검사 대기 · 2026-12-09**. 공개 ZIP `09828592`에 `plda/xvec_transform.npz`를 포함한 필수 파일 5개가 있다. 새 후보에서는 5개 파일 검사와 `verify_portable.ps1`의 `bundled diarization recognized`를 통과해야 한다. 회사 PC에서 실제 실행한 EXE의 폴더, `/api/health`의 `backend_dir`, `/api/models/status`의 `diarization` 경로·설치 여부를 대조한다. 해당 ZIP을 푼 앱에서 모델이 인식되고, 자동 참석자 구분을 켠 상태에서 짧은 음성의 대화록과 참석자 구분 결과를 확인하면 닫는다.
+- **회사 PC 참석자 구분 인식 재검사 대기 · 2026-12-09**. 공개 ZIP `17ca2f93`에서 `plda/xvec_transform.npz`를 포함한 필수 파일 5개와 `verify_portable.ps1`의 `bundled diarization recognized`를 확인했다. Windows 러너에서 합성 음성 전사와 저장 결과의 참석자 라벨을 확인했다. 회사 PC에서 실제 실행한 EXE의 폴더, `/api/health`의 `backend_dir`, `/api/models/status`의 `diarization` 경로·설치 여부를 대조한다. 해당 ZIP을 푼 앱에서 모델이 인식되고, 자동 참석자 구분을 켠 상태에서 짧은 음성의 대화록과 참석자 구분 결과를 확인하면 닫는다.
 - zip 안에 `lmo_audio\runtime\ollama\ollama.exe`는 없어야 한다.
 - zip 안에 `lmo_audio\models\faster-whisper-large-v3\model.bin`은 없어야 한다.
 - zip 안에 `lmo_audio\models\ollama` 모델 데이터는 없어야 한다.

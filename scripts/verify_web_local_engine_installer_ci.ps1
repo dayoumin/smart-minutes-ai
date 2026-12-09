@@ -46,8 +46,15 @@ try {
     }
 
     $helper = Join-Path $install 'installer/barorok-installer-preflight.exe'
-    & $helper --probe-running-engine --manifest $manifestPath
-    if ($LASTEXITCODE -ne 0) { throw "The installed engine did not pass its startup probe ($LASTEXITCODE)." }
+    # The helper is a Windows GUI binary. Invoking it with & can return
+    # before it exits, without setting LASTEXITCODE.
+    $probe = Start-Process -FilePath $helper -ArgumentList @('--probe-running-engine', '--manifest', ('"{0}"' -f $manifestPath)) -PassThru -WindowStyle Hidden
+    if (!$probe.WaitForExit(30000)) {
+        $probe.Kill()
+        $probe.WaitForExit()
+        throw 'The installed engine startup probe did not exit within 30 seconds.'
+    }
+    if ($probe.ExitCode -ne 0) { throw "The installed engine did not pass its startup probe ($($probe.ExitCode))." }
 
     $traceFiles = @(Get-ChildItem -LiteralPath $temp -Filter 'LMO-engine-install-*.txt' -File |
         Where-Object { $_.FullName -notin $before })

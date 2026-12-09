@@ -1,7 +1,5 @@
 import { LOCAL_ENGINE_NAME, withJosa } from './brand.ts';
-import type {
-    LocalEngineConnectionSnapshot,
-} from './localEngineConnection';
+import { requiresLocalEngineUpdate, type LocalEngineConnectionSnapshot } from './localEngineConnection.ts';
 import type {
     LocalEnginePairingPhase,
 } from './localEngineConnectionCoordinator';
@@ -89,7 +87,7 @@ export const getLocalEngineConnectionView = ({
     const analysisReady = snapshot.transport === 'reachable'
         && snapshot.authorization === 'authenticated'
         && snapshot.capabilities.has('analysis')
-        && !snapshot.updateRequired;
+        && !requiresLocalEngineUpdate(snapshot);
     const installer = installerAvailable
         ? { secondaryAction: 'download' as const, secondaryLabel: '설치 파일' }
         : {};
@@ -173,7 +171,7 @@ export const getLocalEngineConnectionView = ({
         });
     }
 
-    if (snapshot.updateRequired || snapshot.transport === 'incompatible') {
+    if (requiresLocalEngineUpdate(snapshot)) {
         return view({
             scene: 'update-required',
             tone: 'warning',

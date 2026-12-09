@@ -250,6 +250,7 @@ def evaluate_installer_preflight(
     payload: Mapping[str, object],
     *,
     request_generation: int,
+    defer_own_engine_stop: bool = False,
 ) -> InstallerDecision:
     if (
         payload.get("schema_version") != 1
@@ -301,7 +302,17 @@ def evaluate_installer_preflight(
         for check in checks
         if check.get("check_id") in CRITICAL_CHECK_IDS and check.get("status") == "unknown"
     ]
-    advisory = [check for check in checks if check.get("status") in {"warning", "unknown"}]
+    advisory = [
+        check
+        for check in checks
+        if check.get("status") in {"warning", "unknown"}
+        and not (
+            defer_own_engine_stop
+            and check.get("check_id") == "installer_fixed_port"
+            and check.get("status") == "warning"
+            and check.get("action_code") == "stop_local_engine_and_retry"
+        )
+    ]
     if blocked:
         decision = "blocked"
         candidates = blocked
@@ -433,6 +444,7 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--result-json")
     parser.add_argument("--decision-ini")
     parser.add_argument("--request-generation", type=int)
+    parser.add_argument("--defer-own-engine-stop", action="store_true")
     return parser.parse_args(argv)
 
 
@@ -864,6 +876,14 @@ def cleanup_uninstall_tombstone(
 def main(argv: list[str] | None = None) -> int:
     try:
         args = _arguments(argv)
+        if args.defer_own_engine_stop and any((
+            args.probe_running_engine,
+            args.probe_stopped_engine,
+            args.cleanup_owned_tree,
+            args.validate_owned_tree,
+            args.cleanup_uninstall_tombstone,
+        )):
+            raise ValueError("Only installer preflight can defer stopping the previous engine")
         if args.probe_running_engine:
             if (
                 not args.manifest
@@ -990,6 +1010,7 @@ def main(argv: list[str] | None = None) -> int:
         decision = evaluate_installer_preflight(
             payload,
             request_generation=args.request_generation,
+            defer_own_engine_stop=args.defer_own_engine_stop,
         )
         write_installer_decision(
             args.decision_ini,

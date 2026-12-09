@@ -18,6 +18,10 @@ import { SettingsHint } from './SettingsHint';
 import { LOCAL_ENGINE_NAME, withJosa } from './brand';
 import { beginSettingsUpdateActivity } from './updateActivity';
 import { getModelDownloadStatus, isLocalSummaryModel, isOllamaSummaryModel, requestModelDownload, type ModelDownloadStatus } from './modelDownload';
+import {
+    notifyAnalysisSettingsUpdated, notifyModelAvailabilityUpdated, readModelStatus, requestModelStatus,
+    type ModelStatus, type ModelsPayload, type OllamaRuntimeDownloadStatus, type SummaryModelOption,
+} from './localEngineModelStatus';
 
 const SETTINGS_FETCH_TIMEOUT_MS = 20_000;
 // A stopped engine is retried quietly, backing off so an idle Settings dialog does not keep the network busy.
@@ -74,41 +78,6 @@ const normalizeSummaryModelName = (model?: string): string => {
     return SUMMARY_MODEL_ALIASES[trimmed] || trimmed;
 };
 
-interface SummaryModelOption {
-    model?: string;
-    label?: string;
-    description?: string;
-    size?: string;
-    url?: string;
-    command?: string;
-    source?: 'recommended' | 'user' | 'installed' | 'configured';
-    managed_by_app?: boolean;
-}
-
-interface ModelStatus {
-    key: string;
-    label: string;
-    repo_id: string | null;
-    path: string;
-    configured_model?: string;
-    installed_model?: string;
-    installed_models?: string[];
-    inventory_checked?: boolean;
-    ollama_available?: boolean;
-    installed: boolean;
-    required: boolean;
-    gated: boolean;
-    requires_token: boolean;
-    token_available: boolean;
-    license_name: string;
-    license_url: string;
-    manual_note: string;
-    install_url?: string;
-    install_command?: string;
-    install_options?: SummaryModelOption[];
-    downloadable: boolean;
-}
-
 interface SettingsPayload {
     processing?: {
         long_audio_chunk_seconds?: number;
@@ -151,31 +120,6 @@ interface SettingsPayload {
     };
 }
 
-interface ModelsPayload {
-    ready: boolean;
-    models: ModelStatus[];
-    selected_stt_device?: 'cpu' | 'cuda';
-    ollama_runtime_status?: OllamaRuntimeDownloadStatus;
-    ollama_connection?: OllamaConnectionStatus;
-    summary_reason?: string;
-    system_profile?: {
-        memory_gb?: number | null;
-    };
-    summary_model_recommendation?: {
-        model: string;
-        basis?: string;
-        message?: string;
-    };
-    stt_device_status?: {
-        selected_device_allowed?: string[];
-        recommended_device?: 'cpu' | 'cuda';
-        gpu_detected?: boolean;
-        gpu_usable?: boolean;
-        gpu_reason?: string;
-    };
-    errors?: string[];
-}
-
 interface OllamaPullStatus {
     model: string;
     active: boolean;
@@ -192,44 +136,14 @@ interface OllamaPullStatus {
     can_resume?: boolean;
 }
 
-interface OllamaRuntimeDownloadStatus {
-    key: string;
-    available: boolean;
-    active: boolean;
-    status: 'idle' | 'starting' | 'running' | 'extracting' | 'installing' | 'cancelling' | 'completed' | 'failed' | 'cancelled' | 'update_required';
-    message: string;
-    target_path?: string;
-    executable_path?: string;
-    download_url?: string;
-    started_at?: string;
-    updated_at?: string;
-    error?: string;
-    error_code?: string;
-    downloaded_bytes?: number;
-    expected_bytes?: number;
-    progress_percent?: number | null;
-    eta_seconds?: number | null;
-    cancel_requested?: boolean;
-    update_required?: boolean;
-    can_resume?: boolean;
-}
-
-interface OllamaConnectionStatus {
-    status?: 'missing' | 'managed_ready' | 'managed_stopped' | 'managed_starting' | 'system_ready' | 'system_stopped';
-    source?: 'none' | 'managed' | 'system';
-    executable_available?: boolean;
-    server_ready?: boolean;
-    can_auto_start?: boolean;
-    managed_runtime_available?: boolean;
-    executable_path?: string;
-}
-
 const isOllamaMissingPullStatus = (status?: { error?: string; model?: string }): boolean => (
     Boolean(status?.model) && status?.error === 'ollama executable not found'
 );
 
 interface SettingsProps {
     onClose: () => void;
+    onModelStatusRead?: (payload: ModelsPayload | null) => void;
+    onEngineRestarted?: () => void;
     analysisActive?: boolean;
     initialTab?: SettingsTab;
     /** Scroll a section into view on open (the writer's 문제 해결 button). */
@@ -369,7 +283,10 @@ const fetchWithTimeout = (url: string, init: RequestInit = {}): Promise<Response
     requestFiniteEngineJson(localEngineClient, toLocalEngineApiPath(url), init, SETTINGS_FETCH_TIMEOUT_MS)
 );
 
-export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = false, initialTab = 'general', initialSection, onMeetingsDeleted }) => {
+export const Settings: React.FC<SettingsProps> = ({
+    onClose, onModelStatusRead, onEngineRestarted = notifyModelAvailabilityUpdated,
+    analysisActive = false, initialTab = 'general', initialSection, onMeetingsDeleted,
+}) => {
     const summaryDownloadRequested = useRef(initialSection === 'summary-model-download');
     const [meetingCleanupOpen, setMeetingCleanupOpen] = useState(initialSection === 'meeting-cleanup');
     const [meetingCleanupBusy, setMeetingCleanupBusy] = useState(false);
@@ -760,17 +677,17 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
         };
     }, []);
 
-    const loadModelsStatus = useCallback(async (base: string, options: { surfaceErrors?: boolean; showChecking?: boolean } = {}): Promise<ModelsPayload | null> => {
+    const loadModelsStatus = useCallback(async (options: { surfaceErrors?: boolean; showChecking?: boolean } = {}): Promise<ModelsPayload | null> => {
         const requestId = modelStatusRequestIdRef.current + 1;
         modelStatusRequestIdRef.current = requestId;
         const showChecking = options.showChecking === true;
         if (showChecking) setIsCheckingModels(true);
         try {
-            const modelsResponse = await fetchWithTimeout(`${base}/api/models/status`);
+            const modelsResponse = await requestModelStatus(SETTINGS_FETCH_TIMEOUT_MS, { readErrorBody: true });
             if (!modelsResponse.ok) {
                 throw new Error(`models=${modelsResponse.status}`);
             }
-            const nextModels = await modelsResponse.json() as ModelsPayload;
+            const nextModels = await readModelStatus(modelsResponse);
             if (!mountedRef.current || modelStatusRequestIdRef.current !== requestId) {
                 return null;
             }
@@ -789,7 +706,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
                     ? ''
                     : previous
             ));
-            window.dispatchEvent(new Event('analysis:settings-updated'));
+            onModelStatusRead?.(nextModels);
             return nextModels;
         } catch (error) {
             if (!mountedRef.current || modelStatusRequestIdRef.current !== requestId) {
@@ -800,13 +717,14 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
             }
             setModelStatusErrorMessage(getModelStatusFailureMessage(error));
             setModelStatusRetryRound(round => round + 1);
+            onModelStatusRead?.(null);
             return null;
         } finally {
             if (showChecking && mountedRef.current) {
                 setIsCheckingModels(false);
             }
         }
-    }, []);
+    }, [onModelStatusRead]);
 
     const handleConnectSummaryModels = async () => {
         if (!apiBase || isConnectingSummary) return;
@@ -822,7 +740,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
                 }
                 throw new Error('summary connection failed');
             }
-            await loadModelsStatus(apiBase, { surfaceErrors: false });
+            await loadModelsStatus({ surfaceErrors: false });
         } catch {
             if (mountedRef.current) setSummaryConnectionError('요약 프로그램에 연결하지 못했습니다. 다시 시도해 주세요.');
         } finally {
@@ -837,7 +755,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
         const refreshOnReturn = () => {
             if (document.visibilityState === 'hidden' || refreshing) return;
             refreshing = true;
-            void loadModelsStatus(apiBase, { surfaceErrors: false }).finally(() => { refreshing = false; });
+            void loadModelsStatus({ surfaceErrors: false }).finally(() => { refreshing = false; });
         };
         window.addEventListener('focus', refreshOnReturn);
         document.addEventListener('visibilitychange', refreshOnReturn);
@@ -853,7 +771,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
         try {
             const base = apiBase || await getApiBase();
             setApiBase(base);
-            await loadModelsStatus(base, { surfaceErrors: false, showChecking: true });
+            await loadModelsStatus({ surfaceErrors: false, showChecking: true });
         } catch {
             setModelStatusErrorMessage('모델 상태를 확인하지 못했습니다.');
         }
@@ -896,7 +814,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
             updateModelDownloadStatus(status);
             if (!status.active) {
                 if (status.status === 'completed') {
-                    await loadModelsStatus(base, { surfaceErrors: false });
+                    await loadModelsStatus({ surfaceErrors: false });
                     if (!isCurrentModelDownloadRequest(modelKey, requestId)) return;
                     setMessage('');
                 } else if (status.status === 'failed') {
@@ -945,7 +863,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
                     setErrorMessage('받기 상태를 확인하지 못했습니다. 다시 시도해 주세요.');
                 });
             } else if (status.status === 'completed') {
-                await loadModelsStatus(base, { surfaceErrors: false });
+                await loadModelsStatus({ surfaceErrors: false });
                 if (!isCurrentModelDownloadRequest(model.key, requestId)) return;
                 setMessage('');
             } else {
@@ -1009,7 +927,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
             updateOllamaRuntimeDownloadStatus(status);
             if (!status.active) {
                 if (status.status === 'completed') {
-                    await loadModelsStatus(base, { surfaceErrors: false });
+                    await loadModelsStatus({ surfaceErrors: false });
                     if (!isCurrentOllamaRuntimeRequest(requestId)) return;
                     setMessage('');
                     setErrorMessage('');
@@ -1069,7 +987,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
             if (status.active) {
                 beginOllamaRuntimePolling(base, requestId);
             } else if (status.status === 'completed') {
-                await loadModelsStatus(base, { surfaceErrors: false });
+                await loadModelsStatus({ surfaceErrors: false });
                 if (!isCurrentOllamaRuntimeRequest(requestId)) return;
                 setMessage('');
                 setErrorMessage('');
@@ -1136,7 +1054,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
             updateOllamaPullStatus(status);
             if (!status.active) {
                 if (status.status === 'completed') {
-                    await loadModelsStatus(base, { surfaceErrors: false });
+                    await loadModelsStatus({ surfaceErrors: false });
                     if (!isCurrentPullRequest(modelName, requestId)) return;
                     setMessage('');
                 } else if (status.status === 'failed') {
@@ -1199,7 +1117,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
                     setDownloadErrorMessage('받기 상태를 확인하지 못했습니다. 다시 시도해 주세요.');
                 });
             } else if (status.status === 'completed') {
-                await loadModelsStatus(base, { surfaceErrors: false });
+                await loadModelsStatus({ surfaceErrors: false });
                 if (!isCurrentPullRequest(targetModel, requestId)) return;
                 setMessage('');
             } else {
@@ -1270,6 +1188,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
                 throw new Error(await readApiErrorMessage(response, '요약 모델을 삭제하지 못했습니다. 사용 중인지 확인한 뒤 다시 시도해 주세요.'));
             }
             const payload = await response.json() as { message?: string; replacement_model?: string };
+            if (payload.replacement_model) notifyAnalysisSettingsUpdated();
             let nextSettings: SettingsPayload | null = null;
             try {
                 const settingsResponse = await fetchWithTimeout(`${base}/api/settings`);
@@ -1291,7 +1210,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
                     ...(useReplacement ? { provider: 'ollama', model: payload.replacement_model } : {}) } };
             });
             if (payload.replacement_model) setSummaryModelInput(current => normalizeSummaryModelName(current) === targetModel ? normalizeSummaryModelName(payload.replacement_model) : current);
-            await loadModelsStatus(base, { surfaceErrors: false });
+            await loadModelsStatus({ surfaceErrors: false });
             setMessage(payload.message || (deleteFiles ? `${targetModel} 모델을 삭제했습니다.` : `${targetModel} 모델을 목록에서 제거했습니다.`));
         } catch (error) {
             setErrorMessage(error instanceof Error ? error.message : '모델 목록 변경 중 오류가 발생했습니다.');
@@ -1390,7 +1309,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
                 autoSaveHwpxCopy: nextSettings.privacy?.auto_save_hwpx_copy ?? false,
                 autoSaveAudioCopy: nextSettings.privacy?.auto_save_audio_copy ?? false,
             });
-            const nextModels = await loadModelsStatus(base);
+            const nextModels = await loadModelsStatus();
             return Boolean(nextModels);
         } catch {
             if (superseded()) return false;
@@ -1544,7 +1463,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
         if (isRestartingBackend || !modelStatusErrorMessage || !apiBase || !isModelStatusCheckFailure(modelStatusErrorMessage)) return;
         const delay = Math.min(SETTINGS_RETRY_MAX_MS, SETTINGS_RETRY_BASE_MS * 2 ** Math.max(0, modelStatusRetryRound - 1));
         const timeoutId = window.setTimeout(() => {
-            void loadModelsStatus(apiBase, { surfaceErrors: false });
+            void loadModelsStatus({ surfaceErrors: false });
         }, delay);
         return () => window.clearTimeout(timeoutId);
     }, [apiBase, isRestartingBackend, loadModelsStatus, modelStatusErrorMessage, modelStatusRetryRound]);
@@ -1841,8 +1760,8 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
                 normalizationNoticeShownRef.current = noticeGeneration;
                 setNormalizationOffNotice(true);
             }
-            window.dispatchEvent(new Event('analysis:settings-updated'));
-            await loadModelsStatus(base, { surfaceErrors: false });
+            notifyAnalysisSettingsUpdated();
+            await loadModelsStatus({ surfaceErrors: false });
             if (currentGeneralKeyRef.current === requestKey) {
                 applyGeneralSettingsToForm(nextSettings);
             }
@@ -1921,7 +1840,8 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
             setSettings(current => current ? { ...current, summary: { ...current.summary,
                 provider: nextSettings.summary?.provider, model: nextSettings.summary?.model } } : current);
             setSummaryModelInput(normalizeSummaryModelName(nextSettings.summary?.model));
-            await loadModelsStatus(base, { surfaceErrors: false });
+            notifyAnalysisSettingsUpdated();
+            await loadModelsStatus({ surfaceErrors: false });
             if (!mountedRef.current) return;
             const active = document.activeElement;
             if (!dialogRef.current?.querySelector('.settings-search-results')
@@ -2026,6 +1946,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
         try {
             const base = await restartDesktopBackend();
             setApiBase(base);
+            onEngineRestarted();
             const ready = await loadSettings();
             setMessage(
                 ready
@@ -2035,8 +1956,12 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
         } catch {
             // The restart invalidated the load in flight, so read settings again: a slow engine may be up by now,
             // and if it is not, the settings failure message keeps the automatic retry going.
+            onModelStatusRead?.(null);
             const recovered = await loadSettings();
-            if (recovered) setMessage('재시작은 확인하지 못했지만 분석 기능에 다시 연결했습니다.');
+            if (recovered) {
+                if (!onModelStatusRead) onEngineRestarted();
+                setMessage('재시작은 확인하지 못했지만 분석 기능에 다시 연결했습니다.');
+            }
         } finally {
             finishUpdateActivity();
             setIsRestartingBackend(false);
@@ -2128,7 +2053,7 @@ export const Settings: React.FC<SettingsProps> = ({ onClose, analysisActive = fa
         // Preparation is already in progress: read its status without starting or downloading anything.
         if (!apiBase || !models || !ollamaRuntimePreparing || isRestartingBackend || isModelStatusCheckFailure(modelStatusErrorMessage)) return;
         const timeout = window.setTimeout(() => {
-            void loadModelsStatus(apiBase, { surfaceErrors: false });
+            void loadModelsStatus({ surfaceErrors: false });
         }, 5000);
         return () => window.clearTimeout(timeout);
     }, [apiBase, isRestartingBackend, loadModelsStatus, modelStatusErrorMessage, models, ollamaRuntimePreparing]);

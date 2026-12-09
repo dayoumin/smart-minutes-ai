@@ -281,13 +281,15 @@ function Update-TargetReleaseManifest([string]$TargetRoot, $UpdateManifest, $Pre
     }) -Force
 
     $modelMarkers = @()
-    foreach ($model in @($UpdateManifest.requiredModels)) {
+    foreach ($model in @($UpdateManifest.requiredModels) + @($UpdateManifest.optionalModels | Where-Object { $_ })) {
         foreach ($marker in @($model.requiredMarkers)) {
-            $relativePath = "models\$($model.portableDir)\$marker"
+            $relativePath = "models\$($model.portableDir)\$marker".Replace("/", "\")
             $markerPath = Join-Path $TargetRoot $relativePath
+            $exists = Test-Path -LiteralPath $markerPath
+            if (-not $exists -and $model.role -eq "diarization") { continue }
             $entry = [ordered]@{
                 path = $relativePath
-                exists = (Test-Path -LiteralPath $markerPath)
+                exists = $exists
             }
             if ($entry.exists) {
                 $entry.bytes = (Get-Item -LiteralPath $markerPath).Length

@@ -7,6 +7,7 @@ import {
     LocalEngineConnectionSnapshot,
     LocalEngineTransportState,
     parseLocalEngineProbe,
+    requiresLocalEngineUpdate,
     updateLocalEngineTransport,
 } from './localEngineConnection';
 import { getRuntimeEnvironment } from './runtimeEnvironment';
@@ -116,21 +117,34 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
             window.removeEventListener('focus', checkRelease);
         };
     }, [environment.kind]);
+    const engineUpdateRequired = requiresLocalEngineUpdate(snapshot);
+    const wasAuthenticatedDuringRequiredUpdate = useRef(false);
+    useEffect(() => {
+        const wasWaitingForUpdate = wasAuthenticatedDuringRequiredUpdate.current;
+        const authenticated = snapshot.authorization === 'authenticated';
+        wasAuthenticatedDuringRequiredUpdate.current = engineUpdateRequired && authenticated;
+        if (wasWaitingForUpdate && !engineUpdateRequired && authenticated && snapshot.transport === 'reachable') {
+            // Capabilities cleared by an incompatible probe must come back through the session grant.
+            void coordinator.renewSession().catch(() => undefined);
+        }
+    }, [coordinator, engineUpdateRequired, snapshot.authorization, snapshot.transport]);
     useEffect(() => {
         if (environment.kind !== 'web-local-engine' || snapshot.authorization !== 'authenticated'
-            || !snapshot.engineVersion || !latestRelease
-            || !isNewerEngineVersion(latestRelease.version, snapshot.engineVersion)) return;
+            || !snapshot.engineVersion) return;
+        const newerVersionAvailable = latestRelease && isNewerEngineVersion(latestRelease.version, snapshot.engineVersion);
+        if (!engineUpdateRequired && !newerVersionAvailable) return;
         const controller = new AbortController();
         let checking = false;
         const checkInstalledVersion = async () => {
             if (checking) return;
             checking = true;
             const startedAt = Date.now();
+            const token = localEngineSessionCredentials.current()?.session_token;
             try {
                 // A public version check keeps the authenticated working state steady and does not pair.
                 const response = await localEngineClient.probe({ signal: controller.signal, timeoutMs: 5000, cache: 'no-store' });
                 const probe = response.ok ? parseLocalEngineProbe(await response.json()) : null;
-                if (!controller.signal.aborted && probe) {
+                if (!controller.signal.aborted && probe && token && localEngineSessionCredentials.current()?.session_token === token) {
                     setSnapshot(previous => previous.authorization === 'authenticated'
                         && (previous.checkedAt ?? 0) <= startedAt
                         ? applyLocalEngineProbe(previous, probe)
@@ -149,7 +163,7 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
             window.clearInterval(timer);
             window.removeEventListener('focus', checkInstalledVersion);
         };
-    }, [environment.kind, latestRelease, snapshot.authorization, snapshot.engineVersion]);
+    }, [engineUpdateRequired, environment.kind, latestRelease, snapshot.authorization, snapshot.engineVersion]);
     useEffect(() => {
         if (environment.kind !== 'web-local-engine') return;
         const unregister = registerLocalEngineAuthorizationRecovery(

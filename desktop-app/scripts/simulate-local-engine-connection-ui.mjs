@@ -123,7 +123,7 @@ const assertWebWriterFirstScreen = async page => {
 };
 const dismissFirstVisitNotice = async page => {
   const notice = page.getByRole('dialog', { name: '회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다' });
-  await notice.getByRole('button', { name: '시작하기', exact: true }).click();
+  await notice.getByRole('button', { name: '시작하기', exact: true }).click({ noWaitAfter: true });
   await notice.waitFor({ state: 'hidden' });
 };
 const captureWhisperFirstVisit = async (page, action, modelState) => {

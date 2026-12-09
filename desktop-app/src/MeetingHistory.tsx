@@ -9,7 +9,8 @@ import { localEngineClient } from './localEngineClient';
 import { requestMeetingOutputMutation } from './meetingOutputMutation';
 import { useLocalEngineConnection } from './LocalEngineConnectionContext';
 import { useMeetingAudioPlayback } from './useMeetingAudioPlayback';
-import { readWithDesktopStartupRecovery } from './desktopStartupRead';
+import { useMeetingModelStatus } from './useMeetingModelStatus';
+import { useDiarizationSourceAvailability } from './useDiarizationSourceAvailability';
 import {
     parseApiErrorBody,
     readApiErrorInfo as getGenerationErrorInfo,
@@ -85,6 +86,11 @@ interface MeetingHistoryProps {
 }
 
 type OrganizeTab = 'summary' | 'topics' | 'speakers';
+const organizeViewLabels: Record<OrganizeTab, string> = {
+    summary: '전체 요약',
+    topics: '주제별 정리',
+    speakers: '참석자별 정리',
+};
 // Keep engine codes available when deciding which generation state to persist.
 class GenerationResponseError extends Error {
     readonly code?: string;
@@ -170,17 +176,6 @@ type TemplateUndoToast = TemplateUndoTarget & {
     templateSaved?: boolean;
 };
 
-interface ModelsStatusResponse {
-    summary_ready?: boolean;
-    summary_reason?: string;
-    summary_message?: string;
-    ollama_connection?: {
-        status?: string;
-        can_auto_start?: boolean;
-        managed_runtime_available?: boolean;
-    };
-}
-
 interface GenerateSummaryResponse {
     summary?: string;
     topics?: string[];
@@ -240,6 +235,7 @@ interface GenerateDiarizationResponse {
     segments?: MeetingSegment[];
     display_segments?: MeetingSegment[];
     displaySegments?: MeetingSegment[];
+    stage_elapsed_ms?: MeetingRecord['analysisStageElapsedMs'] | null;
     diarization_applied?: boolean;
     diarizationApplied?: boolean;
     diarization_requested?: boolean;
@@ -556,7 +552,7 @@ const OrganizeRunButton = ({
 );
 
 /** Where a failed action is reported: beside the work that failed, never as a banner that pushes the page. */
-type DetailErrorPlace = 'meeting' | 'script' | 'summary' | 'report';
+type DetailErrorPlace = 'meeting' | 'script' | 'summary' | 'summarySave' | 'report';
 
 interface DetailError {
     place: DetailErrorPlace;
@@ -582,6 +578,22 @@ const ElapsedSince = ({ startedAt }: { startedAt: number }) => {
     }, []);
     return <span aria-hidden="true">{` · ${formatAnalysisDuration(Math.max(0, now - startedAt))}`}</span>;
 };
+
+const MeetingProcessStage = ({ label, elapsedMs, children }: {
+    label: string;
+    elapsedMs?: number;
+    children: React.ReactNode;
+}) => (
+    <div className="meeting-status-item">
+        <div className="meeting-status-main">
+            <span className="meeting-status-title">{label}</span>
+            {elapsedMs != null && Number.isFinite(elapsedMs) && elapsedMs >= 0 && (
+                <span className="meeting-analysis-duration">소요 {formatAnalysisDuration(elapsedMs)}</span>
+            )}
+        </div>
+        <span className="meeting-status-actions">{children}</span>
+    </div>
+);
 
 /** One status line in a tab. With `reserve`, it keeps its height while empty so starting or finishing work never moves the body. */
 const DetailStatusLine = ({ status, action, reserve = true }: { status: DetailStatus | null; action?: React.ReactNode; reserve?: boolean }) => {
@@ -1133,14 +1145,12 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const [selectedTopicKey, setSelectedTopicKey] = useState<string | null>(null);
     const [selectedSpeakerSummaryKey, setSelectedSpeakerSummaryKey] = useState<string>('all');
     const [collapsedSpeakerSummaryKeys, setCollapsedSpeakerSummaryKeys] = useState<Record<string, boolean>>({});
-    const [summaryModelReady, setSummaryModelReady] = useState<boolean | null>(null);
-    const [initialModelStatusPending, setInitialModelStatusPending] = useState(true);
-    const [summaryModelMessage, setSummaryModelMessage] = useState('');
-    const [summaryRuntimeCanAutoStart, setSummaryRuntimeCanAutoStart] = useState(false);
+    const diarizationNoticeId = React.useId();
     const [isSpeakerLabelPanelOpen, setIsSpeakerLabelPanelOpen] = useState(false);
     const [contextTemplates, setContextTemplates] = useState(() => listContextTemplates());
     const [isContextTemplateModalOpen, setIsContextTemplateModalOpen] = useState(false);
-    const [isContextTemplateMenuOpen, setIsContextTemplateMenuOpen] = useState(false);
+    const [organizeSettingsMeetingId, setOrganizeSettingsMeetingId] = useState<string | null>(null);
+    const organizeSettingsOpen = organizeSettingsMeetingId !== null && organizeSettingsMeetingId === selectedMeeting?.id;
     // The meeting the key-terms dialog was opened for; it closes if another meeting is shown.
     const [keyTermsDialogMeetingId, setKeyTermsDialogMeetingId] = useState<string | null>(null);
     const [contextTemplateDraftId, setContextTemplateDraftId] = useState<string | null>(null);
@@ -1196,7 +1206,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const contextTemplateModalRef = useRef<HTMLElement | null>(null);
     const reportTemplateModalRef = useRef<HTMLElement | null>(null);
     const deleteTemplateModalRef = useRef<HTMLElement | null>(null);
-    const contextTemplateMenuRef = useRef<HTMLDivElement | null>(null);
     const reportTemplateMenuRef = useRef<HTMLDivElement | null>(null);
     const modalReturnFocusIdRef = useRef<string | null>(null);
 
@@ -1235,7 +1244,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const showDetailError = React.useCallback((place: DetailErrorPlace, message: string, tone: DetailError['tone'] = 'error', reason?: DetailError['reason']) => {
         setDetailError(message ? { place, message, tone, reason } : null);
         // A long generation can finish while another tab is open; its line is out of sight, so say it once in a toast.
-        if (message && place !== 'meeting' && detailTabRef.current !== place) {
+        const owningTab = place === 'summarySave' ? 'summary' : place;
+        if (message && owningTab !== 'meeting' && detailTabRef.current !== owningTab) {
             showOperationToast(message, tone === 'error' ? 'error' : 'warning', { echo: true });
         }
     }, [showOperationToast]);
@@ -1355,6 +1365,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     useEffect(() => {
         currentSelectedMeetingIdRef.current = selectedMeeting?.id ?? null;
         setDetailTab('script');
+        setOrganizeTab('summary');
         setIsEditing(false);
         setIsTranscriptEditing(false);
         setTranscriptSegmentDrafts([]);
@@ -1384,60 +1395,13 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         if (request.focusHeading) meetingDetailTitleRef.current?.focus();
     }, [detailOpenRequest, selectedMeeting?.id, surfaceHidden]);
 
-    useEffect(() => {
-        let currentRequest: AbortController | null = null;
-        const loadSummaryModelStatus = async () => {
-            currentRequest?.abort();
-            const controller = new AbortController();
-            currentRequest = controller;
-            try {
-                const payload = await readWithDesktopStartupRecovery(async signal => {
-                    const response = await localEngineClient.request('/api/models/status', { signal, timeoutMs: 10000, bufferJson: true });
-                    if (!response.ok) throw new Error(`models=${response.status}`);
-                    return await response.json() as ModelsStatusResponse;
-                }, {
-                    desktop: isTauriRuntime(), signal: controller.signal,
-                    retryResult: payload => !payload.summary_ready
-                        && !(payload.ollama_connection?.can_auto_start && payload.ollama_connection.managed_runtime_available)
-                        && ['runtime_preparing', 'server_unreachable'].includes(payload.summary_reason || ''),
-                });
-                if (controller.signal.aborted) return;
-                setSummaryModelReady(Boolean(payload.summary_ready));
-                if (payload.summary_ready) {
-                    setDetailError(current => current?.reason === 'runtime_preparing' ? null : current);
-                }
-                setSummaryModelMessage(payload.summary_message || '');
-                const ollamaConnection = payload.ollama_connection;
-                setSummaryRuntimeCanAutoStart(Boolean(
-                    !payload.summary_ready
-                    && (payload.summary_reason === 'runtime_preparing' || (
-                        (ollamaConnection?.status === 'managed_stopped' || ollamaConnection?.status === 'managed_starting')
-                        && ollamaConnection.can_auto_start
-                        && ollamaConnection.managed_runtime_available
-                    ))
-                ));
-            } catch {
-                if (controller.signal.aborted) return;
-                setSummaryModelReady(null);
-                setSummaryModelMessage('');
-                setSummaryRuntimeCanAutoStart(false);
-            } finally {
-                if (!controller.signal.aborted) setInitialModelStatusPending(false);
-            }
-        };
-        const syncSummaryModelStatus = () => {
-            void loadSummaryModelStatus();
-        };
-
-        syncSummaryModelStatus();
-        window.addEventListener('focus', syncSummaryModelStatus);
-        window.addEventListener('analysis:settings-updated', syncSummaryModelStatus);
-        return () => {
-            currentRequest?.abort();
-            window.removeEventListener('focus', syncSummaryModelStatus);
-            window.removeEventListener('analysis:settings-updated', syncSummaryModelStatus);
-        };
-    }, [localEngineAuthorization, selectedMeeting?.jobId, analysisRunning]);
+    const clearSummaryStartupError = React.useCallback(() => {
+        setDetailError(current => current?.reason === 'runtime_preparing' ? null : current);
+    }, []);
+    const { diarizationModelInstalled, diarizationRecheck, initialModelStatusPending, recheckDiarizationModel,
+        summaryModelReady, summaryModelMessage, summaryRuntimeCanAutoStart } = useMeetingModelStatus(
+        localEngineAuthorization, selectedMeeting?.jobId, analysisRunning, clearSummaryStartupError,
+    );
 
     useEffect(() => {
         selectedMeetingRef.current = selectedMeeting;
@@ -1646,7 +1610,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     };
 
     const handleSelectContextTemplate = async (templateId: string, meetingId = selectedMeeting?.id) => {
-        setIsContextTemplateMenuOpen(false);
         setContextTemplateError('');
         const template = contextTemplates.find(item => item.id === templateId) ?? getContextTemplateById(templateId);
         const selectedTermGlossaryIds = template.termGlossaryIds ?? [];
@@ -1694,7 +1657,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     };
 
     const handleOpenNewContextTemplate = () => {
-        setIsContextTemplateMenuOpen(false);
+        setOrganizeSettingsMeetingId(null);
         if (!canCreateContextTemplate) {
             const message = `정리 맥락은 최대 ${MAX_CUSTOM_CONTEXT_TEMPLATES}개까지 저장할 수 있습니다. 필요 없는 맥락을 삭제한 뒤 추가해 주세요.`;
             setContextTemplateError(message);
@@ -1710,7 +1673,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     };
 
     const handleOpenEditContextTemplate = () => {
-        setIsContextTemplateMenuOpen(false);
+        setOrganizeSettingsMeetingId(null);
         if (!activeContextTemplate || activeContextTemplate.builtIn) return;
         setContextTemplateError('');
         setContextTemplateDraftId(activeContextTemplate.id);
@@ -1759,7 +1722,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     };
 
     const handleDeleteContextTemplate = () => {
-        setIsContextTemplateMenuOpen(false);
+        setOrganizeSettingsMeetingId(null);
         if (!activeContextTemplate || activeContextTemplate.builtIn || !selectedMeeting) return;
         modalReturnFocusIdRef.current = 'context-template-menu-button';
         setTemplateDeleteError('');
@@ -2077,40 +2040,34 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     }, [isContextTemplateModalOpen, isReportTemplateModalOpen, isDeletingTemplate, pendingTemplateDelete]);
 
     useEffect(() => {
-        if (!isContextTemplateMenuOpen && !isReportTemplateMenuOpen) return;
+        if (!isReportTemplateMenuOpen) return;
 
-        const activeMenuRef = isContextTemplateMenuOpen ? contextTemplateMenuRef : reportTemplateMenuRef;
-        const returnFocusId = isContextTemplateMenuOpen ? 'context-template-menu-button' : 'report-template-menu-button';
         const focusTimer = window.setTimeout(() => {
-            getMenuItems(activeMenuRef.current)?.[0]?.focus();
+            getMenuItems(reportTemplateMenuRef.current)[0]?.focus();
         }, 0);
 
         const handlePointerDown = (event: MouseEvent) => {
             const target = event.target as Node | null;
             if (!target) return;
-            if (isContextTemplateMenuOpen && contextTemplateMenuRef.current?.contains(target)) return;
-            if (isReportTemplateMenuOpen && reportTemplateMenuRef.current?.contains(target)) return;
-            setIsContextTemplateMenuOpen(false);
+            if (reportTemplateMenuRef.current?.contains(target)) return;
             setIsReportTemplateMenuOpen(false);
         };
 
         const handleKeyDown = (event: KeyboardEvent) => {
             if (event.key === 'Tab') {
-                setIsContextTemplateMenuOpen(false);
                 setIsReportTemplateMenuOpen(false);
                 return;
             }
             if (event.key === 'Escape') {
                 event.preventDefault();
-                setIsContextTemplateMenuOpen(false);
                 setIsReportTemplateMenuOpen(false);
                 window.setTimeout(() => {
-                    document.getElementById(returnFocusId)?.focus();
+                    document.getElementById('report-template-menu-button')?.focus();
                 }, 0);
                 return;
             }
             if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-            const menuItems = getMenuItems(activeMenuRef.current);
+            const menuItems = getMenuItems(reportTemplateMenuRef.current);
             if (!menuItems.length) return;
             event.preventDefault();
             const currentIndex = menuItems.findIndex(item => item === document.activeElement);
@@ -2131,7 +2088,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             document.removeEventListener('mousedown', handlePointerDown, true);
             document.removeEventListener('keydown', handleKeyDown, true);
         };
-    }, [isContextTemplateMenuOpen, isReportTemplateMenuOpen]);
+    }, [isReportTemplateMenuOpen]);
 
     const syncMeetingOutputRecord = async (meetingId: string, jobId?: string | null): Promise<SyncOutputRecordResponse | null> => {
         if (!jobId) return null;
@@ -2277,7 +2234,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     };
 
     const handleGenerateDiarization = async () => {
-        if (generatingKind !== null) return;
+        if (generatingKind !== null || diarizationModelInstalled === false || diarizationRecheck) return;
         if (!ensureNoUnsavedDraftChanges('참석자 구분 실행', 'meeting')) return;
         if (!canGenerateDiarization || !selectedMeeting?.jobId) {
             setNoticeMessage('');
@@ -2320,6 +2277,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             }
 
             const data = await response.json() as GenerateDiarizationResponse;
+            const elapsedMs = getCurrentTimeMs() - startedAt;
             if (diarizationProgressJobIdRef.current === targetJobId) {
                 setDiarizationNow(getCurrentTimeMs());
                 setDiarizationProgress({
@@ -2333,6 +2291,11 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 segments: data.segments ?? currentMeeting.segments,
                 displaySegments: data.displaySegments ?? data.display_segments ?? currentMeeting.displaySegments,
                 diarizationApplied: data.diarizationApplied ?? data.diarization_applied ?? true,
+                analysisStageElapsedMs: {
+                    ...currentMeeting.analysisStageElapsedMs,
+                    ...data.stage_elapsed_ms,
+                    diarization: data.stage_elapsed_ms?.diarization ?? Math.max(0, elapsedMs),
+                },
                 diarizationRequested: data.diarizationRequested ?? data.diarization_requested ?? true,
                 diarizationSkipped: data.diarizationSkipped ?? data.diarization_skipped ?? false,
                 diarizationDeferred: data.diarizationDeferred ?? data.diarization_deferred ?? false,
@@ -2383,6 +2346,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 diarization_runtime_error: 'runtime_error',
             };
             const skipReason = detail ? skipReasonByDetail[detail] : undefined;
+            if (skipReason === 'model_not_ready') recheckDiarizationModel();
             if (skipReason) {
                 await updateSelectedMeeting(() => ({
                     diarizationApplied: false,
@@ -2653,26 +2617,45 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const diarizationStopAction = stoppingDiarizationAction ?? diarizationProgress?.action;
     const diarizationStopLabel = diarizationStopAction === 'cancel' ? '취소 중' : '중지 중';
     const diarizationApplied = selectedMeeting?.diarizationApplied;
-    const diarizationRetryable = Boolean(
-        selectedMeeting?.diarizationSkipped
-        && (
-            selectedMeeting?.diarizationSkipReason === 'runtime_error'
-            || selectedMeeting?.diarizationSkipReason === 'model_not_ready'
-        )
-        && audioAvailability === 'available',
+    const diarizationCanRetryAfterSkip = selectedMeeting?.diarizationSkipReason === 'runtime_error'
+        || selectedMeeting?.diarizationSkipReason === 'model_not_ready';
+    const skippedDiarizationCanUseOriginal = selectedMeeting?.diarizationSkipped && diarizationCanRetryAfterSkip;
+    const diarizationCanUseOriginal = skippedDiarizationCanUseOriginal || selectedMeeting?.diarizationDeferred;
+    const recoverableDiarizationSource = useDiarizationSourceAvailability(
+        diarizationCanUseOriginal && (audioAvailability === 'missing' || audioAvailability === 'idle') ? selectedMeeting?.jobId : undefined,
+        selectedMeeting?.sourceFile,
+        localEngineAuthorization,
     );
+    const diarizationSourceAvailable = audioAvailability === 'available' || recoverableDiarizationSource === true;
+    const diarizationRetryable = Boolean(skippedDiarizationCanUseOriginal && diarizationSourceAvailable);
     const diarizationNeedsSourceAudio = Boolean(
         selectedMeeting?.jobId
         && hasTranscriptData
         && !diarizationApplied
-        && !selectedMeeting?.diarizationSkipped
-        && audioAvailability === 'missing',
+        && (!selectedMeeting?.diarizationSkipped || diarizationCanRetryAfterSkip)
+        && (diarizationCanUseOriginal
+            ? recoverableDiarizationSource === false || recoverableDiarizationSource === 'unsupported'
+            : audioAvailability === 'missing'),
     );
+    const canGenerateDiarization = !detailLocked && Boolean(
+        selectedMeeting?.jobId
+        && hasTranscriptData
+        && !selectedMeeting?.diarizationApplied
+        && (!selectedMeeting?.diarizationSkipped || diarizationRetryable)
+        && selectedMeeting?.analysisStatus !== 'diarization_in_progress'
+        && diarizationSourceAvailable
+    );
+    const diarizationRunUnavailable = canGenerateDiarization && !diarizationIsRunning
+        && (diarizationModelInstalled === false || diarizationRecheck !== null);
     const diarizationStatus = (() => {
         if (!hasTranscriptData) return { label: '대기', tone: 'neutral' };
         if (diarizationStopRequested) return { label: diarizationStopLabel, tone: 'warning' };
         if (diarizationIsRunning) return { label: '진행 중', tone: 'info' };
-        if (diarizationRetryable && selectedMeeting?.diarizationSkipReason === 'model_not_ready') return { label: '모델 준비 필요', tone: 'warning' };
+        if (diarizationNeedsSourceAudio && diarizationCanUseOriginal) return { label: '재실행 불가', tone: 'neutral' };
+        if (diarizationRunUnavailable && diarizationRecheck) {
+            return diarizationRecheck === 'checking' ? { label: '확인 중', tone: 'info' } : { label: '확인 필요', tone: 'warning' };
+        }
+        if (diarizationRunUnavailable || (diarizationRetryable && selectedMeeting?.diarizationSkipReason === 'model_not_ready' && diarizationModelInstalled !== true)) return { label: '모델 준비 필요', tone: 'warning' };
         if (diarizationRetryable) return { label: '재실행 필요', tone: 'warning' };
         if (selectedMeeting?.analysisStatus === 'diarization_failed') return { label: '실패', tone: 'warning' };
         if (selectedMeeting?.analysisStatus === 'diarization_stopped') return { label: '중지됨', tone: 'warning' };
@@ -2685,11 +2668,26 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         return { label: '대기', tone: 'neutral' };
     })();
     const diarizationStatusTitle = (() => {
+        if (diarizationNeedsSourceAudio && diarizationCanUseOriginal) {
+            if (recoverableDiarizationSource === 'unsupported') {
+                return '이 엔진에서 보관된 원본 음성을 확인할 수 없습니다. 원본 음성으로 다시 분석해 주세요.';
+            }
+            return '저장된 음성 파일이 없어 참석자 구분을 다시 실행할 수 없습니다. 원본 음성으로 다시 분석해 주세요.';
+        }
+        if (diarizationRunUnavailable && diarizationRecheck) {
+            return diarizationRecheck === 'checking' ? '참석자 구분 모델을 다시 확인하고 있습니다.' : '참석자 구분 모델을 확인하지 못했습니다.';
+        }
+        if (diarizationRunUnavailable) return isTauriRuntime()
+            ? '참석자 구분 모델이 없습니다. 앱을 푼 폴더에서 models 폴더를 확인해 주세요.'
+            : '참석자 구분 모델이 없습니다.';
+        if (canGenerateDiarization && diarizationModelInstalled === true && selectedMeeting?.diarizationSkipReason === 'model_not_ready') {
+            return '대화록은 저장되었습니다. 참석자 구분을 실행할 수 있습니다.';
+        }
         if (selectedMeeting?.analysisStatus === 'diarization_failed') {
             return '참석자 구분 중 오류가 발생했습니다. 대화록은 저장되어 있습니다.';
         }
-        if (selectedMeeting?.diarizationSkipped) {
-            return toParticipantCopy(selectedMeeting.diarizationSkipMessage || '참석자 구분은 제외하고 대화록을 먼저 저장했습니다.');
+        if (diarizationRetryable && selectedMeeting?.diarizationSkipMessage) {
+            return toParticipantCopy(selectedMeeting.diarizationSkipMessage);
         }
         if (diarizationNeedsSourceAudio && transcriptLooksSingleSpeaker) {
             return '대화록의 참석자 표식이 1명입니다. 추가 구분이 필요하면 원본 음성을 보관한 상태로 다시 분석해 주세요.';
@@ -2697,20 +2695,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         if (diarizationNeedsSourceAudio) {
             return '저장된 음성 파일이 없어 참석자 구분을 다시 실행할 수 없습니다.';
         }
-        if (selectedMeeting?.diarizationDeferred && !selectedMeeting.diarizationApplied) {
-            return toParticipantCopy(selectedMeeting.diarizationDeferMessage || '대화록은 저장되었습니다. 필요할 때 참석자 구분을 실행하세요.');
-        }
         return undefined;
     })();
     const canGenerateSummary = Boolean(selectedMeeting?.jobId && hasTranscriptData);
-    const canGenerateDiarization = !detailLocked && Boolean(
-        selectedMeeting?.jobId
-        && hasTranscriptData
-        && !selectedMeeting?.diarizationApplied
-        && (!selectedMeeting?.diarizationSkipped || diarizationRetryable)
-        && selectedMeeting?.analysisStatus !== 'diarization_in_progress'
-        && audioAvailability === 'available'
-    );
     const canGenerateTopicSections = Boolean(selectedMeeting?.jobId && hasTranscriptData && summaryGenerationStatus !== 'skipped');
     const speakerGenerationStatus = getSpeakerGenerationStatus(
         selectedMeeting?.generationStatus,
@@ -3176,24 +3163,13 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         && !summaryModelUnavailable
         && Boolean(selectedMeeting?.jobId);
     const reportTabDisabledMessage = canOpenReportTab ? '회의록 보고서' : '대화록이 있어야 보고서를 사용할 수 있습니다.';
-    const appliedContextLabel = activeContextTemplate.id !== 'general' && hasGeneratedSummary && !summaryOutdated
-        ? activeContextTemplate.name
-        : '';
     const detailKeyboardTabs: KeyboardTabTarget<MeetingDetailTab>[] = [
         { value: 'script', id: 'meeting-detail-tab-script', select: () => setDetailTab('script') },
         { value: 'summary', id: 'meeting-detail-tab-summary', disabled: !canOpenOrganizeTab, select: () => setDetailTab('summary') },
         { value: 'report', id: 'meeting-detail-tab-report', disabled: !canOpenReportTab, select: () => setDetailTab('report') },
     ];
-    const organizeKeyboardTabs: KeyboardTabTarget<OrganizeTab>[] = [
-        { value: 'summary', id: 'organize-mode-tab-summary', select: () => setOrganizeTab('summary') },
-        { value: 'topics', id: 'organize-mode-tab-topics', select: () => setOrganizeTab('topics') },
-        { value: 'speakers', id: 'organize-mode-tab-speakers', select: () => setOrganizeTab('speakers') },
-    ];
     const handleDetailTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
         handleKeyboardTabNavigation(event, detailKeyboardTabs, detailTab);
-    };
-    const handleOrganizeTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
-        handleKeyboardTabNavigation(event, organizeKeyboardTabs, organizeTab);
     };
 
     useEffect(() => {
@@ -3465,6 +3441,26 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             displaySpeaker: resolveSpeakerName(segment.speaker, segment.displaySpeaker),
         }));
     }, [effectiveStoredDisplaySegments, resolveSpeakerName]);
+    const decisionExcerpts = useMemo(() => {
+        const excerpts = new Map<string, { segment: MeetingSegment; start: number; end: number }>();
+        if (detailTab !== 'summary' || organizeTab !== 'summary' || summaryOutdated) return excerpts;
+        for (const decision of new Set(visibleDecisions)) {
+            const phrase = decision.trim();
+            if (!phrase) continue;
+            const wordCharacter = '[\\p{L}\\p{M}\\p{N}]';
+            const matchPhrase = new RegExp(`(?<!${wordCharacter})${escapeRegExp(phrase)}(?!${wordCharacter})`, 'u');
+            for (const segment of displaySegments) {
+                const match = matchPhrase.exec(segment.text);
+                if (!match) continue;
+                if (excerpts.has(decision)) {
+                    excerpts.delete(decision);
+                    break;
+                }
+                excerpts.set(decision, { segment, start: match.index, end: match.index + phrase.length });
+            }
+        }
+        return excerpts;
+    }, [detailTab, displaySegments, organizeTab, summaryOutdated, visibleDecisions]);
     // Use entered names until speaker separation can supply the transcript's actual participants.
     const participantNames = useMemo(() => {
         if (selectedMeeting?.diarizationApplied !== true && speakersInTranscript.length < 2) {
@@ -3773,7 +3769,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             section?.scrollIntoView({ behavior: 'smooth', block: 'start' });
             // The clicked chip unmounts with the summary panel, so move focus to the opened topic.
             const focusTarget = (section?.isConnected ? section.querySelector<HTMLElement>('.topic-section-heading') : null)
-                ?? document.getElementById('organize-mode-tab-topics');
+                ?? document.getElementById('organize-view-title');
             focusTarget?.focus({ preventScroll: true });
         });
     };
@@ -4427,11 +4423,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                             <div className="meeting-analysis-status" aria-label="분석 상태">
                                             <div className="meeting-analysis-content" ref={analysisStatusRef}>
                                             {!analysisLocked && (showDiarizationProgress ? diarizationProgressPanel : (
-                                            <>
                                             <div className="meeting-status-grid">
-                                                <div className="meeting-status-item meeting-analysis-summary" role="status">
-                                                    <span className="meeting-status-title">분석</span>
-                                                    <span className="meeting-status-actions">
+                                                <MeetingProcessStage label="전체 분석" elapsedMs={selectedMeeting.analysisElapsedMs}>
                                                         {selectedMeeting.analysisStatus === 'completed' ? (
                                                             <span className="status-done" role="img" aria-label="완료" title="완료">
                                                                 <CheckCircle2 size={17} aria-hidden="true" />
@@ -4439,11 +4432,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                         ) : (
                                                             <span className="status-pill status-neutral">{hasTranscriptData ? '대화록 준비' : '대화록 없음'}</span>
                                                         )}
-                                                    </span>
-                                                </div>
-                                                <div className="meeting-status-item">
-                                                    <span className="meeting-status-title">대화록</span>
-                                                    <span className="meeting-status-actions">
+                                                </MeetingProcessStage>
+                                                <MeetingProcessStage label="대화록" elapsedMs={selectedMeeting.analysisStageElapsedMs?.transcript}>
                                                         {hasTranscriptData ? (
                                                             <span className="status-done" role="img" aria-label="완료" title="완료">
                                                                 <CheckCircle2 size={17} aria-hidden="true" />
@@ -4453,11 +4443,11 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                         ) : (
                                                             <span className="status-pill status-neutral">대기</span>
                                                         )}
-                                                    </span>
-                                                </div>
-                                                <div className="meeting-status-item" title={diarizationStatusTitle}>
-                                                    <span className="meeting-status-title">참석자 구분</span>
-                                                    <span className="meeting-status-actions">
+                                                </MeetingProcessStage>
+                                                <MeetingProcessStage
+                                                    label="참석자 구분"
+                                                    elapsedMs={diarizationStatus.tone === 'success' ? selectedMeeting.analysisStageElapsedMs?.diarization : undefined}
+                                                >
                                                         {diarizationStatus.tone === 'success' ? (
                                                             <span className="status-done" role="img" aria-label={diarizationStatus.label}>
                                                                 <CheckCircle2 size={17} aria-hidden="true" />
@@ -4467,31 +4457,30 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                                 {diarizationStatus.label}
                                                             </span>
                                                         )}
-                                                        {!analysisLocked && (canGenerateDiarization || diarizationIsRunning) && (
+                                                        {(canGenerateDiarization || diarizationIsRunning) && (
                                                             <Button
                                                                 variant="outline"
                                                                 className="meeting-status-run-button"
                                                                 aria-label={diarizationStopRequested ? `참석자 구분 ${diarizationStopLabel}` : diarizationIsRunning ? '참석자 구분 중지/취소' : '참석자 구분 실행'}
                                                                 title={diarizationStopRequested ? `참석자 구분 ${diarizationStopLabel}` : diarizationIsRunning ? '참석자 구분 중지/취소' : '참석자 구분 실행'}
-                                                                disabled={diarizationIsRunning ? (isStoppingDiarization || diarizationStopRequested) : generatingKind !== null}
+                                                                aria-describedby={diarizationRunUnavailable ? diarizationNoticeId : undefined}
+                                                                disabled={diarizationIsRunning ? (isStoppingDiarization || diarizationStopRequested) : generatingKind !== null || diarizationRunUnavailable}
                                                                 onClick={diarizationIsRunning ? handleOpenDiarizationStopConfirm : handleGenerateDiarization}
                                                             >
                                                                 {diarizationStopRequested ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : diarizationIsRunning ? <Square size={13} aria-hidden="true" /> : renderRunIcon('diarization', 'not_started')}
                                                                 {diarizationStopRequested ? diarizationStopLabel : diarizationIsRunning ? '중지/취소' : '실행'}
                                                             </Button>
                                                         )}
-                                                    </span>
-                                                </div>
+                                                </MeetingProcessStage>
                                             </div>
-                                            {selectedMeeting.analysisElapsedMs != null && Number.isFinite(selectedMeeting.analysisElapsedMs) && <div className="meeting-analysis-duration">소요 {formatAnalysisDuration(selectedMeeting.analysisElapsedMs)}</div>}
-                                            </>
                                             ))}
                                             </div>
                                             {/* The analysis failure card above already says why 참석자 구분 stopped; the generic failure line would repeat it until 결과 보기 releases this slot. */}
                                             {!analysisRunning && !showDiarizationProgress && diarizationStatusTitle && !(analysisLocked && selectedMeeting.analysisStatus === 'diarization_failed') && (
                                                 <div className="status-note meeting-diarization-guidance" role="status">
-                                                    {diarizationStatusTitle}
-                                                    {selectedMeeting.diarizationSkipReason === 'model_not_ready' && onOpenSettings && <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={onOpenSettings}>모델 준비</Button>}
+                                                    <span id={diarizationRunUnavailable ? diarizationNoticeId : undefined}>{diarizationStatusTitle}</span>
+                                                    {diarizationRunUnavailable && diarizationRecheck !== 'checking' && <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={recheckDiarizationModel}>다시 확인</Button>}
+                                                    {canGenerateDiarization && !diarizationRecheck && selectedMeeting.diarizationSkipReason === 'model_not_ready' && diarizationModelInstalled === null && onOpenSettings && <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={onOpenSettings}>모델 준비</Button>}
                                                 </div>
                                             )}
                                             {/* Its own row after the 참석자 구분 note, so neither is read as the other's explanation. */}
@@ -4513,7 +4502,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                     </div>
                                                 </div>
                                             )}
-                                            {!analysisLocked && !showDiarizationProgress && selectedMeeting.analysisNotes?.map((note, index) => <div key={`${index}-${note}`} className="meeting-analysis-note">{note}</div>)}
                                             </div>
                                         </dd>
                                     </div>
@@ -4614,35 +4602,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                     <section className="detail-work-surface">
                                         <div className="detail-command-bar detail-command-bar-organize" inert={detailLocked || undefined}>
                                             <div className="detail-command-primary">
-                                                <div className="detail-mode-switch" role="tablist" aria-label="정리 종류">
-                                                    <DetailTabButton
-                                                        id="organize-mode-tab-summary"
-                                                        panelId="organize-mode-panel-summary"
-                                                        active={organizeTab === 'summary'}
-                                                        onClick={() => setOrganizeTab('summary')}
-                                                        onKeyDown={handleOrganizeTabKeyDown}
-                                                    >
-                                                        전체 요약
-                                                    </DetailTabButton>
-                                                    <DetailTabButton
-                                                        id="organize-mode-tab-topics"
-                                                        panelId="organize-mode-panel-topics"
-                                                        active={organizeTab === 'topics'}
-                                                        onClick={() => setOrganizeTab('topics')}
-                                                        onKeyDown={handleOrganizeTabKeyDown}
-                                                    >
-                                                        주제별 정리
-                                                    </DetailTabButton>
-                                                    <DetailTabButton
-                                                        id="organize-mode-tab-speakers"
-                                                        panelId="organize-mode-panel-speakers"
-                                                        active={organizeTab === 'speakers'}
-                                                        onClick={() => setOrganizeTab('speakers')}
-                                                        onKeyDown={handleOrganizeTabKeyDown}
-                                                    >
-                                                        참석자별 정리
-                                                    </DetailTabButton>
-                                                </div>
+                                                <h3 id="organize-view-title" className="detail-section-heading" tabIndex={-1}>{organizeViewLabels[organizeTab]}</h3>
                                                 {organizeTab === 'speakers' && (
                                                     <div className="detail-command-inline-tools">
                                                         <DetailHelpButton
@@ -4663,83 +4623,18 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                 )}
                                             </div>
                                             <div className="detail-command-actions detail-command-controls detail-organize-controls">
-                                                <div className="detail-criteria-controls detail-organize-criteria">
-                                                    <label className="detail-inline-select">
-                                                        <span>정리 기준</span>
-                                                        <select
-                                                            value={activeContextTemplate.id}
-                                                            onChange={event => void handleSelectContextTemplate(event.target.value)}
-                                                            disabled={generatingKind !== null || organizeOutputIsGenerating}
-                                                            aria-label="이번 정리 기준 선택"
-                                                        >
-                                                            <option value="general">기본 정리</option>
-                                                            {contextTemplates.filter(template => template.id !== 'general').map(template => (
-                                                                <option key={template.id} value={template.id}>
-                                                                    {template.name}
-                                                                </option>
-                                                            ))}
-                                                        </select>
-                                                    </label>
-                                                    <div className="detail-context-menu-wrap" ref={contextTemplateMenuRef}>
-                                                        <IconButton
-                                                            id="context-template-menu-button"
-                                                            variant="outline"
-                                                            className="detail-context-menu-button"
-                                                            icon={<MoreVertical size={16} />}
-                                                            onClick={() => setIsContextTemplateMenuOpen(value => !value)}
-                                                            aria-label="정리 기준 관리"
-                                                            title="정리 기준 관리"
-                                                            aria-haspopup="menu"
-                                                            aria-expanded={isContextTemplateMenuOpen}
-                                                            aria-controls="context-template-menu"
-                                                            disabled={generatingKind !== null || organizeOutputIsGenerating}
-                                                        />
-                                                        {isContextTemplateMenuOpen && (
-                                                            <div
-                                                                id="context-template-menu"
-                                                                className="detail-context-menu"
-                                                                role="menu"
-                                                                aria-labelledby="context-template-menu-button"
-                                                            >
-                                                                <button type="button" role="menuitem" tabIndex={-1} onClick={handleOpenNewContextTemplate}>
-                                                                    <Plus size={14} />
-                                                                    추가
-                                                                </button>
-                                                                <button type="button" role="menuitem" tabIndex={-1} onClick={handleOpenEditContextTemplate} disabled={!canEditActiveContextTemplate}>
-                                                                    <Edit3 size={14} />
-                                                                    변경
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    role="menuitem"
-                                                                    tabIndex={-1}
-                                                                    className="detail-context-menu-danger"
-                                                                    onClick={handleDeleteContextTemplate}
-                                                                    disabled={!canEditActiveContextTemplate}
-                                                                >
-                                                                    <Trash2 size={14} />
-                                                                    삭제
-                                                                </button>
-                                                                {!canCreateContextTemplate && (
-                                                                    <div className="detail-context-menu-note">
-                                                                        최대 {MAX_CUSTOM_CONTEXT_TEMPLATES}개까지 저장할 수 있습니다.
-                                                                    </div>
-                                                                )}
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                    <Button
-                                                        variant="outline"
-                                                        className="detail-key-terms-button"
-                                                        onClick={() => setKeyTermsDialogMeetingId(selectedMeeting.id)}
-                                                        disabled={generatingKind !== null || organizeOutputIsGenerating
-                                                            || meetingReportGenerationStatus === 'generating'}
-                                                        aria-haspopup="dialog"
-                                                    >
-                                                        <Tags size={15} aria-hidden="true" />
-                                                        {selectedMeetingKeyTerms.length > 0 ? `주요 용어 ${selectedMeetingKeyTerms.length}개` : '주요 용어'}
-                                                    </Button>
-                                                </div>
+                                                <Button
+                                                    id="context-template-menu-button"
+                                                    variant="ghost"
+                                                    className="detail-context-button"
+                                                    aria-expanded={organizeSettingsOpen}
+                                                    aria-controls={organizeSettingsOpen ? 'organize-settings' : undefined}
+                                                    title={`정리 설정 · ${activeContextTemplate.name}`}
+                                                    onClick={() => setOrganizeSettingsMeetingId(organizeSettingsOpen ? null : selectedMeeting.id)}
+                                                >
+                                                    정리 설정
+                                                    <ChevronDown size={15} aria-hidden="true" className={organizeSettingsOpen ? 'rotate-180' : undefined} />
+                                                </Button>
                                                 <div className="detail-output-actions detail-organize-output-actions">
                                                     {organizeTab === 'summary' && (
                                                         <OrganizeRunButton
@@ -4774,21 +4669,88 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                             label={speakerActionButtonLabel}
                                                         />
                                                     )}
-                                                    <MeetingDownloadControl
-                                                        meeting={selectedMeeting}
-                                                        scope="organized"
-                                                        presentation="button"
-                                                        label="파일 저장"
-                                                        className="detail-context-button"
-                                                        onNotice={setNoticeMessage}
-                                                        onError={message => showDetailError('summary', message, 'warning')}
-                                                        onSaved={showSavedFileToast}
-                                                        onDownloadingChange={setIsDownloading}
-                                                        beforeDownload={() => ensureNoUnsavedDraftChanges('파일 저장', 'summary')}
-                                                        disabled={isDownloading || organizeOutputIsGenerating || !hasOrganizedContent}
-                                                    />
                                                 </div>
                                             </div>
+                                            {organizeSettingsOpen && (
+                                                <div
+                                                    id="organize-settings"
+                                                    role="group"
+                                                    aria-labelledby="context-template-menu-button"
+                                                    className="detail-organize-settings"
+                                                    onKeyDown={event => {
+                                                        if (event.key !== 'Escape' || event.target instanceof HTMLSelectElement) return;
+                                                        event.stopPropagation();
+                                                        document.getElementById('context-template-menu-button')?.focus();
+                                                        setOrganizeSettingsMeetingId(null);
+                                                    }}
+                                                >
+                                                    <div className="detail-organize-settings-controls">
+                                                        <label className="detail-inline-select">
+                                                            <span>보기</span>
+                                                            <select
+                                                                aria-label="정리 보기"
+                                                                value={organizeTab}
+                                                                onChange={event => setOrganizeTab(event.currentTarget.value as OrganizeTab)}
+                                                            >
+                                                                <option value="summary">{organizeViewLabels.summary}</option>
+                                                                <option value="topics">{organizeViewLabels.topics}</option>
+                                                                <option value="speakers">{organizeViewLabels.speakers}</option>
+                                                            </select>
+                                                        </label>
+                                                        <fieldset
+                                                            aria-label="정리 기준과 주요 용어"
+                                                            className="detail-organize-settings-controls"
+                                                            disabled={generatingKind !== null || organizeOutputIsGenerating}
+                                                        >
+                                                            <label className="detail-inline-select">
+                                                                <span>정리 기준</span>
+                                                                <select
+                                                                    value={activeContextTemplate.id}
+                                                                    onChange={event => void handleSelectContextTemplate(event.target.value)}
+                                                                    aria-label="이번 정리 기준 선택"
+                                                                >
+                                                                    <option value="general">기본 정리</option>
+                                                                    {contextTemplates.filter(template => template.id !== 'general').map(template => (
+                                                                        <option key={template.id} value={template.id}>{template.name}</option>
+                                                                    ))}
+                                                                </select>
+                                                            </label>
+                                                            <div className="detail-organize-settings-actions">
+                                                                <Button variant="ghost" onClick={handleOpenNewContextTemplate}>기준 추가</Button>
+                                                                {canEditActiveContextTemplate && (
+                                                                    <>
+                                                                        <Button variant="ghost" onClick={handleOpenEditContextTemplate}>기준 변경</Button>
+                                                                        <Button variant="ghost" onClick={handleDeleteContextTemplate}>기준 삭제</Button>
+                                                                    </>
+                                                                )}
+                                                                <Button
+                                                                    variant="ghost"
+                                                                    aria-haspopup="dialog"
+                                                                    disabled={meetingReportGenerationStatus === 'generating'}
+                                                                    onClick={() => {
+                                                                        document.getElementById('context-template-menu-button')?.focus();
+                                                                        setOrganizeSettingsMeetingId(null);
+                                                                        setKeyTermsDialogMeetingId(selectedMeeting.id);
+                                                                    }}
+                                                                >
+                                                                    {selectedMeetingKeyTerms.length > 0 ? `주요 용어 ${selectedMeetingKeyTerms.length}개` : '주요 용어'}
+                                                                </Button>
+                                                            </div>
+                                                        </fieldset>
+                                                    </div>
+                                                    {shouldShowContextPreview && (
+                                                        <details className="detail-disclosure" aria-label="선택한 정리 기준 설명" key={`${selectedMeeting.id}-${activeContextTemplate.id}`}>
+                                                            <summary>정리 기준 설명</summary>
+                                                            <p className="mt-2 whitespace-pre-wrap">{activeContextTemplate.prompt || activeContextTemplate.purpose}</p>
+                                                            {!!activeContextTemplate.focus.length && (
+                                                                <div className="detail-context-tags" aria-label="정리 초점">
+                                                                    {activeContextTemplate.focus.map(item => <span key={item}>{item}</span>)}
+                                                                </div>
+                                                            )}
+                                                        </details>
+                                                    )}
+                                                </div>
+                                            )}
                                         </div>
                                         {contextTemplateError && (
                                             <div className="detail-context-inline-error" role="status">
@@ -4797,44 +4759,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                         )}
                                         {/* Same reserved line as the report tab: starting, finishing or failing never moves the body. */}
                                         <DetailStatusLine status={organizeStatus} action={organizeGeneratingKind ? undefined : renderModelSetupAction('summary')} />
-                                        <div className="detail-summary-review-note" aria-label="AI 요약 확인 안내">
-                                            <p>AI가 정리한 내용에는 누락이나 잘못된 해석이 있을 수 있습니다. 중요한 내용은 대화록과 대조해 주세요.</p>
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    setDetailTab('script');
-                                                    requestAnimationFrame(() => document.getElementById('meeting-detail-tab-script')?.focus());
-                                                }}
-                                            >
-                                                대화록 확인
-                                            </button>
-                                        </div>
-                                        {shouldShowContextPreview && (
-                                            <div className="detail-context-preview" aria-label="선택한 정리 기준 설명">
-                                                <div className="min-w-0">
-                                                    <div className="detail-context-title">이번 정리 기준: {activeContextTemplate.name}</div>
-                                                    <p>{activeContextTemplate.prompt || activeContextTemplate.purpose}</p>
-                                                </div>
-                                                {!!activeContextTemplate.focus.length && (
-                                                    <div className="detail-context-tags" aria-label="정리 초점">
-                                                        {activeContextTemplate.focus.map(item => (
-                                                            <span key={item}>{item}</span>
-                                                        ))}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        )}
-                                        {appliedContextLabel && (
-                                            <div className="detail-applied-context" aria-label="현재 결과에 적용된 정리 기준">
-                                                현재 결과 기준: {appliedContextLabel}
-                                            </div>
-                                        )}
-
                                         {organizeTab === 'summary' && (
                                             <div
                                                 id="organize-mode-panel-summary"
-                                                role="tabpanel"
-                                                aria-labelledby="organize-mode-tab-summary"
                                                 className="space-y-5"
                                                 data-summary-section="overview"
                                             >
@@ -4884,7 +4811,28 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                             <div className="detail-subtle-card">
                                                                 <h3 className="mb-2 detail-section-heading">결정사항</h3>
                                                                 <ul className="detail-list">
-                                                                    {visibleDecisions.map((item, index) => <li key={`${item}-${index}`}>{renderSearchText(toParticipantCopy(item))}</li>)}
+                                                                    {visibleDecisions.map((item, index) => {
+                                                                        const excerpt = decisionExcerpts.get(item);
+                                                                        return (
+                                                                            <li key={`${selectedMeeting.id}-${item}-${index}`}>
+                                                                                {renderSearchText(toParticipantCopy(item))}
+                                                                                {excerpt && (
+                                                                                    <details className="detail-disclosure detail-decision-excerpt">
+                                                                                        <summary>대화록에서 같은 문구 보기</summary>
+                                                                                        <div className="detail-excerpt-meta">
+                                                                                            <span>{excerpt.segment.start}</span>
+                                                                                            {excerpt.segment.displaySpeaker && <span>{excerpt.segment.displaySpeaker}</span>}
+                                                                                        </div>
+                                                                                        <blockquote>
+                                                                                            {excerpt.segment.text.slice(0, excerpt.start)}
+                                                                                            <strong className="underline underline-offset-2">{excerpt.segment.text.slice(excerpt.start, excerpt.end)}</strong>
+                                                                                            {excerpt.segment.text.slice(excerpt.end)}
+                                                                                        </blockquote>
+                                                                                    </details>
+                                                                                )}
+                                                                            </li>
+                                                                        );
+                                                                    })}
                                                                 </ul>
                                                             </div>
                                                         )}
@@ -4912,8 +4860,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                         {organizeTab === 'topics' && (
                                             <div
                                                 id="organize-mode-panel-topics"
-                                                role="tabpanel"
-                                                aria-labelledby="organize-mode-tab-topics"
                                                 className="space-y-3"
                                                 ref={topicSectionsSectionRef}
                                             >
@@ -5021,8 +4967,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                         {organizeTab === 'speakers' && (
                                             <div
                                                 id="organize-mode-panel-speakers"
-                                                role="tabpanel"
-                                                aria-labelledby="organize-mode-tab-speakers"
                                                 className="space-y-3"
                                                 ref={speakerSummarySectionRef}
                                             >
@@ -5130,6 +5074,24 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                 ) : null}
                                             </div>
                                         )}
+                                        {hasOrganizedContent && (
+                                            <footer className="detail-organize-footer" inert={detailLocked || undefined}>
+                                                {detailError?.place === 'summarySave' && <DetailStatusLine status={placedDetailError('summarySave')} reserve={false} />}
+                                                <MeetingDownloadControl
+                                                    meeting={selectedMeeting}
+                                                    scope="organized"
+                                                    presentation="button"
+                                                    label="파일 저장"
+                                                    className="detail-context-button"
+                                                    onNotice={setNoticeMessage}
+                                                    onError={message => showDetailError('summarySave', message, 'warning')}
+                                                    onSaved={showSavedFileToast}
+                                                    onDownloadingChange={setIsDownloading}
+                                                    beforeDownload={() => ensureNoUnsavedDraftChanges('파일 저장', 'summarySave')}
+                                                    disabled={isDownloading || organizeOutputIsGenerating}
+                                                />
+                                            </footer>
+                                        )}
                                     </section>
 
                                 </section>
@@ -5210,6 +5172,22 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                 </div>
                                             </div>
                                             <div className="detail-output-actions">
+                                                {hasGeneratedMeetingReport && (
+                                                    <MeetingDownloadControl
+                                                        meeting={selectedMeeting}
+                                                        scope="report"
+                                                        reportArchived={meetingReportIsStoredButNotCurrent}
+                                                        presentation="button"
+                                                        label="파일 저장"
+                                                        className="detail-context-button"
+                                                        onNotice={setNoticeMessage}
+                                                        onError={message => showDetailError('report', message, 'warning')}
+                                                        onSaved={showSavedFileToast}
+                                                        onDownloadingChange={setIsDownloading}
+                                                        beforeDownload={() => ensureNoUnsavedDraftChanges('파일 저장', 'report')}
+                                                        disabled={isDownloading || meetingReportIsGenerating}
+                                                    />
+                                                )}
                                                 <OrganizeRunButton
                                                     ariaLabel="회의록 보고서 생성"
                                                     disabled={!canRunMeetingReportGeneration || generatingKind !== null || meetingReportGenerationStatus === 'generating'}
@@ -5217,20 +5195,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                     title={initialModelStatusPending ? MODEL_STATUS_PENDING_NOTE : reportActionButtonTitle}
                                                     icon={renderRunIcon('meetingReport', meetingReportGenerationStatus)}
                                                     label={reportActionButtonLabel}
-                                                />
-                                                <MeetingDownloadControl
-                                                    meeting={selectedMeeting}
-                                                    scope="report"
-                                                    reportArchived={meetingReportIsStoredButNotCurrent}
-                                                    presentation="button"
-                                                    label="파일 저장"
-                                                    className="detail-context-button"
-                                                    onNotice={setNoticeMessage}
-                                                    onError={message => showDetailError('report', message, 'warning')}
-                                                    onSaved={showSavedFileToast}
-                                                    onDownloadingChange={setIsDownloading}
-                                                    beforeDownload={() => ensureNoUnsavedDraftChanges('파일 저장', 'report')}
-                                                    disabled={isDownloading || !hasGeneratedMeetingReport || meetingReportIsGenerating}
                                                 />
                                             </div>
                                         </div>
@@ -5244,36 +5208,35 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                     <DetailStatusLine status={reportStatus} action={meetingReportIsGenerating ? undefined : renderModelSetupAction('report')} />
                                     {canShowAnyMeetingReport && selectedMeeting?.meetingReport ? (
                                         <div className="detail-report-result">
-                                            {meetingReportTemplateName && (
-                                                <div className="detail-report-meta">생성 양식: {meetingReportTemplateName}</div>
-                                            )}
                                             {meetingReportIsStoredButNotCurrent && !meetingReportIsGenerating && (
-                                                <div className="detail-report-archived">
+                                                <StatusBanner tone="warning" className="detail-report-archived">
                                                     현재 보고서는 이전 기록 정리 또는 보고 양식 기준으로 생성되었습니다. 아래 기존 보고서는 보관용으로 표시됩니다.
-                                                </div>
+                                                </StatusBanner>
                                             )}
-                                            {(selectedMeeting.meetingReport.sections?.length ?? 0) > 0 ? (
-                                                selectedMeeting.meetingReport.sections?.map(section => (
-                                                    <section key={section.title} className="detail-report-result-section">
-                                                        <h3 className="detail-section-heading">{section.title}</h3>
-                                                        <p>{renderSearchText(section.content)}</p>
-                                                    </section>
-                                                ))
-                                            ) : (
-                                                <p className="detail-report-content">{renderSearchText(selectedMeeting.meetingReport.content)}</p>
-                                            )}
+                                            <article className="detail-report-document" aria-label="생성된 보고서">
+                                                {meetingReportTemplateName && meetingReportTemplateName !== reportOutputTemplate.name && (
+                                                    <p className="detail-report-meta">생성 양식: {meetingReportTemplateName}</p>
+                                                )}
+                                                {(selectedMeeting.meetingReport.sections?.length ?? 0) > 0 ? (
+                                                    selectedMeeting.meetingReport.sections?.map(section => (
+                                                        <section key={section.title} className="detail-report-result-section">
+                                                            <h3 className="detail-section-heading">{section.title}</h3>
+                                                            <p>{renderSearchText(section.content)}</p>
+                                                        </section>
+                                                    ))
+                                                ) : (
+                                                    <p className="detail-report-content">{renderSearchText(selectedMeeting.meetingReport.content)}</p>
+                                                )}
+                                            </article>
                                         </div>
                                     ) : (
                                         <div className="detail-report-outline">
-                                            <div>
-                                                <div className="detail-report-title">{reportOutputTemplate.name}</div>
-                                                <p>{reportOutputTemplate.purpose}</p>
-                                            </div>
-                                            <div className="detail-report-sections" aria-label="보고서 구성">
+                                            <p>{reportOutputTemplate.purpose}</p>
+                                            <ol className="detail-report-sections" aria-label="보고서 구성">
                                                 {reportOutputTemplate.sections.map(section => (
-                                                    <span key={section}>{section}</span>
+                                                    <li key={section}>{section}</li>
                                                 ))}
-                                            </div>
+                                            </ol>
                                         </div>
                                     )}
                                 </section>
@@ -5382,7 +5345,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                 const reviewIssues = getTranscriptReviewIssues(segment, selectedMeeting.segments ?? []);
                                                 const speakerTone = getSegmentSpeakerTone(segment, index);
                                                 return (
-                                                    <article key={`${segment.start}-${index}`} className={`speaker-turn script-row ${speakerTone} ${warning ? 'speaker-turn-warning' : ''}`}>
+                                                    <article key={`${segment.start}-${index}`} className={`speaker-turn script-row ${speakerTone}`}>
                                                         <div className="script-time-range" title={`${segment.start} - ${segment.end}`}>
                                                             {segment.start}<span className="sr-only"> - {segment.end}</span>
                                                         </div>
@@ -5392,10 +5355,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                                 <span>{renderSearchText(isUnassignedSpeaker(segment.speaker) ? '참석자 미확인' : segment.displaySpeaker || segment.speaker || '참석자')}</span>
                                                             </div>
                                                             <div className="script-badge-row">
-                                                                {/* The red edge alone is a colour-only signal; name what to check. It opens to its reason like the review marks beside it, so keyboard and touch reach it too. */}
                                                                 {warning && (
                                                                     <details className="script-review-details">
-                                                                        <summary className="script-badge">인식 확인 필요</summary>
+                                                                        <summary className="status-pill status-warning">인식 확인 필요</summary>
                                                                         <p className="script-review-note">영문으로 인식된 부분이 많습니다. 실제 발언과 같은지 확인해 주세요.</p>
                                                                     </details>
                                                                 )}

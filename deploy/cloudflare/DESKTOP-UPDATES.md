@@ -36,6 +36,30 @@
 
 신규 PC에는 `corepack pnpm package:handoff`로 만든 **신규 설치 패키지(ZIP)**를 제공한다. 기존 설치를 갱신하는 업데이트 패키지와 목적·메타데이터·주소를 구분한다. 현재 신규 설치 ZIP에는 기본 설정과 화자 구분 모델이 들어가며 Whisper·Ollama 실행 파일·요약 모델은 따로 준비한다. 사용자 자료가 들어 있는 `releases/lmo_audio` 전체를 압축하지 않는다.
 
+웹 새 회의록 오른쪽 위의 `데스크톱 앱 받기`는 신규 설치 feed에 연결된다. 안내창을 열면 공개 정보를 조회하고 `Windows용 ZIP 받기`를 누르면 ZIP을 요청한다.
+
+### GitHub Actions에서 데스크톱 신규 설치 후보 만들기
+
+1. 여러 세션의 변경이 끝나면 이번에 내보낼 파일과 커밋을 먼저 합의한다. 필요한 검사와 정상 `pre-push`를 거쳐 `main`에 올린다. 빌드에는 작업 파일이 남지 않은 worktree에서 검토한 전체 SHA를 사용한다.
+2. `corepack pnpm --dir deploy/cloudflare run candidate:start <대상> <검토한-전체-SHA> [엔진-버전]`을 실행한다. `web`은 웹만, `desktop`은 웹과 신규 설치 ZIP, `engine`은 연결용 엔진, `both`는 웹과 연결용 엔진을 만든다. `engine`과 `both`에만 엔진 버전을 넘긴다. 명령은 작업 트리와 GitHub `main`을 대조하고 같은 SHA·대상·엔진 버전의 성공 또는 진행 중 실행을 재사용한다. Actions 화면에서 직접 요청할 때도 `expected_sha`에 같은 전체 SHA를 넣는다. 워크플로가 실제 선택한 커밋이 다르면 빌드 전에 실패한다.
+3. 운영 전환 전에 비공개 R2에서 해당 실행 시도(attempt)의 산출물과 해시를 확인한다. 웹과 ZIP은 같은 시도에 있어야 한다. 일부 작업만 재실행해 시도가 갈렸거나 전송 완료 후 7일이 지났으면 시작 명령이 완전한 후보를 다시 요청한다. 전송 내역이 성공인데 R2 실물이 없으면 해당 커밋의 작업 전체를 다시 실행한다. `production-candidate`의 `webIndexHash`를 사용해 `corepack pnpm --dir deploy/cloudflare run check:public <Worker-버전-ID> <webIndexHash>`로 트래픽 0% 후보를 확인한다. 승인된 버전을 100%로 전환한 뒤에도 `corepack pnpm --dir deploy/cloudflare run check:public live <webIndexHash>`로 같은 HTML을 대조한다. 웹 해시를 생략하면 운영 상태를 조회할 수 있으며 웹 동일성 판정은 `identityVerified: false`로 남는다. 결과 JSON에 웹 자산 이름, 신규 설치 ZIP·업데이트 ZIP 커밋, 연결용 엔진 버전과 파일 해시가 나온다. ZIP 목록은 부분 다운로드로 확인하며, 전체 해시 근거는 Actions와 Cloudflare의 재검증 결과를 사용한다.
+
+- 웹의 위치·문구만 바뀌면 웹 후보만 새로 빌드한다. 기존 데스크톱 ZIP과 조합할 때는 승격 도구에 `--desktop-run <run-id> [attempt]`를 넘긴다. 두 실행의 성공 여부, 각 소스 커밋, ZIP 파일명과 SHA-256을 따로 확인하고 이미 전송된 ZIP을 Cloudflare 안에서 복사한다.
+- 연결용 엔진만 바꿀 때는 현재 운영 웹의 실행·시도와 새 엔진 전용 실행을 지정한다. `node deploy/cloudflare/handoff/promote.mjs production-candidate <웹-실행> <웹-시도> --engine-run <엔진-실행> <엔진-시도> <엔진-버전>`으로 준비한다. 도구는 트래픽 100%를 받는 Worker 버전에서 보관된 웹 ZIP을 찾고 해당 실행·시도, 실제 웹 HTML과 데스크톱 설치·업데이트 공개 정보를 대조한다. 웹과 데스크톱을 다시 빌드할 필요가 없다. 결과의 `previousWorkerVersion`이 운영과 여전히 같은지 100% 전환 직전에 대조한다.
+
+#### 운영 웹 ZIP의 보관
+
+운영 후보를 만들 때 승격 Worker `barorok-release-promotion`이 검증된 웹 ZIP을 비공개 `barorok-releases`의 `approved-web/`에 보관하고, 만들어진 Worker 버전 ID에 연결한 해시·크기 기록을 `approved-web-versions/`에 남긴다. 두 경로는 `barorok-release-staging`의 7일 만료와 별개다. 운영 전환 전에 두 객체의 존재와 해시를 확인하고, 이 경로에 만료 규칙을 추가할 때는 현재 운영과 롤백에 쓸 버전이 참조하는 객체를 보존한다.
+
+이 기능을 처음 쓰려면 보관 경로를 지원하는 승격 Worker가 먼저 적용되어 있어야 한다. 기존 운영 버전에 보관 기록이 없지만 같은 실행의 웹 ZIP이 임시 저장소에 남아 있으면, 엔진 전용 준비 과정에서 Cloudflare가 공개 자산의 내용을 대조하고 기존 ZIP을 보관한다. 두 곳 모두에 ZIP이 없으면 승인된 웹 후보를 먼저 운영에 반영해야 한다. 준비 단계의 기록은 버전 ID에 연결되며, 실제 운영 중인 ID만 다음 엔진 후보의 기준이 된다.
+
+`Cloudflare release candidate handoff`의 `desktop` 대상은 검증된 `main`에서 수동 실행한다. Windows 러너가 포터블과 `lmo_audio_install_<전체 commit>.zip`을 만들고, 새 폴더에 풀어 매니페스트·프로그램 파일·로컬 백엔드 기동을 확인한다. 웹 자산과 ZIP은 같은 실행에서 비공개 R2 저장소로 보내고 다시 읽어 각각 SHA-256을 대조한다. `Web, Windows engine and desktop build`의 `desktop` 대상은 동일한 포터블 검사만 수행한다.
+
+- 러너는 공개 모델 저장소의 고정 리비전과 파일별 SHA-256을 사용한다. Faster Whisper는 포터블 원본 검사에만 쓰고 신규 설치 ZIP에는 포함하지 않는다. ZIP에는 공개 `pyannote-community` 원본의 참석자 구분 모델과 출처·라이선스 고지가 들어간다. 로컬 PC의 모델 폴더나 개인 설정을 옮기지 않는다.
+- `desktop-install.zip`을 받는 Handoff Worker와 `desktop-install` 복사 경로를 쓰는 승격 Worker는 이 계약을 지원하는 버전이어야 한다. 새 버전에서 첫 모의 전송·시험 복사를 확인한 뒤 실제 후보를 사용한다.
+- 성공한 실행의 커밋·R2 키·ZIP 이름·크기·SHA-256·생성 시간을 확인한다. 운영 전환을 준비할 때 같은 실행의 웹 ZIP과 데스크톱 ZIP을 사용하고 ZIP 실물 확인 후 `desktop-install-release.json`을 갱신한다. ZIP 이름은 내장 매니페스트의 소스 SHA를 따르며, 동일 키에 다른 내용은 덮어쓰지 않는다.
+- `trial`의 ZIP 복사는 비공개 시험 키와 해시를 확인하는 단계다. 앱 실물 시험에는 승인된 계정으로 비공개 R2에서 실행 요약에 적힌 ZIP을 받아 SHA-256을 대조한다. 별도 Windows 계정 또는 VM에서 ZIP을 풀어 `lmo_audio.exe` 실행, 모델 준비, 짧은 음성 분석과 재실행 뒤 회의록 열기를 확인한다. 운영에서는 상단 버튼, 공개 feed, ZIP 다운로드·해시, 기존 웹 엔진 설치 주소와 데스크톱 업데이트 feed를 확인한다.
+
 | 용도 | 공개 정보 | R2 객체 키·파일 주소 |
 | --- | --- | --- |
 | 데스크톱 신규 설치 | `desktop-install-release.json`, `/downloads/desktop-install-beta.json`, `type: portable-install` | `lmo_audio_install_<전체 commit>.zip`, `/downloads/` 아래 같은 이름 |

@@ -1,8 +1,13 @@
 name: Cloudflare release candidate handoff
+run-name: Handoff ${{ inputs.target }} ${{ inputs.engine_version }}
 
 on:
   workflow_dispatch:
     inputs:
+      expected_sha:
+        description: Full SHA of the reviewed main commit
+        required: true
+        type: string
       target:
         description: Release candidate to build and transfer to private R2 staging
         type: choice
@@ -11,6 +16,7 @@ on:
           - web
           - engine
           - both
+          - desktop
       engine_version:
         description: Engine installer version (required when transferring the installer)
         type: string
@@ -20,8 +26,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate-source:
+    runs-on: windows-2025
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Verify the requested source and target
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          TARGET: ${{ inputs.target }}
+          ENGINE_VERSION: ${{ inputs.engine_version }}
+        run: |
+          if ($env:GITHUB_REF -cne 'refs/heads/main' -or
+              $env:EXPECTED_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:GITHUB_SHA -cne $env:EXPECTED_SHA) {
+            throw 'The dispatch must use the reviewed full SHA from main.'
+          }
+          if ($env:TARGET -cnotin @('web', 'engine', 'both', 'desktop')) { throw 'Unknown build target.' }
+          if ($env:TARGET -cin @('engine', 'both')) {
+            if ($env:ENGINE_VERSION.Length -gt 64 -or
+                $env:ENGINE_VERSION -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?$') {
+              throw 'The engine target requires a valid installer version.'
+            }
+          } elseif ($env:ENGINE_VERSION) {
+            throw 'Only the engine and both targets accept an installer version.'
+          }
   handoff:
-    if: ${{ github.ref == 'refs/heads/main' }}
+    needs: validate-source
     permissions:
       contents: read
       id-token: write

@@ -33,6 +33,9 @@ export interface LocalEngineConnectionSnapshot {
     blockedBy?: LocalEngineBlockedCause;
 }
 
+export const requiresLocalEngineUpdate = (snapshot: LocalEngineConnectionSnapshot): boolean =>
+    snapshot.updateRequired || snapshot.transport === 'incompatible';
+
 /**
  * - browser-permission: the browser denied this site access to apps on this PC.
  * - permission-prompt: the browser has not been allowed yet; it asks on the user's next check.
@@ -54,6 +57,8 @@ export interface LocalEngineProbePayload {
 
 export const LOCAL_ENGINE_PRODUCT_ID = 'barorok-local-engine';
 export const SUPPORTED_API_CONTRACT_VERSIONS = new Set([1]);
+export const probeRequiresLocalEngineUpdate = (probe: LocalEngineProbePayload): boolean =>
+    probe.update_required || !SUPPORTED_API_CONTRACT_VERSIONS.has(probe.api_contract_version);
 const LOCAL_ENGINE_CAPABILITIES = new Set<LocalEngineCapability>([
     'analysis',
     'model-management',
@@ -130,7 +135,8 @@ export const applyLocalEngineProbe = (
         transport: compatible ? 'reachable' : 'incompatible',
         authorization,
         capabilities: compatible ? capabilities : new Set(),
-        updateRequired: payload.update_required,
+        // Keep the authoritative requirement while the transport is checking again.
+        updateRequired: probeRequiresLocalEngineUpdate(payload),
         checkedAt,
         blockedBy: undefined,
         reason: compatible ? undefined : '지원하지 않는 로컬 엔진 API 버전입니다.',

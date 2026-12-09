@@ -1,0 +1,143 @@
+import type { Meta, StoryObj } from '@storybook/react-vite';
+import { expect, userEvent, within } from 'storybook/test';
+import { AppDialogProvider } from '../src/components/common';
+import { LocalEngineConnectionProvider } from '../src/LocalEngineConnectionProvider';
+import { MeetingHistory } from '../src/MeetingHistory';
+import { DEFAULT_REPORT_TEMPLATE_ID, getReportTemplateById } from '../src/meetingKnowledge';
+import type { MeetingRecord } from '../src/meetingRepository';
+
+const reportTemplate = getReportTemplateById(DEFAULT_REPORT_TEMPLATE_ID);
+const meeting: MeetingRecord = {
+    id: 'storybook-meeting-detail',
+    jobId: 'storybook-meeting-detail',
+    title: '12월 현장 장비 운영 회의',
+    date: '2026-12-09 10:00',
+    meetingPurpose: '동절기 점검 일정과 교체 장비 목록 확정',
+    participants: '김지현, 박서준',
+    sourceFile: '현장 장비 운영 회의.wav',
+    sourceFileMetadata: { kind: 'audio', sizeBytes: 942_000, durationSeconds: 120 },
+    outputFiles: { json: '/api/outputs/storybook-meeting-detail/json' },
+    analysisStatus: 'completed',
+    analysisElapsedMs: 105_000,
+    analysisStageElapsedMs: { transcript: 74_000, diarization: 26_000 },
+    diarizationApplied: true,
+    summary: '이달 장비 점검은 16일 오전에 시작합니다. 사전 점검표를 14일까지 취합하고, 교체 장비 두 대는 공동 창고에서 준비합니다.',
+    decisions: ['점검은 16일 오전 9시에 시작합니다.', '점검 중 대체 장비를 두 대 배치합니다.'],
+    actions: ['김지현 · 14일까지 점검표 취합', '박서준 · 창고의 예비 장비 확인'],
+    speakerLabels: { SPEAKER_00: '김지현', SPEAKER_01: '박서준' },
+    segments: [
+        { start: '00:05', end: '00:18', speaker: 'SPEAKER_00', text: '이번 달 정기 점검은 16일 오전 9시에 시작합니다. 각 현장에서 쓰는 사전 점검표는 14일까지 보내 주세요.' },
+        { start: '00:19', end: '00:36', speaker: 'SPEAKER_01', text: '교체가 필요한 장비 두 대는 창고에서 준비하겠습니다. 점검 중에도 현장 운영은 계속할 수 있게 예비 장비를 미리 배치하겠습니다.' },
+        { start: '00:38', end: '00:48', speaker: 'SPEAKER_00', text: '좋습니다. 점검 결과는 다음 날 오전에 취합해서 작업반과 공유하겠습니다.' },
+        { start: '00:49', end: '00:56', speaker: 'SPEAKER_01', text: 'Please confirm the inventory before the next inspection.' },
+    ],
+    generationStatus: { summary: 'completed', meetingReport: 'completed' },
+    meetingReport: {
+        templateId: reportTemplate.id,
+        templateName: reportTemplate.name,
+        generatedAt: '2026-12-09T01:10:00Z',
+        content: '동절기 장비 점검 일정을 확정했습니다.',
+        sections: [
+            { title: '회의 개요', content: '현장 장비의 동절기 운영을 위해 점검 일정을 확정하고 장비 교체 범위와 담당자를 정했습니다.' },
+            { title: '주요 결정', content: '점검 시작은 12월 16일 오전 9시입니다. 점검이 진행되는 동안 예비 장비 두 대를 현장에 배치합니다.' },
+            { title: '후속 조치', content: '김지현은 14일까지 점검표를 취합합니다. 박서준은 공동 창고에서 예비 장비의 작동 상태를 확인합니다.' },
+        ],
+    },
+};
+
+const meta = {
+    id: 'meeting-detail',
+    title: 'Meetings/회의록 상세',
+    component: MeetingHistory,
+    decorators: [Story => (
+        <LocalEngineConnectionProvider>
+            <AppDialogProvider><Story /></AppDialogProvider>
+        </LocalEngineConnectionProvider>
+    )],
+    args: { analysisMeeting: meeting, selectedMeetingId: meeting.id },
+    parameters: { settingsScenario: 'ready' },
+} satisfies Meta<typeof MeetingHistory>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Transcript: Story = {
+    name: '대화록 · 단계별 처리 시간',
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        const script = await canvas.findByRole('tab', { name: '대화록' });
+        await expect(canvas.getByText('소요 0:26')).toBeVisible();
+        const review = canvas.getByText('인식 확인 필요', { exact: true });
+        review.focus();
+        await userEvent.keyboard('{Enter}');
+        await expect(canvas.getByText(/영문으로 인식된 부분이 많습니다/)).toBeVisible();
+        await userEvent.keyboard('{Enter}');
+        await userEvent.click(script);
+        await userEvent.keyboard('{ArrowRight}');
+        await expect(canvas.getByRole('tab', { name: '기록 정리' })).toHaveFocus();
+        await expect(canvas.getByRole('heading', { name: '결정사항' })).toBeVisible();
+        await userEvent.keyboard('{End}');
+        await expect(canvas.getByRole('tab', { name: '보고서' })).toHaveFocus();
+        await expect(canvas.getByRole('article', { name: '생성된 보고서' })).toBeVisible();
+        await userEvent.keyboard('{Home}');
+        await expect(script).toHaveFocus();
+    },
+};
+
+export const Organized: Story = {
+    name: '기록 정리 · 전체 요약',
+    args: { detailOpenRequest: { meetingId: meeting.id, detailTab: 'summary' } },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(await canvas.findByRole('heading', { name: '전체 요약' })).toBeVisible();
+        await expect(await canvas.findByRole('heading', { name: '결정사항' })).toBeVisible();
+        await expect(canvas.queryByText(/AI가 정리한 내용에는/)).not.toBeInTheDocument();
+        const excerpt = canvas.getByText('대화록에서 같은 문구 보기', { exact: true });
+        await expect(canvas.getAllByText('대화록에서 같은 문구 보기', { exact: true })).toHaveLength(1);
+        await userEvent.click(excerpt);
+        await expect(canvas.getByText(/각 현장에서 쓰는 사전 점검표/)).toBeVisible();
+        await userEvent.click(excerpt);
+        const options = canvas.getByRole('button', { name: '정리 설정' });
+        await expect(canvas.queryByRole('combobox', { name: '정리 보기' })).not.toBeInTheDocument();
+        await expect(canvas.queryByRole('combobox', { name: '이번 정리 기준 선택' })).not.toBeInTheDocument();
+        await expect(canvas.queryByRole('button', { name: '주요 용어' })).not.toBeInTheDocument();
+        await userEvent.click(options);
+        const view = canvas.getByRole('combobox', { name: '정리 보기' });
+        await userEvent.selectOptions(view, 'topics');
+        await expect(canvas.getByRole('heading', { name: '주제별 정리' })).toBeVisible();
+        await userEvent.selectOptions(view, 'speakers');
+        await expect(canvas.getByRole('heading', { name: '참석자별 정리' })).toBeVisible();
+        await userEvent.selectOptions(view, 'summary');
+        await expect(canvas.getByRole('combobox', { name: '이번 정리 기준 선택' })).toBeVisible();
+        await userEvent.click(canvas.getByRole('button', { name: '주요 용어' }));
+        const termsDialog = within(canvasElement.ownerDocument.body).getByRole('dialog', { name: '주요 용어' });
+        await expect(termsDialog).toBeVisible();
+        await userEvent.click(within(termsDialog).getByRole('button', { name: '취소' }));
+        await expect(options).toHaveFocus();
+    },
+};
+
+export const Report: Story = {
+    name: '보고서 · 생성 결과',
+    args: { detailOpenRequest: { meetingId: meeting.id, detailTab: 'report' } },
+};
+
+export const LegacyRecord: Story = {
+    name: '이전 회의록 · 보고서 생성 전',
+    args: {
+        analysisMeeting: { ...meeting, analysisStageElapsedMs: undefined, meetingReport: undefined, generationStatus: { summary: 'completed' } },
+        detailOpenRequest: { meetingId: meeting.id, detailTab: 'report' },
+    },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(await canvas.findByRole('list', { name: '보고서 구성' })).toBeVisible();
+        await expect(canvas.getAllByText(/^소요 /)).toHaveLength(1);
+    },
+};
+
+export const ArchivedReport: Story = {
+    name: '보고서 · 이전 결과 보관',
+    args: {
+        analysisMeeting: { ...meeting, transcriptEditMeta: { summaryOutdated: true } },
+        detailOpenRequest: { meetingId: meeting.id, detailTab: 'report' },
+    },
+};

@@ -482,6 +482,44 @@ try {
         await page.close();
         console.log(`ok - ${desktop ? 'desktop' : 'web'} explicit guidance, busy/race/unknown/download/focus/layout scenarios`);
     }
+    const page = await browser.newPage();
+    let contractVersion = 1;
+    let pairingStarts = 0;
+    let renewals = 0;
+    const grant = { session_token: 'version-recovery-existing-session-token', expires_at: Math.floor(Date.now() / 1000) + 300,
+        capabilities: ['analysis'] };
+    await page.route('**/downloads/engine-beta.json', route => route.fulfill({ status: 503, body: 'Unavailable' }));
+    await page.route('**/api/**', route => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === '/api/probe') return route.fulfill({ json: { product_id: 'barorok-local-engine', engine_version: '0.1.12',
+            api_contract_version: contractVersion, capabilities: grant.capabilities, pairing_available: true,
+            auth_state: 'pairing-required', pairing_mode: 'browser-connection', update_required: false } });
+        if (path === '/api/pair/start') {
+            pairingStarts++;
+            return route.fulfill({ json: { mode: 'browser-connection', pairing_id: 'version-recovery-existing-browser', expires_in_seconds: 120 } });
+        }
+        if (path === '/api/pair/complete') return route.fulfill({ json: grant });
+        if (path === '/api/session/renew') {
+            renewals++;
+            assert.equal(route.request().headers().authorization, `Bearer ${grant.session_token}`);
+            return route.fulfill({ json: grant });
+        }
+        return route.fulfill({ status: 404, body: 'Unexpected engine request' });
+    });
+    await page.goto(`${fixture}?liveConnection=1`);
+    const status = page.locator('output');
+    await status.getByText('분석 권한 확인됨', { exact: true }).waitFor();
+    contractVersion = 999;
+    await page.getByRole('button', { name: '연결 확인', exact: true }).click();
+    await status.getByText('업데이트 필요', { exact: true }).waitFor();
+    assert.equal(renewals, 0, 'the session is not renewed while the contract is incompatible');
+    contractVersion = 1;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await status.getByText('분석 권한 확인됨', { exact: true }).waitFor();
+    assert.equal(pairingStarts, 1, 'the existing connection resumes without a second pairing');
+    assert.equal(renewals, 1, 'restoring gated capabilities verifies the existing session');
+    await page.close();
+    console.log('ok - authenticated incompatible engine recovers its session even when release metadata is unavailable');
 } finally {
     await browser.close();
     server.closeAllConnections();

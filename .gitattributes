@@ -1,1 +1,3 @@
 /.githooks/* text eol=lf
+/desktop-app/src-tauri/Cargo.toml text eol=lf
+/desktop-app/src-tauri/Cargo.lock text eol=lf

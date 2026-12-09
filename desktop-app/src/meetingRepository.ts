@@ -117,6 +117,7 @@ export interface MeetingRecord {
         durationSeconds?: number;
     };
     analysisElapsedMs?: number;
+    analysisStageElapsedMs?: { transcript?: number; diarization?: number };
     analysisNotes?: string[];
     jobId?: string;
     pinned?: boolean;

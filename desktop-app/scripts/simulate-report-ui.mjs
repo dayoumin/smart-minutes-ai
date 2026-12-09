@@ -197,7 +197,7 @@ const run = async (browser, width) => {
     const save = panel.locator('.detail-download-control > button');
     const initialAnchors = await anchors(page);
     await assertFits(page, width);
-    assert.equal(await save.isDisabled(), true, 'an empty report cannot be saved');
+    assert.equal(await save.count(), 0, 'an empty report has no save action');
     await generate.click();
     await status.getByText(preparing, { exact: true }).waitFor();
     assert.match(await status.getAttribute('class'), /detail-report-status-warning/);
@@ -206,7 +206,7 @@ const run = async (browser, width) => {
     await shot(page, width, 'preparing');
     await generate.click();
     await page.waitForFunction(() => document.querySelector('#meeting-detail-panel-report .detail-report-status')?.textContent.includes('보고서를 생성 중'));
-    assert.equal(await save.isDisabled(), true, 'download is blocked while generating');
+    assert.equal(await save.count(), 0, 'the save action appears after initial generation');
     assert.deepEqual(await anchors(page), initialAnchors, 'running keeps navigation anchors');
     releaseRetry();
     await panel.getByText(report.sections[0].content, { exact: true }).waitFor();

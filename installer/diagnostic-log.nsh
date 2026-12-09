@@ -7,6 +7,9 @@
 !macroend
 
 !macro InstallerDiagnosticError Code Text
+!ifdef INSTALLER_STARTUP_TRACE
+  !insertmacro InstallerStartupFailure "${Code}"
+!endif
 !ifdef INSTALLER_DIAGNOSTICS
   Push "${Text}"
   Push "${Code}"
@@ -54,6 +57,10 @@
 !macroend
 
 !macro InstallerDiagnosticAbort
+!ifdef INSTALLER_STARTUP_TRACE
+  GetErrorLevel $InstallerStartupExit
+  !insertmacro InstallerStartup "installer.aborted exit=$InstallerStartupExit first_failure=$InstallerStartupFirstFailure"
+!endif
 !ifdef INSTALLER_DIAGNOSTICS
   Push "설치 중단 / install.aborted"
   Call FinishInstallerDiagnostic

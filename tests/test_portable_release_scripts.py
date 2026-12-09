@@ -53,6 +53,16 @@ def _payload_entry(root: Path, relative: str) -> dict:
     return {"path": relative, "sha256": _sha256(path).upper(), "bytes": path.stat().st_size}
 
 
+def _portable_model_markers(role: str | None = None) -> list[str]:
+    layout = json.loads(MODEL_LAYOUT_PATH.read_text(encoding="utf-8"))
+    return [
+        f"{layout['canonical']}/{model['portableDir']}/{marker}"
+        for model in layout["models"]
+        if role is None or model["role"] == role
+        for marker in model["requiredMarkers"]
+    ]
+
+
 def _packaged_ollama_readme() -> bytes:
     source = (ROOT / "scripts/portable_data_safety.ps1").read_text(encoding="utf-8")
     match = re.search(r'function Get-PortableOllamaReadmeText[\s\S]+?FromBase64String\("([^"]+)"\)', source)
@@ -243,6 +253,7 @@ Test-RequiredMarkers $modelDir @("config.json") "sample"
             "models\\speaker-diarization-community-1\\embedding\\pytorch_model.bin",
             "models\\speaker-diarization-community-1\\segmentation\\pytorch_model.bin",
             "models\\speaker-diarization-community-1\\plda\\plda.npz",
+            "models\\speaker-diarization-community-1\\plda\\xvec_transform.npz",
         }
         actual_paths = {
             "\\".join(["models", model["portableDir"], marker.replace("/", "\\")])
@@ -276,10 +287,6 @@ Test-RequiredMarkers $modelDir @("config.json") "sample"
             (portable / "backend").mkdir(parents=True)
             (portable / "binaries").mkdir()
             (portable / "runtime" / "ollama").mkdir(parents=True)
-            (portable / "models" / "faster-whisper-large-v3").mkdir(parents=True)
-            (portable / "models" / "speaker-diarization-community-1" / "embedding").mkdir(parents=True)
-            (portable / "models" / "speaker-diarization-community-1" / "segmentation").mkdir(parents=True)
-            (portable / "models" / "speaker-diarization-community-1" / "plda").mkdir(parents=True)
 
             (portable / "lmo_audio.exe").write_text("app", encoding="utf-8")
             (portable / "START_HERE.txt").write_text("full package", encoding="utf-8")
@@ -297,25 +304,12 @@ Test-RequiredMarkers $modelDir @("config.json") "sample"
             (portable / "runtime" / "ollama" / "README.txt").write_text("placeholder", encoding="utf-8")
             (portable / "runtime" / "ollama" / "ollama.exe").write_text("large runtime", encoding="utf-8")
             (portable / "runtime" / "ollama" / "ollama.dll").write_text("large runtime dependency", encoding="utf-8")
-            for marker in ("model.bin", "tokenizer.json", "config.json"):
-                (portable / "models" / "faster-whisper-large-v3" / marker).write_text(marker, encoding="utf-8")
-            (portable / "models" / "speaker-diarization-community-1" / "config.yaml").write_text("config", encoding="utf-8")
-            (portable / "models" / "speaker-diarization-community-1" / "embedding" / "pytorch_model.bin").write_text("embedding", encoding="utf-8")
-            (portable / "models" / "speaker-diarization-community-1" / "segmentation" / "pytorch_model.bin").write_text("segmentation", encoding="utf-8")
-            (portable / "models" / "speaker-diarization-community-1" / "plda" / "plda.npz").write_text("plda", encoding="utf-8")
-
             model_markers = []
-            for relative in (
-                "models\\faster-whisper-large-v3\\model.bin",
-                "models\\faster-whisper-large-v3\\tokenizer.json",
-                "models\\faster-whisper-large-v3\\config.json",
-                "models\\speaker-diarization-community-1\\config.yaml",
-                "models\\speaker-diarization-community-1\\embedding\\pytorch_model.bin",
-                "models\\speaker-diarization-community-1\\segmentation\\pytorch_model.bin",
-                "models\\speaker-diarization-community-1\\plda\\plda.npz",
-            ):
+            for relative in _portable_model_markers():
                 path = portable / relative
-                model_markers.append({"path": relative, "exists": True, "bytes": path.stat().st_size})
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(path.name, encoding="utf-8")
+                model_markers.append({"path": relative.replace("/", "\\"), "exists": True, "bytes": path.stat().st_size})
 
             release_manifest = {
                 "app": "lmo_audio",
@@ -380,14 +374,7 @@ Test-RequiredMarkers $modelDir @("config.json") "sample"
                     self.assertEqual(json.loads(packaged_config), json.loads(committed_config))
                     self.assertNotIn("private-meetings", packaged_config)
                     self.assertIn("용량과 속도를 우선할 때 사용합니다.", packaged_config)
-                    self.assertIn(
-                        "lmo_audio/models/speaker-diarization-community-1/config.yaml",
-                        names,
-                    )
-                    self.assertIn(
-                        "lmo_audio/models/speaker-diarization-community-1/embedding/pytorch_model.bin",
-                        names,
-                    )
+                    self.assertTrue({f"lmo_audio/{marker}" for marker in _portable_model_markers("diarization")} <= names)
                     self.assertNotIn(
                         "lmo_audio/models/faster-whisper-large-v3/model.bin",
                         names,
@@ -1399,10 +1386,7 @@ class HandoffDataSafetyTest(unittest.TestCase):
         files = {
             "lmo_audio.exe": "app", "START_HERE.txt": "full package", "backend/main.py": "backend",
             "backend/config.json": "{}", "binaries/meeting-backend-x86_64-pc-windows-msvc.exe": "sidecar",
-            "models/speaker-diarization-community-1/config.yaml": "config",
-            "models/speaker-diarization-community-1/embedding/pytorch_model.bin": "embedding",
-            "models/speaker-diarization-community-1/segmentation/pytorch_model.bin": "segmentation",
-            "models/speaker-diarization-community-1/plda/plda.npz": "plda",
+            **{marker: "diarization fixture" for marker in _portable_model_markers("diarization")},
             **BACKEND_USER_FILES,
         }
         for relative, content in files.items():

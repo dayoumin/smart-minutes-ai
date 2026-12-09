@@ -6,7 +6,9 @@ param(
     [switch]$SkipTauriBuild,
     [switch]$ClearWebViewCache,
     [switch]$AllowDirty,
-    [switch]$AllowMissingEmbeddedOllama
+    [switch]$AllowMissingEmbeddedOllama,
+    [string]$AnalysisSmokeInput = "",
+    [string]$AnalysisSmokeLanguage = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -485,7 +487,8 @@ Write-Host "Wrote target manifest: $targetManifest"
 
 # Run the owned smoke against the clean build before syncing files into an
 # existing installation. The deployed installation receives read-only integrity checks.
-& (Join-Path $PSScriptRoot "verify_portable.ps1") -PortableDir $TargetPortableDir -AllowDirty:$AllowDirty -AllowMissingEmbeddedOllama:$AllowMissingEmbeddedOllama
+& (Join-Path $PSScriptRoot "verify_portable.ps1") -PortableDir $TargetPortableDir -AllowDirty:$AllowDirty -AllowMissingEmbeddedOllama:$AllowMissingEmbeddedOllama `
+    -AnalysisSmokeInput $AnalysisSmokeInput -AnalysisSmokeLanguage $AnalysisSmokeLanguage
 
 Sync-PortableToDeploy $TargetPortableDir $DeployPath
 # Sync copies the verified build manifest. Keep that trusted reference: hashing

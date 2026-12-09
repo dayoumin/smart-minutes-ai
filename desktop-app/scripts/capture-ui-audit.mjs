@@ -1,3 +1,4 @@
+import { selectOrganizeView } from './meetingDetailUi.mjs';
 // Screen × state captures for docs/ui-production-audit.md.
 // Mocked API only: this proves web UI rendering, not the local engine or the desktop executable.
 // Usage: node scripts/capture-ui-audit.mjs [ID,ID,...]   (APP_URL / OUT_DIR / PLAYWRIGHT_BROWSERS_PATH as in other simulations)
@@ -706,13 +707,13 @@ const captures = [
       await page.waitForTimeout(1500);
     },
   },
-  ...[['O1', '전체 요약', null], ['O5', '주제별 정리', '#organize-mode-tab-topics']].map(([base, label, modeTab]) => ({
+  ...[['O1', '전체 요약', null], ['O5', '주제별 정리', 'topics']].map(([base, label, view]) => ({
     id: `${base}@unspaced`, viewport: NARROW, note: `기록 정리: ${label}, 띄어쓰기 없는 긴 낱말`,
     steps: async page => {
       await seedAndReload(page, [unspacedMeeting]);
       await openMeeting(page, unspacedMeeting.title);
       await openTab(page, '기록 정리');
-      if (modeTab) await page.locator(modeTab).click();
+      if (view) await selectOrganizeView(page, view);
       await page.waitForTimeout(300);
       // Nothing inside the work surface may end to the right of it, clipped or not.
       const past = await page.locator('.detail-work-surface').last().evaluate(surface => {
@@ -729,8 +730,8 @@ const captures = [
       return { pastSurfacePx };
     },
   })),
-  { id: 'O5', note: '기록 정리: 주제별 정리', steps: async page => { await seedAndReload(page); await openMeeting(page, completeMeeting.title); await openTab(page, '기록 정리'); await page.locator('#organize-mode-tab-topics').click(); await page.waitForTimeout(300); } },
-  { id: 'O6', note: '기록 정리: 참석자별 정리', steps: async page => { await seedAndReload(page); await openMeeting(page, completeMeeting.title); await openTab(page, '기록 정리'); await page.locator('#organize-mode-tab-speakers').click(); await page.waitForTimeout(300); } },
+  { id: 'O5', note: '기록 정리: 주제별 정리', steps: async page => { await seedAndReload(page); await openMeeting(page, completeMeeting.title); await openTab(page, '기록 정리'); await selectOrganizeView(page, 'topics'); await page.waitForTimeout(300); } },
+  { id: 'O6', note: '기록 정리: 참석자별 정리', steps: async page => { await seedAndReload(page); await openMeeting(page, completeMeeting.title); await openTab(page, '기록 정리'); await selectOrganizeView(page, 'speakers'); await page.waitForTimeout(300); } },
   { id: 'O7', note: '기록 정리: 대화록 수정 후 이전 기준', steps: async page => { await seedAndReload(page); await openMeeting(page, outdatedMeeting.title); await openTab(page, '기록 정리'); } },
   { id: 'P1', note: '보고서 없음', steps: async page => { await seedAndReload(page); await openMeeting(page, unorganizedMeeting.title); await openTab(page, '보고서'); } },
   { id: 'P2', note: '보고서 있음', steps: async page => { await seedAndReload(page); await openMeeting(page, completeMeeting.title); await openTab(page, '보고서'); } },

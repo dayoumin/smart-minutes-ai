@@ -38,9 +38,23 @@ const fixture = (respond, saved = storage(), probe = { pairing_available: true }
     const coordinator = new LocalEngineConnectionCoordinator(client, credentials, {
         onProbe: () => {}, onTransport: () => {}, onAuthorization: value => states.push(value),
         onPairingState: value => states.push(value.phase),
-    }, { probe: value => value, pairingStart: parseLocalEnginePairingStart, sessionCredential: parseLocalEngineSessionCredential }, undefined, browser);
+    }, { probe: value => ({ api_contract_version: 1, update_required: false, ...value }),
+        pairingStart: parseLocalEnginePairingStart, sessionCredential: parseLocalEngineSessionCredential }, undefined, browser);
     return { client, coordinator, credentials, browser, calls, states, saved };
 };
+
+test('a required update blocks automatic pairing even when the engine advertises it', async () => {
+    for (const requirement of [{ update_required: true }, { api_contract_version: 999 }]) {
+        let probe = { pairing_available: true, pairing_mode: 'browser-connection', ...requirement };
+        const f = fixture(path => path === '/api/pair/start' ? reply(challenge()) : reply(grant()), storage(), () => reply(probe));
+        await f.coordinator.probe();
+        assert.deepEqual(f.calls.map(request => request.path), ['/api/probe']);
+        assert.equal(f.coordinator.shouldReconnectBrowser(), true);
+        probe = { pairing_available: true, pairing_mode: 'browser-connection' };
+        await f.coordinator.probe();
+        assert.ok(f.credentials.current(), 'the compatible engine can complete automatic pairing');
+    }
+});
 
 const requestTimeouts = context => {
     let now = Date.now();

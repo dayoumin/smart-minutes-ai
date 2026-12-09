@@ -1,3 +1,4 @@
+import { selectOrganizeView } from './meetingDetailUi.mjs';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import './playwrightBrowsers.mjs';
@@ -58,7 +59,7 @@ const openOrganize = async (page, record) => {
   await page.locator('.barorok-navigation').getByText(record.title, { exact: true }).click();
   await page.locator('.meeting-detail-shell').getByRole('heading', { name: record.title, exact: true }).waitFor();
   await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
-  await page.getByRole('tab', { name: '전체 요약', exact: true }).click();
+  await selectOrganizeView(page, 'summary');
 };
 
 const anchors = page => page.evaluate(() => {
@@ -159,10 +160,14 @@ const run = async (browser, width) => {
     const panel = page.locator('#meeting-detail-panel-summary');
     const status = panel.locator('.detail-report-status');
     const runButton = panel.getByRole('button', { name: '전체 요약 정리', exact: true });
+    const organizeSettings = page.getByRole('button', { name: '정리 설정', exact: true });
+    assert.equal(await page.getByRole('combobox', { name: '이번 정리 기준 선택' }).count(), 0);
+    await organizeSettings.click();
     assert.equal(await page.getByRole('combobox', { name: '이번 정리 기준 선택' }).locator('option:checked').innerText(), '기본 정리');
-    assert.equal(await panel.getByText(reviewMessage, { exact: true }).count(), 1, 'keep the common AI review guidance');
-    assert.equal(await panel.locator('.detail-organize-output-actions .detail-download-control > button').isDisabled(), true,
-      'an untouched record without any organized results cannot be saved');
+    await organizeSettings.click();
+    assert.equal(await panel.getByText(reviewMessage, { exact: true }).count(), 0, 'omit the generic review guidance');
+    assert.equal(await panel.locator('.detail-organize-footer .detail-download-control > button').count(), 0,
+      'an untouched record without any organized results has no save action');
     const before = await anchors(page);
     await assertToolbarFits(page, width, 'initial');
     await screenshot(page, width, 'initial');
@@ -191,15 +196,15 @@ const run = async (browser, width) => {
     await panel.getByText(existing.summary, { exact: true }).waitFor();
 
     // These routes share the typed preparation error but each handler owns its prior-result status.
-    for (const [record, tabName, actionName, statusKey, expectedState, resultKey] of [
-      [topicNew, '주제별 정리', '주제별 정리', 'topicSections', 'not_started', null],
-      [topicOnly, '주제별 정리', '주제별 정리', 'topicSections', 'completed', 'topicSections'],
-      [topicOnly, '주제별 정리', '주제 추가 정리', 'topicSections', 'completed', 'topicSections'],
-      [speakerNew, '참석자별 정리', '참석자별 정리', 'speakerContextSummaries', 'not_started', null],
-      [speakerExisting, '참석자별 정리', '참석자별 정리', 'speakerContextSummaries', 'completed', 'speakerContextSummaries'],
+    for (const [record, view, actionName, statusKey, expectedState, resultKey] of [
+      [topicNew, 'topics', '주제별 정리', 'topicSections', 'not_started', null],
+      [topicOnly, 'topics', '주제별 정리', 'topicSections', 'completed', 'topicSections'],
+      [topicOnly, 'topics', '주제 추가 정리', 'topicSections', 'completed', 'topicSections'],
+      [speakerNew, 'speakers', '참석자별 정리', 'speakerContextSummaries', 'not_started', null],
+      [speakerExisting, 'speakers', '참석자별 정리', 'speakerContextSummaries', 'completed', 'speakerContextSummaries'],
     ]) {
       await openOrganize(page, record);
-      await page.getByRole('tab', { name: tabName, exact: true }).click();
+      await selectOrganizeView(page, view);
       if (actionName === '주제 추가 정리') {
         await panel.getByRole('textbox', { name: '추가로 정리할 주제 제목', exact: true }).fill('다음 조사 준비');
       }
@@ -235,10 +240,10 @@ const run = async (browser, width) => {
     assert.doesNotMatch(await status.innerText(), /Ollama|Internal Server Error|generation_internal_error/);
     await screenshot(page, width, 'error');
 
-    for (const [record, tabName, field] of [[topicOnly, '주제별 정리', 'topicSections'], [legacySpeaker, '참석자별 정리', 'participantSummaries']]) {
+    for (const [record, view, field] of [[topicOnly, 'topics', 'topicSections'], [legacySpeaker, 'speakers', 'participantSummaries']]) {
       await openOrganize(page, record);
-      await page.getByRole('tab', { name: tabName, exact: true }).click();
-      const save = panel.locator('.detail-organize-output-actions .detail-download-control > button');
+      await selectOrganizeView(page, view);
+      const save = panel.locator('.detail-organize-footer .detail-download-control > button');
       assert.equal(await save.isEnabled(), true, `${field} results can be saved without a whole summary`);
       assert.equal((await save.innerText()).trim(), '파일 저장');
       assert.match(await save.getAttribute('aria-label'), /^기록 정리 .*파일을 다운로드 폴더에 저장$/);
@@ -247,7 +252,7 @@ const run = async (browser, width) => {
       const callsBefore = exportBodies.length;
       await save.click();
       await page.getByRole('dialog', { name: '기록 정리 파일 이름 지정' }).getByRole('button', { name: '파일 저장', exact: true }).click();
-      await page.waitForFunction(() => document.querySelector('.detail-organize-output-actions .detail-download-control > button')?.textContent.includes('저장됨'));
+      await page.waitForFunction(() => document.querySelector('.detail-organize-footer .detail-download-control > button')?.textContent.includes('저장됨'));
       assert.equal(exportBodies.length, callsBefore + 1);
       const body = exportBodies.at(-1);
       assert.equal(body.exportScope, 'organized', 'shared file save retains the full organized record scope');

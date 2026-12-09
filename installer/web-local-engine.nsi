@@ -72,8 +72,9 @@ Var PreflightFreeSpaceGb
 Var PreflightFreeSpaceDrive
 Var RequestGeneration
 Var HadPreviousInstall
-Var ReadinessAttempts
-Var PreflightAttempts
+Var PreviousStopped
+Var PreviousEngineHint
+Var PreflightStopOption
 Var PreviousMoved
 Var StageActivated
 Var InstallerMutex
@@ -82,7 +83,10 @@ Var CleanupTarget
 Var CleanupExit
 Var CleanupManifest
 
+!define INSTALLER_STARTUP_TRACE
+!include "startup-log.nsh"
 !include "diagnostic-log.nsh"
+!include "process-observer.nsh"
 
 !macro RemoveLegacyStartMenuEntries
   Delete "$SMPROGRAMS\${LEGACY_START_MENU_DIR}\로컬 엔진 시작.lnk"
@@ -110,18 +114,21 @@ Function AcquireInstallerMutex
   ${If} $InstallerMutex == 0
     !insertmacro InstallerDiagnosticError "INSTALL_LOCK_FAILED" "설치 잠금 생성 실패"
     SetErrorLevel 30
-    MessageBox MB_OK|MB_ICONSTOP "설치 잠금을 만들지 못했습니다. 잠시 후 다시 시도해 주세요."
+    MessageBox MB_OK|MB_ICONSTOP "설치 잠금을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.$InstallerStartupHint"
     !insertmacro InstallerDiagnosticAbort
   ${EndIf}
   ${If} $1 == 183
     !insertmacro InstallerDiagnosticError "INSTALL_ALREADY_RUNNING" "다른 설치 또는 제거가 진행 중"
     SetErrorLevel 20
-    MessageBox MB_OK|MB_ICONSTOP "다른 설치 또는 제거가 진행 중입니다. 완료된 뒤 다시 실행해 주세요."
+    MessageBox MB_OK|MB_ICONSTOP "다른 설치 또는 제거가 진행 중입니다. 완료된 뒤 다시 실행해 주세요.$InstallerStartupHint"
     !insertmacro InstallerDiagnosticAbort
   ${EndIf}
 FunctionEnd
 
 Function .onGUIEnd
+  Call CloseInstallerEngineHandle
+  GetErrorLevel $InstallerStartupExit
+  !insertmacro InstallerStartup "installer.gui.end exit=$InstallerStartupExit first_failure=$InstallerStartupFirstFailure"
 !ifdef INSTALLER_DIAGNOSTICS
   GetErrorLevel $InstallerDiagnosticExitCode
   !insertmacro InstallerDiagnostic "installer.gui.end exit=$InstallerDiagnosticExitCode errors=$InstallerDiagnosticErrorCount first-error=$InstallerDiagnosticFirstError"
@@ -135,40 +142,49 @@ Function RunInstallerPreflight
   !insertmacro InstallerDiagnostic "preflight.begin generation=$RequestGeneration"
   Delete "$PreflightResult"
   Delete "$PreflightDecision"
-  ClearErrors
-  ExecWait '"$PLUGINSDIR\barorok-installer-preflight.exe" --manifest "$PLUGINSDIR\poc-manifest.json" --result-json "$PreflightResult" --decision-ini "$PreflightDecision" --request-generation $RequestGeneration' $PreflightExit
+  StrCpy $PreflightStopOption ""
+  ${If} ${FileExists} "$INSTDIR\${INSTALL_MARKER}"
+  ${AndIf} ${FileExists} "$EngineExe"
+    StrCpy $PreflightStopOption "--defer-own-engine-stop"
+  ${EndIf}
+  !insertmacro InstallerStartup "preflight.begin program=barorok-installer-preflight.exe"
+  !insertmacro RunInstallerChild "preflight" "$PLUGINSDIR\barorok-installer-preflight.exe" '--manifest "$PLUGINSDIR\poc-manifest.json" --result-json "$PreflightResult" --decision-ini "$PreflightDecision" --request-generation $RequestGeneration $PreflightStopOption' 60000 $PreflightExit
   StrCpy $PreflightAction "none"
   StrCpy $PreflightFreeSpaceGb ""
   StrCpy $PreflightFreeSpaceDrive ""
-  IfErrors 0 +3
-  StrCpy $PreflightExit "launch_failed"
+  IfFileExists "$PreflightDecision" decision_ready
+  !insertmacro InstallerStartup "preflight.decision.missing"
   Goto done
-  IfFileExists "$PreflightDecision" 0 done
+decision_ready:
   ReadINIStr $PreflightAction "$PreflightDecision" "preflight" "primary_action"
   ReadINIStr $PreflightFreeSpaceGb "$PreflightDecision" "preflight" "free_space_gb"
   ReadINIStr $PreflightFreeSpaceDrive "$PreflightDecision" "preflight" "free_space_drive"
   ; Optional keys are absent on most runs; do not leave their error flag behind.
   ClearErrors
 done:
+  !insertmacro InstallerStartup "preflight.end exit=$PreflightExit"
   !insertmacro InstallerDiagnostic "preflight.end exit=$PreflightExit action=$PreflightAction"
 FunctionEnd
 
 Function StopInstalledEngine
   !insertmacro InstallerDiagnostic "engine.stop.begin exe=$EngineExe"
   IfFileExists "$EngineExe" 0 done
-  !insertmacro InstallerEngineStop "engine.stop" "$EngineExe" $0
+  !insertmacro InstallerStartup "engine.stop.begin program=${ENGINE_EXE_NAME}"
+  !insertmacro RunInstallerChild "engine.stop" "$EngineExe" '--stop' 30000 $0
+  !insertmacro InstallerStartup "engine.stop.end exit=$0"
   !insertmacro InstallerDiagnostic "engine.stop.end exit=$0"
   ${If} $0 != 0
   ${AndIf} $0 != 3
     !insertmacro InstallerDiagnosticError "ENGINE_STOP_FAILED" "종료 명령 실행 실패 exit=$0 exe=$EngineExe"
     !insertmacro InstallerDiagnosticEngineReport "engine.stop.failed" "$EngineExe"
     SetErrorLevel 30
-    MessageBox MB_OK|MB_ICONSTOP "실행 중인 음성 분석 프로그램을 안전하게 종료하지 못했습니다. 잠시 후 다시 실행하고, 계속되면 컴퓨터를 다시 시작한 뒤 설치 파일을 다시 실행해 주세요.${INSTALLER_DIAGNOSTIC_SUFFIX}"
+    MessageBox MB_OK|MB_ICONSTOP "실행 중인 음성 분석 프로그램을 안전하게 종료하지 못했습니다. 잠시 후 다시 실행하고, 계속되면 컴퓨터를 다시 시작한 뒤 설치 파일을 다시 실행해 주세요.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}"
     !insertmacro InstallerDiagnosticAbort
   ${EndIf}
   ${If} $0 == 0
-    Call WaitForEngineStopped
+    StrCpy $PreviousStopped 1
   ${EndIf}
+  Call WaitForEngineStopped
 done:
   !insertmacro InstallerDiagnostic "engine.stop.return"
 FunctionEnd
@@ -178,18 +194,17 @@ Function WaitForEngineStopped
 wait_retry:
   IntOp $0 $0 + 1
   ClearErrors
-  ExecWait '"$PLUGINSDIR\barorok-installer-preflight.exe" --probe-stopped-engine' $1
-  IfErrors 0 +2
-  StrCpy $1 "launch_failed"
+  !insertmacro RunInstallerChild "engine.stop.probe" "$PLUGINSDIR\barorok-installer-preflight.exe" '--probe-stopped-engine' 5000 $1
   !insertmacro InstallerDiagnostic "engine.stop.probe attempt=$0 exit=$1"
   ${If} $1 == 0
     Return
   ${EndIf}
   ${If} $0 >= 20
+    !insertmacro InstallerStartup "engine.stop.probe.failed program=barorok-installer-preflight.exe exit=$1"
     !insertmacro InstallerDiagnosticError "ENGINE_STOP_TIMEOUT" "종료 확인 실패 probe-exit=$1 attempts=$0"
     !insertmacro InstallerDiagnosticEngineReport "engine.stop.timeout" "$EngineExe"
     SetErrorLevel 30
-    MessageBox MB_OK|MB_ICONSTOP "음성 분석 프로그램 종료가 완료되지 않았습니다. 잠시 후 다시 실행하고, 계속되면 컴퓨터를 다시 시작한 뒤 설치 파일을 다시 실행해 주세요.${INSTALLER_DIAGNOSTIC_SUFFIX}"
+    MessageBox MB_OK|MB_ICONSTOP "음성 분석 프로그램 종료가 완료되지 않았습니다. 잠시 후 다시 실행하고, 계속되면 컴퓨터를 다시 시작한 뒤 설치 파일을 다시 실행해 주세요.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}"
     !insertmacro InstallerDiagnosticAbort
   ${EndIf}
   Sleep 250
@@ -198,38 +213,39 @@ FunctionEnd
 
 Function CleanupOwnedTree
   !insertmacro InstallerDiagnostic "cleanup.begin target=$CleanupTarget"
+  !insertmacro InstallerStartup "program.cleanup.begin program=barorok-installer-preflight.exe"
   ClearErrors
-  ExecWait '"$PLUGINSDIR\barorok-installer-preflight.exe" --cleanup-owned-tree "$CleanupTarget" --manifest "$CleanupManifest"' $CleanupExit
-  IfErrors 0 +2
-  StrCpy $CleanupExit "launch_failed"
+  !insertmacro RunInstallerChild "program.cleanup" "$PLUGINSDIR\barorok-installer-preflight.exe" '--cleanup-owned-tree "$CleanupTarget" --manifest "$CleanupManifest"' 180000 $CleanupExit
+  !insertmacro InstallerStartup "program.cleanup.end exit=$CleanupExit"
   !insertmacro InstallerDiagnostic "cleanup.end exit=$CleanupExit"
 FunctionEnd
 
 Function ValidateOwnedTree
   !insertmacro InstallerDiagnostic "validate.begin target=$CleanupTarget"
+  !insertmacro InstallerStartup "program.validate.begin program=barorok-installer-preflight.exe"
   ClearErrors
-  ExecWait '"$PLUGINSDIR\barorok-installer-preflight.exe" --validate-owned-tree "$CleanupTarget" --manifest "$CleanupManifest"' $CleanupExit
-  IfErrors 0 +2
-  StrCpy $CleanupExit "launch_failed"
+  !insertmacro RunInstallerChild "program.validate" "$PLUGINSDIR\barorok-installer-preflight.exe" '--validate-owned-tree "$CleanupTarget" --manifest "$CleanupManifest"' 120000 $CleanupExit
+  !insertmacro InstallerStartup "program.validate.end exit=$CleanupExit"
   !insertmacro InstallerDiagnostic "validate.end exit=$CleanupExit"
 FunctionEnd
 
 Function ValidateCompleteStage
   !insertmacro InstallerDiagnostic "stage.validate.begin target=$CleanupTarget"
+  !insertmacro InstallerStartup "stage.validate.begin program=barorok-installer-preflight.exe"
   ClearErrors
-  ExecWait '"$PLUGINSDIR\barorok-installer-preflight.exe" --validate-owned-tree "$CleanupTarget" --manifest "$CleanupManifest" --require-complete-tree --require-transaction-marker' $CleanupExit
-  IfErrors 0 +2
-  StrCpy $CleanupExit "launch_failed"
+  !insertmacro RunInstallerChild "stage.validate" "$PLUGINSDIR\barorok-installer-preflight.exe" '--validate-owned-tree "$CleanupTarget" --manifest "$CleanupManifest" --require-complete-tree --require-transaction-marker' 120000 $CleanupExit
+  !insertmacro InstallerStartup "stage.validate.end exit=$CleanupExit"
   !insertmacro InstallerDiagnostic "stage.validate.end exit=$CleanupExit"
 FunctionEnd
 
 Function RecoverInterruptedTransaction
+  !insertmacro InstallerStartup "recovery.begin"
   !insertmacro InstallerDiagnostic "recovery.begin"
   IfFileExists "$INSTDIR\${UNINSTALL_MARKER}" 0 recovery_check_stage
   ClearErrors
-  ExecWait '"$PLUGINSDIR\barorok-installer-preflight.exe" --cleanup-uninstall-tombstone "$INSTDIR"' $CleanupExit
-  IfErrors 0 +2
-  StrCpy $CleanupExit "launch_failed"
+  !insertmacro InstallerStartup "recovery.uninstall.begin program=barorok-installer-preflight.exe"
+  !insertmacro RunInstallerChild "recovery.uninstall" "$PLUGINSDIR\barorok-installer-preflight.exe" '--cleanup-uninstall-tombstone "$INSTDIR"' 180000 $CleanupExit
+  !insertmacro InstallerStartup "recovery.uninstall.end exit=$CleanupExit"
   ${If} $CleanupExit != 0
     Goto recovery_failed
   ${EndIf}
@@ -324,28 +340,30 @@ recovery_pending_without_rollback:
 
 recovery_unsafe_stage:
   !insertmacro InstallerDiagnosticError "RECOVERY_UNSAFE_STAGE" "임시 설치 폴더 소유권/검증 실패 exit=$CleanupExit"
-  MessageBox MB_OK|MB_ICONSTOP "이전 임시 설치 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다."
+  MessageBox MB_OK|MB_ICONSTOP "이전 임시 설치 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다.$InstallerStartupHint"
   Goto recovery_abort
 recovery_unsafe_current:
   !insertmacro InstallerDiagnosticError "RECOVERY_UNSAFE_CURRENT" "현재 프로그램 폴더 소유권/검증 실패 exit=$CleanupExit"
-  MessageBox MB_OK|MB_ICONSTOP "설치 위치에 이 설치 프로그램이 만들지 않은 파일이 있어 덮어쓰지 않았습니다."
+  MessageBox MB_OK|MB_ICONSTOP "설치 위치에 이 설치 프로그램이 만들지 않은 파일이 있어 덮어쓰지 않았습니다.$InstallerStartupHint"
   Goto recovery_abort
 recovery_unsafe_rollback:
   !insertmacro InstallerDiagnosticError "RECOVERY_UNSAFE_ROLLBACK" "복원 폴더 소유권/검증 실패 exit=$CleanupExit"
-  MessageBox MB_OK|MB_ICONSTOP "이전 복구 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다."
+  MessageBox MB_OK|MB_ICONSTOP "이전 복구 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다.$InstallerStartupHint"
   Goto recovery_abort
 recovery_failed:
   !insertmacro InstallerDiagnosticError "RECOVERY_FAILED" "설치 전 복구 실패 exit=$CleanupExit"
-  MessageBox MB_OK|MB_ICONSTOP "이전 설치의 복구 상태를 안전하게 확인하지 못했습니다. 설치 파일을 변경하지 않고 중단했습니다."
+  MessageBox MB_OK|MB_ICONSTOP "이전 설치의 복구 상태를 안전하게 확인하지 못했습니다. 설치 파일을 변경하지 않고 중단했습니다.$InstallerStartupHint"
 recovery_abort:
   SetErrorLevel 30
   !insertmacro InstallerDiagnosticAbort
 recovery_done:
+  !insertmacro InstallerStartup "recovery.ready"
   !insertmacro InstallerDiagnostic "recovery.end"
 FunctionEnd
 
 Function .onInit
   SetShellVarContext current
+  Call InitInstallerStartup
 !ifdef INSTALLER_DIAGNOSTICS
   Call InitInstallerDiagnostic
 !endif
@@ -356,7 +374,8 @@ Function .onInit
   StrCpy $EngineExe "$INSTDIR\engine\${ENGINE_EXE_NAME}"
   StrCpy $RequestGeneration 1
   StrCpy $HadPreviousInstall 0
-  StrCpy $PreflightAttempts 0
+  StrCpy $PreviousStopped 0
+  StrCpy $PreviousEngineHint ""
   StrCpy $PreviousMoved 0
   StrCpy $StageActivated 0
   !insertmacro InstallerDiagnostic "init.paths install=$INSTDIR stage=$StageDir rollback=$RollbackDir"
@@ -386,24 +405,12 @@ Function .onInit
   StrCpy $PreflightDecision "$PLUGINSDIR\preflight-decision.ini"
   Call RecoverInterruptedTransaction
 
-preflight_retry:
-  IntOp $PreflightAttempts $PreflightAttempts + 1
-  ${If} $PreflightAttempts > 10
-    !insertmacro InstallerDiagnosticError "PREFLIGHT_STOP_RETRY_LIMIT" "설치 전 종료/재점검 반복 한도 초과"
-    SetErrorLevel 30
-    MessageBox MB_OK|MB_ICONSTOP "실행 중인 음성 분석 프로그램을 종료하지 못했습니다. 잠시 후 다시 실행하고, 계속되면 컴퓨터를 다시 시작한 뒤 설치 파일을 다시 실행해 주세요."
-    !insertmacro InstallerDiagnosticAbort
-  ${EndIf}
   Call RunInstallerPreflight
   ${If} $PreflightExit == 0
     Goto preflight_ready
   ${ElseIf} $PreflightExit == 10
     ${If} $PreflightAction == "stop_local_engine_and_retry"
-      IfFileExists "$EngineExe" 0 running_engine_missing
-      Call StopInstalledEngine
-      IntOp $RequestGeneration $RequestGeneration + 1
-      Sleep 250
-      Goto preflight_retry
+      Goto running_engine_missing
     ${EndIf}
     IfSilent preflight_ready
     ${If} $PreflightAction == "free_space_and_retry"
@@ -419,56 +426,86 @@ preflight_retry:
       MessageBox MB_YESNO|MB_ICONEXCLAMATION "설치 전 점검 중 일부를 마치지 못했습니다. 설치는 계속할 수 있고, 저장 공간은 모델을 받거나 회의를 분석할 때 다시 확인합니다.$\r$\n$\r$\n설치를 계속할까요?" IDYES preflight_ready
     ${EndIf}
     SetErrorLevel 10
+    !insertmacro InstallerStartup "preflight.cancelled"
     !insertmacro InstallerDiagnosticAbort
   ${ElseIf} $PreflightExit == 20
     !insertmacro InstallerDiagnosticError "PREFLIGHT_BLOCKED" "설치 전 점검 차단 exit=$PreflightExit action=$PreflightAction"
     SetErrorLevel 20
     ${If} $PreflightAction == "close_conflicting_app_and_retry"
-      MessageBox MB_OK|MB_ICONSTOP "다른 프로그램이 음성 분석 프로그램의 연결(포트 17863)을 쓰고 있습니다. ${BRAND_NAME} 데스크톱 앱 등 열린 프로그램을 닫거나 컴퓨터를 다시 시작한 뒤 다시 실행해 주세요."
+      MessageBox MB_OK|MB_ICONSTOP "다른 프로그램이 음성 분석 프로그램의 연결(포트 17863)을 쓰고 있습니다. ${BRAND_NAME} 데스크톱 앱 등 열린 프로그램을 닫거나 컴퓨터를 다시 시작한 뒤 다시 실행해 주세요.$InstallerStartupHint"
     ${ElseIf} $PreflightAction == "free_space_and_retry"
       ${If} $PreflightFreeSpaceDrive == ""
         StrCpy $PreflightFreeSpaceDrive "사용자 폴더가 있는"
       ${EndIf}
       ${If} $PreflightFreeSpaceGb != ""
-        MessageBox MB_OK|MB_ICONSTOP "설치와 복구에 필요한 저장 공간이 부족합니다. $PreflightFreeSpaceDrive 드라이브에서 약 $PreflightFreeSpaceGb GB를 비운 뒤 설치 파일을 다시 실행해 주세요."
+        MessageBox MB_OK|MB_ICONSTOP "설치와 복구에 필요한 저장 공간이 부족합니다. $PreflightFreeSpaceDrive 드라이브에서 약 $PreflightFreeSpaceGb GB를 비운 뒤 설치 파일을 다시 실행해 주세요.$InstallerStartupHint"
       ${Else}
-        MessageBox MB_OK|MB_ICONSTOP "설치와 복구에 필요한 저장 공간이 부족합니다. 공간을 확보한 뒤 설치 파일을 다시 실행해 주세요."
+        MessageBox MB_OK|MB_ICONSTOP "설치와 복구에 필요한 저장 공간이 부족합니다. 공간을 확보한 뒤 설치 파일을 다시 실행해 주세요.$InstallerStartupHint"
       ${EndIf}
     ${Else}
-      MessageBox MB_OK|MB_ICONSTOP "설치 폴더에 안전하게 쓰고 정리할 수 없습니다. 폴더 권한을 확인한 뒤 다시 실행해 주세요."
+      MessageBox MB_OK|MB_ICONSTOP "설치 폴더에 안전하게 쓰고 정리할 수 없습니다. 폴더 권한을 확인한 뒤 다시 실행해 주세요.$InstallerStartupHint"
     ${EndIf}
     !insertmacro InstallerDiagnosticAbort
   ${ElseIf} $PreflightExit == 30
     !insertmacro InstallerDiagnosticError "PREFLIGHT_RETRY" "설치 전 환경 확인 실패 exit=$PreflightExit action=$PreflightAction"
     SetErrorLevel 30
-    MessageBox MB_OK|MB_ICONSTOP "설치 환경을 확인하지 못했습니다. 잠시 후 다시 시도하고, 계속되면 관리자에게 문의해 주세요."
+    MessageBox MB_OK|MB_ICONSTOP "설치 환경을 확인하지 못했습니다. 잠시 후 다시 시도하고, 계속되면 관리자에게 문의해 주세요.$InstallerStartupHint"
     !insertmacro InstallerDiagnosticAbort
   ${ElseIf} $PreflightExit == "launch_failed"
     !insertmacro InstallerDiagnosticError "PREFLIGHT_LAUNCH_FAILED" "설치 점검 프로그램 실행 실패"
     SetErrorLevel 30
-    MessageBox MB_OK|MB_ICONSTOP "설치 점검 도구를 실행하지 못했습니다. 백신 프로그램이 설치 파일을 차단했는지 확인한 뒤 다시 실행해 주세요.${INSTALLER_DIAGNOSTIC_SUFFIX}"
+    MessageBox MB_OK|MB_ICONSTOP "설치 점검 도구를 실행하지 못했습니다. 잠시 후 다시 시도해 주세요.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}"
+    !insertmacro InstallerDiagnosticAbort
+  ${ElseIf} $PreflightExit == "timeout"
+    !insertmacro InstallerDiagnosticError "PREFLIGHT_TIMEOUT" "설치 전 점검 시간 초과"
+    SetErrorLevel 30
+    MessageBox MB_OK|MB_ICONSTOP "설치 점검 도구의 응답을 기다리다 설치를 중단했습니다.$InstallerStartupHint" /SD IDOK
+    !insertmacro InstallerDiagnosticAbort
+  ${ElseIf} $PreflightExit == "job_setup_failed"
+  ${OrIf} $PreflightExit == "resume_failed"
+  ${OrIf} $PreflightExit == "wait_failed"
+  ${OrIf} $PreflightExit == "unexpected_descendants"
+    !insertmacro InstallerDiagnosticError "PREFLIGHT_PROCESS_CONTROL_FAILED" "설치 점검 프로세스 제어 실패 status=$PreflightExit"
+    SetErrorLevel 30
+    MessageBox MB_OK|MB_ICONSTOP "Windows에서 설치 점검 도구의 실행 상태를 안전하게 확인하지 못했습니다.$InstallerStartupHint" /SD IDOK
     !insertmacro InstallerDiagnosticAbort
   ${Else}
     !insertmacro InstallerDiagnosticError "PREFLIGHT_RESULT_INVALID" "설치 점검 결과 확인 실패 exit=$PreflightExit action=$PreflightAction"
     SetErrorLevel 2
-    MessageBox MB_OK|MB_ICONSTOP "설치 전 점검 결과를 확인하지 못했습니다. 설치 파일을 다시 받아 실행해 주세요.${INSTALLER_DIAGNOSTIC_SUFFIX}"
+    MessageBox MB_OK|MB_ICONSTOP "설치 전 점검 결과를 확인하지 못했습니다. 설치 파일을 다시 받아 실행해 주세요.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}"
     !insertmacro InstallerDiagnosticAbort
   ${EndIf}
 
 running_engine_missing:
   !insertmacro InstallerDiagnosticError "ENGINE_FILE_MISSING" "종료 대상 프로그램 파일을 찾을 수 없음"
   SetErrorLevel 30
-  MessageBox MB_OK|MB_ICONSTOP "실행 중인 음성 분석 프로그램의 설치 파일을 찾지 못했습니다. 프로그램을 정상 종료한 뒤 다시 실행해 주세요."
+  MessageBox MB_OK|MB_ICONSTOP "실행 중인 음성 분석 프로그램의 설치 파일을 찾지 못했습니다. 프로그램을 정상 종료한 뒤 다시 실행해 주세요.$InstallerStartupHint"
   !insertmacro InstallerDiagnosticAbort
 
 preflight_ready:
+  !insertmacro InstallerStartup "preflight.ready"
   !insertmacro InstallerDiagnostic "preflight.ready"
+FunctionEnd
+
+Function StartRestoredInstallerEngine
+  StrCpy $PreviousStopped 0
+  StrCpy $ReadinessManifest "$INSTDIR\poc-manifest.json"
+  StrCpy $ReadinessStage "rollback.engine.probe"
+  !insertmacro StartObservedInstallerEngine "rollback.engine" "$EngineExe"
+  Call WaitForInstallerEngine
+  ${If} $ReadinessResult == 0
+    !insertmacro InstallerStartup "rollback.previous_engine_ready"
+  ${Else}
+    !insertmacro InstallerStartup "rollback.previous_engine_not_ready result=$ReadinessResult"
+    !insertmacro InstallerDiagnosticError "ROLLBACK_PREVIOUS_ENGINE_NOT_READY" "이전 프로그램 파일 복원 후 엔진 응답을 확인하지 못했습니다"
+    StrCpy $PreviousEngineHint "$\r$\n이전 엔진이 다시 연결되지 않으면 시작 메뉴에서 ‘${BRAND_NAME} 연결’을 실행해 주세요."
+  ${EndIf}
 FunctionEnd
 
 Section "Install"
   SetShellVarContext current
+  !insertmacro InstallerStartup "install.begin"
   !insertmacro InstallerDiagnostic "install.begin"
-  Call StopInstalledEngine
 
 detect_previous:
   IfFileExists "$INSTDIR\*.*" 0 create_stage
@@ -482,6 +519,7 @@ detect_previous:
   StrCpy $HadPreviousInstall 1
 
 create_stage:
+  !insertmacro InstallerStartup "stage.copy.begin"
   CreateDirectory "$LOCALAPPDATA\Programs\Barorok"
   CreateDirectory "$StageDir"
   SetOutPath "$StageDir"
@@ -510,11 +548,13 @@ create_stage:
   WriteUninstaller "$StageDir\Uninstall.exe"
   IfErrors stage_failed
   IfFileExists "$StageDir\engine\${ENGINE_EXE_NAME}" 0 stage_failed
+  !insertmacro InstallerStartup "stage.copy.complete"
   SetOutPath "$PLUGINSDIR"
   StrCpy $CleanupTarget "$StageDir"
   StrCpy $CleanupManifest "$StageDir\poc-manifest.json"
   Call ValidateCompleteStage
   ${If} $CleanupExit != 0
+    !insertmacro InstallerDiagnosticError "STAGE_VALIDATION_FAILED" "배치 전 프로그램 파일 검증 실패 exit=$CleanupExit"
     Goto stage_failed
   ${EndIf}
 
@@ -525,6 +565,9 @@ create_stage:
     ${If} $CleanupExit != 0
       Goto unsafe_existing_install
     ${EndIf}
+    ; Keep the existing service available while the replacement is staged.
+    Call StopInstalledEngine
+    ClearErrors
     Rename "$INSTDIR" "$RollbackDir"
     IfErrors swap_failed
     StrCpy $PreviousMoved 1
@@ -533,40 +576,40 @@ create_stage:
   StrCpy $CleanupManifest "$StageDir\poc-manifest.json"
   Call ValidateCompleteStage
   ${If} $CleanupExit != 0
+    !insertmacro InstallerDiagnosticError "STAGE_VALIDATION_FAILED" "활성화 전 프로그램 파일 검증 실패 exit=$CleanupExit"
     Goto swap_failed
   ${EndIf}
   Rename "$StageDir" "$INSTDIR"
   IfErrors swap_failed
   StrCpy $StageActivated 1
+  !insertmacro InstallerStartup "stage.activated"
 
   !insertmacro InstallerDiagnostic "engine.start.begin exe=$EngineExe previous-install=$HadPreviousInstall"
   !insertmacro InstallerDiagnosticFile "$EngineExe"
   !insertmacro InstallerDiagnosticFile "$INSTDIR\engine\_internal\python312.dll"
   !insertmacro InstallerDiagnosticFile "$INSTDIR\engine\_internal\base_library.zip"
-  !insertmacro InstallerEngineStart "$EngineExe"
-  !insertmacro InstallerDiagnostic "engine.start.requested"
-  StrCpy $ReadinessAttempts 0
-readiness_retry:
-  IntOp $ReadinessAttempts $ReadinessAttempts + 1
+  !insertmacro InstallerStartup "engine.start.begin program=${ENGINE_EXE_NAME}"
+  StrCpy $ObservedEngineExit "none"
+!ifdef INSTALLER_DIAGNOSTICS
   ClearErrors
-  ExecWait '"$PLUGINSDIR\barorok-installer-preflight.exe" --probe-running-engine --manifest "$PLUGINSDIR\poc-manifest.json"' $0
-  IfErrors 0 +2
-  StrCpy $0 "launch_failed"
-  !insertmacro InstallerDiagnostic "engine.start.probe attempt=$ReadinessAttempts exit=$0"
-  ${If} $0 == 0
-    Goto readiness_ready
-  ${EndIf}
-  ${If} $ReadinessAttempts >= 60
+  !insertmacro InstallerEngineStart "$EngineExe"
+!else
+  !insertmacro StartObservedInstallerEngine "engine" "$EngineExe"
+!endif
+  !insertmacro InstallerDiagnostic "engine.start.requested"
+  StrCpy $ReadinessManifest "$PLUGINSDIR\poc-manifest.json"
+  StrCpy $ReadinessStage "engine.start.probe"
+  !insertmacro InstallerStartup "engine.start.probe.begin program=barorok-installer-preflight.exe"
+  Call WaitForInstallerEngine
+  ${If} $ReadinessResult != 0
     Goto readiness_failed
   ${EndIf}
-  Sleep 500
-  Goto readiness_retry
 
-readiness_ready:
+  !insertmacro InstallerStartup "engine.start.ready"
   !insertmacro InstallerDiagnostic "engine.start.ready"
   ClearErrors
   Delete "$INSTDIR\${TRANSACTION_MARKER}"
-  IfErrors readiness_failed
+  IfErrors finalize_failed
   IfFileExists "$RollbackDir\${INSTALL_MARKER}" 0 shortcuts
   StrCpy $CleanupTarget "$RollbackDir"
   StrCpy $CleanupManifest "$RollbackDir\poc-manifest.json"
@@ -601,20 +644,31 @@ shortcuts:
   WriteRegDWORD HKCU "${PRODUCT_KEY}" "NoRepair" 1
   Goto install_done
 
+finalize_failed:
+  !insertmacro InstallerDiagnosticError "INSTALL_FINALIZE_FAILED" "엔진 기동 확인 후 설치 완료 표시 처리 실패"
+  Goto engine_rollback
+
 readiness_failed:
-  !insertmacro InstallerDiagnosticError "ENGINE_START_NOT_READY" "배치한 프로그램 시작 확인 실패 attempts=$ReadinessAttempts last-probe-exit=$0"
+  ${If} $ObservedEngineExit != "none"
+  ${AndIf} $ObservedEngineExit != "launch_failed"
+    !insertmacro InstallerStartupFailure "ENGINE_PROCESS_EXITED"
+  ${EndIf}
+  !insertmacro InstallerStartup "engine.start.not_ready program=barorok-installer-preflight.exe result=$ReadinessResult"
+  !insertmacro InstallerDiagnosticError "ENGINE_START_NOT_READY" "배치한 프로그램 시작 확인 실패 attempts=$ReadinessAttempts result=$ReadinessResult"
   ; Read the first engine's state (and any open error dialog) before the rollback stop command runs.
   !insertmacro InstallerDiagnosticEngineReport "engine.start.not-ready" "$EngineExe"
-  !insertmacro InstallerDiagnostic "engine.start.failed rollback.begin activated=$StageActivated previous-moved=$PreviousMoved"
-  !insertmacro InstallerEngineStop "rollback.engine.stop" "$EngineExe" $0
+
+engine_rollback:
+  !insertmacro InstallerDiagnostic "rollback.begin activated=$StageActivated previous-moved=$PreviousMoved"
+  !insertmacro InstallerStartup "rollback.engine.stop.begin program=${ENGINE_EXE_NAME}"
+  !insertmacro RunInstallerChild "rollback.engine.stop" "$EngineExe" '--stop' 30000 $0
+  !insertmacro InstallerStartup "rollback.engine.stop.end exit=$0"
   !insertmacro InstallerDiagnostic "rollback.engine.stop exit=$0"
-!ifdef INSTALLER_DIAGNOSTICS
   ${If} $0 != 0
   ${AndIf} $0 != 3
     !insertmacro InstallerDiagnosticError "ROLLBACK_ENGINE_STOP_FAILED" "시작 실패 후 정리 중 종료 명령도 실패 exit=$0"
     !insertmacro InstallerDiagnosticEngineReport "rollback.engine.stop.failed" "$EngineExe"
   ${EndIf}
-!endif
   Call WaitForEngineStopped
   ${If} $StageActivated == 1
     StrCpy $CleanupTarget "$INSTDIR"
@@ -633,11 +687,12 @@ readiness_failed:
     ${EndIf}
     Rename "$RollbackDir" "$INSTDIR"
     IfErrors recovery_failed
-    IfFileExists "$EngineExe" 0 +2
-    Exec '"$EngineExe"'
+    !insertmacro InstallerStartup "rollback.files_restored"
+    Call StartRestoredInstallerEngine
   ${EndIf}
+  !insertmacro InstallerStartup "rollback.files_complete"
   SetErrorLevel 30
-  MessageBox MB_OK|MB_ICONSTOP "새로 설치한 음성 분석 프로그램이 정상적으로 시작되지 않아 설치를 되돌렸습니다. 기존 데이터는 보존했습니다.${INSTALLER_DIAGNOSTIC_SUFFIX}"
+  MessageBox MB_OK|MB_ICONSTOP "설치를 마무리하지 못해 변경을 되돌렸습니다. 기존 데이터는 보존했습니다.$PreviousEngineHint$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}"
   !insertmacro InstallerDiagnosticAbort
 
 swap_failed:
@@ -657,10 +712,23 @@ swap_failed:
     ${EndIf}
     Rename "$RollbackDir" "$INSTDIR"
     IfErrors recovery_failed
+    !insertmacro InstallerStartup "rollback.files_restored"
+    Call StartRestoredInstallerEngine
   ${EndIf}
 stage_failed:
   !insertmacro InstallerDiagnosticError "PROGRAM_STAGE_FAILED" "설치 파일 준비/배치 실패"
   !insertmacro InstallerDiagnostic "install.stage.failed"
+  ${If} $PreviousStopped == 1
+  ${AndIf} $HadPreviousInstall == 1
+    StrCpy $CleanupTarget "$INSTDIR"
+    StrCpy $CleanupManifest "$INSTDIR\poc-manifest.json"
+    Call ValidateOwnedTree
+    ${If} $CleanupExit != 0
+      Goto recovery_failed
+    ${EndIf}
+    !insertmacro InstallerStartup "rollback.previous_files_retained"
+    Call StartRestoredInstallerEngine
+  ${EndIf}
   IfFileExists "$StageDir\${INSTALL_MARKER}" 0 install_failed_message
   StrCpy $CleanupTarget "$StageDir"
   StrCpy $CleanupManifest "$PLUGINSDIR\poc-manifest.json"
@@ -669,32 +737,33 @@ stage_failed:
   Call CleanupOwnedTree
 install_failed_message:
   SetErrorLevel 30
-  MessageBox MB_OK|MB_ICONSTOP "설치 파일을 안전하게 배치하지 못했습니다. 이전 설치는 보존되었습니다.${INSTALLER_DIAGNOSTIC_SUFFIX}"
+  MessageBox MB_OK|MB_ICONSTOP "설치 파일을 안전하게 배치하지 못했습니다. 이전 설치는 보존되었습니다.$PreviousEngineHint$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}"
   !insertmacro InstallerDiagnosticAbort
 
 recovery_failed:
   !insertmacro InstallerDiagnosticError "INSTALL_ROLLBACK_FAILED" "설치 실패 후 복구/정리 실패 exit=$CleanupExit"
   SetErrorLevel 30
-  MessageBox MB_OK|MB_ICONSTOP "이전 설치의 복구 상태를 안전하게 확인하지 못했습니다. 설치 파일을 변경하지 않고 중단했습니다.${INSTALLER_DIAGNOSTIC_SUFFIX}"
+  MessageBox MB_OK|MB_ICONSTOP "이전 설치의 복구 상태를 안전하게 확인하지 못했습니다. 설치 파일을 변경하지 않고 중단했습니다.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}"
   !insertmacro InstallerDiagnosticAbort
 
 unsafe_existing_install:
   !insertmacro InstallerDiagnosticError "INSTALL_UNSAFE_CURRENT" "프로그램 폴더 소유권/검증 실패 exit=$CleanupExit"
   SetErrorLevel 20
-  MessageBox MB_OK|MB_ICONSTOP "설치 위치에 이 설치 프로그램이 만들지 않은 파일이 있어 덮어쓰지 않았습니다."
+  MessageBox MB_OK|MB_ICONSTOP "설치 위치에 이 설치 프로그램이 만들지 않은 파일이 있어 덮어쓰지 않았습니다.$InstallerStartupHint"
   !insertmacro InstallerDiagnosticAbort
 unsafe_rollback:
   !insertmacro InstallerDiagnosticError "INSTALL_UNSAFE_ROLLBACK" "복원 폴더 소유권/검증 실패 exit=$CleanupExit"
   SetErrorLevel 20
-  MessageBox MB_OK|MB_ICONSTOP "이전 복구 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다."
+  MessageBox MB_OK|MB_ICONSTOP "이전 복구 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다.$InstallerStartupHint"
   !insertmacro InstallerDiagnosticAbort
 unsafe_stage:
   !insertmacro InstallerDiagnosticError "INSTALL_UNSAFE_STAGE" "임시 폴더 소유권/검증 실패 exit=$CleanupExit"
   SetErrorLevel 20
-  MessageBox MB_OK|MB_ICONSTOP "이전 임시 설치 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다."
+  MessageBox MB_OK|MB_ICONSTOP "이전 임시 설치 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다.$InstallerStartupHint"
   !insertmacro InstallerDiagnosticAbort
 
 install_done:
+  !insertmacro InstallerStartup "installer.success"
 SectionEnd
 
 Function un.onInit

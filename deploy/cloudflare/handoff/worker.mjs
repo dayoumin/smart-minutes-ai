@@ -1,5 +1,7 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { audience, issuer, limits, partSize, sessionPattern, sha256Pattern } from './contract.mjs';
+import { audience, desktopInstallFile, desktopInstallKind, issuer, limits, partSize, sessionPattern, sha256Pattern } from './contract.mjs';
+import { installerName } from './promotion-contract.mjs';
+import { parseDesktopReleaseIdentity } from '../../../desktop-app/src/desktopRelease.ts';
 
 const repository = 'dayoumin/smart-minutes-ai';
 const repositoryId = '1221304062';
@@ -49,13 +51,22 @@ async function runIdentity(request, keySet) {
     return `${claims.sha}/${claims.run_id}/${claims.run_attempt}`;
 }
 
-function manifestFor(request, kind) {
+function manifestFor(request, kind, commit) {
     const size = Number(request.headers.get('x-release-size'));
     const sha256 = request.headers.get('x-release-sha256') ?? '';
+    const name = request.headers.get('x-release-name');
+    const generatedAt = request.headers.get('x-release-generated-at');
     if (!Number.isSafeInteger(size) || size < 1 || size > limits.get(kind) || !sha256Pattern.test(sha256)) {
         throw new HttpError(400, 'Invalid build size or SHA-256');
     }
-    return { size, sha256 };
+    if (kind === desktopInstallKind) {
+        if (name !== desktopInstallFile(commit) || !parseDesktopReleaseIdentity({ commit, generatedAt })) {
+            throw new HttpError(400, 'Invalid desktop build identity');
+        }
+    } else if (generatedAt !== null || (name !== null && (kind !== 'engine.exe' || name.length > 100 || !installerName.test(name)))) {
+        throw new HttpError(400, 'Invalid installer name');
+    }
+    return { size, sha256, name, generatedAt };
 }
 
 function json(value, status = 200) {
@@ -104,17 +115,18 @@ export function handoffWorker(keySet = jwks) {
                     throw new HttpError(404, 'Unknown handoff route');
                 }
                 const run = await runIdentity(request, keySet);
+                const commit = run.split('/')[0];
                 const reservationKey = `${run}/${kind}.reservation`;
                 if (request.method === 'POST' && session === 'start' && segments.length === 4) {
-                    const { size, sha256 } = manifestFor(request, kind);
+                    const { size, sha256, name, generatedAt } = manifestFor(request, kind, commit);
                     const id = crypto.randomUUID();
-                    const reserved = await bucket.put(reservationKey, JSON.stringify({ session: id, size, sha256 }), {
+                    const reserved = await bucket.put(reservationKey, JSON.stringify({ session: id, size, sha256, name, generatedAt }), {
                         onlyIf: new Headers({ 'if-none-match': '*' }),
                     });
                     if (!reserved) throw new HttpError(409, 'A candidate of this type was already started for this attempt');
                     const key = `${run}/${id}/${kind}`;
                     const upload = await bucket.createMultipartUpload(key, {
-                        customMetadata: { size: String(size), sha256 },
+                        customMetadata: { size: String(size), sha256, ...(name ? { name } : {}), ...(generatedAt ? { generatedAt } : {}) },
                     });
                     return json({ session: id, uploadId: upload.uploadId, key }, 201);
                 }
@@ -141,8 +153,9 @@ export function handoffWorker(keySet = jwks) {
                     return new Response(null, { status: 204 });
                 }
 
-                const { size, sha256 } = manifestFor(request, kind);
-                if (size !== expected.size || sha256 !== expected.sha256) {
+                const { size, sha256, name, generatedAt } = manifestFor(request, kind, commit);
+                if (size !== expected.size || sha256 !== expected.sha256 || name !== (expected.name ?? null) ||
+                    generatedAt !== (expected.generatedAt ?? null)) {
                     throw new HttpError(409, 'Transfer manifest differs from the reservation');
                 }
                 const expectedParts = Math.ceil(size / partSize);

@@ -4,14 +4,17 @@
   "type": "module",
   "packageManager": "pnpm@10.33.2",
   "scripts": {
+    "candidate:start": "node handoff/start.mjs",
+    "check:public": "node smoke-public-release.mjs",
     "prepare:web": "powershell -NoProfile -ExecutionPolicy Bypass -File ../../scripts/prepare_cloudflare_web.ps1",
     "whoami": "node wrangler.mjs whoami",
     "login": "node wrangler.mjs login --use-keyring",
     "check": "node wrangler.mjs deploy --dry-run",
-    "test": "node --experimental-strip-types test-download.mjs",
+    "test": "node --experimental-strip-types test-download.mjs && node --experimental-strip-types --test handoff/handoff.test.mjs handoff/start.test.mjs handoff/promotion.test.mjs",
     "deploy": "node wrangler.mjs deploy"
   },
   "dependencies": {
+    "fflate": "0.8.2",
     "jose": "6.3.0"
   },
   "devDependencies": {

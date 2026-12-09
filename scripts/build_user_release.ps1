@@ -4,7 +4,9 @@ param(
     [switch]$SkipSidecarBuild,
     [switch]$SkipTauriBuild,
     [switch]$AllowDirty,
-    [switch]$AllowMissingEmbeddedOllama
+    [switch]$AllowMissingEmbeddedOllama,
+    [string]$AnalysisSmokeInput = "",
+    [string]$AnalysisSmokeLanguage = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -17,4 +19,5 @@ $releaseScript = Join-Path $PSScriptRoot "release_portable.ps1"
     -SkipSidecarBuild:$SkipSidecarBuild `
     -SkipTauriBuild:$SkipTauriBuild `
     -AllowDirty:$AllowDirty `
-    -AllowMissingEmbeddedOllama:$AllowMissingEmbeddedOllama
+    -AllowMissingEmbeddedOllama:$AllowMissingEmbeddedOllama `
+    -AnalysisSmokeInput $AnalysisSmokeInput -AnalysisSmokeLanguage $AnalysisSmokeLanguage

@@ -665,7 +665,7 @@ const runSummaryReviewScenario = async (browser, width) => {
     await openOrganize();
     assert.equal(await heading.textContent(), '전체 요약', 'a different record starts with the overall summary');
     assert.equal(await page.locator('.meeting-process-row .meeting-analysis-duration').count(), 0, 'legacy records have no invented durations');
-    assert.equal(await page.locator('.detail-organize-footer .detail-download-control').count(), 0, 'an empty record has no save action');
+    assert.equal(await page.locator('.detail-command-bar-organize .detail-download-control').count(), 0, 'an empty record has no save action');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await openMeeting(page, meeting.title);
     await openOrganize();

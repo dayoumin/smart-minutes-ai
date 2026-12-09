@@ -279,9 +279,9 @@ const run = async () => {
     await page.locator('button.detail-action-button[aria-label="주제별 정리"]').click();
     await page.getByText(guardMessage).waitFor({ timeout: 10000 });
 
-    await page.getByRole('button', { name: '파일 저장 · 기록 정리 HWPX', exact: true }).click();
+    await page.getByRole('button', { name: '정리 저장 · 기록 정리 전체 HWPX', exact: true }).click();
     await page.locator('.detail-download-popover-actions').getByRole('button').last().click();
-    await page.locator('.detail-organize-footer').getByRole('alert').getByText(downloadGuardMessage).waitFor({ timeout: 10000 });
+    await page.getByRole('tabpanel', { name: '기록 정리' }).getByRole('alert').getByText(downloadGuardMessage).waitFor({ timeout: 10000 });
     assert.equal(
       apiCalls.some(call => call.includes('/api/export-record/')),
       false,

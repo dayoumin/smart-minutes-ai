@@ -523,12 +523,14 @@ export const MeetingDownloadControl: React.FC<MeetingDownloadControlProps> = ({
             : <Download size={18} aria-hidden="true" />;
     const formatLabel = downloadFormatLabels[downloadKind];
     const visibleLabel = isDownloading ? '저장 중' : downloadState === 'saved' ? '저장됨' : buttonLabel;
+    const fullScopeLabel = scope === 'organized' ? '기록 정리 전체' : scopeLabel;
     const title = isDownloading
         ? `${scopeLabel} 저장 중`
         : downloadState === 'saved'
             ? `${scopeLabel} 저장됨`
-            : `${scopeLabel} ${formatLabel} 파일을 다운로드 폴더에 저장`;
-    const accessibleName = title.includes(visibleLabel) ? title : `${visibleLabel} · ${scopeLabel} ${formatLabel}`;
+            : `${fullScopeLabel} ${formatLabel} 파일을 다운로드 폴더에 저장`;
+    const fileLabel = visibleLabel.startsWith(scopeLabel) ? formatLabel : `${fullScopeLabel} ${formatLabel}`;
+    const accessibleName = title.includes(visibleLabel) ? title : `${visibleLabel} · ${fileLabel}`;
 
     return presentation === 'button' ? (
         <div ref={controlRef} className="detail-download-control">

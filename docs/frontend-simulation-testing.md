@@ -2,6 +2,11 @@
 
 > 경로 안내: 저장소 폴더 이름은 PC마다 다르다(예: `D:\Projects\audio`, `D:\Projects\LMO_audio`). 아래 실행 기록의 절대 경로는 당시 PC 기준이므로 그대로 복사하지 말고 저장소 기준 경로로 읽는다. Storybook 검사와 브라우저 시뮬레이션은 `desktop-app/scripts/playwrightBrowsers.mjs`로 저장소의 `.cache/ms-playwright`를 기본값으로 쓰므로 `PLAYWRIGHT_BROWSERS_PATH`를 따로 지정하지 않아도 된다. 다른 위치를 쓸 때만 지정한다.
 
+## 기록 정리·보고서 작업 줄 단순화 — 2026-12-09
+
+- `corepack pnpm --dir desktop-app storybook:build` 후 실제 `MeetingDetail` 예제를 955px·760px에서 검사했다. 별도 보기 메뉴와 통합 양식 메뉴의 키보드 선택·초점 복귀, 설정을 닫은 뒤 사용자 기준 표시, 긴 양식 이름의 버튼 폭 제한, 양식 변경 후 기존 보고서 보존을 확인했다. 760×615 창에서는 메뉴가 위로 열리고, 버튼이 화면을 벗어나면 메뉴가 닫힌다. 대상 예제의 조작 검사와 axe 검사가 통과했다.
+- Windows Vite에서 `test:template-selection-flow`, `test:organize-ui`, `test:download-scope-flow`, `test:edit-guard-flow`, `test:report-ui`, `test:report-tab-edge-flow`, `test:meeting-detail-layout summary-review`, `test:meeting-detail-flow key-terms-sync`를 모의 엔진으로 확인했다. 기록 정리 상단에서 현재 보기와 관계없이 전체 정리 내보내기, 보고서 저장 범위, 미저장 편집 보호, 첫 생성과 재생성, 보관 보고서, 용어 동기화가 유지됐다. 검사 명령은 `corepack pnpm --dir desktop-app`으로 실행했다.
+
 ## 기준 추가·주요 용어 편집·양식 관리 — 2026-12-09
 
 - `corepack pnpm --dir desktop-app storybook:build`로 `MeetingDetail`의 기록 정리·보고서 예제를 갱신했다. 955px에서는 승인한 시안과 같은 한 줄 배치, 760px에서는 겹침 없는 배치와 키보드 메뉴 이동을 확인했다. 예제에서 기준·주요 용어·보고 양식을 실제로 저장해 선택 값과 용어 개수에 반영되는지 확인했다. 이전 회의록 예제에서도 새 양식을 저장했다. 양식 예제는 미리보기 메모리를 사용하며, 새로고침하면 기본 양식으로 돌아가고 기존 브라우저 라이브러리 값은 보존된다. 대상 예제들의 조작·axe 검사가 통과했다.

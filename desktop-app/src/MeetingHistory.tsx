@@ -19,6 +19,7 @@ import {
 } from './apiError';
 import { MeetingDownloadControl } from './MeetingDownloadControl';
 import { MeetingDecisionList, type DecisionExcerpt } from './MeetingDecisionList';
+import { MeetingDetailMenu } from './MeetingDetailMenu';
 import { formatAnalysisDuration } from './analysisTimeEstimate';
 import { MeetingScrollToTop } from './MeetingScrollToTop';
 import { MeetingParticipants } from './MeetingParticipants';
@@ -92,6 +93,9 @@ const organizeViewLabels: Record<OrganizeTab, string> = {
     topics: '주제별 정리',
     speakers: '참석자별 정리',
 };
+const organizeViewChoices = (Object.keys(organizeViewLabels) as OrganizeTab[]).map(value => ({
+    value, label: organizeViewLabels[value],
+}));
 // Keep engine codes available when deciding which generation state to persist.
 class GenerationResponseError extends Error {
     readonly code?: string;
@@ -522,12 +526,6 @@ const getFocusableModalElements = (container: HTMLElement | null): HTMLElement[]
     if (!container) return [];
     return Array.from(container.querySelectorAll<HTMLElement>(MODAL_FOCUSABLE_SELECTOR))
         .filter(element => !element.getAttribute('aria-hidden') && element.tabIndex >= 0);
-};
-
-const getMenuItems = (container: HTMLElement | null): HTMLElement[] => {
-    if (!container) return [];
-    return Array.from(container.querySelectorAll<HTMLElement>('[role="menuitem"]'))
-        .filter(element => !element.hasAttribute('disabled') && element.getAttribute('aria-disabled') !== 'true');
 };
 
 const handleKeyboardTabNavigation = <T extends string>(
@@ -1195,7 +1193,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const [contextTemplateError, setContextTemplateError] = useState('');
     const [reportTemplates, setReportTemplates] = useState(() => listReportTemplates());
     const [isReportTemplateModalOpen, setIsReportTemplateModalOpen] = useState(false);
-    const [isReportTemplateMenuOpen, setIsReportTemplateMenuOpen] = useState(false);
     const [reportTemplateDraftId, setReportTemplateDraftId] = useState<string | null>(null);
     const [reportTemplateTitle, setReportTemplateTitle] = useState('');
     const [reportTemplatePurpose, setReportTemplatePurpose] = useState('');
@@ -1211,6 +1208,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         [reportTemplates, selectedMeeting?.reportTemplate, selectedMeeting?.selectedReportTemplateId],
     );
     const canEditActiveReportTemplate = Boolean(reportOutputTemplate && !reportOutputTemplate.builtIn);
+    const availableReportTemplates = reportTemplates.some(template => template.id === reportOutputTemplate.id)
+        ? reportTemplates : [reportOutputTemplate, ...reportTemplates];
     const customReportTemplateCount = reportTemplates.filter(template => !template.builtIn).length;
     const canCreateReportTemplate = customReportTemplateCount < MAX_CUSTOM_REPORT_TEMPLATES;
     const activeContextTemplate = useMemo(() => (
@@ -1242,7 +1241,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const contextTemplateModalRef = useRef<HTMLElement | null>(null);
     const reportTemplateModalRef = useRef<HTMLElement | null>(null);
     const deleteTemplateModalRef = useRef<HTMLElement | null>(null);
-    const reportTemplateMenuRef = useRef<HTMLDivElement | null>(null);
     const modalReturnFocusIdRef = useRef<string | null>(null);
 
     const normalizeTopicKey = React.useCallback((value: string) => value.trim().toLocaleLowerCase(), []);
@@ -1773,7 +1771,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     };
 
     const handleSelectReportTemplate = async (templateId: string, templateOverride?: ReportTemplate) => {
-        setIsReportTemplateMenuOpen(false);
         setReportTemplateError('');
         const template = templateOverride ?? reportTemplates.find(item => item.id === templateId) ?? getReportTemplateById(templateId);
         await updateSelectedMeeting(currentMeeting => {
@@ -1791,7 +1788,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     };
 
     const handleOpenNewReportTemplate = () => {
-        setIsReportTemplateMenuOpen(false);
         if (!canCreateReportTemplate) {
             const message = `보고서 양식은 최대 ${MAX_CUSTOM_REPORT_TEMPLATES}개까지 저장할 수 있습니다. 필요 없는 양식을 삭제한 뒤 추가해 주세요.`;
             setReportTemplateError(message);
@@ -1808,7 +1804,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     };
 
     const handleOpenEditReportTemplate = () => {
-        setIsReportTemplateMenuOpen(false);
         if (!reportOutputTemplate || reportOutputTemplate.builtIn) return;
         setReportTemplateError('');
         setReportTemplateDraftId(reportOutputTemplate.id);
@@ -1866,7 +1861,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     };
 
     const handleDeleteReportTemplate = () => {
-        setIsReportTemplateMenuOpen(false);
         if (!reportOutputTemplate || reportOutputTemplate.builtIn || !selectedMeeting) return;
         modalReturnFocusIdRef.current = 'report-template-menu-button';
         setTemplateDeleteError('');
@@ -2074,57 +2068,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             }, 0);
         };
     }, [isContextTemplateModalOpen, isReportTemplateModalOpen, isDeletingTemplate, pendingTemplateDelete]);
-
-    useEffect(() => {
-        if (!isReportTemplateMenuOpen) return;
-
-        const focusTimer = window.setTimeout(() => {
-            getMenuItems(reportTemplateMenuRef.current)[0]?.focus();
-        }, 0);
-
-        const handlePointerDown = (event: MouseEvent) => {
-            const target = event.target as Node | null;
-            if (!target) return;
-            if (reportTemplateMenuRef.current?.contains(target)) return;
-            setIsReportTemplateMenuOpen(false);
-        };
-
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Tab') {
-                setIsReportTemplateMenuOpen(false);
-                return;
-            }
-            if (event.key === 'Escape') {
-                event.preventDefault();
-                setIsReportTemplateMenuOpen(false);
-                window.setTimeout(() => {
-                    document.getElementById('report-template-menu-button')?.focus();
-                }, 0);
-                return;
-            }
-            if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-            const menuItems = getMenuItems(reportTemplateMenuRef.current);
-            if (!menuItems.length) return;
-            event.preventDefault();
-            const currentIndex = menuItems.findIndex(item => item === document.activeElement);
-            const nextIndex = event.key === 'Home'
-                ? 0
-                : event.key === 'End'
-                    ? menuItems.length - 1
-                    : event.key === 'ArrowUp'
-                        ? (currentIndex <= 0 ? menuItems.length - 1 : currentIndex - 1)
-                        : (currentIndex < 0 || currentIndex >= menuItems.length - 1 ? 0 : currentIndex + 1);
-            menuItems[nextIndex]?.focus();
-        };
-
-        document.addEventListener('mousedown', handlePointerDown, true);
-        document.addEventListener('keydown', handleKeyDown, true);
-        return () => {
-            window.clearTimeout(focusTimer);
-            document.removeEventListener('mousedown', handlePointerDown, true);
-            document.removeEventListener('keydown', handleKeyDown, true);
-        };
-    }, [isReportTemplateMenuOpen]);
 
     const syncMeetingOutputRecord = async (meetingId: string, jobId?: string | null): Promise<SyncOutputRecordResponse | null> => {
         if (!jobId) return null;
@@ -4640,41 +4583,57 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                     )}
                                     <section className="detail-work-surface">
                                         <div className="detail-command-bar detail-command-bar-organize" inert={detailLocked || undefined}>
-                                            <div className="detail-command-primary">
-                                                <h3 id="organize-view-title" className="detail-section-heading" tabIndex={-1}>{organizeViewLabels[organizeTab]}</h3>
-                                                {organizeTab === 'speakers' && (
-                                                    <div className="detail-command-inline-tools">
-                                                        <DetailHelpButton
-                                                            title="AI가 참석자별로 정리한 초안입니다. 텍스트 비중은 대화록 글자 수 기준입니다."
-                                                            ariaLabel="참석자별 정리 도움말"
-                                                        />
-                                                        {(!!visibleSpeakerSummaries.length || hasCompletedEmptySpeakerContext) && (
-                                                            <IconButton
-                                                                variant="outline"
-                                                                icon={<Edit3 size={16} />}
-                                                                className="h-8 w-8"
-                                                                onClick={openSpeakerLabelEditor}
-                                                                aria-label="이름 변경"
-                                                                title="이름 변경"
+                                            <div className="detail-result-toolbar">
+                                                <div className="detail-result-leading">
+                                                    <h3 className="sr-only">{organizeViewLabels[organizeTab]}</h3>
+                                                    <MeetingDetailMenu key={selectedMeeting.id} id="organize-view-title" label="정리 보기"
+                                                        choices={organizeViewChoices} value={organizeTab} onSelect={setOrganizeTab} />
+                                                    {organizeTab === 'speakers' && (
+                                                        <div className="detail-command-inline-tools">
+                                                            <DetailHelpButton
+                                                                title="AI가 참석자별로 정리한 초안입니다. 텍스트 비중은 대화록 글자 수 기준입니다."
+                                                                ariaLabel="참석자별 정리 도움말"
                                                             />
-                                                        )}
-                                                    </div>
-                                                )}
-                                            </div>
-                                            <div className="detail-command-actions detail-command-controls detail-organize-controls">
-                                                <Button
-                                                    id="context-template-menu-button"
-                                                    variant="ghost"
-                                                    className="detail-context-button"
-                                                    aria-expanded={organizeSettingsOpen}
-                                                    aria-controls={organizeSettingsOpen ? 'organize-settings' : undefined}
-                                                    title={`정리 설정 · ${activeContextTemplate.name}`}
-                                                    onClick={() => setOrganizeSettingsMeetingId(organizeSettingsOpen ? null : selectedMeeting.id)}
-                                                >
-                                                    정리 설정
-                                                    <ChevronDown size={15} aria-hidden="true" className={organizeSettingsOpen ? 'rotate-180' : undefined} />
-                                                </Button>
-                                                <div className="detail-output-actions detail-organize-output-actions">
+                                                            {(!!visibleSpeakerSummaries.length || hasCompletedEmptySpeakerContext) && (
+                                                                <IconButton
+                                                                    variant="outline"
+                                                                    icon={<Edit3 size={16} />}
+                                                                    className="h-8 w-8"
+                                                                    onClick={openSpeakerLabelEditor}
+                                                                    aria-label="이름 변경"
+                                                                    title="이름 변경"
+                                                                />
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                                <div className="detail-output-actions detail-result-actions detail-organize-output-actions">
+                                                    {shouldShowContextPreview && (
+                                                        <span className="detail-current-criterion" title={activeContextTemplate.name}>
+                                                            적용 기준 <strong>{activeContextTemplate.name}</strong>
+                                                        </span>
+                                                    )}
+                                                    <Button
+                                                        id="context-template-menu-button"
+                                                        variant="outline"
+                                                        className="detail-context-button"
+                                                        aria-expanded={organizeSettingsOpen}
+                                                        aria-controls={organizeSettingsOpen ? 'organize-settings' : undefined}
+                                                        title={`정리 설정 · ${activeContextTemplate.name}`}
+                                                        onClick={() => setOrganizeSettingsMeetingId(organizeSettingsOpen ? null : selectedMeeting.id)}
+                                                    >
+                                                        정리 설정
+                                                        <ChevronDown size={15} aria-hidden="true" className={organizeSettingsOpen ? 'rotate-180' : undefined} />
+                                                    </Button>
+                                                    {hasOrganizedContent && (
+                                                        <MeetingDownloadControl meeting={selectedMeeting} scope="organized" presentation="button"
+                                                            label="정리 저장" className="detail-context-button"
+                                                            onNotice={setNoticeMessage}
+                                                            onError={message => showDetailError('summarySave', message, 'warning')}
+                                                            onSaved={showSavedFileToast} onDownloadingChange={setIsDownloading}
+                                                            beforeDownload={() => ensureNoUnsavedDraftChanges('파일 저장', 'summarySave')}
+                                                            disabled={isDownloading || organizeOutputIsGenerating} />
+                                                    )}
                                                     {organizeTab === 'summary' && (
                                                         <OrganizeRunButton
                                                             className="detail-context-button"
@@ -4723,65 +4682,51 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                         setOrganizeSettingsMeetingId(null);
                                                     }}
                                                 >
-                                                    <div className="detail-organize-settings-controls">
+                                                    <fieldset
+                                                        aria-label="정리 기준과 주요 용어"
+                                                        className="detail-organize-settings-controls"
+                                                        disabled={generatingKind !== null || organizeOutputIsGenerating}
+                                                    >
                                                         <label className="detail-inline-select">
-                                                            <span>보기</span>
+                                                            <span>정리 기준</span>
                                                             <select
-                                                                aria-label="정리 보기"
-                                                                value={organizeTab}
-                                                                onChange={event => setOrganizeTab(event.currentTarget.value as OrganizeTab)}
+                                                                value={activeContextTemplate.id}
+                                                                onChange={event => void handleSelectContextTemplate(event.target.value)}
+                                                                aria-label="이번 정리 기준 선택"
                                                             >
-                                                                <option value="summary">{organizeViewLabels.summary}</option>
-                                                                <option value="topics">{organizeViewLabels.topics}</option>
-                                                                <option value="speakers">{organizeViewLabels.speakers}</option>
+                                                                <option value="general">기본 정리</option>
+                                                                {contextTemplates.filter(template => template.id !== 'general').map(template => (
+                                                                    <option key={template.id} value={template.id}>{template.name}</option>
+                                                                ))}
                                                             </select>
                                                         </label>
-                                                        <fieldset
-                                                            aria-label="정리 기준과 주요 용어"
-                                                            className="detail-organize-settings-controls"
-                                                            disabled={generatingKind !== null || organizeOutputIsGenerating}
-                                                        >
-                                                            <label className="detail-inline-select">
-                                                                <span>정리 기준</span>
-                                                                <select
-                                                                    value={activeContextTemplate.id}
-                                                                    onChange={event => void handleSelectContextTemplate(event.target.value)}
-                                                                    aria-label="이번 정리 기준 선택"
-                                                                >
-                                                                    <option value="general">기본 정리</option>
-                                                                    {contextTemplates.filter(template => template.id !== 'general').map(template => (
-                                                                        <option key={template.id} value={template.id}>{template.name}</option>
-                                                                    ))}
-                                                                </select>
-                                                            </label>
-                                                            <div className="detail-organize-settings-actions">
-                                                                <Button variant="outline" className="detail-context-button" aria-haspopup="dialog" onClick={handleOpenNewContextTemplate}>
-                                                                    <Plus size={16} aria-hidden="true" />
-                                                                    기준 추가
-                                                                </Button>
-                                                                {canEditActiveContextTemplate && (
-                                                                    <>
-                                                                        <Button variant="ghost" onClick={handleOpenEditContextTemplate}>기준 변경</Button>
-                                                                        <Button variant="ghost" onClick={handleDeleteContextTemplate}>기준 삭제</Button>
-                                                                    </>
-                                                                )}
-                                                                <Button
-                                                                    variant="outline"
-                                                                    className="detail-context-button"
-                                                                    aria-haspopup="dialog"
-                                                                    disabled={meetingReportGenerationStatus === 'generating'}
-                                                                    onClick={() => {
-                                                                        document.getElementById('context-template-menu-button')?.focus();
-                                                                        setOrganizeSettingsMeetingId(null);
-                                                                        setKeyTermsDialogMeetingId(selectedMeeting.id);
-                                                                    }}
-                                                                >
-                                                                    <Edit3 size={16} aria-hidden="true" />
-                                                                    {selectedMeetingKeyTerms.length > 0 ? `주요 용어 편집 (${selectedMeetingKeyTerms.length}개)` : '주요 용어 편집'}
-                                                                </Button>
-                                                            </div>
-                                                        </fieldset>
-                                                    </div>
+                                                        <div className="detail-organize-settings-actions">
+                                                            <Button variant="outline" className="detail-context-button" aria-haspopup="dialog" onClick={handleOpenNewContextTemplate}>
+                                                                <Plus size={16} aria-hidden="true" />
+                                                                기준 추가
+                                                            </Button>
+                                                            {canEditActiveContextTemplate && (
+                                                                <>
+                                                                    <Button variant="ghost" onClick={handleOpenEditContextTemplate}>기준 변경</Button>
+                                                                    <Button variant="ghost" onClick={handleDeleteContextTemplate}>기준 삭제</Button>
+                                                                </>
+                                                            )}
+                                                            <Button
+                                                                variant="outline"
+                                                                className="detail-context-button"
+                                                                aria-haspopup="dialog"
+                                                                disabled={meetingReportGenerationStatus === 'generating'}
+                                                                onClick={() => {
+                                                                    document.getElementById('context-template-menu-button')?.focus();
+                                                                    setOrganizeSettingsMeetingId(null);
+                                                                    setKeyTermsDialogMeetingId(selectedMeeting.id);
+                                                                }}
+                                                            >
+                                                                <Edit3 size={16} aria-hidden="true" />
+                                                                {selectedMeetingKeyTerms.length > 0 ? `주요 용어 편집 (${selectedMeetingKeyTerms.length}개)` : '주요 용어 편집'}
+                                                            </Button>
+                                                        </div>
+                                                    </fieldset>
                                                     {shouldShowContextPreview && (
                                                         <details className="detail-disclosure" aria-label="선택한 정리 기준 설명" key={`${selectedMeeting.id}-${activeContextTemplate.id}`}>
                                                             <summary>정리 기준 설명</summary>
@@ -4803,6 +4748,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                         )}
                                         {/* Same reserved line as the report tab: starting, finishing or failing never moves the body. */}
                                         <DetailStatusLine status={organizeStatus} action={organizeGeneratingKind ? undefined : renderModelSetupAction('summary')} />
+                                        <DetailStatusLine status={placedDetailError('summarySave')} reserve={false} />
                                         {organizeTab === 'summary' && (
                                             <div
                                                 id="organize-mode-panel-summary"
@@ -5097,24 +5043,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                 ) : null}
                                             </div>
                                         )}
-                                        {hasOrganizedContent && (
-                                            <footer className="detail-organize-footer" inert={detailLocked || undefined}>
-                                                {detailError?.place === 'summarySave' && <DetailStatusLine status={placedDetailError('summarySave')} reserve={false} />}
-                                                <MeetingDownloadControl
-                                                    meeting={selectedMeeting}
-                                                    scope="organized"
-                                                    presentation="button"
-                                                    label="파일 저장"
-                                                    className="detail-context-button"
-                                                    onNotice={setNoticeMessage}
-                                                    onError={message => showDetailError('summarySave', message, 'warning')}
-                                                    onSaved={showSavedFileToast}
-                                                    onDownloadingChange={setIsDownloading}
-                                                    beforeDownload={() => ensureNoUnsavedDraftChanges('파일 저장', 'summarySave')}
-                                                    disabled={isDownloading || organizeOutputIsGenerating}
-                                                />
-                                            </footer>
-                                        )}
                                     </section>
 
                                 </section>
@@ -5128,80 +5056,30 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                     className="detail-work-surface"
                                 >
                                     <div className="detail-command-bar detail-command-bar-report" inert={detailLocked || undefined}>
-                                        <div className="detail-command-actions detail-command-controls">
-                                            <div className="detail-criteria-controls">
-                                                <label className="detail-inline-select">
-                                                    <span>보고 양식</span>
-                                                    <select
-                                                        value={reportOutputTemplate.id}
-                                                        onChange={event => void handleSelectReportTemplate(event.target.value)}
-                                                        disabled={generatingKind !== null || meetingReportIsGenerating}
-                                                        aria-label="보고 양식 선택"
-                                                    >
-                                                        {reportTemplates.map(template => (
-                                                            <option key={template.id} value={template.id}>
-                                                                {template.name}
-                                                            </option>
-                                                        ))}
-                                                    </select>
-                                                </label>
-                                                <div className="detail-context-menu-wrap" ref={reportTemplateMenuRef}>
-                                                    <Button
-                                                        id="report-template-menu-button"
-                                                        variant="outline"
-                                                        className="detail-context-button"
-                                                        onClick={() => setIsReportTemplateMenuOpen(value => !value)}
-                                                        aria-haspopup="menu"
-                                                        aria-expanded={isReportTemplateMenuOpen}
-                                                        aria-controls={isReportTemplateMenuOpen ? 'report-template-menu' : undefined}
-                                                        disabled={generatingKind !== null || meetingReportIsGenerating}
-                                                    >
-                                                        양식 관리
-                                                        <ChevronDown size={16} aria-hidden="true" />
-                                                    </Button>
-                                                    {isReportTemplateMenuOpen && (
-                                                        <div
-                                                            id="report-template-menu"
-                                                            className="detail-context-menu"
-                                                            role="menu"
-                                                            aria-labelledby="report-template-menu-button"
-                                                        >
-                                                            <button type="button" role="menuitem" tabIndex={-1} onClick={handleOpenNewReportTemplate}>
-                                                                <Plus size={14} aria-hidden="true" />
-                                                                양식 추가
-                                                            </button>
-                                                            <button type="button" role="menuitem" tabIndex={-1} onClick={handleOpenEditReportTemplate} disabled={!canEditActiveReportTemplate}>
-                                                                <Edit3 size={14} aria-hidden="true" />
-                                                                양식 변경
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                role="menuitem"
-                                                                tabIndex={-1}
-                                                                className="detail-context-menu-danger"
-                                                                onClick={handleDeleteReportTemplate}
-                                                                disabled={!canEditActiveReportTemplate}
-                                                            >
-                                                                <Trash2 size={14} aria-hidden="true" />
-                                                                양식 삭제
-                                                            </button>
-                                                            {!canCreateReportTemplate && (
-                                                                <div className="detail-context-menu-note">
-                                                                    최대 {MAX_CUSTOM_REPORT_TEMPLATES}개까지 저장할 수 있습니다.
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            </div>
-                                            <div className="detail-output-actions">
+                                        <div className="detail-result-toolbar">
+                                            <MeetingDetailMenu key={selectedMeeting.id} id="report-template-menu-button" label="보고 양식"
+                                                choices={availableReportTemplates.map(template => ({
+                                                    value: template.id,
+                                                    label: template.id === reportOutputTemplate.id ? reportOutputTemplate.name : template.name,
+                                                }))}
+                                                value={reportOutputTemplate.id} onSelect={id => void handleSelectReportTemplate(id)}
+                                                disabled={generatingKind !== null || meetingReportIsGenerating}
+                                                management={{
+                                                    actions: [
+                                                        { label: '양식 추가', icon: <Plus size={14} aria-hidden="true" />, onSelect: handleOpenNewReportTemplate, disabled: !canCreateReportTemplate },
+                                                        { label: '양식 변경', icon: <Edit3 size={14} aria-hidden="true" />, onSelect: handleOpenEditReportTemplate, disabled: !canEditActiveReportTemplate },
+                                                        { label: '양식 삭제', icon: <Trash2 size={14} aria-hidden="true" />, onSelect: handleDeleteReportTemplate, disabled: !canEditActiveReportTemplate, danger: true },
+                                                    ],
+                                                    note: canCreateReportTemplate ? undefined : `최대 ${MAX_CUSTOM_REPORT_TEMPLATES}개까지 저장할 수 있습니다.`,
+                                                }} />
+                                            <div className="detail-output-actions detail-result-actions">
                                                 {hasGeneratedMeetingReport && (
                                                     <MeetingDownloadControl
                                                         meeting={selectedMeeting}
                                                         scope="report"
                                                         reportArchived={meetingReportIsStoredButNotCurrent}
                                                         presentation="button"
-                                                        label="파일 저장"
+                                                        label="보고서 저장"
                                                         className="detail-context-button"
                                                         onNotice={setNoticeMessage}
                                                         onError={message => showDetailError('report', message, 'warning')}

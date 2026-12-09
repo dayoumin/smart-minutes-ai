@@ -272,8 +272,8 @@ const run = async () => {
     await page.waitForFunction(() => document.body.innerText.includes('기록 정리 저장은 대화록과 분리해야 합니다.'), null, { timeout: 10000 });
 
     await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
-    const organizedSaveButton = page.locator('.detail-organize-footer button.detail-download-button');
-    const saveTrigger = page.getByRole('button', { name: '파일 저장 · 기록 정리 HWPX', exact: true });
+    const organizedSaveButton = page.locator('.detail-command-bar-organize button.detail-download-button');
+    const saveTrigger = page.getByRole('button', { name: '정리 저장 · 기록 정리 전체 HWPX', exact: true });
     assert.equal(await saveTrigger.getAttribute('aria-controls'), null, 'the closed trigger has no missing dialog reference');
     await saveTrigger.click();
     const filenameEditor = page.locator('.detail-download-popover');
@@ -281,7 +281,8 @@ const run = async () => {
     await filenameInput.waitFor({ timeout: 10000 });
     assert.equal(await filenameEditor.locator('.detail-download-extension').textContent(), '.hwpx');
     assert.equal(await filenameEditor.getByRole('combobox').count(), 0, 'the save prompt uses the preferred format');
-    assert.ok((await filenameEditor.boundingBox()).y < (await organizedSaveButton.boundingBox()).y, 'the footer opens its save prompt upward');
+    assert.ok((await filenameEditor.boundingBox()).y >= (await organizedSaveButton.boundingBox()).y + (await organizedSaveButton.boundingBox()).height,
+      'the toolbar opens its save prompt beneath the trigger');
     await page.waitForFunction(element => document.activeElement === element, await filenameInput.elementHandle());
     assert.equal(await filenameInput.evaluate(element => document.activeElement === element), true);
     assert.equal(await organizedSaveButton.getAttribute('aria-controls'), await filenameEditor.getAttribute('id'));

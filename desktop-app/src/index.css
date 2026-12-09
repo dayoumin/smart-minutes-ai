@@ -1717,23 +1717,6 @@
     @apply mt-3 flex justify-end gap-2;
   }
 
-  .detail-organize-footer {
-    @apply mt-8 flex items-start justify-end gap-3 border-t border-border pt-4;
-  }
-
-  .detail-organize-footer > .detail-report-status {
-    @apply mb-0 min-w-0 flex-1;
-  }
-
-  .detail-organize-footer > .detail-download-control {
-    @apply shrink-0;
-  }
-
-  .detail-organize-footer .detail-download-popover {
-    top: auto;
-    bottom: calc(100% + 0.5rem);
-  }
-
   .analysis-mode-control {
     @apply inline-flex min-h-10 items-center gap-1.5 rounded-md border border-transparent px-2 text-left text-muted-foreground transition-colors;
   }
@@ -3256,29 +3239,12 @@
     flex-basis: auto;
   }
 
-  /* Keep kind selection and its controls aligned to the same reading edge. */
-  .detail-command-bar .detail-command-controls {
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
+  .detail-result-toolbar {
+    @apply flex min-w-0 flex-wrap items-center justify-between gap-2;
   }
 
-  .detail-criteria-controls {
-    display: flex;
-    flex: 1 1 16rem;
-    min-width: 0;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
-  .detail-criteria-controls .detail-inline-select {
-    flex: 1;
-    width: 100%;
-    min-width: 0;
-    max-width: 22rem;
+  .detail-result-leading {
+    @apply flex min-w-0 max-w-full flex-wrap items-center gap-2;
   }
 
   .detail-output-actions {
@@ -3289,6 +3255,22 @@
     justify-content: flex-end;
     gap: 0.5rem;
     margin-left: auto;
+  }
+
+  .detail-output-actions.detail-result-actions {
+    @apply max-w-full shrink;
+  }
+
+  .detail-result-toolbar .detail-context-button {
+    @apply gap-1.5 px-2.5;
+  }
+
+  .detail-current-criterion {
+    @apply inline-flex min-w-0 max-w-40 items-center gap-1 whitespace-nowrap text-xs text-muted-foreground;
+  }
+
+  .detail-current-criterion strong {
+    @apply truncate text-foreground;
   }
 
   .detail-command-bar-actions-only .detail-command-actions {
@@ -3305,16 +3287,6 @@
 
   .detail-command-actions {
     @apply relative flex w-full flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end;
-  }
-
-  @container meeting-detail (min-width: 28rem) {
-    .detail-command-bar-organize {
-      @apply grid grid-cols-[minmax(0,1fr)_auto] items-center;
-    }
-
-    .detail-command-bar-organize .detail-organize-settings {
-      @apply col-span-full;
-    }
   }
 
   .detail-secondary-action {
@@ -3368,6 +3340,37 @@
 
   .detail-context-menu button svg {
     @apply shrink-0;
+  }
+
+  .detail-choice-menu {
+    @apply min-w-0 max-w-full shrink;
+  }
+
+  .detail-choice-trigger {
+    max-width: min(14rem, 100%);
+  }
+
+  .detail-choice-options.detail-context-menu {
+    @apply left-0 right-auto top-[calc(100%+0.375rem)] w-max overflow-y-auto;
+    max-width: min(20rem, calc(100vw - 2rem));
+    max-height: 20rem;
+  }
+
+  .detail-choice-options[data-placement="above"] {
+    top: auto;
+    bottom: calc(100% + 0.375rem);
+  }
+
+  .detail-choice-options button[aria-checked="true"] {
+    background: var(--surface-action-hover-bg);
+  }
+
+  .detail-choice-options button:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .detail-choice-divider {
+    @apply mx-1 my-1 border-t border-border;
   }
 
   .detail-context-menu-danger {

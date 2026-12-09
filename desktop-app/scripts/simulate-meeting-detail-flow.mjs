@@ -2235,7 +2235,7 @@ const run = async () => {
     await participantCard.getByText('발언 1회 · 텍스트 비중 17%').waitFor({ timeout: 10000 });
     await page.getByText('핵심 발언').first().waitFor({ timeout: 10000 });
 
-    await page.getByRole('button', { name: '파일 저장 · 기록 정리 HWPX', exact: true }).click();
+    await page.getByRole('button', { name: '정리 저장 · 기록 정리 전체 HWPX', exact: true }).click();
     await page.getByRole('button', { name: '파일 저장', exact: true }).click();
     for (let attempt = 0; attempt < 50 && exportCalls.length === 0; attempt += 1) {
       await sleep(100);

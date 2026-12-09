@@ -3,11 +3,15 @@ import { expect, userEvent, waitFor, within } from 'storybook/test';
 import { AppDialogProvider } from '../src/components/common';
 import { LocalEngineConnectionProvider } from '../src/LocalEngineConnectionProvider';
 import { MeetingHistory } from '../src/MeetingHistory';
-import { DEFAULT_REPORT_TEMPLATE_ID, getReportTemplateById } from '../src/meetingKnowledge';
+import { DEFAULT_REPORT_TEMPLATE_ID, getReportTemplateById, saveContextTemplate, saveReportTemplate } from '../src/meetingKnowledge';
 import { addMeeting, type MeetingRecord } from '../src/meetingRepository';
 import { resetStoryTemplateLibrary } from './settingsScenario';
 
 const reportTemplate = getReportTemplateById(DEFAULT_REPORT_TEMPLATE_ID);
+const siteCriteria = {
+    id: 'custom-context-storybook-site', name: '현장 안전 점검', purpose: '점검 결과와 후속 조치를 중심으로 정리합니다.',
+    termGlossaryIds: [], focus: ['점검 결과', '후속 조치'],
+};
 const meeting: MeetingRecord = {
     id: 'storybook-meeting-detail',
     jobId: 'storybook-meeting-detail',
@@ -58,6 +62,11 @@ const meta = {
     args: { analysisMeeting: meeting, selectedMeetingId: meeting.id },
     beforeEach: async ({ args }) => {
         resetStoryTemplateLibrary();
+        if (args.analysisMeeting?.selectedContextTemplateId === siteCriteria.id) saveContextTemplate(siteCriteria);
+        saveReportTemplate({
+            ...reportTemplate, id: 'custom-report-storybook-site', name: '현장 점검 보고서', builtIn: false,
+            sections: ['점검 개요', '주요 발견', '후속 조치'], requiredSections: ['점검 개요', '주요 발견'], optionalSections: ['후속 조치'],
+        });
         if (args.analysisMeeting) await addMeeting(args.analysisMeeting);
     },
     parameters: { settingsScenario: 'ready' },
@@ -100,14 +109,14 @@ export const Transcript: Story = {
 
 export const Organized: Story = {
     name: '기록 정리 · 전체 요약',
-    args: detailArgs('summary', 'summary'),
+    args: detailArgs('summary', 'summary', { selectedContextTemplateId: siteCriteria.id, contextTemplate: siteCriteria }),
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
         await expect(await canvas.findByRole('heading', { name: '전체 요약' })).toBeVisible();
         await expect(await canvas.findByRole('heading', { name: '결정사항' })).toBeVisible();
         await expect(canvas.getByRole('button', { name: '전체 요약 다시 정리' })).toHaveTextContent('다시 정리');
-        const save = canvas.getByRole('button', { name: '파일 저장 · 기록 정리 HWPX' });
-        await expect(save).toHaveTextContent('파일 저장');
+        const save = canvas.getByRole('button', { name: '정리 저장 · 기록 정리 전체 HWPX' });
+        await expect(save).toHaveTextContent('정리 저장');
         await userEvent.click(save);
         const filenameEditor = canvas.getByRole('dialog', { name: '기록 정리 파일 이름 지정' });
         await expect(filenameEditor).toBeVisible();
@@ -125,16 +134,17 @@ export const Organized: Story = {
         await expect(popup).not.toBeInTheDocument();
         await expect(excerpt).toHaveFocus();
         const options = canvas.getByRole('button', { name: '정리 설정' });
-        await expect(canvas.queryByRole('combobox', { name: '정리 보기' })).not.toBeInTheDocument();
+        await expect(canvas.getByText(siteCriteria.name, { exact: true })).toBeVisible();
         await expect(canvas.queryByRole('combobox', { name: '이번 정리 기준 선택' })).not.toBeInTheDocument();
         await expect(canvas.queryByRole('button', { name: '주요 용어 편집' })).not.toBeInTheDocument();
+        const view = canvas.getByRole('button', { name: /^정리 보기 · / });
+        for (const choice of ['주제별 정리', '참석자별 정리', '전체 요약']) {
+            await userEvent.click(view);
+            await userEvent.click(within(canvas.getByRole('menu', { name: '정리 보기' })).getByRole('menuitemradio', { name: choice }));
+            await expect(view).toHaveTextContent(choice);
+            await expect(view).toHaveFocus();
+        }
         await userEvent.click(options);
-        const view = canvas.getByRole('combobox', { name: '정리 보기' });
-        await userEvent.selectOptions(view, 'topics');
-        await expect(canvas.getByRole('heading', { name: '주제별 정리' })).toBeVisible();
-        await userEvent.selectOptions(view, 'speakers');
-        await expect(canvas.getByRole('heading', { name: '참석자별 정리' })).toBeVisible();
-        await userEvent.selectOptions(view, 'summary');
         await expect(canvas.getByRole('combobox', { name: '이번 정리 기준 선택' })).toBeVisible();
         const dialogs = within(canvasElement.ownerDocument.body);
         const addCriterion = canvas.getByRole('button', { name: '기준 추가' });
@@ -152,7 +162,6 @@ export const Organized: Story = {
         await expect(termsDialog).toBeVisible();
         await userEvent.click(within(termsDialog).getByRole('button', { name: '취소' }));
         await expect(options).toHaveFocus();
-        await userEvent.click(options);
     },
 };
 
@@ -162,9 +171,13 @@ export const Report: Story = {
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
         await expect(await canvas.findByRole('article', { name: '생성된 보고서' })).toBeVisible();
-        const manage = canvas.getByRole('button', { name: '양식 관리' });
-        await expect(manage).toHaveClass('btn-outline');
-        await userEvent.click(manage);
+        const select = canvas.getByRole('button', { name: '보고 양식 · 기본 보고서' });
+        await expect(canvas.getByRole('button', { name: '보고서 저장 · HWPX' })).toBeVisible();
+        await userEvent.click(select);
+        const choices = canvas.getByRole('menu', { name: '보고 양식' });
+        await expect(within(choices).getByRole('menuitemradio', { name: '기본 보고서' })).toBeChecked();
+        await expect(within(choices).getByRole('menuitemradio', { name: '현장 점검 보고서' })).toBeVisible();
+        await userEvent.click(within(choices).getByRole('menuitem', { name: '양식 관리' }));
         const menu = canvas.getByRole('menu', { name: '양식 관리' });
         await expect(within(menu).getByRole('menuitem', { name: '양식 변경' })).toBeDisabled();
         await expect(within(menu).getByRole('menuitem', { name: '양식 삭제' })).toBeDisabled();
@@ -172,7 +185,7 @@ export const Report: Story = {
         const dialog = within(canvasElement.ownerDocument.body).getByRole('dialog', { name: '보고 양식 추가' });
         await expect(dialog).toBeVisible();
         await userEvent.click(within(dialog).getByRole('button', { name: '취소' }));
-        await waitFor(() => expect(manage).toHaveFocus());
+        await waitFor(() => expect(select).toHaveFocus());
     },
 };
 

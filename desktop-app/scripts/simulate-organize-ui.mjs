@@ -166,7 +166,7 @@ const run = async (browser, width) => {
     assert.equal(await page.getByRole('combobox', { name: '이번 정리 기준 선택' }).locator('option:checked').innerText(), '기본 정리');
     await organizeSettings.click();
     assert.equal(await panel.getByText(reviewMessage, { exact: true }).count(), 0, 'omit the generic review guidance');
-    assert.equal(await panel.locator('.detail-organize-footer .detail-download-control > button').count(), 0,
+    assert.equal(await panel.locator('.detail-command-bar-organize .detail-download-control > button').count(), 0,
       'an untouched record without any organized results has no save action');
     const before = await anchors(page);
     await assertToolbarFits(page, width, 'initial');
@@ -243,17 +243,17 @@ const run = async (browser, width) => {
     for (const [record, view, field] of [[topicOnly, 'topics', 'topicSections'], [legacySpeaker, 'speakers', 'participantSummaries']]) {
       await openOrganize(page, record);
       await selectOrganizeView(page, view);
-      const save = panel.locator('.detail-organize-footer .detail-download-control > button');
+      const save = panel.locator('.detail-command-bar-organize .detail-download-control > button');
       assert.equal(await save.isEnabled(), true, `${field} results can be saved without a whole summary`);
-      assert.equal((await save.innerText()).trim(), '파일 저장');
-      assert.match(await save.getAttribute('aria-label'), /^파일 저장 · 기록 정리 /);
-      assert.match(await save.getAttribute('title'), /^기록 정리 .*파일을 다운로드 폴더에 저장$/);
+      assert.equal((await save.innerText()).trim(), '정리 저장');
+      assert.match(await save.getAttribute('aria-label'), /^정리 저장 · 기록 정리 전체 /);
+      assert.match(await save.getAttribute('title'), /^기록 정리 전체 .*파일을 다운로드 폴더에 저장$/);
       await assertToolbarFits(page, width, field);
       await screenshot(page, width, field);
       const callsBefore = exportBodies.length;
       await save.click();
       await page.getByRole('dialog', { name: '기록 정리 파일 이름 지정' }).getByRole('button', { name: '파일 저장', exact: true }).click();
-      await page.waitForFunction(() => document.querySelector('.detail-organize-footer .detail-download-control > button')?.textContent.includes('저장됨'));
+      await page.waitForFunction(() => document.querySelector('.detail-command-bar-organize .detail-download-control > button')?.textContent.includes('저장됨'));
       assert.equal(exportBodies.length, callsBefore + 1);
       const body = exportBodies.at(-1);
       assert.equal(body.exportScope, 'organized', 'shared file save retains the full organized record scope');

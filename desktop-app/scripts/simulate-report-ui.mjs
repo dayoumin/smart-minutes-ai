@@ -109,7 +109,7 @@ const assertTypography = async page => {
     return {
       label: details('.meeting-meta-label'), value: details('.meeting-meta-value'),
       button: details('#meeting-detail-panel-report .detail-download-control > button'),
-      select: details('#meeting-detail-panel-report select'),
+      template: details('#meeting-detail-panel-report .detail-choice-trigger'),
       body: details('.detail-report-result-section p, .detail-report-content'),
       background: background ? getComputedStyle(background).backgroundColor : 'rgb(255, 255, 255)',
     };
@@ -121,7 +121,7 @@ const assertTypography = async page => {
   assert.equal(metrics.label.size, '14px');
   assert.equal(metrics.label.weight, '600');
   assert.equal(metrics.button.size, '14px');
-  assert.equal(metrics.select.size, '14px');
+  assert.equal(metrics.template.size, '14px');
   assert.equal(metrics.body.size, '15px');
   assert.equal(metrics.body.line, '28px');
   const luminance = color => {
@@ -212,7 +212,7 @@ const run = async (browser, width) => {
     await panel.getByText(report.sections[0].content, { exact: true }).waitFor();
     assert.equal((await readRecord(page, fresh.id)).generationStatus.meetingReport, 'completed');
     assert.equal(await save.isEnabled(), true);
-    assert.equal((await save.innerText()).trim(), '파일 저장');
+    assert.equal((await save.innerText()).trim(), '보고서 저장');
     assert.deepEqual(await anchors(page), initialAnchors, 'completed keeps navigation anchors');
     assert.equal(generationBodies.at(-1).summary, fresh.summary);
     assert.deepEqual(generationBodies.at(-1).segments, fresh.segments, 'generation includes the canonical transcript');

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { reportTemplateTrigger, selectReportTemplate } from './meetingDetailUi.mjs';
 import { spawn } from 'node:child_process';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
@@ -424,8 +425,7 @@ const run = async () => {
     assert.equal(await page.getByText('보고서를 만들지 못했습니다. 잠시 뒤 다시 생성해 주세요.', { exact: true }).count(), 0);
     await assertNoHorizontalOverflow(page);
 
-    const reportSelect = page.getByLabel('보고 양식 선택', { exact: true });
-    await reportSelect.selectOption('custom-report-edge');
+    await selectReportTemplate(page, '재생성 검증 보고 양식');
     await page.waitForFunction(async ({ meetingId }) => {
       const request = indexedDB.open('MeetingHistoryDB', 2);
       const db = await new Promise((resolve, reject) => {
@@ -469,8 +469,7 @@ const run = async () => {
 
     await reportButton.click();
     await page.getByText('custom-report-edge').waitFor({ timeout: 10000 });
-    const selectedTemplate = page.getByRole('combobox', { name: '보고 양식 선택' }).locator('option:checked');
-    assert.equal(await selectedTemplate.textContent(), '재생성 검증 보고 양식');
+    assert.equal(await reportTemplateTrigger(page).innerText(), '재생성 검증 보고 양식');
     assert.equal(await page.getByText(/^생성 양식:/).count(), 0, 'the selected and generated template name appears once');
     record = await readMeeting(page);
     assert.equal(record.meetingReport.templateId, 'custom-report-edge');

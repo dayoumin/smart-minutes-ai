@@ -1,7 +1,20 @@
+const organizeViewNames = { summary: '전체 요약', topics: '주제별 정리', speakers: '참석자별 정리' };
+
 export async function selectOrganizeView(page, view) {
-  const settings = page.getByRole('button', { name: '정리 설정', exact: true });
-  const wasOpen = await settings.getAttribute('aria-expanded') === 'true';
-  if (!wasOpen) await settings.click();
-  await page.getByRole('combobox', { name: '정리 보기', exact: true }).selectOption(view);
-  if (!wasOpen) await settings.click();
+  await page.getByRole('button', { name: /^정리 보기 · / }).click();
+  await page.getByRole('menu', { name: '정리 보기', exact: true })
+    .getByRole('menuitemradio', { name: organizeViewNames[view], exact: true }).click();
+}
+
+export const reportTemplateTrigger = page => page.getByRole('button', { name: /^보고 양식 · / });
+
+export async function selectReportTemplate(page, name) {
+  await reportTemplateTrigger(page).click();
+  await page.getByRole('menu', { name: '보고 양식', exact: true }).getByRole('menuitemradio', { name, exact: true }).click();
+}
+
+export async function openReportTemplateManagement(page) {
+  await reportTemplateTrigger(page).click();
+  await page.getByRole('menuitem', { name: '양식 관리', exact: true }).click();
+  return page.getByRole('menu', { name: '양식 관리', exact: true });
 }

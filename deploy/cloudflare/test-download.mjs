@@ -120,6 +120,8 @@ assert.equal((await desktopCall(feedPath)).status, 503);
 const installFeedPath = '/downloads/desktop-install-beta.json';
 assert.equal((await call(installFeedPath)).status, canonicalStatus(desktopInstallPublication, parseDesktopInstallRelease));
 assert.equal((await call('/downloads/lmo_audio_install_unknown.zip')).status, 404);
+assert.equal((await call('/downloads/approved-web/private/web.zip')).status, 404);
+assert.equal((await call('/downloads/approved-web-versions/a0b1c2d3-1234-1234-1234-123456789abc.json')).status, 404);
 const installPayload = {
     ...desktopPayload, type: 'portable-install',
     downloadPath: `/downloads/lmo_audio_install_${desktopPayload.commit}.zip`, sha256: 'f'.repeat(64),

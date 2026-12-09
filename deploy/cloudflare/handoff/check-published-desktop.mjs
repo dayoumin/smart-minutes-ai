@@ -3,7 +3,7 @@ import { DESKTOP_RELEASE_ORIGIN } from '../../../desktop-app/src/desktopRelease.
 
 export async function requireUnchangedDesktopPublication(feed, publication, request = fetch) {
     const response = await request(`${DESKTOP_RELEASE_ORIGIN}${feed}`, {
-        signal: AbortSignal.timeout(20_000), redirect: 'error',
+        signal: AbortSignal.timeout(20_000), redirect: 'error', cache: 'no-store',
     });
     const expected = publication?.release;
     if (expected === null && response.status === 404) return;

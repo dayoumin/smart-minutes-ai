@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
+import { requireUnchangedDesktopPublication } from './check-published-desktop.mjs';
 import { promote, unpackWeb } from './promote-worker.mjs';
+import { engineWebBaseline, verifyProductionDesktopFeeds } from './promote.mjs';
 import { desktopInstallFile, desktopInstallKind } from './contract.mjs';
-import { combineDesktopPublication, combineEnginePublication, desktopDescriptor, engineHandoffInstallerName } from './promotion-contract.mjs';
+import { approvedWebArchiveKey, approvedWebVersionKey, combineDesktopPublication, combineEnginePublication,
+    desktopDescriptor, engineHandoffInstallerName } from './promotion-contract.mjs';
 
 const digest = data => createHash('sha256').update(data).digest('hex');
 const secret = '1'.repeat(64);
@@ -16,11 +19,183 @@ const webRecord = { key: `${prefix}/web.zip`, size: web.length, sha256: digest(w
 const engineRecord = { key: `${prefix}/engine.exe`, name: 'Barorok-Local-Engine-Setup-0.0.0-handoff-check.exe',
     size: installer.length, sha256: digest(installer) };
 
-function request(action, token = secret) {
+function request(action, token = secret, payload) {
+    const body = payload === undefined ? undefined : JSON.stringify(payload);
     return new Request(`https://trial.example/v1/promotion/${ticket}/${action}`, {
-        method: 'POST', headers: { authorization: `Bearer ${token}` },
+        method: 'POST', headers: { authorization: `Bearer ${token}`,
+            ...(body ? { 'content-length': Buffer.byteLength(body).toString() } : {}) }, body,
     });
 }
+
+test('production candidates preserve unrelated public desktop feeds', async () => {
+    const installation = { release: { sha256: 'existing-installation' } };
+    const update = { release: { sha256: 'existing-update' } };
+    const readPublication = async file => file === 'desktop-install-release.json' ? installation : update;
+    const liveFeeds = {
+        'desktop-install-beta.json': installation.release,
+        'desktop-beta.json': update.release,
+    };
+    const request = async url => {
+        const feed = new URL(url).pathname.split('/').at(-1);
+        return liveFeeds[feed] === null ? new Response(null, { status: 404 }) : Response.json(liveFeeds[feed]);
+    };
+
+    await verifyProductionDesktopFeeds({}, readPublication, request);
+    liveFeeds['desktop-install-beta.json'] = null;
+    await assert.rejects(verifyProductionDesktopFeeds({}, readPublication, request), /desktop-install-beta.json/);
+    installation.release = null;
+    await verifyProductionDesktopFeeds({}, readPublication, request);
+    liveFeeds['desktop-beta.json'] = { sha256: 'newer-update' };
+    await assert.rejects(verifyProductionDesktopFeeds({}, readPublication, request), /desktop-beta.json/);
+    await assert.rejects(verifyProductionDesktopFeeds({ desktopBaseline: { release: {} } }, readPublication, request), /approved baseline/);
+});
+
+test('only an explicit unpublished descriptor permits HTTP 404', async () => {
+    const feed = '/downloads/desktop-install-beta.json';
+    await assert.rejects(requireUnchangedDesktopPublication(feed, {}, async () => new Response(null, { status: 404 })), /HTTP 404/);
+    await assert.rejects(requireUnchangedDesktopPublication(feed, { release: null }, async () => new Response(null, { status: 503 })), /HTTP 503/);
+    await assert.rejects(requireUnchangedDesktopPublication(feed, { release: null }, async () => Response.json({
+        sha256: 'published-zip',
+    })), /would change/);
+});
+
+function privateArchiveStore() {
+    const objects = new Map();
+    return {
+        objects,
+        head: async key => objects.get(key) ?? null,
+        get: async key => {
+            const object = objects.get(key);
+            if (!object) return null;
+            const response = new Response(object.bytes);
+            return { ...object, body: response.body, text: () => response.text(), arrayBuffer: () => response.arrayBuffer() };
+        },
+        put: async (key, value, options) => {
+            assert.equal(options.onlyIf.get('if-none-match'), '*');
+            if (objects.has(key)) return null;
+            const bytes = Buffer.from(value);
+            if (options.sha256) assert.equal(digest(bytes), options.sha256);
+            const object = { bytes, size: bytes.length, customMetadata: options.customMetadata,
+                checksums: { sha256: Buffer.from(digest(bytes), 'hex') } };
+            objects.set(key, object);
+            return object;
+        },
+    };
+}
+
+const activeVersion = 'a0b1c2d3-1234-1234-1234-123456789abc';
+const newVersion = 'b0b1c2d3-1234-1234-1234-123456789abc';
+
+function mockCloudflare(output, versions = [{ version_id: activeVersion, percentage: 100 }],
+    annotations = { 'workers/message': 'GitHub Actions 100', 'workers/tag': prefix.split('/')[0] }) {
+    return async path => {
+        if (path === '/workers/scripts/barorok/deployments?per_page=1') {
+            return Response.json({ result: { deployments: [{ versions }] } });
+        }
+        if (path === `/workers/workers/barorok/versions/${activeVersion}`) {
+            return Response.json({ result: { id: activeVersion, annotations } });
+        }
+        assert.match(path, /^\/r2\/buckets\/barorok-releases\/objects\/approved-web-versions\//);
+        const key = path.split('/objects/')[1];
+        const object = output.objects.get(key);
+        return object ? new Response(object.bytes) : Response.json({ errors: [{ code: 10007 }] }, { status: 404 });
+    };
+}
+
+test('an engine-only candidate keeps the exact active web archive after staging expires', async (t) => {
+    const output = privateArchiveStore();
+    const production = { ...env({ keepWeb: true }), TRIAL: 'false', OUTPUT: output };
+    const stagedManifest = await promote(request('approved-web-manifest'), production);
+    assert.equal(stagedManifest.status, 200);
+    const manifest = await stagedManifest.json();
+    assert.deepEqual([...output.objects.keys()], [approvedWebArchiveKey(webRecord)]);
+    // A verified candidate ZIP is insufficient until the echoed version receipt
+    // belongs to the active deployment.
+    const cloud = mockCloudflare(output);
+    const readStaging = t.mock.fn(async () => { throw new Error('staging expired'); });
+    await assert.rejects(engineWebBaseline(cloud, '100', '1', readStaging), /staging expired/);
+    const record = request('web-version', secret, { version: activeVersion });
+    assert.deepEqual(await (await promote(record, production)).json(), webRecord);
+    const baseline = await engineWebBaseline(cloud, '100', '1', readStaging);
+    assert.deepEqual(baseline, { source: prefix.split('/')[0], web: webRecord, activeVersion, reuseApprovedWeb: true });
+    assert.equal(readStaging.mock.callCount(), 1);
+    await assert.rejects(engineWebBaseline(cloud, '100', '2', readStaging), /run and attempt differ/);
+    await assert.rejects(engineWebBaseline(mockCloudflare(output, [
+        { version_id: activeVersion, percentage: 80 }, { version_id: newVersion, percentage: 20 },
+    ]), '100', '1', readStaging), /single active Worker/);
+
+    const rerun = { ...env({ keepWeb: true, reuseApprovedWeb: true }), TRIAL: 'false', OUTPUT: output,
+        STAGING: { get: async () => assert.fail('Archived web bytes must not use staging') } };
+    assert.deepEqual(await (await promote(request('approved-web-manifest'), rerun)).json(), manifest);
+    t.mock.method(globalThis, 'fetch', async (url) => {
+        assert.match(url, /api\.cloudflare\.com.*\/workers\/assets\/upload/);
+        return Response.json({ result: { jwt: 'complete' } });
+    });
+    const uploaded = await promote(request('assets', secret, {
+        jwt: 'session', buckets: [[manifest['/assets/app.js'].hash]],
+    }), rerun);
+    assert.deepEqual(await uploaded.json(), { jwt: 'complete' });
+    const next = await promote(request('web-version', secret, { version: newVersion }), rerun);
+    assert.deepEqual(await next.json(), webRecord);
+    assert.deepEqual(await engineWebBaseline(mockCloudflare(output, [{ version_id: newVersion, percentage: 100 }]), '100', '1'), {
+        ...baseline, activeVersion: newVersion,
+    });
+
+    const archive = output.objects.get(approvedWebArchiveKey(webRecord));
+    archive.bytes = Buffer.alloc(archive.size); // Same size and metadata, wrong bytes.
+    assert.equal((await promote(request('approved-web-manifest'), rerun)).status, 409);
+    output.objects.delete(approvedWebArchiveKey(webRecord));
+    assert.equal((await promote(request('approved-web-manifest'), rerun)).status, 409);
+});
+
+test('legacy adoption verifies each live asset before retaining a staged archive', async () => {
+    const output = privateArchiveStore();
+    const production = { ...env({ keepWeb: true, activeVersion }), TRIAL: 'false', OUTPUT: output };
+    const staged = async () => ({ source: prefix.split('/')[0], web: webRecord, engine: engineRecord });
+    assert.deepEqual(await engineWebBaseline(mockCloudflare(output), '100', '1', staged), {
+        source: prefix.split('/')[0], web: webRecord, activeVersion, desktop: undefined,
+    });
+    await assert.rejects(engineWebBaseline(mockCloudflare(output), '101', '1', staged), /active Worker version annotations/);
+    await assert.rejects(engineWebBaseline(mockCloudflare(output, undefined, {
+        'workers/message': 'GitHub Actions 100', 'workers/tag': '4'.repeat(40),
+    }), '100', '1', staged), /active Worker source/);
+    assert.equal((await promote(request('approved-web-manifest'), production)).status, 503);
+    let script = 'bad();';
+    production.PUBLIC_WEB = { fetch: async ({ url, method, redirect }) => {
+        assert.equal(method, 'GET');
+        assert.equal(redirect, 'error');
+        if (url === 'https://barorok.ecomarin.workers.dev/') return new Response('<!doctype html>');
+        assert.equal(url, 'https://barorok.ecomarin.workers.dev/assets/app.js');
+        return new Response(script);
+    } };
+    assert.equal((await promote(request('approved-web-manifest'), production)).status, 409);
+    assert.equal(output.objects.size, 0);
+    script = 'test(); extra bytes';
+    assert.equal((await promote(request('approved-web-manifest'), production)).status, 409);
+    assert.equal(output.objects.size, 0);
+    script = 'test();';
+    assert.equal((await promote(request('approved-web-manifest'), production)).status, 200);
+    assert.equal(output.objects.size, 1);
+});
+
+test('retention rejects trial, forged approval, and conflicting immutable records', async () => {
+    const output = privateArchiveStore();
+    const trial = { ...env({ keepWeb: true }), OUTPUT: output };
+    assert.equal((await promote(request('approved-web-manifest'), trial)).status, 404);
+    assert.equal((await promote(request('web-version', secret, { version: activeVersion }), trial)).status, 404);
+    const production = { ...trial, TRIAL: 'false' };
+    assert.equal((await promote(request('approved-web-manifest', '4'.repeat(64)), production)).status, 401);
+    assert.equal(output.objects.size, 0);
+    assert.equal((await promote(request('web-version', secret, { version: activeVersion }), production)).status, 409);
+    const versionKey = approvedWebVersionKey(activeVersion);
+    output.objects.set(versionKey, { bytes: Buffer.from('conflicting receipt') });
+    assert.equal((await promote(request('approved-web-manifest'), production)).status, 200);
+    assert.equal((await promote(request('web-version', secret, { version: activeVersion }), production)).status, 409);
+    assert.equal(output.objects.get(versionKey).bytes.toString(), 'conflicting receipt');
+    const archive = output.objects.get(approvedWebArchiveKey(webRecord));
+    archive.checksums = {};
+    assert.equal((await promote(request('approved-web-manifest'), production)).status, 409);
+});
 
 function env(overrides = {}) {
     const approval = { web: webRecord, engine: engineRecord, secretHash: digest(secret), expires: Date.now() + 60_000,
@@ -46,6 +221,7 @@ test('Cloudflare manifest hashes the original web bytes plus extension', async (
     assert.equal(bodies.get(expected).type, 'text/javascript; charset=utf-8');
     assert.ok(manifest['/index.html']);
     await assert.rejects(unpackWeb(zipSync({ '../index.html': strToU8('unsafe') })), /Unsupported/);
+    await assert.rejects(unpackWeb(zipSync({ 'downloads/private.exe': strToU8('reserved') })), /Unsupported/);
     await assert.rejects(unpackWeb(zipSync({ assets: { 'app.js': strToU8('test();') } })), /must contain index/);
 });
 

@@ -3,9 +3,37 @@ export type SettingsScenario = 'ready' | 'missing' | 'downloading' | 'paused' | 
 type ApiHandler = (url: URL, init: RequestInit) => Promise<Response>;
 let activeHandler: ApiHandler | undefined;
 let fenceInstalled = false;
+const templateFixtureKeys = new Set(['meetingContextTemplates', 'meetingReportTemplates']);
+const templateFixtureValues = new Map<string, string>();
+let templateFixtureInstalled = false;
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
     status, headers: { 'Content-Type': 'application/json' },
 });
+
+export const resetStoryTemplateLibrary = () => {
+    templateFixtureValues.clear();
+    if (templateFixtureInstalled) return;
+    templateFixtureInstalled = true;
+    // Keep the example templates in this preview frame while preserving other browser storage.
+    const storage = window.localStorage;
+    const previewStorage = new Proxy(storage, {
+        get(target, property) {
+            if (property === 'getItem') return (key: string) => templateFixtureKeys.has(key)
+                ? templateFixtureValues.get(key) ?? null : target.getItem(key);
+            if (property === 'setItem') return (key: string, value: string) => {
+                if (templateFixtureKeys.has(key)) templateFixtureValues.set(key, value);
+                else target.setItem(key, value);
+            };
+            if (property === 'removeItem') return (key: string) => {
+                if (templateFixtureKeys.has(key)) templateFixtureValues.delete(key);
+                else target.removeItem(key);
+            };
+            const member: unknown = Reflect.get(target, property, target);
+            return typeof member === 'function' ? member.bind(target) : member;
+        },
+    });
+    Object.defineProperty(window, 'localStorage', { configurable: true, value: previewStorage });
+};
 
 export const installStoryNetworkFence = () => {
     if (fenceInstalled) return;
@@ -92,6 +120,7 @@ export const configureSettingsScenario = (scenario?: SettingsScenario) => {
         const body = typeof init.body === 'string' && init.body ? JSON.parse(init.body) : {};
         if (path === '/api/health') return json({ ok: true });
         if (path === '/api/stored-analyses' && method === 'GET') return json({ analyses: [] });
+        if (path === '/api/outputs/storybook-meeting-detail/sync-record' && method === 'POST') return json({});
         if (path === '/api/settings') {
             if (scenario === 'loading') {
                 await new Promise((_, reject) => {

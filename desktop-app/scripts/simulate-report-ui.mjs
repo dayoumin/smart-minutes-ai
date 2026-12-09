@@ -193,7 +193,7 @@ const run = async (browser, width) => {
     }
     const panel = page.locator('#meeting-detail-panel-report');
     const status = panel.locator('.detail-report-status');
-    const generate = panel.getByRole('button', { name: '회의록 보고서 생성', exact: true });
+    const generate = panel.getByRole('button', { name: /^회의록 보고서 (?:다시 )?생성$/ });
     const save = panel.locator('.detail-download-control > button');
     const initialAnchors = await anchors(page);
     await assertFits(page, width);

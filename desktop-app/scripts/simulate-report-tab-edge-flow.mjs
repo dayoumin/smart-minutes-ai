@@ -377,7 +377,7 @@ const run = async () => {
     await page.getByText('보고서 탭 경계 상태 검증 회의록').first().click();
     await page.getByRole('tab', { name: '보고서', exact: true }).click();
 
-    const reportButton = page.getByRole('button', { name: '회의록 보고서 생성', exact: true });
+    const reportButton = page.getByRole('button', { name: /^회의록 보고서 (?:다시 )?생성$/ });
     await page.getByText('요약 모델이 준비되지 않아 대화록만 생성했습니다. 요약을 사용하려면 모델 상태를 확인해 주세요.', { exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await reportButton.isDisabled(), true);
 
@@ -468,8 +468,10 @@ const run = async () => {
     await page.getByText('standard-minutes').waitFor({ timeout: 10000 });
 
     await reportButton.click();
-    await page.getByText('생성 양식: 재생성 검증 보고 양식', { exact: true }).waitFor({ timeout: 10000 });
     await page.getByText('custom-report-edge').waitFor({ timeout: 10000 });
+    const selectedTemplate = page.getByRole('combobox', { name: '보고 양식 선택' }).locator('option:checked');
+    assert.equal(await selectedTemplate.textContent(), '재생성 검증 보고 양식');
+    assert.equal(await page.getByText(/^생성 양식:/).count(), 0, 'the selected and generated template name appears once');
     record = await readMeeting(page);
     assert.equal(record.meetingReport.templateId, 'custom-report-edge');
     assert.equal(record.meetingReport.templateSnapshot.name, '재생성 검증 보고 양식');

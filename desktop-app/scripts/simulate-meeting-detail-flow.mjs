@@ -1072,7 +1072,7 @@ const installRoutes = async (page) => {
   }));
 };
 
-const openKeyTermsMenuItem = async (page, name = '주요 용어') => {
+const openKeyTermsMenuItem = async (page, name = '주요 용어 편집') => {
   await page.getByRole('button', { name: '정리 설정', exact: true }).click();
   const item = page.getByRole('group', { name: '정리 설정' }).getByRole('button', { name, exact: true });
   await item.click();
@@ -1098,14 +1098,14 @@ const verifyKeyTermsSync = async page => {
   const saved = await saveTerms();
   assert.deepEqual(saved.termGlossaries.find(glossary => glossary.id === 'meeting-key-terms').entries.map(entry => entry.canonical), ['수산과학원']);
   assert.equal(saved.transcriptEditMeta.summaryOutdated, true);
-  await openKeyTermsMenuItem(page, '주요 용어 1개');
+  await openKeyTermsMenuItem(page, '주요 용어 편집 (1개)');
   await dialog.getByRole('button', { name: '수산과학원 용어 삭제', exact: true }).click();
   const cleared = await saveTerms();
   assert.equal(cleared.termGlossaries.some(glossary => glossary.id === 'meeting-key-terms'), false);
   const options = page.getByRole('button', { name: '정리 설정', exact: true });
   assert.equal(await options.evaluate(element => element === document.activeElement), true, 'focus returns to 정리 설정');
   await options.click();
-  const keyTerms = page.getByRole('button', { name: '주요 용어', exact: true });
+  const keyTerms = page.getByRole('button', { name: '주요 용어 편집', exact: true });
   await keyTerms.focus();
   await page.keyboard.press('Escape');
   console.log('ok - key terms and stale summary state reach the recoverable result, including explicit clearing');
@@ -2714,7 +2714,7 @@ const run = async () => {
     await keyTermsDialog.getByRole('button', { name: '저장', exact: true }).click();
     await keyTermsDialog.waitFor({ state: 'hidden' });
     await keyTermsButton.click();
-    await page.getByRole('button', { name: '주요 용어 2개', exact: true }).focus();
+    await page.getByRole('button', { name: '주요 용어 편집 (2개)', exact: true }).focus();
     await page.keyboard.press('Escape');
     if (process.env.QA_OUTPUT_DIR) {
       await page.screenshot({ path: resolve(process.env.QA_OUTPUT_DIR, 'meeting-key-terms-saved.png') });

@@ -3340,6 +3340,11 @@
     @apply inline-flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-[var(--radius-btn)] border border-border bg-background px-3 py-2 text-sm text-muted-foreground sm:w-auto sm:min-w-60;
   }
 
+  .detail-inline-select:has(select:focus-visible) {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
+  }
+
   .detail-context-actions {
     @apply relative flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-end;
   }
@@ -3352,12 +3357,8 @@
     @apply relative shrink-0;
   }
 
-  .detail-context-menu-button {
-    @apply h-10 w-10 rounded-[var(--radius-btn)];
-  }
-
   .detail-context-menu {
-    @apply absolute right-0 top-12 z-30 min-w-36 rounded-[var(--radius-card)] border border-border bg-background p-1;
+    @apply absolute right-0 top-12 z-30 min-w-[9.5rem] rounded-[var(--radius-card)] border border-border bg-background p-1;
     box-shadow: var(--shadow-overlay);
   }
 

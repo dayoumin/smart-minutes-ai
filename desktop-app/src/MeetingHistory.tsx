@@ -1,6 +1,6 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AudioLines, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Copy, Edit3, FileAudio, ListChecks, Loader2, MoreVertical, Pause, Play, Plus, Save, Search, Square, Tags, Target, Trash2, Users, X } from 'lucide-react';
+import { AudioLines, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Copy, Edit3, FileAudio, ListChecks, Loader2, Pause, Play, Plus, Save, Search, Square, Tags, Target, Trash2, Users, X } from 'lucide-react';
 import type { LeaveGuard } from './appView';
 import { Button, IconButton, Input, StatusBanner, ProgressBar, AppToast, AppToastMessage, AppToastTone, getAppToastHost, useAppDialog } from './components/common';
 import { getAllMeetings, getMeetingById, MeetingRecord, MeetingSegment, MeetingSpeakerContextSummary, MeetingTopicSection, modifyMeeting } from './meetingRepository';
@@ -4755,7 +4755,10 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                                 </select>
                                                             </label>
                                                             <div className="detail-organize-settings-actions">
-                                                                <Button variant="ghost" onClick={handleOpenNewContextTemplate}>기준 추가</Button>
+                                                                <Button variant="outline" className="detail-context-button" aria-haspopup="dialog" onClick={handleOpenNewContextTemplate}>
+                                                                    <Plus size={16} aria-hidden="true" />
+                                                                    기준 추가
+                                                                </Button>
                                                                 {canEditActiveContextTemplate && (
                                                                     <>
                                                                         <Button variant="ghost" onClick={handleOpenEditContextTemplate}>기준 변경</Button>
@@ -4763,7 +4766,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                                     </>
                                                                 )}
                                                                 <Button
-                                                                    variant="ghost"
+                                                                    variant="outline"
+                                                                    className="detail-context-button"
                                                                     aria-haspopup="dialog"
                                                                     disabled={meetingReportGenerationStatus === 'generating'}
                                                                     onClick={() => {
@@ -4772,7 +4776,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                                         setKeyTermsDialogMeetingId(selectedMeeting.id);
                                                                     }}
                                                                 >
-                                                                    {selectedMeetingKeyTerms.length > 0 ? `주요 용어 ${selectedMeetingKeyTerms.length}개` : '주요 용어'}
+                                                                    <Edit3 size={16} aria-hidden="true" />
+                                                                    {selectedMeetingKeyTerms.length > 0 ? `주요 용어 편집 (${selectedMeetingKeyTerms.length}개)` : '주요 용어 편집'}
                                                                 </Button>
                                                             </div>
                                                         </fieldset>
@@ -5141,19 +5146,19 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                     </select>
                                                 </label>
                                                 <div className="detail-context-menu-wrap" ref={reportTemplateMenuRef}>
-                                                    <IconButton
+                                                    <Button
                                                         id="report-template-menu-button"
                                                         variant="outline"
-                                                        className="detail-context-menu-button"
-                                                        icon={<MoreVertical size={16} />}
+                                                        className="detail-context-button"
                                                         onClick={() => setIsReportTemplateMenuOpen(value => !value)}
-                                                        aria-label="보고 양식 메뉴"
-                                                        title="보고 양식 메뉴"
                                                         aria-haspopup="menu"
                                                         aria-expanded={isReportTemplateMenuOpen}
-                                                        aria-controls="report-template-menu"
+                                                        aria-controls={isReportTemplateMenuOpen ? 'report-template-menu' : undefined}
                                                         disabled={generatingKind !== null || meetingReportIsGenerating}
-                                                    />
+                                                    >
+                                                        양식 관리
+                                                        <ChevronDown size={16} aria-hidden="true" />
+                                                    </Button>
                                                     {isReportTemplateMenuOpen && (
                                                         <div
                                                             id="report-template-menu"
@@ -5162,12 +5167,12 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                             aria-labelledby="report-template-menu-button"
                                                         >
                                                             <button type="button" role="menuitem" tabIndex={-1} onClick={handleOpenNewReportTemplate}>
-                                                                <Plus size={14} />
-                                                                추가
+                                                                <Plus size={14} aria-hidden="true" />
+                                                                양식 추가
                                                             </button>
                                                             <button type="button" role="menuitem" tabIndex={-1} onClick={handleOpenEditReportTemplate} disabled={!canEditActiveReportTemplate}>
-                                                                <Edit3 size={14} />
-                                                                변경
+                                                                <Edit3 size={14} aria-hidden="true" />
+                                                                양식 변경
                                                             </button>
                                                             <button
                                                                 type="button"
@@ -5177,8 +5182,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                                 onClick={handleDeleteReportTemplate}
                                                                 disabled={!canEditActiveReportTemplate}
                                                             >
-                                                                <Trash2 size={14} />
-                                                                삭제
+                                                                <Trash2 size={14} aria-hidden="true" />
+                                                                양식 삭제
                                                             </button>
                                                             {!canCreateReportTemplate && (
                                                                 <div className="detail-context-menu-note">
@@ -5207,7 +5212,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                     />
                                                 )}
                                                 <OrganizeRunButton
-                                                    ariaLabel="회의록 보고서 생성"
+                                                    ariaLabel={`회의록 보고서 ${reportActionButtonLabel}`}
                                                     disabled={!canRunMeetingReportGeneration || generatingKind !== null || meetingReportGenerationStatus === 'generating'}
                                                     onClick={handleGenerateMeetingReport}
                                                     title={initialModelStatusPending ? MODEL_STATUS_PENDING_NOTE : reportActionButtonTitle}

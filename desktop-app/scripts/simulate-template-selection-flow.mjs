@@ -612,11 +612,12 @@ const run = async () => {
     assert.ok(reportCommandLayout.actionsTop > reportCommandLayout.primaryTop, '1280px report controls should use the content-width two-row layout');
     await page.getByText('보고서 생성을 누르면 현재 기록 정리와 선택한 보고 양식으로 회의록 보고서를 만듭니다.', { exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await page.locator('[aria-label="보고서 생성 준비"]').count(), 0);
-    await page.getByRole('button', { name: '보고 양식 메뉴', exact: true }).click();
-    const initialReportMenu = page.getByRole('menu', { name: '보고 양식 메뉴', exact: true });
+    const manageReportTemplates = page.getByRole('button', { name: '양식 관리', exact: true });
+    await manageReportTemplates.click();
+    const initialReportMenu = page.getByRole('menu', { name: '양식 관리', exact: true });
     await initialReportMenu.waitFor({ timeout: 10000 });
     await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'menuitem' && document.activeElement?.textContent?.includes('추가'));
-    await initialReportMenu.getByRole('menuitem', { name: '추가', exact: true }).click();
+    await initialReportMenu.getByRole('menuitem', { name: '양식 추가', exact: true }).click();
     const reportDialog = page.getByRole('dialog', { name: '보고 양식 추가' });
     await reportDialog.getByLabel('제목', { exact: true }).fill('삭제 검증 보고 양식');
     const reportTextareas = reportDialog.locator('textarea');
@@ -656,18 +657,18 @@ const run = async () => {
     await page.getByRole('tab', { name: '보고서', exact: true }).click();
     await page.getByText('삭제해도 보존되어야 하는 보고서 본문').waitFor({ timeout: 10000 });
 
-    await page.getByRole('button', { name: '보고 양식 메뉴', exact: true }).click();
-    const reportMenu = page.getByRole('menu', { name: '보고 양식 메뉴', exact: true });
+    await manageReportTemplates.click();
+    const reportMenu = page.getByRole('menu', { name: '양식 관리', exact: true });
     await reportMenu.waitFor({ timeout: 10000 });
     await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'menuitem' && document.activeElement?.textContent?.includes('추가'));
     await page.keyboard.press('End');
     await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'menuitem' && document.activeElement?.textContent?.includes('삭제'));
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.activeElement?.id === 'report-template-menu-button');
-    assert.equal(await page.getByRole('menu', { name: '보고 양식 메뉴', exact: true }).count(), 0);
+    assert.equal(await reportMenu.count(), 0);
 
-    await page.getByRole('button', { name: '보고 양식 메뉴', exact: true }).click();
-    await page.getByRole('menuitem', { name: '삭제', exact: true }).click();
+    await manageReportTemplates.click();
+    await reportMenu.getByRole('menuitem', { name: '양식 삭제', exact: true }).click();
     const reportDeleteDialog = page.getByRole('dialog', { name: '보고 양식 삭제' });
     await reportDeleteDialog.getByText('삭제 검증 보고 양식', { exact: true }).waitFor({ timeout: 10000 });
     await reportDeleteDialog.getByRole('button', { name: '삭제', exact: true }).click();
@@ -732,8 +733,8 @@ const run = async () => {
     const reportSelect = page.getByLabel('보고 양식 선택', { exact: true });
     await reportSelect.waitFor({ timeout: 10000 });
     assert.equal(await reportSelect.inputValue(), customReportTemplateId);
-    await page.getByRole('button', { name: '보고 양식 메뉴', exact: true }).click();
-    await page.getByRole('menuitem', { name: '삭제', exact: true }).click();
+    await manageReportTemplates.click();
+    await reportMenu.getByRole('menuitem', { name: '양식 삭제', exact: true }).click();
     await reportDeleteDialog.getByRole('button', { name: '삭제', exact: true }).click();
     await undo.waitFor({ timeout: 10000 });
     await failNextMeetingWrite(page);
@@ -743,16 +744,16 @@ const run = async () => {
     await reportRetry.waitFor({ timeout: 10000 });
     assert.equal((await readMeeting(page)).selectedReportTemplateId, 'standard-minutes');
     const reportRetryBounds = await reportRetry.boundingBox();
-    await page.getByRole('button', { name: '보고 양식 메뉴', exact: true }).click();
-    await page.getByRole('menuitem', { name: '추가', exact: true }).click();
+    await manageReportTemplates.click();
+    await reportMenu.getByRole('menuitem', { name: '양식 추가', exact: true }).click();
     await assertModalBlocksRetry(page, reportRetry, reportRetryBounds, reportDialog);
     await reportDialog.getByRole('button', { name: '보고 양식 창 닫기', exact: true }).click();
     await reportRetry.waitFor({ timeout: 10000 });
     assert.equal((await readMeeting(page)).selectedReportTemplateId, 'standard-minutes', 'pointer input did not restore behind the dialog');
 
     await reportSelect.selectOption(customReportTemplateId);
-    await page.getByRole('button', { name: '보고 양식 메뉴', exact: true }).click();
-    await page.getByRole('menuitem', { name: '변경', exact: true }).click();
+    await manageReportTemplates.click();
+    await reportMenu.getByRole('menuitem', { name: '양식 변경', exact: true }).click();
     const reportEditDialog = page.getByRole('dialog', { name: '보고 양식 수정' });
     const revisedReportName = '부분 복원 중에 저장한 보고 양식';
     await reportEditDialog.getByLabel('제목', { exact: true }).fill(revisedReportName);

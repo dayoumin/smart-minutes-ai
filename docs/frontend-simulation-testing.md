@@ -2,6 +2,11 @@
 
 > 경로 안내: 저장소 폴더 이름은 PC마다 다르다(예: `D:\Projects\audio`, `D:\Projects\LMO_audio`). 아래 실행 기록의 절대 경로는 당시 PC 기준이므로 그대로 복사하지 말고 저장소 기준 경로로 읽는다. Storybook 검사와 브라우저 시뮬레이션은 `desktop-app/scripts/playwrightBrowsers.mjs`로 저장소의 `.cache/ms-playwright`를 기본값으로 쓰므로 `PLAYWRIGHT_BROWSERS_PATH`를 따로 지정하지 않아도 된다. 다른 위치를 쓸 때만 지정한다.
 
+## 기준 추가·주요 용어 편집·양식 관리 — 2026-12-09
+
+- `corepack pnpm --dir desktop-app storybook:build`로 `MeetingDetail`의 기록 정리·보고서 예제를 갱신했다. 955px에서는 승인한 시안과 같은 한 줄 배치, 760px에서는 겹침 없는 배치와 키보드 메뉴 이동을 확인했다. 예제에서 기준·주요 용어·보고 양식을 실제로 저장해 선택 값과 용어 개수에 반영되는지 확인했다. 이전 회의록 예제에서도 새 양식을 저장했다. 양식 예제는 미리보기 메모리를 사용하며, 새로고침하면 기본 양식으로 돌아가고 기존 브라우저 라이브러리 값은 보존된다. 대상 예제들의 조작·axe 검사가 통과했다.
+- 격리한 Windows Vite에서 `corepack pnpm --dir desktop-app`의 `test:template-selection-flow`, `test:organize-ui`, `test:meeting-detail-flow key-terms-sync`, `test:report-ui`, `test:report-tab-edge-flow`를 실행했다. 사용자 기준과 양식 추가·변경·삭제, 용어 저장·동기화, 보고서 생성·재생성의 접근성 이름, 보관된 보고서와 현재 선택한 양식의 구분을 확인했다.
+
 ## 기록 정리 버튼의 접근성 이름 — 2026-12-09
 
 - `corepack pnpm --dir desktop-app storybook:build` 후 `MeetingDetail`의 `Transcript`, `Organized`, `LegacyRecord`를 다시 검사했다. `Organized`의 요약 재정리와 HWPX 저장 버튼에서 발생한 `label-content-name-mismatch` 두 건이 해결됐고, 파일 이름 입력창을 취소한 뒤 저장 버튼으로 초점이 돌아오는 것도 확인했다.

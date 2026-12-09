@@ -2,6 +2,7 @@ import { isAnalysisJobClaimed, queueAnalysisJobMutation } from './analysisJobRun
 import { meetingRecordFromSavedAnalysis, type AnalyzeResult } from './analysisMeetingPersistence';
 import { localEngineClient } from './localEngineClient';
 import { listPendingMeetingOutputCleanups, type StoredAnalysis } from './meetingDeletion';
+import { restoreMeetingGenerationStatus } from './meetingGeneration';
 import { readMeetingDeletionIntent } from './meetingDeletionIntents';
 import { withMeetingOutputLock } from './meetingOutputMutation';
 import { mergeStoredAnalysisMeeting, type MeetingRecord } from './meetingRepository';
@@ -59,8 +60,7 @@ const asRecoveryRecord = (saved: RecoveryResult, metadata: RecoveryMetadata, ent
     const meetingReport = report && typeof report.templateId === 'string' && typeof report.generatedAt === 'string'
         && typeof report.content === 'string' ? report : undefined;
     // A persisted in-progress state has no corresponding request in the restored browser.
-    const generationStatus = Object.fromEntries(Object.entries(record.generationStatus ?? {})
-        .map(([name, status]) => [name, status === 'generating' ? 'failed' : status]));
+    const generationStatus = restoreMeetingGenerationStatus(record.generationStatus);
     const originalSegments = metadata.original_display_segments;
     return {
         ...record, createdAt: date, updatedAt: date, speakerLabels, meetingReport, generationStatus,

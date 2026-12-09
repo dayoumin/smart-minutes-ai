@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, CalendarDays, CheckCircle2, FileText, ListChecks, RotateCw, Search } from 'lucide-react';
 import { getAllMeetings, MeetingRecord } from './meetingRepository';
+import { MeetingBackupControls } from './MeetingBackupControls';
+import type { MeetingBackupActions } from './meetingBackup';
 import {
     buildMeetingArchiveItems,
     countMeetingArchiveKinds,
@@ -14,6 +16,7 @@ interface MeetingArchiveProps {
     onOpenMeeting: (meetingId: string) => void;
     onOpenRecovery?: () => void;
     readMeetings?: typeof getAllMeetings;
+    backupActions?: MeetingBackupActions;
 }
 
 const PAGE_SIZE = 50;
@@ -57,7 +60,7 @@ const highlightText = (text: string, query: string): React.ReactNode => {
         : part);
 };
 
-export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMeeting, onOpenRecovery, readMeetings = getAllMeetings }) => {
+export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMeeting, onOpenRecovery, readMeetings = getAllMeetings, backupActions }) => {
     const [meetings, setMeetings] = useState<MeetingRecord[]>([]);
     const [loaded, setLoaded] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
@@ -119,6 +122,8 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMe
                     <div><dt>할 일</dt><dd>{counts.actions}</dd></div>
                 </dl>
             </header>
+
+            <MeetingBackupControls actions={backupActions} />
 
             <div className="meeting-archive-controls">
                 <div className="meeting-archive-search-field">

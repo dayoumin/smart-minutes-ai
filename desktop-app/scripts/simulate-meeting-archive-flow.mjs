@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import net from 'node:net';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import './playwrightBrowsers.mjs';
@@ -186,6 +187,20 @@ const runArchiveFlow = async browser => {
     ]);
 
     await openArchive(page);
+    await page.getByText('회의록 백업', { exact: true }).click();
+    const downloadEvent = page.waitForEvent('download');
+    await page.getByRole('button', { name: '내보내기', exact: true }).click();
+    const localBackup = await downloadEvent;
+    const backupFile = await localBackup.path();
+    const { meetings, format } = JSON.parse(await readFile(backupFile, 'utf8'));
+    assert.equal(format, 'lmo-meeting-library');
+    assert.deepEqual(meetings.map(record => record.id).sort(), ['archive-old-meeting', 'archive-recent-meeting']);
+    const chooseBackup = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: '가져오기', exact: true }).click();
+    await (await chooseBackup).setFiles(backupFile);
+    await page.getByRole('status').filter({ hasText: '기록 2건은 건너뛰었습니다.' }).waitFor();
+    await page.getByText('회의록 백업', { exact: true }).click();
+
     await page.getByRole('button', { name: '결정', exact: true }).click();
     await page.getByText('하반기 예산을 3천만 원으로 확정', { exact: true }).waitFor();
     await page.getByText('구형 장비를 1년 더 유지', { exact: true }).waitFor();

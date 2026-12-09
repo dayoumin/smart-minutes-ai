@@ -283,34 +283,97 @@ const initDB = (): Promise<IDBDatabase> => {
     });
 };
 
-export const getAllMeetings = async (): Promise<MeetingRecord[]> => {
+export interface MeetingLibrarySnapshot {
+    meetings: MeetingRecord[];
+    folders: MeetingFolder[];
+}
+
+export const readMeetingLibrary = async (): Promise<MeetingLibrarySnapshot> => {
     const db = await initDB();
     return new Promise((resolve, reject) => {
         const transaction = db.transaction([STORE_NAME, FOLDER_STORE_NAME], 'readonly');
         const request = transaction.objectStore(STORE_NAME).getAll();
         const folderRequest = transaction.objectStore(FOLDER_STORE_NAME).getAll();
-        let result: MeetingRecord[] = [];
-        let folderIds = new Set<string>();
-        request.onsuccess = () => {
-            result = (request.result as StoredMeetingRecord[]).map(normalizeMeetingRecord);
-        };
-        folderRequest.onsuccess = () => {
-            folderIds = new Set((folderRequest.result as MeetingFolder[]).map(folder => folder.id));
-        };
         transaction.oncomplete = () => {
             db.close();
-            resolve(result.map(record => record.folderId && !folderIds.has(record.folderId)
-                ? { ...record, folderId: undefined }
-                : record));
-        };
-        transaction.onerror = () => {
-            db.close();
-            reject(transaction.error ?? request.error ?? folderRequest.error);
+            try {
+                const folders = folderRequest.result as MeetingFolder[];
+                const folderIds = new Set(folders.map(folder => folder.id));
+                const meetings = (request.result as StoredMeetingRecord[]).map(normalizeMeetingRecord)
+                    .map(record => record.folderId && !folderIds.has(record.folderId)
+                        ? { ...record, folderId: undefined, folder_id: undefined }
+                        : record);
+                resolve({ meetings, folders });
+            } catch (error) {
+                reject(error);
+            }
         };
         transaction.onabort = () => {
             db.close();
-            reject(transaction.error ?? request.error ?? folderRequest.error);
+            reject(transaction.error);
         };
+    });
+};
+
+export const getAllMeetings = async (): Promise<MeetingRecord[]> => (await readMeetingLibrary()).meetings;
+
+export interface MeetingLibraryImportResult {
+    meetingsAdded: number;
+    meetingsSkipped: number;
+    foldersAdded: number;
+}
+
+export const appendMeetingLibrary = async (
+    snapshot: MeetingLibrarySnapshot,
+    blocked: () => ReadonlyArray<{ recordId: string; jobId: string }>,
+): Promise<MeetingLibraryImportResult> => {
+    const db = await initDB();
+    return new Promise((resolve, reject) => {
+        const transaction = db.transaction([STORE_NAME, FOLDER_STORE_NAME], 'readwrite');
+        const meetingStore = transaction.objectStore(STORE_NAME);
+        const folderStore = transaction.objectStore(FOLDER_STORE_NAME);
+        const currentMeetings = meetingStore.getAll();
+        const currentFolders = folderStore.getAll();
+        const result = { meetingsAdded: 0, meetingsSkipped: 0, foldersAdded: 0 };
+        let mergeError: unknown;
+        currentFolders.onsuccess = () => {
+            try {
+                // Reads and inserts share one write transaction, including imports from other tabs.
+                const existingMeetings = currentMeetings.result as StoredMeetingRecord[];
+                const pending = blocked();
+                const ids = new Set([...existingMeetings.map(record => record.id), ...pending.map(intent => intent.recordId)]);
+                const jobs = new Set([...existingMeetings.map(record => record.jobId), ...pending.map(intent => intent.jobId)]);
+                const existingFolders = currentFolders.result as MeetingFolder[];
+                const folderIds = new Set(existingFolders.map(folder => folder.id));
+                const folderNames = new Map(existingFolders.map(folder => [normalizeFolderName(folder.name), folder.id]));
+                const folderMap = new Map<string, string>();
+                for (const folder of snapshot.folders) {
+                    const name = normalizeFolderName(folder.name);
+                    const existing = folderIds.has(folder.id) ? folder.id : folderNames.get(name);
+                    folderMap.set(folder.id, existing ?? folder.id);
+                    if (existing) continue;
+                    folderStore.add(folder);
+                    folderIds.add(folder.id);
+                    folderNames.set(name, folder.id);
+                    result.foldersAdded++;
+                }
+                for (const meeting of snapshot.meetings) {
+                    if (ids.has(meeting.id) || (meeting.jobId && jobs.has(meeting.jobId))) {
+                        result.meetingsSkipped++;
+                        continue;
+                    }
+                    meetingStore.add({ ...meeting, folderId: meeting.folderId ? folderMap.get(meeting.folderId) : undefined });
+                    ids.add(meeting.id);
+                    if (meeting.jobId) jobs.add(meeting.jobId);
+                    result.meetingsAdded++;
+                }
+            } catch (error) {
+                mergeError = error;
+                transaction.abort();
+            }
+        };
+        transaction.oncomplete = () => { db.close(); resolve(result); };
+        transaction.onabort = () => { db.close(); reject(mergeError ?? transaction.error); };
     });
 };
 

@@ -3992,6 +3992,18 @@
     @apply grid grid-cols-[minmax(0,1fr)_auto] gap-3;
   }
 
+  .meeting-archive-backup {
+    @apply mb-4 text-sm;
+  }
+
+  .meeting-archive-backup summary {
+    @apply w-fit cursor-pointer rounded-[var(--radius-btn)] px-2 py-1.5 font-medium text-foreground hover:bg-muted focus-visible:outline focus-visible:outline-2;
+  }
+
+  .meeting-archive-backup-panel {
+    @apply mt-2 grid gap-2 rounded-[var(--radius-card)] border border-border bg-background p-3 text-muted-foreground;
+  }
+
   .meeting-archive-search-field {
     @apply flex min-h-10 items-center gap-2.5 rounded-[var(--radius-btn)] border border-input bg-background px-3 text-muted-foreground;
   }

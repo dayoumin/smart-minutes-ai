@@ -214,6 +214,8 @@ backend\.venv-desktop\Scripts\python.exe -B -X utf8 scripts\verify_web_local_eng
 
 ## 설치 화면 전 Python 기동 오류 조사 — 2026-10-28
 
+**TXT 진단 엔진 공개 · 2026-12-09.** 공개 연결용 엔진은 `0.1.19-beta-20261209`, Windows 빌드 소스는 `4b1fde4c`, 운영 태그는 `prod-2026-12-09.3`다. [Actions 실행 48251229798](https://github.com/dayoumin/smart-minutes-ai/actions/runs/48251229798)에서 격리 엔진 실행과 자료 보존 표본, FFmpeg 변환, 실제 NSIS 최초 설치와 설치된 엔진의 응답, `LMO-engine-install-*.txt` 생성을 확인했다. Cloudflare에서 EXE 440129679바이트와 SHA-256 `db83647707190334a212e823adcbd9c88eca4fc15fef6e6c67317c3aefced3fe`를 검증했다. 운영 브라우저 설치 버튼과 이전 설치 파일 주소의 리디렉션을 확인했다. 웹 HTML과 데스크톱 신규 설치·업데이트 배포 정보는 이전 운영 결과와 같다. 회사 PC 첫 설치와 실제 사용 자료를 둔 업데이트는 확인 대기다.
+
 **다음 설치 후보의 확인 절차 보강 · 2026-12-09.** 일반 설치 파일도 Python 점검 도구를 띄우기 전에 NSIS에서 `%TEMP%\LMO-engine-install-*.txt`를 실행별로 만든다. 실패창의 **설치 기록**에 파일 경로를 표시한다. TXT에는 설치 버전, 사전점검, 파일 복사·검증, 엔진 기동·응답 확인, 복구 단계와 확인 가능한 종료 코드가 남는다. 마지막 `installer.aborted`의 `first_failure`는 복구 오류가 이어져도 최초로 확인한 실패 코드를 유지한다. 회의 자료·설정·사용자 경로는 설치 TXT에 기록하지 않는다.
 
 | TXT의 마지막 단계 또는 최초 실패 | 확인할 경로 |

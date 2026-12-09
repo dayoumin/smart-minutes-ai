@@ -406,6 +406,8 @@ class UpdatePackageScriptTest(unittest.TestCase):
                 manifest = json.loads((package_root / "update-manifest.json").read_text(encoding="utf-8-sig"))
                 payload_paths = {entry["path"] for entry in manifest["payloadFiles"]}
                 self.assertEqual(manifest["packageFormat"], "lmo-audio-manual-update-v1")
+                self.assertNotIn("diarization", {model["role"] for model in manifest["requiredModels"]})
+                self.assertEqual([model["role"] for model in manifest["optionalModels"]], ["diarization"])
                 self.assertIn("models", manifest["preservedTargetPaths"])
                 self.assertIn("backend\\config.json", manifest["preservedTargetPaths"])
                 self.assertIn("releaseManifestSha256", manifest["source"])
@@ -534,6 +536,8 @@ class UpdatePackageScriptTest(unittest.TestCase):
             config_before = (target / "backend" / "config.json").read_text(encoding="utf-8")
             model_marker = target / "models" / "faster-whisper-large-v3" / "model.bin"
             model_before = model_marker.read_text(encoding="utf-8")
+            missing_transform = target / "models/speaker-diarization-community-1/plda/xvec_transform.npz"
+            missing_transform.unlink()
             try:
                 create_completed = _run_powershell(
                     "& "
@@ -585,10 +589,12 @@ class UpdatePackageScriptTest(unittest.TestCase):
                 self.assertTrue((target / "backend" / "outputs" / "keep.json").exists())
                 self.assertTrue((target / "backend" / "temp" / "keep.tmp").exists())
                 self.assertEqual(model_marker.read_text(encoding="utf-8"), model_before)
+                self.assertFalse(missing_transform.exists())
 
                 release_manifest = json.loads((target / "release-manifest.json").read_text(encoding="utf-8-sig"))
                 self.assertEqual(release_manifest["commit"], "abcdef1234567890")
                 marker_by_path = {marker["path"]: marker for marker in release_manifest["modelMarkers"]}
+                self.assertNotIn("models\\speaker-diarization-community-1\\plda\\xvec_transform.npz", marker_by_path)
                 self.assertEqual(
                     marker_by_path["models\\faster-whisper-large-v3\\model.bin"]["bytes"],
                     model_marker.stat().st_size,

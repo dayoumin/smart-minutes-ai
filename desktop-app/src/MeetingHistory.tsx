@@ -9,7 +9,8 @@ import { localEngineClient } from './localEngineClient';
 import { requestMeetingOutputMutation } from './meetingOutputMutation';
 import { useLocalEngineConnection } from './LocalEngineConnectionContext';
 import { useMeetingAudioPlayback } from './useMeetingAudioPlayback';
-import { readWithDesktopStartupRecovery } from './desktopStartupRead';
+import { useMeetingModelStatus } from './useMeetingModelStatus';
+import { useDiarizationSourceAvailability } from './useDiarizationSourceAvailability';
 import {
     parseApiErrorBody,
     readApiErrorInfo as getGenerationErrorInfo,
@@ -169,17 +170,6 @@ type TemplateUndoToast = TemplateUndoTarget & {
     status: 'undo' | 'restoring' | 'failed';
     templateSaved?: boolean;
 };
-
-interface ModelsStatusResponse {
-    summary_ready?: boolean;
-    summary_reason?: string;
-    summary_message?: string;
-    ollama_connection?: {
-        status?: string;
-        can_auto_start?: boolean;
-        managed_runtime_available?: boolean;
-    };
-}
 
 interface GenerateSummaryResponse {
     summary?: string;
@@ -1133,10 +1123,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const [selectedTopicKey, setSelectedTopicKey] = useState<string | null>(null);
     const [selectedSpeakerSummaryKey, setSelectedSpeakerSummaryKey] = useState<string>('all');
     const [collapsedSpeakerSummaryKeys, setCollapsedSpeakerSummaryKeys] = useState<Record<string, boolean>>({});
-    const [summaryModelReady, setSummaryModelReady] = useState<boolean | null>(null);
-    const [initialModelStatusPending, setInitialModelStatusPending] = useState(true);
-    const [summaryModelMessage, setSummaryModelMessage] = useState('');
-    const [summaryRuntimeCanAutoStart, setSummaryRuntimeCanAutoStart] = useState(false);
+    const diarizationNoticeId = React.useId();
     const [isSpeakerLabelPanelOpen, setIsSpeakerLabelPanelOpen] = useState(false);
     const [contextTemplates, setContextTemplates] = useState(() => listContextTemplates());
     const [isContextTemplateModalOpen, setIsContextTemplateModalOpen] = useState(false);
@@ -1384,60 +1371,13 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         if (request.focusHeading) meetingDetailTitleRef.current?.focus();
     }, [detailOpenRequest, selectedMeeting?.id, surfaceHidden]);
 
-    useEffect(() => {
-        let currentRequest: AbortController | null = null;
-        const loadSummaryModelStatus = async () => {
-            currentRequest?.abort();
-            const controller = new AbortController();
-            currentRequest = controller;
-            try {
-                const payload = await readWithDesktopStartupRecovery(async signal => {
-                    const response = await localEngineClient.request('/api/models/status', { signal, timeoutMs: 10000, bufferJson: true });
-                    if (!response.ok) throw new Error(`models=${response.status}`);
-                    return await response.json() as ModelsStatusResponse;
-                }, {
-                    desktop: isTauriRuntime(), signal: controller.signal,
-                    retryResult: payload => !payload.summary_ready
-                        && !(payload.ollama_connection?.can_auto_start && payload.ollama_connection.managed_runtime_available)
-                        && ['runtime_preparing', 'server_unreachable'].includes(payload.summary_reason || ''),
-                });
-                if (controller.signal.aborted) return;
-                setSummaryModelReady(Boolean(payload.summary_ready));
-                if (payload.summary_ready) {
-                    setDetailError(current => current?.reason === 'runtime_preparing' ? null : current);
-                }
-                setSummaryModelMessage(payload.summary_message || '');
-                const ollamaConnection = payload.ollama_connection;
-                setSummaryRuntimeCanAutoStart(Boolean(
-                    !payload.summary_ready
-                    && (payload.summary_reason === 'runtime_preparing' || (
-                        (ollamaConnection?.status === 'managed_stopped' || ollamaConnection?.status === 'managed_starting')
-                        && ollamaConnection.can_auto_start
-                        && ollamaConnection.managed_runtime_available
-                    ))
-                ));
-            } catch {
-                if (controller.signal.aborted) return;
-                setSummaryModelReady(null);
-                setSummaryModelMessage('');
-                setSummaryRuntimeCanAutoStart(false);
-            } finally {
-                if (!controller.signal.aborted) setInitialModelStatusPending(false);
-            }
-        };
-        const syncSummaryModelStatus = () => {
-            void loadSummaryModelStatus();
-        };
-
-        syncSummaryModelStatus();
-        window.addEventListener('focus', syncSummaryModelStatus);
-        window.addEventListener('analysis:settings-updated', syncSummaryModelStatus);
-        return () => {
-            currentRequest?.abort();
-            window.removeEventListener('focus', syncSummaryModelStatus);
-            window.removeEventListener('analysis:settings-updated', syncSummaryModelStatus);
-        };
-    }, [localEngineAuthorization, selectedMeeting?.jobId, analysisRunning]);
+    const clearSummaryStartupError = React.useCallback(() => {
+        setDetailError(current => current?.reason === 'runtime_preparing' ? null : current);
+    }, []);
+    const { diarizationModelInstalled, diarizationRecheck, initialModelStatusPending, recheckDiarizationModel,
+        summaryModelReady, summaryModelMessage, summaryRuntimeCanAutoStart } = useMeetingModelStatus(
+        localEngineAuthorization, selectedMeeting?.jobId, analysisRunning, clearSummaryStartupError,
+    );
 
     useEffect(() => {
         selectedMeetingRef.current = selectedMeeting;
@@ -2277,7 +2217,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     };
 
     const handleGenerateDiarization = async () => {
-        if (generatingKind !== null) return;
+        if (generatingKind !== null || diarizationModelInstalled === false || diarizationRecheck) return;
         if (!ensureNoUnsavedDraftChanges('참석자 구분 실행', 'meeting')) return;
         if (!canGenerateDiarization || !selectedMeeting?.jobId) {
             setNoticeMessage('');
@@ -2383,6 +2323,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 diarization_runtime_error: 'runtime_error',
             };
             const skipReason = detail ? skipReasonByDetail[detail] : undefined;
+            if (skipReason === 'model_not_ready') recheckDiarizationModel();
             if (skipReason) {
                 await updateSelectedMeeting(() => ({
                     diarizationApplied: false,
@@ -2653,26 +2594,43 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const diarizationStopAction = stoppingDiarizationAction ?? diarizationProgress?.action;
     const diarizationStopLabel = diarizationStopAction === 'cancel' ? '취소 중' : '중지 중';
     const diarizationApplied = selectedMeeting?.diarizationApplied;
-    const diarizationRetryable = Boolean(
-        selectedMeeting?.diarizationSkipped
-        && (
-            selectedMeeting?.diarizationSkipReason === 'runtime_error'
-            || selectedMeeting?.diarizationSkipReason === 'model_not_ready'
-        )
-        && audioAvailability === 'available',
+    const diarizationCanRetryAfterSkip = selectedMeeting?.diarizationSkipReason === 'runtime_error'
+        || selectedMeeting?.diarizationSkipReason === 'model_not_ready';
+    const skippedDiarizationCanUseOriginal = selectedMeeting?.diarizationSkipped && diarizationCanRetryAfterSkip;
+    const diarizationCanUseOriginal = skippedDiarizationCanUseOriginal || selectedMeeting?.diarizationDeferred;
+    const recoverableDiarizationSource = useDiarizationSourceAvailability(
+        diarizationCanUseOriginal && (audioAvailability === 'missing' || audioAvailability === 'idle') ? selectedMeeting?.jobId : undefined,
+        selectedMeeting?.sourceFile,
+        localEngineAuthorization,
     );
+    const diarizationSourceAvailable = audioAvailability === 'available' || recoverableDiarizationSource === true;
+    const diarizationRetryable = Boolean(skippedDiarizationCanUseOriginal && diarizationSourceAvailable);
     const diarizationNeedsSourceAudio = Boolean(
         selectedMeeting?.jobId
         && hasTranscriptData
         && !diarizationApplied
-        && !selectedMeeting?.diarizationSkipped
-        && audioAvailability === 'missing',
+        && (!selectedMeeting?.diarizationSkipped || diarizationCanRetryAfterSkip)
+        && (diarizationCanUseOriginal ? recoverableDiarizationSource === false : audioAvailability === 'missing'),
     );
+    const canGenerateDiarization = !detailLocked && Boolean(
+        selectedMeeting?.jobId
+        && hasTranscriptData
+        && !selectedMeeting?.diarizationApplied
+        && (!selectedMeeting?.diarizationSkipped || diarizationRetryable)
+        && selectedMeeting?.analysisStatus !== 'diarization_in_progress'
+        && diarizationSourceAvailable
+    );
+    const diarizationRunUnavailable = canGenerateDiarization && !diarizationIsRunning
+        && (diarizationModelInstalled === false || diarizationRecheck !== null);
     const diarizationStatus = (() => {
         if (!hasTranscriptData) return { label: '대기', tone: 'neutral' };
         if (diarizationStopRequested) return { label: diarizationStopLabel, tone: 'warning' };
         if (diarizationIsRunning) return { label: '진행 중', tone: 'info' };
-        if (diarizationRetryable && selectedMeeting?.diarizationSkipReason === 'model_not_ready') return { label: '모델 준비 필요', tone: 'warning' };
+        if (diarizationNeedsSourceAudio && diarizationCanUseOriginal) return { label: '재실행 불가', tone: 'neutral' };
+        if (diarizationRunUnavailable && diarizationRecheck) {
+            return diarizationRecheck === 'checking' ? { label: '확인 중', tone: 'info' } : { label: '확인 필요', tone: 'warning' };
+        }
+        if (diarizationRunUnavailable || (diarizationRetryable && selectedMeeting?.diarizationSkipReason === 'model_not_ready' && diarizationModelInstalled !== true)) return { label: '모델 준비 필요', tone: 'warning' };
         if (diarizationRetryable) return { label: '재실행 필요', tone: 'warning' };
         if (selectedMeeting?.analysisStatus === 'diarization_failed') return { label: '실패', tone: 'warning' };
         if (selectedMeeting?.analysisStatus === 'diarization_stopped') return { label: '중지됨', tone: 'warning' };
@@ -2685,6 +2643,18 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         return { label: '대기', tone: 'neutral' };
     })();
     const diarizationStatusTitle = (() => {
+        if (diarizationNeedsSourceAudio && diarizationCanUseOriginal) {
+            return '저장된 음성 파일이 없어 참석자 구분을 다시 실행할 수 없습니다. 원본 음성으로 다시 분석해 주세요.';
+        }
+        if (diarizationRunUnavailable && diarizationRecheck) {
+            return diarizationRecheck === 'checking' ? '참석자 구분 모델을 다시 확인하고 있습니다.' : '참석자 구분 모델을 확인하지 못했습니다.';
+        }
+        if (diarizationRunUnavailable) return isTauriRuntime()
+            ? '참석자 구분 모델이 없습니다. 앱을 푼 폴더에서 models 폴더를 확인해 주세요.'
+            : '참석자 구분 모델이 없습니다.';
+        if (canGenerateDiarization && diarizationModelInstalled === true && selectedMeeting?.diarizationSkipReason === 'model_not_ready') {
+            return '대화록은 저장되었습니다. 참석자 구분을 실행할 수 있습니다.';
+        }
         if (selectedMeeting?.analysisStatus === 'diarization_failed') {
             return '참석자 구분 중 오류가 발생했습니다. 대화록은 저장되어 있습니다.';
         }
@@ -2703,14 +2673,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         return undefined;
     })();
     const canGenerateSummary = Boolean(selectedMeeting?.jobId && hasTranscriptData);
-    const canGenerateDiarization = !detailLocked && Boolean(
-        selectedMeeting?.jobId
-        && hasTranscriptData
-        && !selectedMeeting?.diarizationApplied
-        && (!selectedMeeting?.diarizationSkipped || diarizationRetryable)
-        && selectedMeeting?.analysisStatus !== 'diarization_in_progress'
-        && audioAvailability === 'available'
-    );
     const canGenerateTopicSections = Boolean(selectedMeeting?.jobId && hasTranscriptData && summaryGenerationStatus !== 'skipped');
     const speakerGenerationStatus = getSpeakerGenerationStatus(
         selectedMeeting?.generationStatus,
@@ -4473,7 +4435,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                                 className="meeting-status-run-button"
                                                                 aria-label={diarizationStopRequested ? `참석자 구분 ${diarizationStopLabel}` : diarizationIsRunning ? '참석자 구분 중지/취소' : '참석자 구분 실행'}
                                                                 title={diarizationStopRequested ? `참석자 구분 ${diarizationStopLabel}` : diarizationIsRunning ? '참석자 구분 중지/취소' : '참석자 구분 실행'}
-                                                                disabled={diarizationIsRunning ? (isStoppingDiarization || diarizationStopRequested) : generatingKind !== null}
+                                                                aria-describedby={diarizationRunUnavailable ? diarizationNoticeId : undefined}
+                                                                disabled={diarizationIsRunning ? (isStoppingDiarization || diarizationStopRequested) : generatingKind !== null || diarizationRunUnavailable}
                                                                 onClick={diarizationIsRunning ? handleOpenDiarizationStopConfirm : handleGenerateDiarization}
                                                             >
                                                                 {diarizationStopRequested ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : diarizationIsRunning ? <Square size={13} aria-hidden="true" /> : renderRunIcon('diarization', 'not_started')}
@@ -4490,8 +4453,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                             {/* The analysis failure card above already says why 참석자 구분 stopped; the generic failure line would repeat it until 결과 보기 releases this slot. */}
                                             {!analysisRunning && !showDiarizationProgress && diarizationStatusTitle && !(analysisLocked && selectedMeeting.analysisStatus === 'diarization_failed') && (
                                                 <div className="status-note meeting-diarization-guidance" role="status">
-                                                    {diarizationStatusTitle}
-                                                    {selectedMeeting.diarizationSkipReason === 'model_not_ready' && onOpenSettings && <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={onOpenSettings}>모델 준비</Button>}
+                                                    <span id={diarizationRunUnavailable ? diarizationNoticeId : undefined}>{diarizationStatusTitle}</span>
+                                                    {diarizationRunUnavailable && diarizationRecheck !== 'checking' && <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={recheckDiarizationModel}>다시 확인</Button>}
+                                                    {canGenerateDiarization && !diarizationRecheck && selectedMeeting.diarizationSkipReason === 'model_not_ready' && diarizationModelInstalled === null && onOpenSettings && <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={onOpenSettings}>모델 준비</Button>}
                                                 </div>
                                             )}
                                             {/* Its own row after the 참석자 구분 note, so neither is read as the other's explanation. */}

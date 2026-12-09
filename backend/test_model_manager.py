@@ -1,9 +1,52 @@
 import json
+import tempfile
 import unittest
 from io import BytesIO
+from pathlib import Path
 from unittest.mock import patch
 
 import model_manager
+
+
+class DiarizationModelPathTest(unittest.TestCase):
+    def test_portable_layout_contains_every_diarization_runtime_marker(self):
+        layout_path = Path(__file__).resolve().parents[1] / "scripts" / "portable_model_layout.json"
+        layout = json.loads(layout_path.read_text(encoding="utf-8"))
+        bundled = next(model for model in layout["models"] if model["key"] == "diarization")
+        markers = model_manager.get_model_spec("diarization").marker_files
+        self.assertIn("plda/xvec_transform.npz", markers)
+        self.assertCountEqual(bundled["requiredMarkers"], markers)
+
+    def test_status_and_runner_resolve_the_bundled_or_configured_complete_model(self):
+        with tempfile.TemporaryDirectory() as work_dir:
+            portable = Path(work_dir) / "회사 회의록"
+            backend = portable / "backend"
+            backend.mkdir(parents=True)
+            bundled = portable / "models" / "speaker-diarization-community-1"
+            configured = portable / "이전 모델"
+            config = {"paths": {"diarization_model": "../이전 모델/config.yaml"}}
+            markers = model_manager.get_model_spec("diarization").marker_files
+
+            def make_bundle(path, files):
+                for name in files:
+                    marker = path / name
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    marker.write_bytes(b"marker")
+
+            def assert_status(expected):
+                self.assertEqual(model_manager.resolve_diarization_model_path(str(backend), config), expected)
+                status = model_manager.get_model_status(str(backend), config, start_ollama=False)
+                diarization = next(model for model in status["models"] if model["key"] == "diarization")
+                self.assertEqual(diarization["installed"], expected is not None)
+                self.assertEqual(diarization["path"], expected or str(bundled))
+
+            with patch.object(model_manager, "_summary_model_status", return_value={"required": False}):
+                make_bundle(bundled, [marker for marker in markers if marker != "plda/xvec_transform.npz"])
+                assert_status(None)
+                make_bundle(configured, markers)
+                assert_status(str(configured))
+                make_bundle(bundled, ["plda/xvec_transform.npz"])
+                assert_status(str(bundled))
 
 
 class OllamaModelListTest(unittest.TestCase):

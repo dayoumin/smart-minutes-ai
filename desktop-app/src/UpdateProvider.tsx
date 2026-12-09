@@ -487,14 +487,14 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
             if (event.target === event.currentTarget) close();
         }}>
             <div ref={dialogRef} className={showModelSetup ? "local-engine-pairing-dialog max-h-[85vh] max-w-xl overflow-y-auto" : "local-engine-pairing-dialog max-h-[85vh] overflow-y-auto"} role="dialog" aria-modal="true"
-                aria-labelledby="update-guide-title" aria-describedby="update-guide-description" tabIndex={-1}>
+                aria-labelledby="update-guide-title" aria-describedby={firstEngineInstall ? undefined : 'update-guide-description'} tabIndex={-1}>
                 <div className="local-engine-pairing-header">
                     <h3 id="update-guide-title">{title}</h3>
                     <IconButton aria-label={purpose === 'install' ? '설치 안내 닫기' : '업데이트 안내 닫기'} icon={<X size={18} />} onClick={close} />
                 </div>
                 <div className="mt-4 space-y-3 text-sm leading-6">
-                    <p id="update-guide-description" className={showModelSetup ? "sr-only" : undefined}>{desktop ? '받은 업데이트 패키지는 직접 적용해 주세요.'
-                        : firstEngineInstall ? '설치부터 분석 준비까지 차례로 안내합니다.' : '기존 회의록·설정·모델은 유지됩니다.'}</p>
+                    {!firstEngineInstall && <p id="update-guide-description">{desktop ? '받은 업데이트 패키지는 직접 적용해 주세요.'
+                        : '기존 회의록·설정·모델은 유지됩니다.'}</p>}
                     {firstEngineInstall && <>
                         {setupConnected ? <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" aria-label="처음 준비 단계">
                             <li className="flex items-center gap-1.5"><CheckCircle2 size={15} className="text-[var(--status-success-fg)]" aria-hidden="true" />설치 파일 받기<span className="sr-only"> 완료</span></li>
@@ -510,7 +510,12 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
                                 </>}
                             </SetupStep>
                             <SetupStep status={downloadDone ? 'current' : 'pending'} title="설치하고 연결하기">
-                                <p>받은 파일을 실행해 설치한 뒤 이 창의 ‘연결 확인’을 눌러 주세요. {confirmInstallation && '창을 닫았다면 작성 화면의 ‘설치 완료’를 눌러 주세요. '}Chrome이 물으면 ‘허용’을 눌러 주세요.</p>
+                                <ol className="list-decimal space-y-1 pl-5">
+                                    <li>받은 설치 파일을 실행해 주세요.</li>
+                                    <li>설치가 끝나면 이 창에서 <strong>연결 확인</strong>을 눌러 주세요.</li>
+                                </ol>
+                                {confirmInstallation && <p>이 창을 닫았다면 작성 화면에서 <strong>설치 완료</strong>를 눌러 주세요.</p>}
+                                <p>Chrome에서 연결 권한을 요청하면 <strong>허용</strong>을 눌러 주세요.</p>
                                 <details>
                                     <summary>Windows 보안 경고</summary>
                                     <p>받은 사이트와 파일을 확인하세요. 회사 PC라면 관리자에게 문의하세요.</p>

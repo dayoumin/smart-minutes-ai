@@ -110,8 +110,9 @@ export interface SelectWriterStatusRowInput {
     readinessNoResponse?: boolean;
     /** Required models that are not installed. */
     missingModels: WriterMissingModel[];
-    /** 참석자 구분까지 이어서 실행 is on, which makes the diarization model required. */
+    /** 참석자 구분까지 이어서 실행 is on. */
     diarizationDuringAnalysis: boolean;
+    diarizationModelMissing?: boolean;
     /** The selected analysis device is a GPU this PC cannot use. */
     gpuUnavailable: boolean;
     installerAvailable: boolean;
@@ -401,6 +402,15 @@ export const selectWriterStatusRow = (input: SelectWriterStatusRowInput): Writer
             actions: [],
             blocksStart: false,
         });
+    if (row.state === 'ready' && input.desktopApp && input.diarizationDuringAnalysis && input.diarizationModelMissing) {
+        return {
+            ...row,
+            state: 'ready-without-diarization',
+            tone: 'warning',
+            title: '참석자 구분 모델이 없습니다',
+            message: '분석을 시작하면 대화록을 만들 수 있습니다.',
+        };
+    }
     if (row.state === 'ready' && input.connection?.scene === 'update-available') {
         return {
             ...connectionRow(input.connection),

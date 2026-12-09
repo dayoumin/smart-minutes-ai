@@ -80,6 +80,7 @@ from model_manager import (
     ollama_model_exists,
     list_ollama_models,
     read_ollama_model_inventory,
+    resolve_diarization_model_path,
     resolve_model_path,
 )
 from ollama_catalog import (
@@ -368,13 +369,19 @@ def _analysis_compatible_config_fingerprints(config: dict) -> set[str]:
     previous_auto.setdefault("diarization", {})["generate_during_analysis"] = True
     previous_manual = copy.deepcopy(config)
     previous_manual.setdefault("diarization", {})["generate_during_analysis"] = False
-    return {
+    fingerprints = {
         _analysis_config_fingerprint(config),
         _analysis_previous_config_fingerprint(previous_auto),
         _analysis_previous_config_fingerprint(previous_manual),
         _analysis_legacy_config_fingerprint(config),
         _analysis_legacy_config_fingerprint(prepared_legacy),
     }
+    if config.get("diarization", {}).get("enabled"):
+        # The previous missing-model fallback wrote STT checkpoints with diarization disabled in the job copy.
+        previous_missing_model = copy.deepcopy(config)
+        previous_missing_model["diarization"]["enabled"] = False
+        fingerprints.add(_analysis_config_fingerprint(previous_missing_model))
+    return fingerprints
 
 
 def _load_job_state(paths) -> dict:
@@ -1072,7 +1079,7 @@ async def models_status() -> dict:
             if key == "stt_faster_whisper":
                 model["required"] = key in required_stt_keys
             elif key == "diarization":
-                model["required"] = diarization_during_analysis
+                model["required"] = diarization_during_analysis and not DESKTOP_ACTION_TOKEN
         required_models = [model for model in status.get("models", []) if model.get("required")]
         status["ready"] = all(model.get("installed") for model in required_models)
         status["selected_stt_model"] = selected_stt
@@ -4431,6 +4438,21 @@ def _should_mark_diarization_failed(exc: HTTPException) -> bool:
     return True
 
 
+@app.post("/api/outputs/{job_id}/generation-diarization-source")
+async def get_output_diarization_source(job_id: str, request: Request, payload: dict | None = Body(None)) -> JSONResponse:
+    _require_output_audio_origin(request)
+    job_id = _validate_job_id(job_id)
+    config = load_config()
+    if _resolve_job_audio_path(config, job_id):
+        return JSONResponse({"available": True}, headers={"Cache-Control": "no-store"})
+    output_dir = resolve_config_path(config["paths"]["output_dir"])
+    saved = _load_saved_analysis_result(os.path.join(output_dir, f"{job_id}_result.json"))
+    recoverable = _resolve_recoverable_source_path(config, job_id, payload, saved)
+    has_source_identity = saved is not None or bool(_source_filename_candidates(payload))
+    available = bool(recoverable) if recoverable or has_source_identity else None
+    return JSONResponse({"available": available}, headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/outputs/{job_id}/generate-diarization")
 async def generate_output_diarization(job_id: str, payload: dict | None = Body(None)) -> dict:
     from pipeline.align_speakers import align_segments_with_speakers
@@ -4495,14 +4517,8 @@ async def generate_output_diarization(job_id: str, payload: dict | None = Body(N
 
         _record_generation_progress(generation_key, 22, "참석자 구분 모델 확인 중")
         _raise_if_generation_stopped(generation_key)
-        diarization_spec = get_model_spec("diarization")
-        if model_exists(BASE_DIR, diarization_spec):
-            diarize_model_path = resolve_model_path(BASE_DIR, diarization_spec)
-        else:
-            diarize_model_path = str(config.get("paths", {}).get("diarization_model") or "")
-            if diarize_model_path.startswith((".", "..")):
-                diarize_model_path = os.path.normpath(os.path.join(BASE_DIR, diarize_model_path))
-        if not diarize_model_path or not os.path.exists(diarize_model_path):
+        diarize_model_path = resolve_diarization_model_path(BASE_DIR, config)
+        if not diarize_model_path:
             raise HTTPException(status_code=409, detail="diarization_model_not_ready")
 
         min_spk = config.get("diarization", {}).get("min_speakers")
@@ -7007,14 +7023,7 @@ async def stream_real_analysis(
         config["paths"]["stt_model"] = resolve_model_path(BASE_DIR, stt_spec)
         report_progress("음성 인식 모델 준비 완료", 8)
 
-        diarization_spec = get_model_spec("diarization")
-        diarization_ready = model_exists(BASE_DIR, diarization_spec)
-
-        if diarization_ready:
-            config["paths"]["diarization_model"] = resolve_model_path(BASE_DIR, diarization_spec)
-        else:
-            config["diarization"]["enabled"] = False
-            report_progress("참석자 구분 모델이 없어 STT 중심 분석으로 진행합니다.", 10)
+        config["paths"]["diarization_model"] = resolve_diarization_model_path(BASE_DIR, config) or ""
 
         return config
 
@@ -7559,11 +7568,19 @@ def process_audio_pipeline(
         source_wav_duration,
         requested_override=diarization_enabled,
     )
-    if diarization_decision.get("run") and not diarization_during_analysis:
-        if _can_defer_diarization_for_later(config):
-            diarization_decision = _defer_diarization_decision(diarization_decision)
-        else:
-            diarization_decision = _source_not_preserved_diarization_decision(diarization_decision)
+    if diarization_decision.get("run"):
+        if diarization_during_analysis and not config["paths"].get("diarization_model"):
+            diarization_decision.update(
+                run=False,
+                skipped=True,
+                skip_reason="model_not_ready",
+                skip_message="참석자 구분 모델이 없어 대화록만 저장했습니다.",
+            )
+        elif not diarization_during_analysis:
+            if _can_defer_diarization_for_later(config):
+                diarization_decision = _defer_diarization_decision(diarization_decision)
+            else:
+                diarization_decision = _source_not_preserved_diarization_decision(diarization_decision)
     _write_job_state(checkpoint_paths, {
         "source_wav_completed": True,
         "source_wav_path": temp_wav_path,

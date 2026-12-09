@@ -510,6 +510,13 @@ try {
         $models = Invoke-RestMethod -Uri "$baseUrl/api/models/status" -TimeoutSec $runtimeRequestTimeoutSeconds
         $missingRequired = @($models.models | Where-Object { $_.required -and -not $_.installed } | Select-Object -ExpandProperty label)
         Add-Result "models endpoint" ($null -ne $models.models) "ready=$($models.ready); missing=$($missingRequired -join ', ')"
+        $bundledDiarization = @($models.models | Where-Object { $_.key -eq 'diarization' })
+        $diarizationLayout = $ModelLayout.models | Where-Object { $_.key -eq 'diarization' }
+        $expectedDiarizationPath = Normalize-FullPath (Join-Path $modelsDir $diarizationLayout.portableDir)
+        $recognizedBundledDiarization = $bundledDiarization.Count -eq 1 -and $bundledDiarization[0].installed -eq $true `
+            -and [System.IO.Path]::IsPathRooted([string]$bundledDiarization[0].path) `
+            -and (Normalize-FullPath $bundledDiarization[0].path) -eq $expectedDiarizationPath
+        Add-Result "bundled diarization recognized" $recognizedBundledDiarization "path=$($bundledDiarization.path); expected=$expectedDiarizationPath"
         if ($Handoff) {
             $missingExceptStt = @(
                 $models.models |
@@ -534,7 +541,7 @@ try {
                 $events = & curl.exe --noproxy '*' --fail --silent --show-error --max-time 240 `
                     -F "file=@$AnalysisSmokeInput" -F "title=Portable analysis smoke" `
                     -F "date=2026-01-01 10:00" -F "job_id=$analysisJob" -F "mode=real" `
-                    -F "diarization_during_analysis=false" "$baseUrl/api/analyze"
+                    -F "diarization_during_analysis=true" "$baseUrl/api/analyze"
                 if ($LASTEXITCODE -ne 0) { throw "Frozen analysis HTTP request failed." }
                 $payloads = @($events | Where-Object { $_ -like "data: {*" } | ForEach-Object { $_.Substring(6) | ConvertFrom-Json })
                 $failure = $payloads | Where-Object type -eq "error" | Select-Object -Last 1
@@ -542,8 +549,14 @@ try {
                 if ($failure -or $result.status -ne "completed" -or @($result.segments | Where-Object { $_.text }).Count -eq 0) {
                     throw "Frozen analysis did not produce a transcript. $($failure.data) $($failure.message)"
                 }
+                if ($result.diarization_applied -ne $true) {
+                    throw "Frozen analysis did not apply speaker diarization. $($result.diarization_skip_reason) $($result.diarization_skip_message)"
+                }
                 $saved = Invoke-RestMethod -Uri "$baseUrl/api/outputs/$analysisJob/json" -TimeoutSec 10
-                Add-Result "real audio analysis and saved output" (@($saved.segments | Where-Object { $_.text }).Count -gt 0) "synthesized speech only"
+                $assignedSpeaker = @($saved.segments | Where-Object {
+                    $_.text -and -not [string]::IsNullOrWhiteSpace([string]$_.speaker) -and $_.speaker -ne "UNKNOWN"
+                }).Count -gt 0
+                Add-Result "real audio analysis and saved output" ($assignedSpeaker -and $saved.settings.diarization -eq $true) "synthesized speech with a saved speaker assignment"
             }
             finally {
                 try {

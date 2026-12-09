@@ -366,7 +366,11 @@ const runIHomeLayoutScene = async browser => {
             await page.getByLabel('회의 제목', { exact: true }).fill('주간 업무 협의');
             await page.getByLabel('회의 목적', { exact: true }).fill('조사 진행 상황과 다음 일정 확인');
             await page.setInputFiles('#meeting-file-input', { ...homeAudioFixture(), name: longName });
-            await page.locator('.selected-file-card').getByText(longName, { exact: true }).waitFor();
+            const selectedFileCard = page.locator('.selected-file-card');
+            await selectedFileCard.getByText(longName, { exact: true }).waitFor();
+            const replace = selectedFileCard.getByRole('button', { name: '파일 바꾸기', exact: true });
+            assert.equal((await replace.textContent()).trim(), '', 'the selected-file action is icon-only');
+            assert.equal(await replace.locator('svg[aria-hidden="true"]').count(), 1);
           }
           await page.locator('.writer-action-row[data-state="ready"]').waitFor();
           assert.equal(await page.locator('.writer-status-title, .writer-status-icon').count(), 0, 'normal readiness needs no persistent connection notice');

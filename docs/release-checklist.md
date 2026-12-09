@@ -1029,6 +1029,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\diagnose_portable.ps
 
 이미 사용자 PC에 `lmo_audio\models`가 준비되어 있으면 전체 모델을 다시 전달하지 않고 업데이트 패키지만 만들 수 있다. 이 패키지는 빌드 manifest에 있는 앱·`binaries`·`backend` 파일만 포함하고, 대상 PC의 `models`, `runtime`, `backend\config.json`, `backend\outputs`·`temp`·`logs`·`database`, DB 파일, 그리고 대상의 이전 manifest 목록에 없는 `backend` 파일은 보존한다(6-1 표).
 
+업데이트 대상에는 음성 인식 모델이 필요하다. 참석자 구분 파일이 빠진 기존 설치도 프로그램 업데이트를 적용할 수 있으며, 누락된 파일을 나중에 복구할 수 있다. 신규 설치 ZIP은 참석자 구분 필수 파일 전체를 검사한다.
+
 업데이트 패키지는 변경 사항을 커밋하고 깨끗한 portable 빌드가 끝난 뒤 만든다. `create_update_package.ps1`는 기본적으로 `release-manifest.json`의 commit이 현재 `HEAD`와 같은지 확인한다. 로컬 테스트에서만 `-AllowStale`을 쓴다.
 
 ```powershell
@@ -1058,6 +1060,7 @@ corepack pnpm package:handoff
 슬림 zip 검수 기준:
 
 - zip 안에 `lmo_audio\models\speaker-diarization-community-1\config.yaml`이 있어야 한다.
+- **회사 PC 참석자 구분 인식 재검사 대기 · 2026-12-09**. 공개 ZIP `09828592`에 `plda/xvec_transform.npz`를 포함한 필수 파일 5개가 있다. 새 후보에서는 5개 파일 검사와 `verify_portable.ps1`의 `bundled diarization recognized`를 통과해야 한다. 회사 PC에서 실제 실행한 EXE의 폴더, `/api/health`의 `backend_dir`, `/api/models/status`의 `diarization` 경로·설치 여부를 대조한다. 해당 ZIP을 푼 앱에서 모델이 인식되고, 자동 참석자 구분을 켠 상태에서 짧은 음성의 대화록과 참석자 구분 결과를 확인하면 닫는다.
 - zip 안에 `lmo_audio\runtime\ollama\ollama.exe`는 없어야 한다.
 - zip 안에 `lmo_audio\models\faster-whisper-large-v3\model.bin`은 없어야 한다.
 - zip 안에 `lmo_audio\models\ollama` 모델 데이터는 없어야 한다.

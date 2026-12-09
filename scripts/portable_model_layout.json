@@ -23,7 +23,8 @@
         "config.yaml",
         "embedding/pytorch_model.bin",
         "segmentation/pytorch_model.bin",
-        "plda/plda.npz"
+        "plda/plda.npz",
+        "plda/xvec_transform.npz"
       ]
     }
   ]

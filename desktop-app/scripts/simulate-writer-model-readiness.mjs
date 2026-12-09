@@ -408,6 +408,181 @@ const installTauriMock = () => {
   };
 };
 
+const verifyDesktopDiarizationFallback = async browser => {
+  const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+  try {
+    await page.addInitScript(installTauriMock);
+    const speech = await installRoutes(page);
+    let diarizationInstalled = false;
+    let summaryPreparing = false;
+    let originalAvailable = true;
+    let modelStatusFailed = false;
+    let delayedModelStatus = null;
+    const manualReply = Promise.withResolvers();
+    const analysisRequests = [];
+    const sourceRequests = [];
+    await page.route('**/downloads/desktop-beta.json', route => route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' } }));
+    await page.route('**/api/models/status', async route => {
+      if (modelStatusFailed) return route.fulfill({ status: 503, json: { detail: 'model status temporarily unavailable' } });
+      const payload = {
+        ready: speech.ready,
+        models: [
+          { key: 'stt_faster_whisper', required: true, installed: speech.ready, downloadable: true },
+          { key: 'diarization', required: false, installed: diarizationInstalled },
+        ],
+        diarization_generate_during_analysis: true,
+        summary_ready: !summaryPreparing,
+        summary_reason: summaryPreparing ? 'runtime_preparing' : undefined,
+      };
+      const delay = delayedModelStatus;
+      if (delay) {
+        delayedModelStatus = null;
+        await delay.promise;
+      }
+      return route.fulfill({ json: payload, headers: delay ? { 'x-simulation-delayed': 'true' } : undefined });
+    });
+    await page.route('**/api/settings', route => route.fulfill({ json: { diarization: { generate_during_analysis: true } } }));
+    await page.route('**/api/analyze/draft-statuses', route => route.fulfill({ json: { drafts: [] } }));
+    await page.route('**/api/analyze/resume-candidates', route => route.fulfill({ json: { candidates: [] } }));
+    await page.route('**/api/analyze/preflight', route => route.fulfill({ json: { ok: true } }));
+    await page.route('**/api/outputs/*/audio', route => route.fulfill({ status: 404 }));
+    await page.route('**/api/outputs/*/generation-diarization-source', route => {
+      sourceRequests.push(route.request().postDataJSON());
+      return route.fulfill({ json: { available: originalAvailable } });
+    });
+    let diarizationRequests = 0;
+    await page.route('**/api/outputs/*/generate-diarization', async route => {
+      diarizationRequests += 1;
+      await manualReply.promise;
+      return route.fulfill({ status: 409, json: { detail: 'diarization_model_not_ready' } });
+    });
+    await page.route('**/api/analyze', route => {
+      const body = route.request().postData();
+      analysisRequests.push(body);
+      const jobId = /name="job_id"\r\n\r\n([^\r]+)/.exec(body)?.[1];
+      assert(jobId);
+      const result = {
+        status: 'completed', outputs: { job_id: jobId, json: `/api/outputs/${jobId}/json`, audio: null },
+        segments: [{ start: '00:00:00', end: '00:00:01', text: '참석자 구분 없이 저장된 대화록', speaker: 'SPEAKER_00' }],
+        diarization_skipped: true, diarization_skip_reason: 'model_not_ready',
+      };
+      return route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify(result)}\n\n` });
+    });
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+    await waitForRowState(page, 'models-missing', 25000);
+    await page.locator('#meeting-file-drop').waitFor();
+    await page.getByLabel('회의 목적', { exact: true }).fill('모델 누락 상태 검사');
+    await page.setInputFiles('#meeting-file-input', {
+      name: '회의.wav', mimeType: 'audio/wav', buffer: Buffer.from('readiness fixture'),
+    });
+    await startButtonOf(page).click();
+    await page.getByText('분석하려면 음성 인식 모델이 필요합니다. 모델 받기를 눌러 주세요.', { exact: true }).waitFor();
+    assert.equal(await rowOf(page).getByRole('button', { name: '음성 인식 모델 받기' }).evaluate(button => button === document.activeElement), true);
+    assert.equal(speech.downloading, false, 'analysis guidance does not start a model download');
+    assert.equal(analysisRequests.length, 0, 'analysis guidance does not submit the file');
+
+    speech.ready = true;
+    await refreshModelsOnFocus(page);
+    await waitForRowState(page, 'ready-without-diarization');
+    assert.equal(await isStartBlocked(page), false);
+    await rowOf(page).getByText('참석자 구분 모델이 없습니다', { exact: true }).waitFor();
+
+    diarizationInstalled = true;
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: '파일 바꾸기' }).click()]);
+    await chooser.setFiles({ name: '회의 영상.mp4', mimeType: 'video/mp4', buffer: Buffer.from('readiness fixture') });
+    await page.locator('.selected-file-card').getByText('회의 영상.mp4', { exact: true }).waitFor();
+    assert.equal((await page.getByRole('button', { name: '파일 바꾸기' }).textContent()).trim(), '');
+    await waitForRowState(page, 'ready');
+    assert.equal(await isStartBlocked(page), false);
+
+    diarizationInstalled = false;
+    await refreshModelsOnFocus(page);
+    await waitForRowState(page, 'ready-without-diarization');
+    const replaceWithoutFocus = name => page.evaluate(name => {
+      const input = document.querySelector('#meeting-file-input');
+      const selection = new DataTransfer();
+      selection.items.add(new File(['readiness fixture'], name, { type: 'audio/wav' }));
+      input.files = selection.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }, name);
+    const oldModelStatus = Promise.withResolvers();
+    delayedModelStatus = oldModelStatus;
+    const oldRequest = page.waitForRequest('**/api/models/status');
+    await replaceWithoutFocus('교체 대기.wav');
+    await oldRequest;
+    diarizationInstalled = true;
+    await replaceWithoutFocus('교체 완료.wav');
+    await waitForRowState(page, 'ready');
+    const delayedResponse = page.waitForResponse(response => response.headers()['x-simulation-delayed'] === 'true');
+    oldModelStatus.resolve();
+    await (await delayedResponse).finished();
+    await page.waitForTimeout(100);
+    assert.equal(await rowOf(page).getAttribute('data-state'), 'ready', 'an old missing-model response cannot undo a newer file selection');
+
+    diarizationInstalled = false;
+    await refreshModelsOnFocus(page);
+    await waitForRowState(page, 'ready-without-diarization');
+    summaryPreparing = true;
+    await page.getByLabel('회의 제목', { exact: true }).fill('모델 복구 뒤 다시 열 회의');
+    const analyze = page.waitForResponse(response => new URL(response.url()).pathname === '/api/analyze');
+    await startButtonOf(page).click();
+    await analyze;
+    assert.equal(analysisRequests.length, 1);
+    assert.match(analysisRequests[0], /name="diarization_during_analysis"\r\n\r\ntrue/);
+    await page.getByText('참석자 구분 없이 저장된 대화록', { exact: true }).waitFor();
+    const runDiarization = page.getByRole('button', { name: '참석자 구분 실행', exact: true });
+    await runDiarization.waitFor();
+    assert.equal(sourceRequests.at(-1)?.sourceFile, '교체 완료.wav');
+    await page.waitForFunction(() => document.querySelector('button[aria-label="참석자 구분 실행"]')?.disabled === true, undefined, { timeout: 5000 });
+    assert.equal(await runDiarization.isDisabled(), true);
+    const describedBy = await runDiarization.getAttribute('aria-describedby');
+    assert.match(await page.locator(`[id="${describedBy}"]`).innerText(), /참석자 구분 모델이 없습니다/);
+    assert.equal(diarizationRequests, 0);
+    diarizationInstalled = true;
+    await refreshModelsOnFocus(page);
+    await page.waitForFunction(() => document.querySelector('button[aria-label="참석자 구분 실행"]')?.disabled === false);
+    summaryPreparing = false;
+    const manualRequest = page.waitForRequest('**/api/outputs/*/generate-diarization');
+    await runDiarization.click();
+    await manualRequest;
+    await refreshModelsOnFocus(page);
+    modelStatusFailed = true;
+    manualReply.resolve();
+    await page.getByText('참석자 구분 모델을 확인하지 못했습니다.', { exact: true }).waitFor();
+    assert.equal(await runDiarization.isDisabled(), true);
+    modelStatusFailed = false;
+    await page.locator('.meeting-diarization-guidance').getByRole('button', { name: '다시 확인' }).click();
+    await page.waitForFunction(() => document.querySelector('button[aria-label="참석자 구분 실행"]')?.disabled === false);
+    await runDiarization.waitFor();
+    assert.equal(await runDiarization.isDisabled(), false, 'an older execution failure does not relock a restored model');
+
+    originalAvailable = false;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByText('모델 복구 뒤 다시 열 회의', { exact: true }).first().click();
+    await page.getByText('저장된 음성 파일이 없어 참석자 구분을 다시 실행할 수 없습니다. 원본 음성으로 다시 분석해 주세요.', { exact: true }).waitFor();
+    assert.equal(await runDiarization.count(), 0);
+    assert.equal(await page.locator('.meeting-diarization-guidance').getByRole('button', { name: '모델 준비' }).count(), 0);
+
+    originalAvailable = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await runDiarization.waitFor();
+    assert.equal(await runDiarization.isDisabled(), false, 'restoring an original can recover diarization without a playback WAV');
+
+    await page.evaluate(async () => {
+      const { getAllMeetings, modifyMeeting } = await import('/src/meetingRepository.ts');
+      const [meeting] = await getAllMeetings();
+      await modifyMeeting(meeting.id, record => ({ ...record, diarizationSkipped: false, diarizationSkipReason: '', diarizationDeferred: true }));
+      window.dispatchEvent(new CustomEvent('meetings:updated', { detail: { id: meeting.id, openHistory: false } }));
+    });
+    await page.getByText('대화록은 저장되었습니다. 필요할 때 참석자 구분을 실행하세요.', { exact: true }).waitFor();
+    assert.equal(await runDiarization.isDisabled(), false, 'a deferred recording can also use its preserved original');
+    console.log('ok - desktop keeps auto diarization on and reports or guides missing models independently of file selection');
+  } finally {
+    await page.close();
+  }
+};
+
 const verifyDesktopStatusRow = async (browser) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
@@ -881,6 +1056,10 @@ const run = async () => {
       await verifyDesktopStatusRow(browser);
       return;
     }
+    if (process.env.WRITER_READINESS_SCENARIO === 'desktop-diarization' || process.argv.includes('--desktop-diarization')) {
+      await verifyDesktopDiarizationFallback(browser);
+      return;
+    }
     page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     const state = await installRoutes(page);
     await page.goto(APP_URL, { waitUntil: 'networkidle', timeout: PAGE_GOTO_TIMEOUT_MS });
@@ -904,7 +1083,11 @@ const run = async () => {
       buffer: Buffer.from('readiness fixture'),
     });
     assert.equal(await page.getByLabel('회의 제목', { exact: true }).inputValue(), '준비 상태 확인');
-    assert.equal(await startButtonOf(page).count(), 0, 'selecting a file does not show analysis start while required models are missing');
+    assert.equal(await isStartBlocked(page), false, 'with a file, analysis start points at the missing speech model');
+    await startButtonOf(page).click();
+    await page.getByText('분석하려면 음성 인식 모델이 필요합니다. 모델 받기를 눌러 주세요.', { exact: true }).waitFor();
+    assert.equal(await speechModelAction.evaluate(button => button === document.activeElement), true);
+    assert.equal(state.downloading, false);
     await assertNoOldSurfaces(page);
 
     const prepareModel = async () => {

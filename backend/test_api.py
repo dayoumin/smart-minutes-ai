@@ -598,6 +598,25 @@ class AnalyzeApiTest(unittest.TestCase):
 
         self.assertEqual(resolved, str(upload_path))
 
+    def test_diarization_source_distinguishes_absent_wav_from_recoverable_original(self) -> None:
+        with tempfile.TemporaryDirectory() as work_dir:
+            job_id = "unit_diarization_source"
+            output_dir = Path(work_dir) / "outputs"
+            output_dir.mkdir()
+            config = {"paths": {"temp_dir": work_dir, "output_dir": str(output_dir)}}
+            url = f"/api/outputs/{job_id}/generation-diarization-source"
+            headers = {"Origin": "http://tauri.localhost"}
+            with patch.object(main, "load_config", return_value=config), patch.object(main, "_known_source_roots", return_value=[]):
+                self.assertEqual(self.client.post(url, headers=headers).json(), {"available": None})
+                (output_dir / f"{job_id}_result.json").write_text("{}", encoding="utf-8")
+                self.assertEqual(self.client.post(url, headers=headers, json={"sourceFile": "meeting.mp4"}).json(), {"available": False})
+                paths = build_job_checkpoint_paths(work_dir, job_id)
+                upload = Path(paths.upload_dir) / "source.mp4"
+                upload.parent.mkdir(parents=True)
+                upload.write_bytes(b"video")
+                self.assertEqual(self.client.post(url, headers=headers, json={"sourceFile": "meeting.mp4"}).json(), {"available": True})
+                self.assertFalse(Path(paths.source_wav_path).exists())
+
     def test_diarization_restore_requires_upload_source_filename(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             job_id = "unit_restore_upload_without_filename"
@@ -778,8 +797,7 @@ class AnalyzeApiTest(unittest.TestCase):
 
             with (
                 patch.object(main, "load_config", return_value=config),
-                patch.object(main, "model_exists", return_value=True),
-                patch.object(main, "resolve_model_path", return_value=TEST_AUDIO_PATH),
+                patch.object(main, "resolve_diarization_model_path", return_value=TEST_AUDIO_PATH),
                 patch("pipeline.audio_preprocess.convert_to_wav", side_effect=fake_convert),
                 patch("pipeline.chunk_audio.get_wav_duration_seconds", return_value=5.0),
                 patch("pipeline.diarize.diarize_audio", return_value=[{"start": 0.0, "end": 5.0, "speaker": "화자000"}]),
@@ -835,8 +853,7 @@ class AnalyzeApiTest(unittest.TestCase):
             with (
                 patch.object(main, "load_config", return_value=config),
                 patch.object(main, "_resolve_job_audio_path", return_value=TEST_AUDIO_PATH),
-                patch.object(main, "model_exists", return_value=True),
-                patch.object(main, "resolve_model_path", return_value=TEST_AUDIO_PATH),
+                patch.object(main, "resolve_diarization_model_path", return_value=TEST_AUDIO_PATH),
                 patch("pipeline.chunk_audio.get_wav_duration_seconds", return_value=5.0),
                 patch("pipeline.diarize.diarize_audio", return_value=[{"start": 0.0, "end": 5.0, "speaker": "SPEAKER_01"}]),
                 patch("pipeline.align_speakers.align_segments_with_speakers", return_value=[
@@ -3227,6 +3244,25 @@ class AnalyzeApiTest(unittest.TestCase):
         self.assertFalse(payload["diarization_generate_during_analysis"])
         self.assertTrue(payload["ready"])
 
+    def test_desktop_model_status_keeps_auto_diarization_on_without_blocking_transcription(self) -> None:
+        with (
+            patch("main.DESKTOP_ACTION_TOKEN", "unit-desktop-token"),
+            patch("main.get_model_status", return_value={"models": [
+                {"key": "stt_faster_whisper", "installed": True, "required": True},
+                {"key": "diarization", "installed": False, "required": True},
+            ]}),
+            patch("main.load_config", return_value={"diarization": {"enabled": True, "generate_during_analysis": True}}),
+            patch("main.get_stt_device_status", return_value={"gpu_usable": False}),
+        ):
+            response = self.client.get("/api/models/status", headers={"X-LMO-Desktop-Action-Token": "unit-desktop-token"})
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["ready"])
+        self.assertTrue(payload["diarization_generate_during_analysis"])
+        self.assertFalse(payload["models"][1]["installed"])
+        self.assertFalse(payload["models"][1]["required"])
+
     def test_model_status_blocks_cuda_when_gpu_is_not_ready(self) -> None:
         fake_status = {
             "models": [
@@ -4188,6 +4224,12 @@ class AnalyzeApiTest(unittest.TestCase):
         self.assertIn(
             main._analysis_previous_config_fingerprint(changed_summary_config),
             main._analysis_compatible_config_fingerprints(base_config),
+        )
+        previous_missing_model = copy.deepcopy(changed_summary_config)
+        previous_missing_model["diarization"]["enabled"] = False
+        self.assertIn(
+            main._analysis_config_fingerprint(previous_missing_model),
+            main._analysis_compatible_config_fingerprints(changed_summary_config),
         )
 
     def test_resume_candidates_accepts_legacy_summary_fingerprint(self) -> None:
@@ -5203,7 +5245,7 @@ class AnalyzeApiTest(unittest.TestCase):
             self.assertTrue(settings["diarization_defer_message"])
             diarize_mock.assert_not_called()
 
-    def test_pipeline_saves_meeting_when_auto_diarization_fails(self) -> None:
+    def test_pipeline_saves_meeting_when_auto_diarization_fails_or_model_is_missing(self) -> None:
         with tempfile.TemporaryDirectory() as work_dir:
             config = {
                 "paths": {
@@ -5243,6 +5285,9 @@ class AnalyzeApiTest(unittest.TestCase):
                 patch("pipeline.export_txt.export_txt"),
             ):
                 result = process_audio_pipeline(TEST_AUDIO_PATH, job_id, config)
+                missing_config = copy.deepcopy(config)
+                missing_config["paths"]["diarization_model"] = ""
+                missing_result = process_audio_pipeline(TEST_AUDIO_PATH, f"{job_id}_missing", missing_config)
 
             settings = result["result_data"]["settings"]
             self.assertTrue(settings["diarization_requested"])
@@ -5252,6 +5297,11 @@ class AnalyzeApiTest(unittest.TestCase):
             self.assertIn("회의록만 저장", settings["diarization_skip_message"])
             self.assertEqual(result["result_data"]["segments"][0]["text"], "hello")
             diarize_mock.assert_called_once()
+            missing_data = missing_result["result_data"]
+            self.assertEqual(missing_data["settings"]["diarization_skip_reason"], "model_not_ready")
+            self.assertTrue(missing_data["settings"]["diarization_requested"])
+            self.assertTrue(missing_data["settings"]["diarization_skipped"])
+            self.assertEqual(missing_data["segments"][0]["text"], "hello")
 
             checkpoint_paths = build_job_checkpoint_paths(config["paths"]["temp_dir"], job_id)
             state = load_json_checkpoint(checkpoint_paths.state_path)

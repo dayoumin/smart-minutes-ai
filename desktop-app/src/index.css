@@ -1633,8 +1633,35 @@
     @apply flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs;
   }
 
-  .meeting-status-main {
-    @apply flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5;
+  .meeting-process-grid {
+    container: meeting-process / inline-size;
+    grid-template-columns: max-content max-content minmax(0, 1fr);
+    column-gap: 0.5rem;
+  }
+
+  .meeting-process-row {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+    column-gap: inherit;
+  }
+
+  .meeting-process-row > .meeting-status-title { grid-column: 1; }
+  .meeting-process-row > .meeting-analysis-duration { grid-column: 2; }
+  .meeting-process-row > .meeting-status-actions {
+    @apply ml-0 min-w-0;
+    grid-column: 3;
+  }
+
+  .meeting-process-row .status-pill {
+    @apply min-w-0 whitespace-normal;
+    overflow-wrap: anywhere;
+  }
+
+  @container meeting-process (max-width: 15rem) {
+    .meeting-process-row:has(.meeting-status-actions button) > .meeting-status-actions {
+      grid-column: 1 / -1;
+    }
   }
 
   .meeting-status-title {
@@ -3401,16 +3428,43 @@
     @apply min-w-0 max-w-[22rem];
   }
 
-  .detail-decision-excerpt {
-    @apply mt-1;
+  .detail-excerpt-trigger {
+    @apply mt-1 block w-fit max-w-full rounded-sm text-left text-sm leading-6 text-primary underline-offset-4 hover:underline;
   }
 
-  .detail-decision-excerpt > blockquote {
-    @apply mx-0 mt-1 mb-2 whitespace-pre-wrap text-foreground;
+  .detail-excerpt-popup {
+    @apply fixed z-50 flex w-[min(24rem,calc(100vw-24px))] flex-col text-sm;
+    max-height: min(20rem, calc(100dvh - 24px));
+  }
+
+  .detail-excerpt-header {
+    @apply flex shrink-0 items-center justify-between gap-2 border-b border-border px-2 py-1;
+  }
+
+  .detail-excerpt-move {
+    @apply flex min-h-8 flex-1 cursor-grab touch-none select-none items-center gap-2 rounded-sm px-1 text-left font-semibold active:cursor-grabbing;
+  }
+
+  :is(.detail-excerpt-trigger, .detail-excerpt-move, .detail-excerpt-content):focus-visible {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
+  }
+
+  .detail-excerpt-content {
+    @apply min-h-0 overflow-auto px-3 pt-1 pb-2.5;
+  }
+
+  .detail-excerpt-content:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .detail-excerpt-content > blockquote {
+    @apply m-0 whitespace-pre-wrap leading-6 text-foreground;
+    overflow-wrap: anywhere;
   }
 
   .detail-excerpt-meta {
-    @apply mt-2 flex flex-wrap gap-x-2 text-xs tabular-nums;
+    @apply flex shrink-0 flex-wrap gap-x-2 px-3 pt-2.5 text-xs tabular-nums text-muted-foreground;
   }
 
   .detail-context-tags {

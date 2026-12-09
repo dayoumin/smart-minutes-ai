@@ -1,4 +1,5 @@
 import { selectOrganizeView } from './meetingDetailUi.mjs';
+import { installAppDialogs } from './appDialogHarness.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import net from 'node:net';
@@ -565,22 +566,41 @@ const runSummaryReviewScenario = async (browser, width) => {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   const page = await context.newPage();
   await installBaseRoutes(page);
-  const decision = '장비 점검을 다음 달 첫 주에 시작합니다.';
+  const decision = '화자 구분 기준을 유지합니다.';
+  const displayedDecision = '참석자 구분 기준을 유지합니다.';
   const decisionTranscript = [
-    { start: '00:00:08', end: '00:00:18', speaker: 'SPEAKER_00', text: `일정을 확정했습니다. ${decision}` },
+    { start: '00:00:08', end: '00:00:18', speaker: 'SPEAKER_00', text: `발언자 목록을 확인했습니다. ${decision} 다음 주에 점검합니다.` },
     { start: '00:00:20', end: '00:00:23', speaker: 'SPEAKER_01', text: '미승인. 추가 논의가 필요합니다.' },
   ];
   const meeting = {
     ...topicMeeting, id: 'summary-review', title: '결정사항 대화록 확인',
-    decisions: [decision, '요약에서만 쓰인 문장입니다.', '승인.'],
+    decisions: ['요약에서만 쓰인 문장입니다.', decision, '승인.'],
     segments: decisionTranscript, displaySegments: decisionTranscript,
+    diarizationApplied: true, analysisElapsedMs: 105_000,
+    analysisStageElapsedMs: { transcript: 74_000, diarization: 26_000 },
   };
   const empty = { ...baseMeeting, id: 'summary-review-empty', title: '정리 전 회의록', summary: '', generationStatus: {} };
+  const longQuote = { ...meeting, id: 'summary-review-long', title: '긴 결정사항 인용', segments: [
+    { ...decisionTranscript[0], text: `${'장비를 창고에서 점검한 경과를 공유합니다. '.repeat(80)}${decision}` },
+  ] };
+  longQuote.displaySegments = longQuote.segments;
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
     await waitForNavigation(page);
-    await putMeetings(page, [meeting, empty]);
+    await putMeetings(page, [meeting, empty, longQuote]);
     await openMeeting(page, meeting.title);
+    const rows = page.locator('.meeting-process-row');
+    await rows.first().waitFor();
+    const durationMetrics = await rows.evaluateAll(items => items.map(row => {
+      const title = row.querySelector('.meeting-status-title').getBoundingClientRect();
+      const duration = row.querySelector('.meeting-analysis-duration');
+      const time = duration.getBoundingClientRect();
+      const controls = row.querySelector('.meeting-status-actions').getBoundingClientRect();
+      return { labelEnd: title.right, timeStart: time.left, timeEnd: time.right, controlsStart: controls.left, text: duration.textContent };
+    }));
+    assert.deepEqual(durationMetrics.map(row => row.text), ['소요 1:45', '소요 1:14', '소요 0:26']);
+    assert(durationMetrics.every(row => Math.abs(row.timeStart - durationMetrics[0].timeStart) <= 1
+      && row.labelEnd < row.timeStart && row.timeEnd <= row.controlsStart), 'durations share one column before the status controls');
     const openOrganize = () => page.getByRole('tab', { name: '기록 정리', exact: true }).click();
     await openOrganize();
     const heading = page.locator('#organize-view-title');
@@ -593,28 +613,188 @@ const runSummaryReviewScenario = async (browser, width) => {
       assert.equal(await page.getByRole('button', { name: '대화록 확인', exact: true }).count(), 0);
       assert(Math.abs((await heading.boundingBox()).y - initialY) <= 1, 'persistent controls should stay in place');
     }
-    const excerpt = page.locator('.detail-decision-excerpt');
-    assert.equal(await excerpt.count(), 1, 'only the literal match offers a transcript excerpt');
-    await excerpt.locator('summary').focus();
-    await page.keyboard.press('Enter');
-    assert.equal(await excerpt.locator('blockquote strong').textContent(), decision);
-    assert(await excerpt.getByText('00:00:08').isVisible());
+    const trigger = page.getByRole('button', { name: '대화록에서 같은 문구 보기' });
+    assert.equal(await trigger.count(), 1, 'only the matching text offers a transcript excerpt');
+    const popup = page.getByRole('dialog', { name: '대화록에서 찾은 문구' });
+    const move = popup.getByRole('button', { name: '대화록에서 찾은 문구 팝업 이동' });
+    await trigger.scrollIntoViewIfNeeded();
+    await trigger.press('Enter');
+    await popup.waitFor();
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
+    assert.equal(await popup.locator('blockquote strong').textContent(), displayedDecision);
+    assert.match(await popup.locator('blockquote').textContent(), /^발언자 목록을 확인했습니다\./, 'context outside the match stays verbatim');
+    assert(await popup.getByText('00:00:08').isVisible());
+    assert(await popup.getByText('김연구', { exact: true }).isVisible());
+    const opening = await popup.boundingBox();
+    const neighbors = await trigger.locator('..').evaluate(row => [row.previousElementSibling, row, row.nextElementSibling]
+      .filter(Boolean).map(item => item.getBoundingClientRect().toJSON()));
+    assert(neighbors.every(row => opening.x >= row.right - 1 || opening.x + opening.width <= row.left + 1
+      || opening.y >= row.bottom - 1 || opening.y + opening.height <= row.top + 1), 'initial popup leaves the decision and adjacent text visible');
     if (process.env.SUMMARY_REVIEW_SCREENSHOTS) {
       await mkdir(process.env.SUMMARY_REVIEW_SCREENSHOTS, { recursive: true });
       await page.screenshot({ path: `${process.env.SUMMARY_REVIEW_SCREENSHOTS}/summary-review-${width}.png` });
     }
-    await page.keyboard.press('Enter');
-    assert.equal(await excerpt.locator('blockquote').isVisible(), false);
+    assert.equal(await move.evaluate(el => el === document.activeElement), true);
+    const arrow = opening.x + opening.width + 32 < width ? 'ArrowRight' : 'ArrowLeft';
+    await page.keyboard.press(arrow);
+    assert.notEqual((await popup.boundingBox()).x, opening.x, 'arrow keys move the popup');
+    const handle = await move.boundingBox();
+    await page.mouse.move(handle.x + 10, handle.y + handle.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(1, 1, { steps: 6 });
+    await page.mouse.up();
+    const dragged = await popup.boundingBox();
+    assert(dragged.x >= 11 && dragged.x <= 13 && dragged.y >= 11 && dragged.y <= 13, 'dragging beyond the edge clamps the popup');
+    for (let step = 0; step < 40; step++) await move.press('Shift+ArrowRight');
+    await page.setViewportSize({ width: 680, height: 580 });
+    await page.waitForFunction(() => {
+      const dialog = document.querySelector('.detail-excerpt-popup')?.getBoundingClientRect();
+      return dialog && dialog.right <= innerWidth - 11 && dialog.bottom <= innerHeight - 11;
+    });
+    await move.press('Escape');
+    await popup.waitFor({ state: 'hidden' });
+    assert.equal(await trigger.evaluate(el => el === document.activeElement), true, 'Escape restores the triggering button');
+    await page.setViewportSize({ width, height: 900 });
+    await trigger.click();
+    await popup.getByRole('button', { name: '팝업 닫기' }).click();
+    await popup.waitFor({ state: 'hidden' });
+    assert.equal(await trigger.evaluate(el => el === document.activeElement), true, 'close button restores focus');
     await selectOrganizeView(page, 'speakers');
     await openMeeting(page, empty.title);
     await openOrganize();
     assert.equal(await heading.textContent(), '전체 요약', 'a different record starts with the overall summary');
+    assert.equal(await page.locator('.meeting-process-row .meeting-analysis-duration').count(), 0, 'legacy records have no invented durations');
     assert.equal(await page.locator('.detail-organize-footer .detail-download-control').count(), 0, 'an empty record has no save action');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await openMeeting(page, meeting.title);
     await openOrganize();
-    assert.equal(await excerpt.locator('blockquote').isVisible(), false, 'reopening starts with the excerpt collapsed');
-    console.log(`ok - optional decision excerpt, empty record actions and stable controls at ${width}px`);
+    assert.equal(await popup.count(), 0, 'reopening starts with no popup');
+    if (width === 860) {
+      await page.setViewportSize({ width, height: 540 });
+      await openMeeting(page, longQuote.title);
+      await openOrganize();
+      await trigger.evaluate(button => button.scrollIntoView({ block: 'center' }));
+      await trigger.press('Enter');
+      await popup.waitFor();
+      const longBounds = await popup.boundingBox();
+      const contextBounds = await trigger.locator('..').evaluate(row => [row.previousElementSibling, row, row.nextElementSibling]
+        .filter(Boolean).map(item => item.getBoundingClientRect().toJSON()));
+      assert(contextBounds.every(row => longBounds.x >= row.right - 1 || longBounds.x + longBounds.width <= row.left + 1
+        || longBounds.y >= row.bottom - 1 || longBounds.y + longBounds.height <= row.top + 1), 'the long quote fits beside its context');
+      const quote = popup.getByRole('region', { name: '대화록 인용' });
+      assert(await quote.evaluate(el => {
+        const match = el.querySelector('strong').getBoundingClientRect();
+        const viewport = el.getBoundingClientRect();
+        return el.scrollHeight > el.clientHeight && el.scrollTop > 0 && match.top >= viewport.top && match.bottom <= viewport.bottom + 1;
+      }), 'a long quote scrolls independently and opens with its match in view');
+      assert(await popup.getByText('00:00:08').isVisible() && await popup.getByText('김연구', { exact: true }).isVisible());
+      if (process.env.SUMMARY_REVIEW_SCREENSHOTS) {
+        await page.screenshot({ path: `${process.env.SUMMARY_REVIEW_SCREENSHOTS}/summary-review-long-860x540.png` });
+      }
+      const nav = page.locator('.barorok-navigation');
+      await nav.getByRole('button', { name: '메뉴', exact: true }).press('Enter');
+      await popup.waitFor({ state: 'hidden' });
+      await nav.getByRole('button', { name: '새 회의록', exact: true }).press('Enter');
+      await page.getByRole('heading', { name: '새 회의록', exact: true }).waitFor();
+      assert.equal(await popup.count(), 0, 'keyboard navigation to a different surface dismisses the portal');
+    }
+    console.log(`ok - decision popup, drag, keyboard, focus, and stage durations at ${width}px`);
+  } finally {
+    await context.close();
+  }
+};
+
+const runManualTimingScenario = async (browser, width) => {
+  const context = await browser.newContext({ viewport: { width, height: 720 } });
+  const page = await context.newPage();
+  const jobId = 'layout-manual-timing-job';
+  const meeting = {
+    ...baseMeeting, id: 'layout-manual-timing', jobId, title: '수동 참석자 구분 소요 시간',
+    sourceFile: 'meeting.wav', diarizationApplied: false, diarizationDeferred: true,
+    analysisElapsedMs: 4_200_000, analysisStageElapsedMs: { transcript: 74_000 },
+  };
+  await installBaseRoutes(page);
+  let modelInstalled = false;
+  await page.route('**/api/models/status', route => route.fulfill(json({ models: [
+    { key: 'diarization', installed: modelInstalled },
+  ] })));
+  await page.route(`**/api/outputs/${jobId}/generation-diarization-source`, route => route.fulfill(json({ available: true })));
+  let finish;
+  const completed = new Promise(resolve => { finish = resolve; });
+  await page.route(`**/api/outputs/${jobId}/generate-diarization`, async route => {
+    await completed;
+    return route.fulfill(json({ diarization_applied: true, stage_elapsed_ms: { transcript: 74_000, diarization: 0 } }));
+  });
+  try {
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    await waitForNavigation(page);
+    await putMeetings(page, [meeting]);
+    await openMeeting(page, meeting.title);
+    const statuses = page.locator('.meeting-process-grid');
+    const run = statuses.getByRole('button', { name: '참석자 구분 실행' });
+    const status = statuses.getByText('모델 준비 필요', { exact: true });
+    await status.waitFor();
+    assert(await run.isDisabled());
+    const panel = await statuses.boundingBox();
+    const button = await run.boundingBox();
+    const badge = await status.boundingBox();
+    assert(button.x >= panel.x && button.x + button.width <= panel.x + panel.width + 1, 'the disabled action fits its panel');
+    assert(button.x >= badge.x + badge.width - 1 || button.y >= badge.y + badge.height - 1, 'the disabled action fits beside or below its status');
+    modelInstalled = true;
+    await page.getByRole('button', { name: '다시 확인', exact: true }).click();
+    await run.click();
+    await page.getByRole('button', { name: '참석자 구분 중지/취소' }).waitFor();
+    assert.equal(await statuses.count(), 0, 'progress uses its own panel');
+    finish();
+    await statuses.getByText('소요 0:00', { exact: true }).waitFor();
+    assert.equal(await statuses.getByText('소요 1:14', { exact: true }).count(), 1, 'the existing transcript time is preserved');
+    const lefts = await statuses.locator('.meeting-analysis-duration').evaluateAll(items => items.map(item => item.getBoundingClientRect().left));
+    assert(lefts.length === 3 && lefts.every(left => Math.abs(left - lefts[0]) <= 1), 'a completed manual run aligns all three known durations');
+    if (process.env.MEETING_STATUS_SCREENSHOTS) {
+      await mkdir(process.env.MEETING_STATUS_SCREENSHOTS, { recursive: true });
+      await page.screenshot({ path: `${process.env.MEETING_STATUS_SCREENSHOTS}/meeting-timing-${width}.png` });
+    }
+    console.log(`ok - model recheck, running state and manual duration at ${width}px`);
+  } finally {
+    finish();
+    await context.close();
+  }
+};
+
+const runRestoredTimingScenario = async browser => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const dialogs = await installAppDialogs(page);
+  dialogs.on(dialog => dialog.accept());
+  await installBaseRoutes(page);
+  const jobs = ['recovered-timing', 'recovered-without-timing'];
+  const names = ['단계 시간 복구 기록', '시간 없는 이전 복구 기록'];
+  const date = '2026-12-09T09:00:00Z';
+  await page.route('**/api/stored-analyses', route => route.fulfill(json({
+    analyses: jobs.map(job_id => ({ job_id, completed_at: date, size_bytes: 1024 })),
+  })));
+  for (const [index, jobId] of jobs.entries()) {
+    await page.route(`**/api/outputs/${jobId}/json?for_recovery=true`, route => route.fulfill(json({
+      job_id: jobId, partial: false, created_at: date, segments, diarization_applied: index === 0,
+      stage_elapsed_ms: index === 0 ? { transcript: 74000, diarization: 0 } : null,
+      recovery_metadata: { title: names[index], date },
+    })));
+  }
+  try {
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: '기록 찾기', exact: true }).click();
+    await page.getByRole('button', { name: 'PC에서 회의록 복구', exact: true }).click();
+    const settings = page.getByRole('dialog', { name: '설정' });
+    await settings.getByRole('button', { name: '회의록 복구', exact: true }).click();
+    await settings.getByText('연결되지 않은 분석 파일이 없습니다.', { exact: true }).waitFor();
+    await settings.getByRole('button', { name: '설정 닫기', exact: true }).click();
+    const statuses = page.locator('.meeting-process-grid');
+    await openMeeting(page, names[0]);
+    await statuses.getByText('소요 0:00', { exact: true }).waitFor();
+    assert.deepEqual(await statuses.locator('.meeting-analysis-duration').allTextContents(), ['소요 1:14', '소요 0:00']);
+    await openMeeting(page, names[1]);
+    assert.equal(await statuses.locator('.meeting-analysis-duration').count(), 0, 'restore leaves missing timings blank');
+    console.log('ok - a clean browser reopens recovered measured and legacy records');
   } finally {
     await context.close();
   }
@@ -725,6 +905,9 @@ try {
     await runNarrowMetaScenario(browser);
   } else if (process.argv.includes('summary-review')) {
     for (const width of [1280, 860]) await runSummaryReviewScenario(browser, width);
+  } else if (process.argv.includes('process-timing')) {
+    for (const width of [1440, 760]) await runManualTimingScenario(browser, width);
+    await runRestoredTimingScenario(browser);
   } else if (process.argv.includes('review')) {
     for (const width of [1280, 760]) await runTranscriptReviewScenario(browser, width);
   } else {

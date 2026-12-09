@@ -22,11 +22,11 @@ const meeting: MeetingRecord = {
     analysisStageElapsedMs: { transcript: 74_000, diarization: 26_000 },
     diarizationApplied: true,
     summary: '이달 장비 점검은 16일 오전에 시작합니다. 사전 점검표를 14일까지 취합하고, 교체 장비 두 대는 공동 창고에서 준비합니다.',
-    decisions: ['점검은 16일 오전 9시에 시작합니다.', '점검 중 대체 장비를 두 대 배치합니다.'],
+    decisions: ['화자 구분 기준을 확인합니다.', '점검 중 대체 장비를 두 대 배치합니다.'],
     actions: ['김지현 · 14일까지 점검표 취합', '박서준 · 창고의 예비 장비 확인'],
     speakerLabels: { SPEAKER_00: '김지현', SPEAKER_01: '박서준' },
     segments: [
-        { start: '00:05', end: '00:18', speaker: 'SPEAKER_00', text: '이번 달 정기 점검은 16일 오전 9시에 시작합니다. 각 현장에서 쓰는 사전 점검표는 14일까지 보내 주세요.' },
+        { start: '00:05', end: '00:18', speaker: 'SPEAKER_00', text: '정기 점검은 16일 오전 9시에 시작합니다. 발언자 목록을 보고 화자 구분 기준을 확인합니다.' },
         { start: '00:19', end: '00:36', speaker: 'SPEAKER_01', text: '교체가 필요한 장비 두 대는 창고에서 준비하겠습니다. 점검 중에도 현장 운영은 계속할 수 있게 예비 장비를 미리 배치하겠습니다.' },
         { start: '00:38', end: '00:48', speaker: 'SPEAKER_00', text: '좋습니다. 점검 결과는 다음 날 오전에 취합해서 작업반과 공유하겠습니다.' },
         { start: '00:49', end: '00:56', speaker: 'SPEAKER_01', text: 'Please confirm the inventory before the next inspection.' },
@@ -65,12 +65,13 @@ export const Transcript: Story = {
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
         const script = await canvas.findByRole('tab', { name: '대화록' });
+        await expect(canvas.getByText('소요 1:45')).toBeVisible();
+        await expect(canvas.getByText('소요 1:14')).toBeVisible();
         await expect(canvas.getByText('소요 0:26')).toBeVisible();
         const review = canvas.getByText('인식 확인 필요', { exact: true });
-        review.focus();
-        await userEvent.keyboard('{Enter}');
+        await userEvent.click(review);
         await expect(canvas.getByText(/영문으로 인식된 부분이 많습니다/)).toBeVisible();
-        await userEvent.keyboard('{Enter}');
+        await userEvent.click(review);
         await userEvent.click(script);
         await userEvent.keyboard('{ArrowRight}');
         await expect(canvas.getByRole('tab', { name: '기록 정리' })).toHaveFocus();
@@ -91,11 +92,16 @@ export const Organized: Story = {
         await expect(await canvas.findByRole('heading', { name: '전체 요약' })).toBeVisible();
         await expect(await canvas.findByRole('heading', { name: '결정사항' })).toBeVisible();
         await expect(canvas.queryByText(/AI가 정리한 내용에는/)).not.toBeInTheDocument();
-        const excerpt = canvas.getByText('대화록에서 같은 문구 보기', { exact: true });
-        await expect(canvas.getAllByText('대화록에서 같은 문구 보기', { exact: true })).toHaveLength(1);
+        const excerpt = canvas.getByRole('button', { name: '대화록에서 같은 문구 보기' });
+        await expect(canvas.getAllByRole('button', { name: '대화록에서 같은 문구 보기' })).toHaveLength(1);
         await userEvent.click(excerpt);
-        await expect(canvas.getByText(/각 현장에서 쓰는 사전 점검표/)).toBeVisible();
-        await userEvent.click(excerpt);
+        const popup = within(canvasElement.ownerDocument.body).getByRole('dialog', { name: '대화록에서 찾은 문구' });
+        await expect(within(popup).getByText('참석자 구분 기준을 확인합니다.', { exact: true })).toBeVisible();
+        await expect(within(popup).getByText('00:05')).toBeVisible();
+        await expect(within(popup).getByRole('button', { name: '대화록에서 찾은 문구 팝업 이동' })).toHaveFocus();
+        await userEvent.keyboard('{Escape}');
+        await expect(popup).not.toBeInTheDocument();
+        await expect(excerpt).toHaveFocus();
         const options = canvas.getByRole('button', { name: '정리 설정' });
         await expect(canvas.queryByRole('combobox', { name: '정리 보기' })).not.toBeInTheDocument();
         await expect(canvas.queryByRole('combobox', { name: '이번 정리 기준 선택' })).not.toBeInTheDocument();

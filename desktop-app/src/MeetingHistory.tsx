@@ -18,6 +18,7 @@ import {
     toUserFacingError,
 } from './apiError';
 import { MeetingDownloadControl } from './MeetingDownloadControl';
+import { MeetingDecisionList, type DecisionExcerpt } from './MeetingDecisionList';
 import { formatAnalysisDuration } from './analysisTimeEstimate';
 import { MeetingScrollToTop } from './MeetingScrollToTop';
 import { MeetingParticipants } from './MeetingParticipants';
@@ -312,16 +313,53 @@ const defaultParticipantLabel = (value: string): string => {
     return label || '참석자';
 };
 
-const toParticipantCopy = (value: string): string => value
-    .replaceAll('발화자 구분', '참석자 구분')
-    .replaceAll('화자 분리', '참석자 구분')
-    .replaceAll('화자 구분', '참석자 구분')
-    .replaceAll('화자별', '참석자별')
-    .replaceAll('화자 라벨', '자동 참석자 라벨')
-    .replaceAll('발화자', '참석자')
-    .replaceAll('발언자', '참석자')
-    .replace(/화자\d+/g, match => defaultParticipantLabel(match))
-    .replaceAll('회의 기록에서', '기록 정리에서');
+const participantCopyRules = [
+    [/발화자 구분/g, '참석자 구분'], [/화자 분리/g, '참석자 구분'], [/화자 구분/g, '참석자 구분'],
+    [/화자별/g, '참석자별'], [/화자 라벨/g, '자동 참석자 라벨'], [/발화자/g, '참석자'], [/발언자/g, '참석자'],
+    [/화자\d+/g, defaultParticipantLabel], [/회의 기록에서/g, '기록 정리에서'],
+] as const;
+
+type ParticipantCopyEdit = { start: number; previousLength: number; nextLength: number };
+
+const normalizeParticipantCopy = (value: string, edits?: ParticipantCopyEdit[]): string =>
+    participantCopyRules.reduce((text, [pattern, replacement]) => {
+        let shift = 0;
+        return text.replace(pattern, (matched: string, offset: number) => {
+            const next = typeof replacement === 'string' ? replacement : replacement(matched);
+            if (edits && next !== matched) {
+                edits.push({ start: offset + shift, previousLength: matched.length, nextLength: next.length });
+                shift += next.length - matched.length;
+            }
+            return next;
+        });
+    }, value);
+
+const toParticipantCopy = (value: string): string => normalizeParticipantCopy(value);
+
+const decisionQuote = (source: string, index: number, match: string) => {
+    const edits: ParticipantCopyEdit[] = [];
+    normalizeParticipantCopy(source, edits);
+    let start = index;
+    let end = index + match.length;
+    // Map the displayed match back through the replacements. Keep surrounding transcript text verbatim.
+    for (const edit of edits.reverse()) {
+        const mappedEnd = edit.start + edit.nextLength;
+        const difference = edit.previousLength - edit.nextLength;
+        if (start >= mappedEnd) start += difference;
+        else if (start > edit.start) start = edit.start;
+        if (end >= mappedEnd) end += difference;
+        else if (end > edit.start) end = edit.start + edit.previousLength;
+    }
+    const original = source.slice(start, end);
+    const displayed = toParticipantCopy(original);
+    const innerStart = displayed.indexOf(match);
+    return {
+        before: source.slice(0, start) + (innerStart > 0 ? displayed.slice(0, innerStart) : ''),
+        match,
+        after: (innerStart >= 0 ? displayed.slice(innerStart + match.length) : '') + source.slice(end),
+        original: original !== displayed ? original : undefined,
+    };
+};
 
 const getFallbackDiarizationProgressPercent = (elapsedMs: number): number => {
     if (elapsedMs <= 0) return 3;
@@ -584,13 +622,11 @@ const MeetingProcessStage = ({ label, elapsedMs, children }: {
     elapsedMs?: number;
     children: React.ReactNode;
 }) => (
-    <div className="meeting-status-item">
-        <div className="meeting-status-main">
-            <span className="meeting-status-title">{label}</span>
-            {elapsedMs != null && Number.isFinite(elapsedMs) && elapsedMs >= 0 && (
-                <span className="meeting-analysis-duration">소요 {formatAnalysisDuration(elapsedMs)}</span>
-            )}
-        </div>
+    <div className="meeting-status-item meeting-process-row">
+        <span className="meeting-status-title">{label}</span>
+        {elapsedMs != null && Number.isFinite(elapsedMs) && elapsedMs >= 0 && (
+            <span className="meeting-analysis-duration">소요 {formatAnalysisDuration(elapsedMs)}</span>
+        )}
         <span className="meeting-status-actions">{children}</span>
     </div>
 );
@@ -3442,21 +3478,24 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         }));
     }, [effectiveStoredDisplaySegments, resolveSpeakerName]);
     const decisionExcerpts = useMemo(() => {
-        const excerpts = new Map<string, { segment: MeetingSegment; start: number; end: number }>();
+        const excerpts = new Map<string, DecisionExcerpt>();
         if (detailTab !== 'summary' || organizeTab !== 'summary' || summaryOutdated) return excerpts;
+        const displayedTranscript = displaySegments.map(segment => ({
+            source: segment.text, text: toParticipantCopy(segment.text), time: segment.start, speaker: segment.displaySpeaker,
+        }));
         for (const decision of new Set(visibleDecisions)) {
-            const phrase = decision.trim();
+            const phrase = toParticipantCopy(decision).trim();
             if (!phrase) continue;
             const wordCharacter = '[\\p{L}\\p{M}\\p{N}]';
             const matchPhrase = new RegExp(`(?<!${wordCharacter})${escapeRegExp(phrase)}(?!${wordCharacter})`, 'u');
-            for (const segment of displaySegments) {
+            for (const segment of displayedTranscript) {
                 const match = matchPhrase.exec(segment.text);
                 if (!match) continue;
                 if (excerpts.has(decision)) {
                     excerpts.delete(decision);
                     break;
                 }
-                excerpts.set(decision, { segment, start: match.index, end: match.index + phrase.length });
+                excerpts.set(decision, { ...decisionQuote(segment.source, match.index, match[0]), time: segment.time, speaker: segment.speaker });
             }
         }
         return excerpts;
@@ -4423,7 +4462,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                             <div className="meeting-analysis-status" aria-label="분석 상태">
                                             <div className="meeting-analysis-content" ref={analysisStatusRef}>
                                             {!analysisLocked && (showDiarizationProgress ? diarizationProgressPanel : (
-                                            <div className="meeting-status-grid">
+                                            <div className="meeting-status-grid meeting-process-grid">
                                                 <MeetingProcessStage label="전체 분석" elapsedMs={selectedMeeting.analysisElapsedMs}>
                                                         {selectedMeeting.analysisStatus === 'completed' ? (
                                                             <span className="status-done" role="img" aria-label="완료" title="완료">
@@ -4810,30 +4849,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                         {!!visibleDecisions.length && (
                                                             <div className="detail-subtle-card">
                                                                 <h3 className="mb-2 detail-section-heading">결정사항</h3>
-                                                                <ul className="detail-list">
-                                                                    {visibleDecisions.map((item, index) => {
-                                                                        const excerpt = decisionExcerpts.get(item);
-                                                                        return (
-                                                                            <li key={`${selectedMeeting.id}-${item}-${index}`}>
-                                                                                {renderSearchText(toParticipantCopy(item))}
-                                                                                {excerpt && (
-                                                                                    <details className="detail-disclosure detail-decision-excerpt">
-                                                                                        <summary>대화록에서 같은 문구 보기</summary>
-                                                                                        <div className="detail-excerpt-meta">
-                                                                                            <span>{excerpt.segment.start}</span>
-                                                                                            {excerpt.segment.displaySpeaker && <span>{excerpt.segment.displaySpeaker}</span>}
-                                                                                        </div>
-                                                                                        <blockquote>
-                                                                                            {excerpt.segment.text.slice(0, excerpt.start)}
-                                                                                            <strong className="underline underline-offset-2">{excerpt.segment.text.slice(excerpt.start, excerpt.end)}</strong>
-                                                                                            {excerpt.segment.text.slice(excerpt.end)}
-                                                                                        </blockquote>
-                                                                                    </details>
-                                                                                )}
-                                                                            </li>
-                                                                        );
-                                                                    })}
-                                                                </ul>
+                                                                <MeetingDecisionList key={`${selectedMeeting.id}-${summaryOutdated}-${surfaceHidden}`}
+                                                                    decisions={visibleDecisions} excerpts={decisionExcerpts}
+                                                                    renderDecision={item => renderSearchText(toParticipantCopy(item))} />
                                                             </div>
                                                         )}
                                                         {!!visibleActions.length && (

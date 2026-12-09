@@ -6048,8 +6048,16 @@ def _meeting_record_to_export_result(payload: dict) -> dict:
         else selected_report_template_id
     )
     meeting_report = _meeting_report_with_template_snapshot(meeting_report, report_template, report_template_id)
+    supplied_times = payload.get("analysisStageElapsedMs", payload.get("stage_elapsed_ms"))
+    stage_elapsed_ms = {}
+    if isinstance(supplied_times, dict):
+        for stage in ("transcript", "diarization"):
+            value = supplied_times.get(stage)
+            if type(value) in (int, float) and 0 <= value < math.inf:
+                stage_elapsed_ms[stage] = value
     return {
         "job_id": payload.get("jobId") or payload.get("id") or datetime.now().strftime("%Y%m%d_%H%M%S"),
+        **({"stage_elapsed_ms": stage_elapsed_ms} if stage_elapsed_ms else {}),
         "export_scope": _normalize_export_scope(payload.get("exportScope") or payload.get("export_scope")),
         "source_file": payload.get("sourceFile") or "",
         "created_at": payload.get("date") or datetime.now().isoformat(timespec="seconds"),
@@ -6067,6 +6075,7 @@ def _meeting_record_to_export_result(payload: dict) -> dict:
         "display_segments": display_segments,
         "speaker_labels": speaker_labels,
         "settings": {
+            "diarization": payload.get("diarizationApplied", payload.get("diarization_applied")) is True,
             "diarization_skipped": bool(payload.get("diarizationSkipped") or payload.get("diarization_skipped")),
             "diarization_skip_message": payload.get("diarizationSkipMessage") or payload.get("diarization_skip_message") or "",
         },

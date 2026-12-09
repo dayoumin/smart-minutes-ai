@@ -5605,6 +5605,39 @@ class AnalyzeApiTest(unittest.TestCase):
             self.assertEqual(rebuilt["display_segments"][0]["text"], "수정한 대화록")
             self.assertTrue(rebuilt["transcript_edit_meta"]["summaryOutdated"])
 
+    def test_rebuild_and_recover_result_preserves_known_stage_elapsed_times(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as work_dir,
+            patch("main.load_config", return_value={"paths": {"output_dir": work_dir, "temp_dir": work_dir}}),
+            patch("main._refresh_transcript_and_summary_exports", return_value={}),
+        ):
+            segment = {"start": 0.0, "end": 5.0, "speaker": "SPEAKER_00", "text": "복구할 기록"}
+            cases = (
+                ("complete", {"analysisStageElapsedMs": {"transcript": 0, "diarization": 26000}, "diarizationApplied": True},
+                 {"transcript": 0, "diarization": 26000}, True),
+                ("partial-times", {"analysisStageElapsedMs": {"transcript": 74000, "diarization": False, "unknown": 42}},
+                 {"transcript": 74000}, False),
+                ("legacy", {}, None, False),
+                ("invalid", {"analysisStageElapsedMs": {"transcript": -1, "diarization": "26000"}}, None, False),
+            )
+            for name, metadata, expected_times, applied in cases:
+                with self.subTest(case=name):
+                    job_id = f"rebuild_stage_times_{name}"
+                    synced = self.client.post(f"/api/outputs/{job_id}/sync-record", json={"segments": [segment], **metadata})
+                    self.assertEqual(synced.status_code, 200, synced.text)
+                    # A later browser edit without timings cannot replace existing measurements.
+                    synced_edit = self.client.post(f"/api/outputs/{job_id}/sync-record", json={"segments": [segment]})
+                    self.assertEqual(synced_edit.status_code, 200, synced_edit.text)
+                    saved = load_json_checkpoint(os.path.join(work_dir, f"{job_id}_result.json"))
+                    if expected_times is None:
+                        self.assertNotIn("stage_elapsed_ms", saved)
+                    else:
+                        self.assertEqual(saved["stage_elapsed_ms"], expected_times)
+                    recovered = self.client.get(f"/api/outputs/{job_id}/json?for_recovery=true")
+                    self.assertEqual(recovered.status_code, 200, recovered.text)
+                    self.assertEqual(recovered.json()["stage_elapsed_ms"], expected_times)
+                    self.assertEqual(recovered.json()["diarization_applied"], applied)
+
     def test_recoverable_result_falls_back_when_final_json_is_corrupt(self) -> None:
         with tempfile.TemporaryDirectory() as work_dir:
             job_id = "unit_corrupt_final_result"

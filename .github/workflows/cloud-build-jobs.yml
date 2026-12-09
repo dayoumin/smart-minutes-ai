@@ -210,14 +210,6 @@ jobs:
           $workDrive = Get-PSDrive -Name (Get-Item -LiteralPath $env:GITHUB_WORKSPACE).PSDrive.Name
           Write-Host ('Runner workspace free space before portable build: {0:N1} GiB' -f ($workDrive.Free / 1GB))
           git ls-files --eol -- desktop-app/src-tauri/Cargo.toml desktop-app/src-tauri/Cargo.lock
-          try {
-            ./scripts/build_user_release.ps1 -NoClearWebViewCache -AllowMissingEmbeddedOllama
-          } finally {
-            Write-Host 'Source status after the portable build:'
-            git -c core.excludesFile= status --short --untracked-files=all
-            git diff --stat
-            git diff --ignore-cr-at-eol --stat
-          }
           $sample = Join-Path $env:RUNNER_TEMP 'portable-release-speech.wav'
           $voice = New-Object -ComObject SAPI.SpVoice
           $speech = New-Object -ComObject SAPI.SpFileStream
@@ -226,8 +218,15 @@ jobs:
             $voice.AudioOutputStream = $speech
             $null = $voice.Speak('This is the weekly release meeting. Please verify the transcript and save the report on Friday.')
           } finally { $speech.Close() }
-          ./scripts/verify_portable.ps1 -PortableDir desktop-app/src-tauri/target/release/portable/lmo_audio `
-            -AllowMissingEmbeddedOllama -AnalysisSmokeInput $sample -AnalysisSmokeLanguage en
+          try {
+            ./scripts/build_user_release.ps1 -NoClearWebViewCache -AllowMissingEmbeddedOllama `
+              -AnalysisSmokeInput $sample -AnalysisSmokeLanguage en
+          } finally {
+            Write-Host 'Source status after the portable build:'
+            git -c core.excludesFile= status --short --untracked-files=all
+            git diff --stat
+            git diff --ignore-cr-at-eol --stat
+          }
           $package = "lmo_audio_install_$env:GITHUB_SHA"
           ./scripts/create_handoff_package.ps1 -PackageName $package
           $zip = Get-Item -LiteralPath "releases/handoff/$package.zip"

@@ -16,6 +16,8 @@ let appUrl = process.env.APP_URL;
 const report = { scenarios: [], errors: [] };
 const latestVersion = '0.1.10-beta-20261021';
 const downloadPath = `/downloads/Barorok-Local-Engine-Setup-${latestVersion}.exe`;
+const fallbackUrl = process.env.VITE_LOCAL_ENGINE_UPDATE_URL?.trim()
+  ? new URL(process.env.VITE_LOCAL_ENGINE_UPDATE_URL.trim()).href : undefined;
 
 try {
   if (!appUrl) {
@@ -46,7 +48,7 @@ try {
   }
   report.appUrl = appUrl;
   browser = await chromium.launch({ headless: true });
-  for (const scenario of ['old', 'old-unpaired', 'latest', 'newer', 'metadata-unavailable', 'engine-off', 'first-install-models', 'first-install-models-resume', 'first-install-models-running', 'first-install-models-retry', 'browser-blocked']) {
+  for (const scenario of ['old', 'old-unpaired', 'latest', 'newer', 'metadata-unavailable', 'engine-off', 'first-install-models', 'first-install-models-resume', 'first-install-models-running', 'first-install-models-retry', 'incompatible', 'browser-blocked']) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const page = await context.newPage();
     page.setDefaultTimeout(20000);
@@ -59,6 +61,7 @@ try {
     const captureSpeechFlow = scenario === 'first-install-models';
     const firstInstall = scenario === 'engine-off' || modelSetup;
     let engineOff = firstInstall;
+    let apiContractVersion = scenario === 'incompatible' ? 999 : 1;
     let modelsReady = !modelSetup;
     let gpuUnavailable = false;
     let modelInventoryUnavailable = false;
@@ -79,8 +82,11 @@ try {
     });
     let engineProbes = 0;
     let manifestRequests = 0;
+    let activityRequests = 0;
+    let pairingStarts = 0;
+    let probeGate;
     const origin = new URL(appUrl).origin;
-    await page.addInitScript(({ blocked, downloadPath }) => {
+    await page.addInitScript(({ blocked, downloadPath, fallbackUrl }) => {
       localStorage.setItem('localProcessingIntroSeen', '1');
       const query = navigator.permissions.query.bind(navigator.permissions);
       navigator.permissions.query = descriptor => descriptor?.name === 'loopback-network'
@@ -88,19 +94,19 @@ try {
       // Assert the integration targets its own installer without downloading an EXE here.
       window.simulatedInstallerClicks = [];
       document.addEventListener('click', event => {
-        if (event.target instanceof HTMLAnchorElement && event.target.pathname === downloadPath) {
+        if (event.target instanceof HTMLAnchorElement && (event.target.pathname === downloadPath || event.target.href === fallbackUrl)) {
           event.preventDefault();
           window.simulatedInstallerClicks.push(event.target.href);
         }
       }, true);
-    }, { blocked: scenario === 'browser-blocked', downloadPath });
+    }, { blocked: scenario === 'browser-blocked', downloadPath, fallbackUrl });
     await page.route('**/downloads/**', route => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
       if (path === '/downloads/engine-beta.json') {
         manifestRequests += 1;
         assert.equal(request.headers().authorization, undefined, 'no engine credential goes to the website');
-        return route.fulfill({ status: scenario === 'metadata-unavailable' ? 503 : 200, contentType: 'application/json',
+        return route.fulfill({ status: ['metadata-unavailable', 'incompatible'].includes(scenario) ? 503 : 200, contentType: 'application/json',
           body: JSON.stringify({ engineVersion: latestVersion, origin, downloadPath, bytes: 442841356, signed: false, testRelease: true,
             sha256: 'dca637330e3f010d346b9d60ea426e50fb59cab304266c3ef026b776a9979f6b' }) });
       }
@@ -108,15 +114,21 @@ try {
     });
     const grant = { session_token: 'engine-update-simulation-token', expires_at: Math.floor(Date.now() / 1000) + 300,
       capabilities: ['analysis', 'model-management', 'meeting-storage', 'export'] };
-    await page.route('**/api/**', route => {
+    await page.route('**/api/**', async route => {
       const path = new URL(route.request().url()).pathname;
       const json = body => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
       if (path === '/api/probe') engineProbes += 1;
       if (engineOff || scenario === 'browser-blocked') return route.abort('connectionrefused');
-      if (path === '/api/probe') return json({ product_id: 'barorok-local-engine', engine_version: engineVersion,
-        api_contract_version: 1, capabilities: grant.capabilities, auth_state: 'pairing-required', pairing_available: true,
-        ...(scenario === 'old-unpaired' ? {} : { pairing_mode: 'browser-connection' }), update_required: false });
-      if (path === '/api/pair/start') return json({ mode: 'browser-connection', pairing_id: 'update-simulation', expires_in_seconds: 120 });
+      if (path === '/api/probe') {
+        if (probeGate) await probeGate;
+        return json({ product_id: 'barorok-local-engine', engine_version: engineVersion,
+          api_contract_version: apiContractVersion, capabilities: grant.capabilities, auth_state: 'pairing-required', pairing_available: true,
+          ...(scenario === 'old-unpaired' ? {} : { pairing_mode: 'browser-connection' }), update_required: false });
+      }
+      if (path === '/api/pair/start') {
+        pairingStarts += 1;
+        return json({ mode: 'browser-connection', pairing_id: 'update-simulation', expires_in_seconds: 120 });
+      }
       if (path === '/api/pair/complete' || path === '/api/session/renew') return json(grant);
       if (path === '/api/models/status') {
         if (modelInventoryUnavailable) return route.fulfill({ status: 503, json: { detail: 'model inventory unavailable' } });
@@ -146,7 +158,10 @@ try {
       if (path === '/api/models/ollama/pull' && modelSetup) throw new Error('Unexpected optional summary download');
       if (path === '/api/analyze/draft-statuses') return json({ drafts: [] });
       if (path === '/api/settings') return json({ diarization_generate_during_analysis: false });
-      if (path === '/api/update-activity') return json({ busy: modelSetup });
+      if (path === '/api/update-activity') {
+        activityRequests += 1;
+        return json({ busy: modelSetup });
+      }
       if (path === '/api/analyze') throw new Error('This simulation must never submit audio for analysis');
       return json({ ok: true });
     });
@@ -172,7 +187,7 @@ try {
     await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
     assert.ok((await page.title()).includes('회의록'), 'the intended project page is loaded');
     const expected = scenario === 'old' || scenario === 'old-unpaired' ? 'update-available' : scenario === 'browser-blocked' ? 'browser-blocked'
-      : firstInstall ? 'intro' : 'ready';
+      : scenario === 'incompatible' ? 'update-required' : firstInstall ? 'intro' : 'ready';
     await waitState(expected);
     assert.ok(manifestRequests >= 1, 'visiting the website checks its current release');
     const result = { scenario, state: await row.getAttribute('data-state'), text: await row.innerText(), manifestRequests };
@@ -248,13 +263,10 @@ try {
         await row.getByRole('button', { name: '설치', exact: true }).click();
         const connect = guide.getByRole('button', { name: '연결 확인', exact: true });
         await connect.waitFor();
-        const activityCheck = page.waitForResponse(response => response.url().endsWith('/api/update-activity') && response.ok());
         engineOff = false;
         engineVersion = latestVersion;
         await connect.click();
         await waitState('models-missing');
-        const activityResponse = await activityCheck;
-        assert.equal((await activityResponse.json()).busy, true);
         const fileDownloadWarning = guide.getByText('작업이 끝난 뒤 다운로드할 수 있습니다', { exact: true });
         const required = guide.getByRole('group', { name: '음성 인식 모델', exact: true });
         const optional = guide.getByRole('group', { name: '기록 정리 모델', exact: true });
@@ -268,6 +280,8 @@ try {
         await required.getByRole('button', { name: '음성 인식 모델 ' + initialAction, exact: true }).waitFor();
         assert.ok(await optional.getByRole('button', { name: '기록 정리 모델 받기' }).isEnabled());
         assert.equal(await fileDownloadWarning.count(), 0, 'busy work must not block the model setup step');
+        assert.equal(await receive.count(), 0, 'the guide hides the installer when the model step begins');
+        assert.equal(activityRequests, 0, 'model preparation does not poll installer activity');
         assert.deepEqual(await installerClicks(), []);
         if (captureSpeechFlow) {
           for (const width of [1280, 760]) {
@@ -417,12 +431,62 @@ try {
         assert.equal(await verify.count(), 0);
         assert.equal(await page.getByLabel('회의 제목', { exact: true }).inputValue(), '주간 업무 회의');
       }
+      if (scenario === 'incompatible') {
+        await row.getByRole('button', { name: '문제해결', exact: true }).click();
+        const settings = page.getByRole('dialog', { name: '설정', exact: true });
+        assert.equal(pairingStarts, 0, 'the browser does not attempt automatic pairing on an incompatible engine');
+        if (fallbackUrl) {
+          const openUpdate = settings.getByRole('button', { name: '업데이트 안내', exact: true });
+          const updateGuide = page.getByRole('dialog', { name: /연결 업데이트$/ });
+          const confirm = updateGuide.getByRole('checkbox');
+          const getInstaller = updateGuide.getByRole('button', { name: '설치 파일 받기', exact: true });
+          await openUpdate.click();
+          await updateGuide.getByText('새 분석을 시작하려면 업데이트가 필요합니다.', { exact: true }).waitFor();
+          await confirm.check();
+          await page.keyboard.press('Escape');
+          await updateGuide.waitFor({ state: 'hidden' });
+          await openUpdate.click();
+          await confirm.waitFor();
+          assert.equal(await confirm.isChecked(), false, 'reopening does not reuse consent');
+          assert.equal(await getInstaller.isDisabled(), true);
+          assert.deepEqual(await installerClicks(), []);
+          await confirm.check();
+          const probeRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/probe');
+          let releaseProbe;
+          probeGate = new Promise(resolve => { releaseProbe = resolve; });
+          try {
+            await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+            await probeRequest;
+            assert.equal(await confirm.isChecked(), true, 'a background probe preserves confirmed work status for the same installer');
+            await getInstaller.click();
+          } finally {
+            probeGate = undefined;
+            releaseProbe();
+          }
+          await updateGuide.getByRole('button', { name: '다시 받기', exact: true }).waitFor();
+          assert.deepEqual(await installerClicks(), [fallbackUrl], 'metadata failure only offers the configured installer');
+          assert.equal(activityRequests, 0, 'an unauthenticated guide uses explicit confirmation without contacting the engine');
+          await page.screenshot({ path: join(outputDir, 'required-update-fallback-1280.png') });
+          await page.keyboard.press('Escape');
+          await updateGuide.waitFor({ state: 'hidden' });
+        } else {
+          await settings.getByRole('button', { name: '설치 파일 문의', exact: true }).waitFor();
+          assert.equal(await settings.getByRole('button', { name: '업데이트 안내', exact: true }).count(), 0);
+          assert.deepEqual(await installerClicks(), []);
+        }
+        await settings.getByRole('button', { name: '설정 닫기', exact: true }).click();
+        assert.equal(await page.getByLabel('회의 제목', { exact: true }).inputValue(), '주간 업무 회의');
+        apiContractVersion = 1;
+        engineVersion = latestVersion;
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await waitState('ready');
+      }
     }
     report.scenarios.push(result);
     await context.close();
   }
   assert.deepEqual(report.errors, []);
-  console.log('ok - eleven engine-update UI scenarios, explicit installer action, model priority, failed download retry, model rows and 1280/760 layout');
+  console.log('ok - engine-update UI, mandatory update fallback, consent reset, first-install model steps and 1280/760 layout');
 } finally {
   await browser?.close();
   if (server && server.exitCode === null) {

@@ -1,3 +1,4 @@
+import { selectOrganizeView } from './meetingDetailUi.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
@@ -1071,6 +1072,12 @@ const installRoutes = async (page) => {
   }));
 };
 
+const openKeyTermsMenuItem = async (page, name = '주요 용어') => {
+  await page.getByRole('button', { name: '정리 설정', exact: true }).click();
+  const item = page.getByRole('group', { name: '정리 설정' }).getByRole('button', { name, exact: true });
+  await item.click();
+};
+
 const verifyKeyTermsSync = async page => {
   const syncPath = '/api/outputs/' + jobId + '/sync-record';
   await page.route('**' + syncPath, route => route.fulfill({ json: { outputs: {}, export_error: null } }));
@@ -1086,16 +1093,21 @@ const verifyKeyTermsSync = async page => {
     await dialog.waitFor({ state: 'hidden' });
     return response.request().postDataJSON();
   };
-  await page.getByRole('button', { name: '주요 용어', exact: true }).click();
+  await openKeyTermsMenuItem(page);
   await dialog.getByLabel('용어', { exact: true }).fill('수산과학원');
   const saved = await saveTerms();
   assert.deepEqual(saved.termGlossaries.find(glossary => glossary.id === 'meeting-key-terms').entries.map(entry => entry.canonical), ['수산과학원']);
   assert.equal(saved.transcriptEditMeta.summaryOutdated, true);
-  await page.getByRole('button', { name: '주요 용어 1개', exact: true }).click();
+  await openKeyTermsMenuItem(page, '주요 용어 1개');
   await dialog.getByRole('button', { name: '수산과학원 용어 삭제', exact: true }).click();
   const cleared = await saveTerms();
   assert.equal(cleared.termGlossaries.some(glossary => glossary.id === 'meeting-key-terms'), false);
-  await page.getByRole('button', { name: '주요 용어', exact: true }).waitFor();
+  const options = page.getByRole('button', { name: '정리 설정', exact: true });
+  assert.equal(await options.evaluate(element => element === document.activeElement), true, 'focus returns to 정리 설정');
+  await options.click();
+  const keyTerms = page.getByRole('button', { name: '주요 용어', exact: true });
+  await keyTerms.focus();
+  await page.keyboard.press('Escape');
   console.log('ok - key terms and stale summary state reach the recoverable result, including explicit clearing');
 };
 
@@ -1878,10 +1890,10 @@ const run = async () => {
     await page.getByText('이미 저장된 전체 요약입니다.').waitFor({ timeout: 10000 });
     await page.getByText('모델 필요').waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('button', { name: '전체 요약 정리' }).isDisabled(), true);
-    await page.locator('.detail-mode-switch').getByRole('tab', { name: '주제별 정리' }).click();
+    await selectOrganizeView(page, 'topics');
     await page.getByText('이미 저장된 주제별 정리입니다.').waitFor({ timeout: 10000 });
     assert.equal(await page.locator('button.detail-action-button[aria-label="주제별 정리"]').isDisabled(), true);
-    await page.locator('.detail-mode-switch').getByRole('tab', { name: '참석자별 정리' }).click();
+    await selectOrganizeView(page, 'speakers');
     await page.getByText('이미 저장된 참석자별 정리입니다.').waitFor({ timeout: 10000 });
     assert.equal(await page.locator('button.detail-action-button[aria-label="참석자별 정리"]').isDisabled(), true);
     summaryReady = true;
@@ -1897,7 +1909,7 @@ const run = async () => {
     await page.waitForFunction(() => document.querySelector('#settings-summary-models input[aria-label="gemma4:e2b 요약 모델로 선택"]')?.checked === true, undefined, { timeout: 12000 });
     await readySummaryModels.getByRole('button', { name: 'gemma4:e4b AI 모델 받기', exact: true }).waitFor({ timeout: 12000 });
     await page.getByRole('button', { name: '설정 닫기' }).click();
-    await page.locator('.detail-mode-switch').getByRole('tab', { name: '전체 요약' }).click();
+    await selectOrganizeView(page, 'summary');
 
     await page.getByText('원본 음성 누락 회의록').first().click();
     // Exact: the summary callout also contains this phrase once the record's summary renders.
@@ -2119,7 +2131,7 @@ const run = async () => {
     assert.equal(await page.locator('.meeting-status-grid').getByRole('button', { name: '참석자 구분 실행' }).isDisabled(), false);
 
     await page.locator('.tab-list').getByRole('tab', { name: '기록 정리' }).click();
-    await page.locator('.detail-mode-switch').getByRole('tab', { name: '주제별 정리' }).click();
+    await selectOrganizeView(page, 'topics');
 
     const topicButton = page.locator('button.detail-action-button[aria-label="주제별 정리"]');
     await page.waitForFunction(() => {
@@ -2138,7 +2150,7 @@ const run = async () => {
     await page.getByText('다른 회의록').first().click();
     await page.getByRole('heading', { name: '다른 회의록' }).waitFor({ timeout: 10000 });
     await page.locator('.tab-list').getByRole('tab', { name: '기록 정리' }).click();
-    await page.locator('.detail-mode-switch').getByRole('tab', { name: '주제별 정리' }).click();
+    await selectOrganizeView(page, 'topics');
     assert.equal(await page.getByRole('button', { name: '주제별 정리 중' }).count(), 0);
     const otherTopicButton = page.locator('button.detail-action-button[aria-label="주제별 정리"]');
     assert.equal(await otherTopicButton.isDisabled(), true);
@@ -2146,7 +2158,7 @@ const run = async () => {
 
     // Complete A while B is still open: persistence must target A without
     // clearing B's search or changing B's selected organization mode.
-    await page.locator('.detail-mode-switch').getByRole('tab', { name: '참석자별 정리' }).click();
+    await selectOrganizeView(page, 'speakers');
     const otherSearch = page.getByRole('textbox', { name: '현재 회의에서 검색' });
     await otherSearch.fill('다른');
     const readStoredMeeting = id => page.evaluate(async targetId => {
@@ -2178,13 +2190,13 @@ const run = async () => {
     assert.deepEqual(await readStoredMeeting(otherMeetingId), otherBeforeGeneration);
     assert.equal(await page.getByRole('heading', { name: '다른 회의록' }).count(), 1);
     assert.equal(await otherSearch.inputValue(), '다른');
-    assert.equal(await page.locator('.detail-mode-switch').getByRole('tab', { name: '참석자별 정리' }).getAttribute('aria-selected'), 'true');
+    assert.equal(await page.locator('#organize-view-title').textContent(), '참석자별 정리');
     assert.equal(await page.getByText('주제별 정리를 완료했습니다.').count(), 0);
 
     await page.getByText('시뮬레이션 회의록').first().click();
     await page.getByText('사용자가 다듬은 대화록입니다.').waitFor({ timeout: 10000 });
     await page.locator('.tab-list').getByRole('tab', { name: '기록 정리' }).click();
-    await page.locator('.detail-mode-switch').getByRole('tab', { name: '주제별 정리' }).click();
+    await selectOrganizeView(page, 'topics');
     await page.getByText('AI 시스템 통제권과 지식 확장 방향을 정리했습니다.').waitFor({ timeout: 10000 });
     topicSectionsFailureCode = 'request_timeout';
     await topicButton.click();
@@ -2207,7 +2219,7 @@ const run = async () => {
     assert.equal(preservedTopicRecord.generationStatus.topicSections, 'completed');
     assert.equal(preservedTopicRecord.topicSections.length, 2);
     topicSectionsFailureCode = null;
-    await page.locator('.detail-mode-switch').getByRole('tab', { name: '참석자별 정리' }).click();
+    await selectOrganizeView(page, 'speakers');
     const speakerButton = page.locator('button.detail-action-button[aria-label="참석자별 정리"]');
     assert.equal(await speakerButton.isDisabled(), false);
 
@@ -2542,7 +2554,7 @@ const run = async () => {
     await page.getByText('기본 별칭 참석자 회의록').first().click();
     await page.getByRole('heading', { name: '기본 별칭 참석자 회의록' }).waitFor({ timeout: 10000 });
     await page.locator('.tab-list').getByRole('tab', { name: '기록 정리' }).click();
-    await page.locator('.detail-mode-switch').getByRole('tab', { name: '참석자별 정리' }).click();
+    await selectOrganizeView(page, 'speakers');
     const legacyCard = page.locator('article.detail-subtle-card').filter({ hasText: '참석자01' });
     assert.equal(await legacyCard.count(), 1);
     await legacyCard.getByText('발언 1회 · 텍스트 비중 100%').waitFor({ timeout: 10000 });
@@ -2639,8 +2651,8 @@ const run = async () => {
     await page.locator('.tab-list').getByRole('tab', { name: '기록 정리' }).click();
     // 주요 용어 moved from 새 회의록 to 기록 정리 (2026-12-07): a summary reference saved on the meeting and sent
     // with the meeting (organize and export requests carry the record), never to speech recognition.
-    const keyTermsButton = page.getByRole('button', { name: '주요 용어', exact: true });
-    await keyTermsButton.click();
+    const keyTermsButton = page.getByRole('button', { name: '정리 설정', exact: true });
+    await openKeyTermsMenuItem(page);
     const keyTermsDialog = page.getByRole('dialog', { name: '주요 용어' });
     await keyTermsDialog.waitFor({ timeout: 10000 });
     const keyTermInput = keyTermsDialog.getByLabel('용어', { exact: true });
@@ -2690,8 +2702,8 @@ const run = async () => {
     // 취소 keeps the meeting unchanged.
     await keyTermsDialog.getByRole('button', { name: '취소', exact: true }).click();
     await keyTermsDialog.waitFor({ state: 'hidden' });
-    assert.equal(await keyTermsButton.evaluate(element => element === document.activeElement), true, 'focus returns to 주요 용어');
-    await keyTermsButton.click();
+    assert.equal(await keyTermsButton.evaluate(element => element === document.activeElement), true, 'focus returns to 정리 설정');
+    await openKeyTermsMenuItem(page);
     await keyTermsDialog.waitFor({ timeout: 10000 });
     assert.equal(await keyTermChips.count(), 0, 'a cancelled edit is not kept');
     await keyTermInput.fill('수산과학원, 연근해 자원조사');
@@ -2701,7 +2713,9 @@ const run = async () => {
     }
     await keyTermsDialog.getByRole('button', { name: '저장', exact: true }).click();
     await keyTermsDialog.waitFor({ state: 'hidden' });
-    await page.getByRole('button', { name: '주요 용어 2개', exact: true }).waitFor({ timeout: 10000 });
+    await keyTermsButton.click();
+    await page.getByRole('button', { name: '주요 용어 2개', exact: true }).focus();
+    await page.keyboard.press('Escape');
     if (process.env.QA_OUTPUT_DIR) {
       await page.screenshot({ path: resolve(process.env.QA_OUTPUT_DIR, 'meeting-key-terms-saved.png') });
     }

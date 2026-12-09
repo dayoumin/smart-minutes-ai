@@ -405,6 +405,7 @@ const installTauriMock = () => {
             window.__restartShouldFail = false;
             throw new Error('restart did not finish in time');
           }
+          await window.__onEngineRestart?.();
           return 'http://127.0.0.1:17863';
         }
         if (command === 'set_close_guard_active' || command === 'write_frontend_log') return undefined;
@@ -419,9 +420,18 @@ const runTroubleshootingEntryScene = async (browser) => {
   const context = await browser.newContext({ viewport: { width: 1360, height: 860 } });
   try {
     const page = await context.newPage();
+    let restarted = false;
+    await page.exposeFunction('__onEngineRestart', () => { restarted = true; });
     await page.addInitScript(installTauriMock);
-    await installRoutes(page);
-    await page.route('**/api/health', route => route.abort());
+    await page.addInitScript(() => {
+      window.__restartNotifications = [];
+      window.addEventListener('analysis:model-availability-updated', () => window.__restartNotifications.push('availability'));
+      window.addEventListener('analysis:settings-updated', () => window.__restartNotifications.push('settings'));
+    });
+    const routeState = await installRoutes(page);
+    routeState.audioModelState.sttInstalled = true;
+    await page.route('**/api/health', route => restarted ? route.fallback() : route.abort());
+    await page.route('**/api/models/status', route => restarted ? route.fallback() : route.fulfill({ status: 503 }));
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
     // The writer status row shows its one visible action as 문제해결.
     const troubleshootButton = page.getByRole('button', { name: '문제해결', exact: true });
@@ -430,7 +440,11 @@ const runTroubleshootingEntryScene = async (browser) => {
     await troubleshootButton.click();
     await page.getByRole('dialog', { name: '설정' }).waitFor({ state: 'visible', timeout: 10000 });
     await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '재시작', undefined, { timeout: 5000 });
-    console.log('ok - 문제 해결 opens Settings with focus on 재시작');
+    assert.deepEqual(await page.evaluate(() => window.__restartNotifications), []);
+    await page.keyboard.press('Enter');
+    await page.locator('.writer-action-row[data-state="ready"]').waitFor({ state: 'visible', timeout: 15000 });
+    assert.deepEqual(await page.evaluate(() => window.__restartNotifications), ['availability']);
+    console.log('ok - 문제 해결 focuses restart and the writer recovers without a window focus event');
   } finally {
     await context.close();
   }

@@ -8,7 +8,7 @@ function KeyTermsExample({ initialTerms, failSave }: { initialTerms: string[]; f
     const [open, setOpen] = useState(false);
     const [terms, setTerms] = useState(initialTerms);
     return <>
-        <Button variant="outline" className="detail-key-terms-button" onClick={() => setOpen(true)} aria-haspopup="dialog">
+        <Button variant="outline" onClick={() => setOpen(true)} aria-haspopup="dialog">
             {terms.length > 0 ? `주요 용어 ${terms.length}개` : '주요 용어'}
         </Button>
         {open && <KeyTermsDialog initialTerms={terms} onClose={() => setOpen(false)} onSave={next => {

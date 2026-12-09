@@ -1519,6 +1519,7 @@
 
   .meeting-detail-info {
     @apply min-w-0 pt-2;
+    padding-inline-start: 1rem;
   }
 
   .meeting-detail-main {
@@ -1625,11 +1626,15 @@
   }
 
   .meeting-status-grid {
-    @apply grid min-w-0 grid-cols-3 items-start gap-x-4 gap-y-2;
+    @apply grid min-w-0 gap-1;
   }
 
   .meeting-status-item {
-    @apply flex min-w-0 flex-col items-start gap-1.5 text-xs;
+    @apply flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs;
+  }
+
+  .meeting-status-main {
+    @apply flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5;
   }
 
   .meeting-status-title {
@@ -1637,7 +1642,7 @@
   }
 
   .meeting-status-actions {
-    @apply flex min-h-7 flex-wrap items-center gap-2;
+    @apply ml-auto flex min-h-7 flex-wrap items-center justify-end gap-2;
   }
 
   .meeting-detail-actions {
@@ -1685,6 +1690,23 @@
     @apply mt-3 flex justify-end gap-2;
   }
 
+  .detail-organize-footer {
+    @apply mt-8 flex items-start justify-end gap-3 border-t border-border pt-4;
+  }
+
+  .detail-organize-footer > .detail-report-status {
+    @apply mb-0 min-w-0 flex-1;
+  }
+
+  .detail-organize-footer > .detail-download-control {
+    @apply shrink-0;
+  }
+
+  .detail-organize-footer .detail-download-popover {
+    top: auto;
+    bottom: calc(100% + 0.5rem);
+  }
+
   .analysis-mode-control {
     @apply inline-flex min-h-10 items-center gap-1.5 rounded-md border border-transparent px-2 text-left text-muted-foreground transition-colors;
   }
@@ -1724,7 +1746,7 @@
       top: 0;
       max-height: calc(100dvh - 4rem);
       overflow-y: auto;
-      padding: 1.5rem 1.5rem 1.5rem 0;
+      padding: 1.5rem 1.5rem 1.5rem 1rem;
       border-right: 1px solid var(--border-default);
     }
 
@@ -1737,6 +1759,10 @@
       grid-template-columns: minmax(0, 1fr);
       gap: 0.25rem;
       padding-block: 0.375rem;
+    }
+
+    .meeting-detail-info .meeting-meta-item:not(.meeting-meta-item-audio, .meeting-meta-item-status) > .meeting-meta-value {
+      padding-inline-start: 1rem;
     }
 
     .meeting-detail-info :is(.meeting-meta-item-audio, .meeting-meta-item-status) {
@@ -1756,38 +1782,10 @@
       -webkit-line-clamp: unset;
     }
 
-    .meeting-detail-info .meeting-status-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr);
-      gap: 0.25rem;
-    }
-
-    .meeting-detail-info .meeting-status-item {
-      flex-direction: row;
-      align-items: center;
-      justify-content: space-between;
-    }
   }
 
   .detail-callout {
     @apply text-[15px] leading-7 text-foreground;
-  }
-
-  .detail-summary-review-note {
-    @apply mb-5 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm leading-6 text-muted-foreground;
-  }
-
-  .detail-summary-review-note p {
-    @apply m-0 min-w-0 flex-1 basis-72 break-keep;
-  }
-
-  .detail-summary-review-note button {
-    @apply shrink-0 text-primary underline underline-offset-2;
-  }
-
-  .detail-summary-review-note button:focus-visible {
-    outline: 2px solid var(--brand-primary);
-    outline-offset: 3px;
   }
 
   /* Summary sections read as one document: headings and lists, no boxed cards. */
@@ -1893,8 +1891,7 @@
   }
 
   .detail-main-nav {
-    @apply sticky top-0 z-10 flex flex-col gap-3 border-b border-border sm:flex-row sm:items-end sm:justify-between;
-    background: var(--color-neutral-0);
+    @apply sticky top-0 z-10 flex flex-col gap-2 border-b border-border bg-background;
   }
 
   .detail-main-nav .tab-list {
@@ -1902,7 +1899,17 @@
   }
 
   .detail-main-nav .detail-search-field {
-    @apply mb-2 min-w-0 sm:flex-1 sm:max-w-[15rem];
+    @apply mb-2 min-w-0 max-w-none;
+  }
+
+  @container meeting-detail (min-width: 32rem) {
+    .detail-main-nav {
+      @apply flex-row items-end justify-between gap-3;
+    }
+
+    .detail-main-nav .detail-search-field {
+      @apply max-w-[15rem] flex-1;
+    }
   }
 
   .detail-search-field {
@@ -1930,22 +1937,8 @@
     @apply border-primary text-primary hover:text-primary;
   }
 
-  .detail-mode-switch {
-    @apply inline-flex min-h-10 max-w-full flex-wrap items-center gap-1 rounded-[var(--radius-btn)] border border-border p-1;
-    background-color: var(--color-neutral-100);
-  }
-
-  .detail-mode-switch .tab-button {
-    @apply rounded-[var(--radius-btn)] border-0 px-3 py-1.5 text-sm font-semibold text-muted-foreground hover:bg-background hover:text-foreground;
-  }
-
-  .detail-mode-switch .tab-button-active {
-    @apply bg-background text-foreground ring-1 ring-border;
-    box-shadow: var(--shadow-control);
-  }
-
   .summary-block {
-    @apply rounded-[var(--radius-card)] border-l-4 border-primary/30 bg-primary/5 px-4 py-3 text-sm font-medium leading-relaxed text-foreground whitespace-pre-wrap;
+    @apply rounded-[var(--radius-card)] border border-border bg-surface px-4 py-3 text-sm font-medium leading-relaxed text-foreground whitespace-pre-wrap;
     overflow-wrap: anywhere;
   }
 
@@ -3088,11 +3081,7 @@
   }
 
   .meeting-analysis-duration {
-    @apply mt-1 text-xs font-normal tabular-nums text-muted-foreground;
-  }
-
-  .meeting-analysis-note {
-    @apply mt-1 text-sm leading-5 text-muted-foreground;
+    @apply whitespace-nowrap text-xs font-semibold tabular-nums text-foreground;
   }
 
   .meeting-detail-frame [inert] :is(button, input) {
@@ -3222,11 +3211,11 @@
   }
 
   .detail-command-bar {
-    @apply mb-4 flex min-h-14 flex-col gap-3 border-b border-border/70 pb-3;
+    @apply mb-3 flex min-h-14 flex-col gap-3 border-b border-border pb-3;
   }
 
   .detail-command-bar-script {
-    @apply mb-0 min-h-10 border-b-0 pb-0;
+    @apply mb-0;
   }
 
   .detail-command-bar-script :is(.detail-command-primary, .detail-command-actions) {
@@ -3291,6 +3280,16 @@
     @apply relative flex w-full flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end;
   }
 
+  @container meeting-detail (min-width: 28rem) {
+    .detail-command-bar-organize {
+      @apply grid grid-cols-[minmax(0,1fr)_auto] items-center;
+    }
+
+    .detail-command-bar-organize .detail-organize-settings {
+      @apply col-span-full;
+    }
+  }
+
   .detail-secondary-action {
     @apply shrink-0;
   }
@@ -3324,11 +3323,6 @@
 
   .detail-context-menu-wrap {
     @apply relative shrink-0;
-  }
-
-  /* 주요 용어 beside 정리 기준: same height as the criteria controls. */
-  .detail-key-terms-button {
-    @apply h-10 shrink-0 gap-1.5 whitespace-nowrap px-3 text-sm;
   }
 
   .detail-context-menu-button {
@@ -3377,20 +3371,50 @@
     @apply inline-flex items-center rounded-full border border-border/70 bg-surface px-2.5 py-1 text-xs font-semibold text-muted-foreground;
   }
 
-  .detail-context-preview {
-    @apply mb-4 flex flex-col gap-3 rounded-[var(--radius-card)] border border-border/60 bg-surface/60 px-3 py-3 text-sm text-muted-foreground sm:flex-row sm:items-start sm:justify-between;
+  .detail-disclosure {
+    @apply min-w-0 text-sm leading-6 text-muted-foreground;
   }
 
-  .detail-applied-context {
-    @apply mb-3 inline-flex rounded-full border border-border/70 bg-surface px-2.5 py-1 text-xs font-semibold text-muted-foreground;
+  .detail-disclosure > summary {
+    @apply w-fit max-w-full cursor-pointer text-primary;
   }
 
-  .detail-context-title {
-    @apply mb-1 text-sm font-semibold text-foreground;
+  .detail-disclosure > summary:focus-visible {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
+  }
+
+  .detail-organize-settings {
+    @apply m-0 grid min-w-0 gap-2 border-0 border-t border-border pt-3;
+  }
+
+  .detail-organize-settings-controls,
+  .detail-organize-settings-actions {
+    @apply flex min-w-0 flex-wrap items-center gap-2;
+  }
+
+  fieldset.detail-organize-settings-controls {
+    @apply m-0 border-0 p-0;
+  }
+
+  .detail-organize-settings .detail-inline-select {
+    @apply min-w-0 max-w-[22rem];
+  }
+
+  .detail-decision-excerpt {
+    @apply mt-1;
+  }
+
+  .detail-decision-excerpt > blockquote {
+    @apply mx-0 mt-1 mb-2 whitespace-pre-wrap text-foreground;
+  }
+
+  .detail-excerpt-meta {
+    @apply mt-2 flex flex-wrap gap-x-2 text-xs tabular-nums;
   }
 
   .detail-context-tags {
-    @apply flex shrink-0 flex-wrap gap-1.5;
+    @apply mt-2 flex flex-wrap gap-1.5;
   }
 
   .detail-context-tags span {
@@ -3419,24 +3443,19 @@
   }
 
   .detail-report-archived {
-    @apply text-sm leading-6 text-muted-foreground;
+    @apply text-sm leading-6;
   }
 
   .detail-report-outline {
-    @apply grid gap-3 rounded-[var(--radius-card)] border border-border/70 bg-background p-4 text-sm leading-relaxed text-muted-foreground;
-  }
-
-  .detail-report-title {
-    @apply mb-1 text-sm font-semibold text-foreground;
+    @apply grid max-w-3xl gap-3 text-sm leading-relaxed text-muted-foreground;
   }
 
   .detail-report-sections {
-    @apply flex flex-wrap gap-1.5;
+    @apply m-0 grid list-decimal gap-1.5 border-t border-border pt-3 pl-6 text-foreground;
   }
 
-  .detail-report-sections span {
-    @apply rounded-[var(--radius-btn)] px-2 py-0.5 text-xs font-medium text-muted-foreground;
-    background-color: var(--color-neutral-100);
+  .detail-report-sections li::marker {
+    @apply tabular-nums text-muted-foreground;
   }
 
   .detail-report-checklist {
@@ -3456,15 +3475,23 @@
   }
 
   .detail-report-result {
-    @apply grid gap-3;
+    @apply grid max-w-3xl gap-4;
+  }
+
+  .detail-report-document {
+    @apply grid gap-5;
   }
 
   .detail-report-meta {
-    @apply text-sm font-medium text-muted-foreground;
+    @apply m-0 text-xs font-medium text-muted-foreground;
   }
 
   .detail-report-result-section {
-    @apply rounded-[var(--radius-card)] border border-border/70 bg-background p-4;
+    @apply min-w-0;
+  }
+
+  .detail-report-result-section + .detail-report-result-section {
+    @apply border-t border-border pt-5;
   }
 
   .detail-report-result-section .detail-section-heading {
@@ -4223,16 +4250,10 @@
     @apply grid gap-3 rounded-[var(--radius-card)] border p-3 transition-colors md:grid-cols-[8.5rem_1fr];
     background-color: var(--speaker-turn-bg);
     border-color: var(--speaker-turn-border);
-    box-shadow: inset 4px 0 0 var(--speaker-accent);
   }
 
   .speaker-turn:hover {
     background-color: var(--speaker-turn-hover-bg);
-  }
-
-  .speaker-turn-warning {
-    border-color: var(--status-error-border);
-    box-shadow: inset 4px 0 0 var(--status-error-progress);
   }
 
   .speaker-meta {
@@ -4358,10 +4379,6 @@
     border-bottom: 0;
   }
 
-  .script-row.speaker-turn-warning {
-    box-shadow: inset 3px 0 0 var(--status-error-progress);
-  }
-
   .script-meta {
     @apply flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1;
   }
@@ -4407,6 +4424,7 @@
 
   .script-text {
     @apply min-h-0 min-w-0 whitespace-pre-wrap rounded-none px-0 py-0 text-[15px] leading-7;
+    word-break: keep-all;
     overflow-wrap: anywhere;
     background-color: transparent;
   }

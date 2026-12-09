@@ -77,13 +77,14 @@ MODEL_SPECS = [
         key="diarization",
         label="참석자 구분 모델",
         repo_id="pyannote/speaker-diarization-community-1",
-        local_dir="../models",
-        aliases=("../models/speaker-diarization-community-1", "./models/diarization/speaker-diarization-community-1"),
+        local_dir="../models/speaker-diarization-community-1",
+        aliases=("../models", "./models/diarization/speaker-diarization-community-1"),
         marker_files=(
             "config.yaml",
             "embedding/pytorch_model.bin",
             "segmentation/pytorch_model.bin",
             "plda/plda.npz",
+            "plda/xvec_transform.npz",
         ),
         gated=True,
         license_url="https://huggingface.co/pyannote/speaker-diarization-community-1",
@@ -166,6 +167,16 @@ def model_exists(base_dir: str, spec: ModelSpec) -> bool:
     if spec.local_dir.startswith("ollama:"):
         return ollama_model_exists(spec.local_dir.removeprefix("ollama:"))
     return any(path_has_model_payload(path, spec) for path in candidate_paths(base_dir, spec))
+
+
+def resolve_diarization_model_path(base_dir: str, config: Optional[dict] = None) -> Optional[str]:
+    spec = get_model_spec("diarization")
+    paths = candidate_paths(base_dir, spec)
+    configured = (config or {}).get("paths", {}).get("diarization_model")
+    if isinstance(configured, str) and configured.strip():
+        path = resolve_backend_path(base_dir, configured)
+        paths.append(os.path.dirname(path) if os.path.basename(path).lower() == "config.yaml" else path)
+    return next((path for path in paths if os.path.isdir(path) and path_has_model_payload(path, spec)), None)
 
 
 def ollama_model_exists(model_name: str, *, start_server: bool = True) -> bool:
@@ -314,12 +325,18 @@ def _summary_model_status(base_dir: str, config: Optional[dict], *, start_ollama
 def get_model_status(base_dir: str, config: Optional[dict] = None, *, start_ollama: bool = True) -> Dict:
     models = []
     for spec in MODEL_SPECS:
-        installed = model_exists(base_dir, spec)
+        if spec.key == "diarization":
+            diarization_path = resolve_diarization_model_path(base_dir, config)
+            installed = diarization_path is not None
+            path = diarization_path or resolve_backend_path(base_dir, spec.local_dir)
+        else:
+            installed = model_exists(base_dir, spec)
+            path = resolve_model_path(base_dir, spec)
         models.append({
             "key": spec.key,
             "label": spec.label,
             "repo_id": spec.repo_id,
-            "path": resolve_model_path(base_dir, spec),
+            "path": path,
             "installed": installed,
             "required": spec.required,
             "gated": spec.gated,

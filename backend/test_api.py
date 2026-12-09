@@ -598,6 +598,25 @@ class AnalyzeApiTest(unittest.TestCase):
 
         self.assertEqual(resolved, str(upload_path))
 
+    def test_diarization_source_distinguishes_absent_wav_from_recoverable_original(self) -> None:
+        with tempfile.TemporaryDirectory() as work_dir:
+            job_id = "unit_diarization_source"
+            output_dir = Path(work_dir) / "outputs"
+            output_dir.mkdir()
+            config = {"paths": {"temp_dir": work_dir, "output_dir": str(output_dir)}}
+            url = f"/api/outputs/{job_id}/generation-diarization-source"
+            headers = {"Origin": "http://tauri.localhost"}
+            with patch.object(main, "load_config", return_value=config), patch.object(main, "_known_source_roots", return_value=[]):
+                self.assertEqual(self.client.post(url, headers=headers).json(), {"available": None})
+                (output_dir / f"{job_id}_result.json").write_text("{}", encoding="utf-8")
+                self.assertEqual(self.client.post(url, headers=headers, json={"sourceFile": "meeting.mp4"}).json(), {"available": False})
+                paths = build_job_checkpoint_paths(work_dir, job_id)
+                upload = Path(paths.upload_dir) / "source.mp4"
+                upload.parent.mkdir(parents=True)
+                upload.write_bytes(b"video")
+                self.assertEqual(self.client.post(url, headers=headers, json={"sourceFile": "meeting.mp4"}).json(), {"available": True})
+                self.assertFalse(Path(paths.source_wav_path).exists())
+
     def test_diarization_restore_requires_upload_source_filename(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             job_id = "unit_restore_upload_without_filename"
@@ -765,6 +784,7 @@ class AnalyzeApiTest(unittest.TestCase):
             result_path.write_text(json.dumps({
                 "job_id": job_id,
                 "source_file": "meeting.mp4",
+                "stage_elapsed_ms": {"transcript": 74000},
                 "raw_stt_segments": [{"start": 0.0, "end": 5.0, "text": "hello", "speaker": "Speaker"}],
                 "segments": [{"start": 0.0, "end": 5.0, "text": "hello", "speaker": "Speaker"}],
                 "summary": {"generation_status": {}},
@@ -778,8 +798,7 @@ class AnalyzeApiTest(unittest.TestCase):
 
             with (
                 patch.object(main, "load_config", return_value=config),
-                patch.object(main, "model_exists", return_value=True),
-                patch.object(main, "resolve_model_path", return_value=TEST_AUDIO_PATH),
+                patch.object(main, "resolve_diarization_model_path", return_value=TEST_AUDIO_PATH),
                 patch("pipeline.audio_preprocess.convert_to_wav", side_effect=fake_convert),
                 patch("pipeline.chunk_audio.get_wav_duration_seconds", return_value=5.0),
                 patch("pipeline.diarize.diarize_audio", return_value=[{"start": 0.0, "end": 5.0, "speaker": "화자000"}]),
@@ -797,6 +816,9 @@ class AnalyzeApiTest(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             payload = response.json()
             self.assertNotIn("audio", payload["outputs"])
+            self.assertEqual(payload["stage_elapsed_ms"]["transcript"], 74000)
+            self.assertGreaterEqual(payload["stage_elapsed_ms"]["diarization"], 0)
+            self.assertEqual(load_json_checkpoint(result_path)["stage_elapsed_ms"], payload["stage_elapsed_ms"])
             self.assertFalse(Path(paths.source_wav_path).exists())
             state = load_json_checkpoint(paths.state_path)
             self.assertTrue(state["source_wav_deleted"])
@@ -835,8 +857,7 @@ class AnalyzeApiTest(unittest.TestCase):
             with (
                 patch.object(main, "load_config", return_value=config),
                 patch.object(main, "_resolve_job_audio_path", return_value=TEST_AUDIO_PATH),
-                patch.object(main, "model_exists", return_value=True),
-                patch.object(main, "resolve_model_path", return_value=TEST_AUDIO_PATH),
+                patch.object(main, "resolve_diarization_model_path", return_value=TEST_AUDIO_PATH),
                 patch("pipeline.chunk_audio.get_wav_duration_seconds", return_value=5.0),
                 patch("pipeline.diarize.diarize_audio", return_value=[{"start": 0.0, "end": 5.0, "speaker": "SPEAKER_01"}]),
                 patch("pipeline.align_speakers.align_segments_with_speakers", return_value=[
@@ -3227,6 +3248,25 @@ class AnalyzeApiTest(unittest.TestCase):
         self.assertFalse(payload["diarization_generate_during_analysis"])
         self.assertTrue(payload["ready"])
 
+    def test_desktop_model_status_keeps_auto_diarization_on_without_blocking_transcription(self) -> None:
+        with (
+            patch("main.DESKTOP_ACTION_TOKEN", "unit-desktop-token"),
+            patch("main.get_model_status", return_value={"models": [
+                {"key": "stt_faster_whisper", "installed": True, "required": True},
+                {"key": "diarization", "installed": False, "required": True},
+            ]}),
+            patch("main.load_config", return_value={"diarization": {"enabled": True, "generate_during_analysis": True}}),
+            patch("main.get_stt_device_status", return_value={"gpu_usable": False}),
+        ):
+            response = self.client.get("/api/models/status", headers={"X-LMO-Desktop-Action-Token": "unit-desktop-token"})
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["ready"])
+        self.assertTrue(payload["diarization_generate_during_analysis"])
+        self.assertFalse(payload["models"][1]["installed"])
+        self.assertFalse(payload["models"][1]["required"])
+
     def test_model_status_blocks_cuda_when_gpu_is_not_ready(self) -> None:
         fake_status = {
             "models": [
@@ -4189,6 +4229,12 @@ class AnalyzeApiTest(unittest.TestCase):
             main._analysis_previous_config_fingerprint(changed_summary_config),
             main._analysis_compatible_config_fingerprints(base_config),
         )
+        previous_missing_model = copy.deepcopy(changed_summary_config)
+        previous_missing_model["diarization"]["enabled"] = False
+        self.assertIn(
+            main._analysis_config_fingerprint(previous_missing_model),
+            main._analysis_compatible_config_fingerprints(changed_summary_config),
+        )
 
     def test_resume_candidates_accepts_legacy_summary_fingerprint(self) -> None:
         with tempfile.TemporaryDirectory() as work_dir:
@@ -4706,6 +4752,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 "completed_chunk_indices": [0],
                 "resume_supported": True,
                 "diarization_completed": True,
+                "transcript_elapsed_ms": 74000,
             })
             atomic_write_json(os.path.join(checkpoint_paths.stt_dir, "chunk_001.json"), {
                 "chunk_index": 0,
@@ -4728,6 +4775,7 @@ class AnalyzeApiTest(unittest.TestCase):
             })
             atomic_write_json(checkpoint_paths.aligned_segments_path, {
                 "segments": [{"start": 0.0, "end": 1.0, "speaker": "화자000", "text": "hello"}],
+                "diarization_elapsed_ms": 26000,
                 "input_fingerprint": input_fingerprint,
                 "config_fingerprint": config_fingerprint,
                 "segments_fingerprint": segments_fingerprint,
@@ -4759,6 +4807,7 @@ class AnalyzeApiTest(unittest.TestCase):
             self.assertEqual(result["resume"]["mode"], "reused_stt_and_diarization")
             self.assertEqual(result["result_data"]["segments"][0]["speaker"], "화자000")
             self.assertEqual(result["result_data"]["display_segments"][0]["speaker_name"], "화자000")
+            self.assertEqual(result["result_data"]["stage_elapsed_ms"], {"transcript": 74000, "diarization": 26000})
 
     def test_pipeline_returns_resume_fallback_metadata_on_fingerprint_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as work_dir:
@@ -5203,7 +5252,7 @@ class AnalyzeApiTest(unittest.TestCase):
             self.assertTrue(settings["diarization_defer_message"])
             diarize_mock.assert_not_called()
 
-    def test_pipeline_saves_meeting_when_auto_diarization_fails(self) -> None:
+    def test_pipeline_saves_meeting_when_auto_diarization_fails_or_model_is_missing(self) -> None:
         with tempfile.TemporaryDirectory() as work_dir:
             config = {
                 "paths": {
@@ -5243,6 +5292,9 @@ class AnalyzeApiTest(unittest.TestCase):
                 patch("pipeline.export_txt.export_txt"),
             ):
                 result = process_audio_pipeline(TEST_AUDIO_PATH, job_id, config)
+                missing_config = copy.deepcopy(config)
+                missing_config["paths"]["diarization_model"] = ""
+                missing_result = process_audio_pipeline(TEST_AUDIO_PATH, f"{job_id}_missing", missing_config)
 
             settings = result["result_data"]["settings"]
             self.assertTrue(settings["diarization_requested"])
@@ -5252,6 +5304,11 @@ class AnalyzeApiTest(unittest.TestCase):
             self.assertIn("회의록만 저장", settings["diarization_skip_message"])
             self.assertEqual(result["result_data"]["segments"][0]["text"], "hello")
             diarize_mock.assert_called_once()
+            missing_data = missing_result["result_data"]
+            self.assertEqual(missing_data["settings"]["diarization_skip_reason"], "model_not_ready")
+            self.assertTrue(missing_data["settings"]["diarization_requested"])
+            self.assertTrue(missing_data["settings"]["diarization_skipped"])
+            self.assertEqual(missing_data["segments"][0]["text"], "hello")
 
             checkpoint_paths = build_job_checkpoint_paths(config["paths"]["temp_dir"], job_id)
             state = load_json_checkpoint(checkpoint_paths.state_path)
@@ -5296,6 +5353,8 @@ class AnalyzeApiTest(unittest.TestCase):
                 self.assertTrue(partial_result["settings"]["partial"])
                 self.assertEqual(partial_result["source_file"], "원본 회의.mp4")
                 self.assertEqual(partial_result["segments"][0]["text"], "saved first")
+                self.assertGreaterEqual(partial_result["stage_elapsed_ms"]["transcript"], 0)
+                self.assertNotIn("diarization", partial_result["stage_elapsed_ms"])
                 raise RuntimeError("diarization failed after partial save")
 
             with (
@@ -5314,6 +5373,7 @@ class AnalyzeApiTest(unittest.TestCase):
 
             self.assertEqual(result["result_data"]["segments"][0]["text"], "saved first")
             self.assertTrue(result["result_data"]["settings"]["diarization_skipped"])
+            self.assertEqual(set(result["result_data"]["stage_elapsed_ms"]), {"transcript"})
 
     def test_partial_result_endpoint_returns_saved_transcript_for_ui(self) -> None:
         with tempfile.TemporaryDirectory() as work_dir:
@@ -5331,6 +5391,7 @@ class AnalyzeApiTest(unittest.TestCase):
                     "selected_term_glossary_ids": [],
                     "term_glossaries": [],
                     "settings": {"diarization_requested": True, "partial": True},
+                    "stage_elapsed_ms": {"transcript": 74000},
                     "segments": [{"start": 0.0, "end": 5.0, "speaker": "", "text": "saved transcript"}],
                     "display_segments": [{"start": 0.0, "end": 5.0, "speaker": "", "text": "saved transcript"}],
                     "summary": {"title": "중간 저장 테스트", "overview": "대화록 저장 완료"},
@@ -5348,6 +5409,7 @@ class AnalyzeApiTest(unittest.TestCase):
             self.assertEqual(payload["source_file"], "meeting.wav")
             self.assertEqual(payload["segments"][0]["text"], "saved transcript")
             self.assertEqual(payload["display_segments"][0]["text"], "saved transcript")
+            self.assertEqual(payload["stage_elapsed_ms"], {"transcript": 74000})
             self.assertEqual(payload["summary"], "대화록을 저장했습니다. 참석자 구분을 진행하고 있습니다.")
 
             final_path = os.path.join(work_dir, f"{job_id}_result.json")
@@ -5364,6 +5426,7 @@ class AnalyzeApiTest(unittest.TestCase):
                     "segments": [{"start": 0.0, "end": 5.0, "speaker": "SPEAKER_00", "text": "final transcript"}],
                     "display_segments": [{"start": 0.0, "end": 5.0, "speaker": "SPEAKER_00", "text": "final transcript"}],
                     "summary": {"title": "복구 테스트", "overview": "최종 저장 완료"},
+                    "stage_elapsed_ms": {"transcript": 74000, "diarization": 26000},
                 }, handle, ensure_ascii=False)
 
             with patch("main.load_config", return_value={
@@ -5377,6 +5440,7 @@ class AnalyzeApiTest(unittest.TestCase):
             self.assertTrue(recovered_payload["diarization_applied"])
             self.assertEqual(recovered_payload["segments"][0]["text"], "final transcript")
             self.assertEqual(recovered_payload["summary"], "최종 저장 완료")
+            self.assertEqual(recovered_payload["stage_elapsed_ms"], {"transcript": 74000, "diarization": 26000})
 
             missing_job_id = "unit_missing_recoverable_result"
             with patch("main.load_config", return_value={

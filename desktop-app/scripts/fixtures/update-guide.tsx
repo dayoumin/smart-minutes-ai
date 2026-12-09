@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { LocalEngineConnectionContext } from '../../src/LocalEngineConnectionContext';
+import { LocalEngineConnectionContext, useLocalEngineConnection } from '../../src/LocalEngineConnectionContext';
 import type { LocalEngineConnectionContextValue } from '../../src/LocalEngineConnectionContext';
+import { LocalEngineConnectionProvider } from '../../src/LocalEngineConnectionProvider';
 import { UpdateProvider } from '../../src/UpdateProvider';
 import { Settings, type SettingsSection } from '../../src/Settings';
 import { AppDialogProvider } from '../../src/components/common';
@@ -10,7 +11,7 @@ import { useUpdateControls, type SetupSummaryModel } from '../../src/UpdateConte
 import type { WriterStatusRow } from '../../src/writerStatusRow';
 import type { ModelDownloadStatus } from '../../src/modelDownload';
 import { WriterActionRow } from '../../src/WriterActionRow';
-import { createInitialLocalEngineConnection } from '../../src/localEngineConnection';
+import { canUseLocalEngineCapability, createInitialLocalEngineConnection, requiresLocalEngineUpdate } from '../../src/localEngineConnection';
 import type { LocalEngineAuthorizationState } from '../../src/localEngineConnection';
 import { getRuntimeEnvironment } from '../../src/runtimeEnvironment';
 import '../../src/index.css';
@@ -78,4 +79,14 @@ export const Harness = () => {
     </LocalEngineConnectionContext.Provider>;
 };
 
-createRoot(document.getElementById('root')!).render(<Harness />);
+function LiveConnection() {
+    const { snapshot, probeLocalEngine } = useLocalEngineConnection();
+    return <>
+        <button onClick={() => void probeLocalEngine({ userInitiated: true })}>연결 확인</button>
+        <output>{requiresLocalEngineUpdate(snapshot) ? '업데이트 필요'
+            : canUseLocalEngineCapability(snapshot, 'analysis') ? '분석 권한 확인됨' : '연결 확인 중'}</output>
+    </>;
+}
+
+createRoot(document.getElementById('root')!).render(new URLSearchParams(location.search).has('liveConnection')
+    ? <LocalEngineConnectionProvider><LiveConnection /></LocalEngineConnectionProvider> : <Harness />);

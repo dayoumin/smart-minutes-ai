@@ -1528,6 +1528,9 @@ const runDiarizationContinuityScenario = async (browser, width) => {
     }
     same(before, await anchors(), 'completed');
     const completed = await page.evaluate(async id => (await import('/src/meetingRepository.ts')).getMeetingById(id), id);
+    assert.ok(Number.isFinite(completed.analysisStageElapsedMs?.diarization), 'manual runs record elapsed time even with an older engine');
+    const speakerStage = page.locator('.meeting-status-item').filter({ hasText: '참석자 구분' });
+    assert.match(await speakerStage.locator('.meeting-analysis-duration').innerText(), /^소요 /);
     await page.reload({ waitUntil: 'domcontentloaded' });
     await open();
     same(before, await anchors(), 'reopened');
@@ -1535,6 +1538,7 @@ const runDiarizationContinuityScenario = async (browser, width) => {
     assert.deepEqual(reopened.segments, completed.segments);
     assert.equal(reopened.diarizationApplied, true);
     assert.equal(reopened.diarizationDeferred, false);
+    assert.deepEqual(reopened.analysisStageElapsedMs, completed.analysisStageElapsedMs);
     console.log(`ok - on-demand speaker progress, stop choice, completion and reopen stay stable (${width}px)`);
   } catch (error) {
     console.error((await page.locator('body').innerText()).slice(0, 1800));

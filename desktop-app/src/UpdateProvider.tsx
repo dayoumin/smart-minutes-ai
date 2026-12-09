@@ -5,6 +5,7 @@ import { AppToast, Button, IconButton, ProgressBar, StatusBanner, getAppToastHos
 import { UpdateContext, type SetupProgress, type UpdateControls } from './UpdateContext';
 import type { WriterStatusAction, WriterStatusRow } from './writerStatusRow';
 import { useLocalEngineConnection } from './LocalEngineConnectionContext';
+import { requiresLocalEngineUpdate } from './localEngineConnection';
 import { getLocalEngineInstallerNotice, isNewerEngineVersion } from './localEngineRelease';
 import { getDistributionUrl } from './localEngineDistribution';
 import { getRuntimeEnvironment, getTauriInvoke } from './runtimeEnvironment';
@@ -51,7 +52,7 @@ const SetupStepDetail: React.FC<{
 }> = ({ line, actions, allowPrimary, onAction }) => {
     const tone = line?.tone === 'warning' || line?.tone === 'error' ? line.tone : null;
     return <>
-        {line && <p className="mt-1 flex items-start gap-1.5" style={tone ? { color: `var(--status-${tone}-fg)` } : undefined}>
+        {line && <p className="mt-1 flex items-start gap-1.5" style={tone ? { color: tone === 'warning' ? 'var(--status-warning-fg)' : 'var(--status-error-fg)' } : undefined}>
             {line.busy ? <Loader2 size={14} className="mt-1 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                 : tone === 'warning' ? <AlertTriangle size={14} className="mt-1 shrink-0" aria-hidden="true" />
                     : tone === 'error' ? <XCircle size={14} className="mt-1 shrink-0" aria-hidden="true" /> : null}
@@ -177,13 +178,17 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
         };
     }, [checkDesktop]);
 
+    const engineUpdateRequired = !desktop && requiresLocalEngineUpdate(snapshot);
+    const firstInstallDetected = firstEngineInstall && Boolean(snapshot.engineVersion);
     const available = desktop
         ? Boolean(release && installed && isNewerDesktopRelease(release, installed))
-        : Boolean(snapshot.updateRequired || (latestRelease && snapshot.engineVersion
+        : Boolean(engineUpdateRequired || (latestRelease && snapshot.engineVersion
             && isNewerEngineVersion(latestRelease.version, snapshot.engineVersion)));
     const openGuide = useCallback<UpdateControls['openGuide']>((nextPurpose = 'update', options) => {
-        openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        openerScopeRef.current = openerRef.current?.closest('[data-settings-focus-scope]') ?? null;
+        if (!dialogRef.current?.contains(document.activeElement)) {
+            openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            openerScopeRef.current = openerRef.current?.closest('[data-settings-focus-scope]') ?? null;
+        }
         setPurpose(nextPurpose);
         const firstInstall = !desktop && nextPurpose === 'install' && !snapshot.engineVersion;
         setFirstEngineInstall(firstInstall);
@@ -236,7 +241,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
         const version = snapshot.engineVersion;
         if (version && version !== updateInstall.from) {
             setUpdateInstall(null);
-            if (isNewerEngineVersion(version, updateInstall.from)) {
+            if (!engineUpdateRequired && isNewerEngineVersion(version, updateInstall.from)) {
                 setLastUpdate({ from: updateInstall.from, to: version });
                 // An open update guide says the same in place.
                 if (!(open && purpose === 'update')) {
@@ -249,7 +254,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
         const timer = window.setTimeout(() => setUpdateInstall(null),
             Math.max(0, updateInstall.at + UPDATE_INSTALL_WINDOW_MS - Date.now()));
         return () => window.clearTimeout(timer);
-    }, [open, purpose, snapshot.engineVersion, updateInstall]);
+    }, [engineUpdateRequired, open, purpose, snapshot.engineVersion, updateInstall]);
 
     // Settings covers the page and its close button sits where the toast appears: hold the notice until it closes.
     const [settingsOpen, setSettingsOpen] = useState(false);
@@ -305,10 +310,19 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
         return () => document.removeEventListener('keydown', keydown, true);
     }, [close, open]);
 
-    useEffect(() => {
+    const setupConnected = Boolean(setup && setup.stage !== 'connection');
+    const updateFinished = !desktop && purpose === 'update' && !available && Boolean(lastUpdate && lastUpdate.to === snapshot.engineVersion);
+    const showFileDownload = !(firstInstallDetected || (firstEngineInstall && setupConnected)) && !updateFinished;
+    const installerUrl = latestRelease?.downloadUrl
+        ?? getDistributionUrl(import.meta.env.VITE_LOCAL_ENGINE_INSTALLER_URL);
+    const engineUpdateUrl = latestRelease?.downloadUrl
+        ?? getDistributionUrl(import.meta.env.VITE_LOCAL_ENGINE_UPDATE_URL);
+    const downloadUrl = !showFileDownload ? undefined : desktop ? (available ? release?.downloadUrl : undefined)
+        : purpose === 'install' ? installerUrl : available ? engineUpdateUrl : undefined;
+
+    useLayoutEffect(() => {
         if (!open) return;
-        // An authorization change invalidates the old check and its download consent.
-        // Start unknown again; otherwise an aborted check can leave the button locked.
+        // A change of authorization or file invalidates the old check and download consent.
         guideEpochRef.current += 1;
         downloadRequestRef.current?.abort();
         downloadRequestRef.current = null;
@@ -319,7 +333,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
         setActivity({ busy: false, verified: false });
         setMessage('');
         // Showing recovery guidance must not initiate a loopback permission prompt.
-        if (!desktop && snapshot.authorization !== 'authenticated') return;
+        if (!downloadUrl || (!desktop && snapshot.authorization !== 'authenticated')) return;
         const controller = new AbortController();
         const check = async () => {
             setActivityChecking(true);
@@ -333,18 +347,12 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
         void check();
         const timer = window.setInterval(() => void check(), 15_000);
         return () => { controller.abort(); window.clearInterval(timer); };
-    }, [desktop, firstEngineInstall, open, snapshot.authorization]);
+    }, [desktop, downloadUrl, open, snapshot.authorization]);
 
     useEffect(() => {
         if (busy) { manualCheckRef.current = false; setManuallyChecked(false); }
     }, [busy]);
 
-    const installerUrl = latestRelease?.downloadUrl
-        ?? getDistributionUrl(import.meta.env.VITE_LOCAL_ENGINE_INSTALLER_URL);
-    const engineUpdateUrl = latestRelease?.downloadUrl
-        ?? getDistributionUrl(import.meta.env.VITE_LOCAL_ENGINE_UPDATE_URL);
-    const downloadUrl = desktop ? (available ? release?.downloadUrl : undefined)
-        : purpose === 'install' ? installerUrl : available ? engineUpdateUrl : undefined;
     const installerNotice = !desktop && downloadUrl
         ? getLocalEngineInstallerNotice(latestRelease, import.meta.env.VITE_LOCAL_ENGINE_TEST_RELEASE === 'true') : undefined;
     const showEngineVersions = purpose === 'update' && snapshot.engineVersion && latestRelease
@@ -414,7 +422,6 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
     };
 
     // First-install checklist: download → install and connect → models, following the writer's own status row.
-    const setupConnected = Boolean(setup && setup.stage !== 'connection');
     const showModelSetup = firstEngineInstall && setupConnected;
     const setupDone = Boolean(setup && isSetupDone(setup) && !speechTransferInProgress);
     const speechModelAction = setup?.actions.find(action => action.kind === 'speech-model');
@@ -438,14 +445,19 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
             : '모델을 받았습니다. 분석 준비 상태를 확인하고 있습니다.')
             : speechStatus?.status === 'failed' ? speechStatus.message || '모델을 받지 못했습니다. 다시 시도해 주세요.'
                 : speechStatus?.status === 'cancelled' ? '중지됨' : speechPending ? '다운로드를 요청하고 있습니다.' : '');
-    const downloadDone = downloadStarted || setupConnected;
-    const rowSetupActions = (setup?.actions ?? []).filter(action => action.kind !== 'download' && action.kind !== 'update');
+    const downloadDone = downloadStarted || setupConnected || firstInstallDetected;
+    const rowSetupActions = (setup?.actions ?? []).filter(action => action.kind !== 'download'
+        && (action.kind !== 'update' || (firstInstallDetected && engineUpdateRequired)));
     const setupRetry: WriterStatusAction | null = setup && !setup.busy && SETUP_RETRY_STATES.has(setup.state)
         && !rowSetupActions.some(action => IN_PLACE_SETUP_ACTIONS.has(action.kind))
         ? { kind: setup.stage === 'connection' ? 'probe' : 'recheck-engine', label: '다시 확인' }
         : null;
     const setupActions = setupRetry ? [...rowSetupActions, setupRetry] : rowSetupActions;
     const runSetupAction = useCallback((action: WriterStatusAction) => {
+        if (action.kind === 'update') {
+            openGuide('update');
+            return;
+        }
         const run = setupActionRef.current;
         if (!run) return;
         // A connection check stays in the checklist (the browser may ask for access); anything else opens its own screen.
@@ -455,16 +467,12 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
         }
         close();
         window.requestAnimationFrame(() => run(action));
-    }, [close]);
+    }, [close, openGuide]);
     // The device controls explain GPU availability where the user can change the setting.
     const showDeviceSettings = setup?.state === 'gpu-unavailable' && setupActions.some(action => action.kind === 'device');
     const setupLine = setup && setup.state !== 'intro' && !showDeviceSettings && setup.title ? setup : null;
     const setupLiveText = !firstEngineInstall ? '' : setupDone ? `${SETUP_READY_TITLE}. ${SETUP_READY_MESSAGE}`
         : setupLine ? [setupLine.title, setupLine.message].filter(Boolean).join(' ') : '';
-    // Also after reopening the guide (which resets downloadStarted): the toast was skipped because this says it.
-    const updateFinished = !desktop && purpose === 'update' && lastUpdate?.to === snapshot.engineVersion;
-    // Once the engine is installed, the checklist leaves file downloads to the update guide.
-    const showFileDownload = !(firstEngineInstall && (setupConnected || snapshot.engineVersion)) && !updateFinished;
 
     // A step that finishes removes its button; keep focus inside the dialog instead of losing it to the page.
     useEffect(() => {
@@ -475,7 +483,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
         if (setupCompleteButtonRef.current && (focusOutside || document.activeElement === dialog)) {
             setupCompleteButtonRef.current.focus();
         } else if (focusOutside) dialog.focus();
-    }, [open, setup, setupDone, speechVerifying, speechRetryAfterVerification, summaryModel]);
+    }, [open, setup, setupDone, showFileDownload, speechVerifying, speechRetryAfterVerification, summaryModel]);
 
     const controls = useMemo(() => ({ available, openGuide, guideOpen: open, setupGuideOpen: guideShowsSetup, updateInstalling: Boolean(updateInstall), reportSetup }),
         [available, guideShowsSetup, open, openGuide, reportSetup, updateInstall]);
@@ -487,14 +495,14 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
             if (event.target === event.currentTarget) close();
         }}>
             <div ref={dialogRef} className={showModelSetup ? "local-engine-pairing-dialog max-h-[85vh] max-w-xl overflow-y-auto" : "local-engine-pairing-dialog max-h-[85vh] overflow-y-auto"} role="dialog" aria-modal="true"
-                aria-labelledby="update-guide-title" aria-describedby="update-guide-description" tabIndex={-1}>
+                aria-labelledby="update-guide-title" aria-describedby={firstEngineInstall ? undefined : 'update-guide-description'} tabIndex={-1}>
                 <div className="local-engine-pairing-header">
                     <h3 id="update-guide-title">{title}</h3>
                     <IconButton aria-label={purpose === 'install' ? '설치 안내 닫기' : '업데이트 안내 닫기'} icon={<X size={18} />} onClick={close} />
                 </div>
                 <div className="mt-4 space-y-3 text-sm leading-6">
-                    <p id="update-guide-description" className={showModelSetup ? "sr-only" : undefined}>{desktop ? '받은 업데이트 패키지는 직접 적용해 주세요.'
-                        : firstEngineInstall ? '설치부터 분석 준비까지 차례로 안내합니다.' : '기존 회의록·설정·모델은 유지됩니다.'}</p>
+                    {!firstEngineInstall && <p id="update-guide-description">{desktop ? '받은 업데이트 패키지는 직접 적용해 주세요.'
+                        : '기존 회의록·설정·모델은 유지됩니다.'}</p>}
                     {firstEngineInstall && <>
                         {setupConnected ? <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" aria-label="처음 준비 단계">
                             <li className="flex items-center gap-1.5"><CheckCircle2 size={15} className="text-[var(--status-success-fg)]" aria-hidden="true" />설치 파일 받기<span className="sr-only"> 완료</span></li>
@@ -510,7 +518,12 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
                                 </>}
                             </SetupStep>
                             <SetupStep status={downloadDone ? 'current' : 'pending'} title="설치하고 연결하기">
-                                <p>받은 파일을 실행해 설치한 뒤 이 창의 ‘연결 확인’을 눌러 주세요. {confirmInstallation && '창을 닫았다면 작성 화면의 ‘설치 완료’를 눌러 주세요. '}Chrome이 물으면 ‘허용’을 눌러 주세요.</p>
+                                <ol className="list-decimal space-y-1 pl-5">
+                                    <li>받은 설치 파일을 실행해 주세요.</li>
+                                    <li>설치가 끝나면 이 창에서 <strong>연결 확인</strong>을 눌러 주세요.</li>
+                                </ol>
+                                {confirmInstallation && <p>이 창을 닫았다면 작성 화면에서 <strong>설치 완료</strong>를 눌러 주세요.</p>}
+                                <p>Chrome에서 연결 권한을 요청하면 <strong>허용</strong>을 눌러 주세요.</p>
                                 <details>
                                     <summary>Windows 보안 경고</summary>
                                     <p>받은 사이트와 파일을 확인하세요. 회사 PC라면 관리자에게 문의하세요.</p>
@@ -567,7 +580,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
                         </ol>
                         <p>기존 회의록·설정·모델을 유지하는 업데이트 패키지를 사용합니다. 다른 PC에서 처음 시작할 때는 신규 설치 패키지가 필요합니다.</p>
                     </> : !firstEngineInstall && <>
-                        {purpose === 'update' && <p>{snapshot.updateRequired
+                        {purpose === 'update' && <p>{engineUpdateRequired
                             ? '새 분석을 시작하려면 업데이트가 필요합니다.'
                             : available ? '새 버전이 있습니다. 현재 작업을 마친 뒤 업데이트할 수 있습니다.'
                             : updateFinished && lastUpdate

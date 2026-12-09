@@ -1,3 +1,4 @@
+import { selectOrganizeView } from './meetingDetailUi.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import net from 'node:net';
@@ -177,13 +178,13 @@ const runTopicChipScenario = async (browser, width) => {
     assert.deepEqual(await chips.allTextContents(), ['어획량 감소와 수온', '음향 장비 교정'], 'summary chips should use deduplicated topic section titles');
 
     // Visit the topic sections once so their nodes unmount before the chip is used.
-    await page.getByRole('tab', { name: '주제별 정리', exact: true }).click();
+    await selectOrganizeView(page, 'topics');
     await page.locator('#organize-mode-panel-topics').waitFor();
-    await page.getByRole('tab', { name: '전체 요약', exact: true }).click();
+    await selectOrganizeView(page, 'summary');
     await page.locator('.summary-topic-list').getByRole('button', { name: '음향 장비 교정' }).click();
 
     await page.waitForFunction(() => document.activeElement?.classList.contains('topic-section-heading'));
-    assert.equal(await page.getByRole('tab', { name: '주제별 정리', exact: true }).getAttribute('aria-selected'), 'true');
+    assert.equal(await page.locator('#organize-view-title').textContent(), '주제별 정리');
     assert.equal(await page.evaluate(() => document.activeElement?.textContent), '음향 장비 교정', 'focus should move to the opened topic heading');
     const sectionInViewport = await page.evaluate(() => {
       const heading = document.activeElement;
@@ -372,17 +373,17 @@ const runErrorPlacementScenario = async browser => {
     const organizeStatus = page.locator('#meeting-detail-panel-summary .detail-report-status');
     await organizeStatus.waitFor({ timeout: 10000 });
     const statusTop = () => organizeStatus.evaluate(element => Math.round(element.getBoundingClientRect().top));
-    const selectLeft = () => page.getByLabel('이번 정리 기준 선택').evaluate(element => Math.round(element.getBoundingClientRect().left));
+    const settingsLeft = () => page.getByRole('button', { name: '정리 설정', exact: true }).evaluate(element => Math.round(element.getBoundingClientRect().left));
     const organizeTabTop = await tabListTop();
     const statusTopBefore = await statusTop();
-    const selectLeftBefore = await selectLeft();
+    const settingsLeftBefore = await settingsLeft();
     assert.equal((await organizeStatus.innerText()).trim(), '', 'nothing to report before 정리 starts');
 
     await page.getByRole('button', { name: '전체 요약 정리', exact: true }).click();
     await organizeStatus.getByText('전체 요약을 정리하는 중입니다.', { exact: true }).waitFor({ timeout: 10000 });
     await page.locator('#organize-mode-panel-summary').getByText('전체 요약이 아직 없습니다.', { exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByText('정리를 실행해 주세요.', { exact: false }).count(), 0, 'no instruction to run 정리 while it runs');
-    assert.equal(await selectLeft(), selectLeftBefore, '정리 → 정리 중 must not push the select beside it');
+    assert.equal(await settingsLeft(), settingsLeftBefore, '정리 → 정리 중 must not push the settings trigger');
 
     releaseSummary();
     await organizeStatus.getByText('전체 요약을 만들지 못했습니다. 잠시 뒤 다시 정리해 주세요.', { exact: true }).waitFor({ timeout: 10000 });
@@ -391,7 +392,7 @@ const runErrorPlacementScenario = async browser => {
     assert.equal(await page.getByText('Ollama request failed', { exact: false }).count(), 0, 'raw engine text must not reach the screen');
     assert.equal(await tabListTop(), organizeTabTop, 'the failure must not push the tabs');
     assert.equal(await statusTop(), statusTopBefore, 'the reserved line keeps the body in place');
-    assert.equal(await selectLeft(), selectLeftBefore, 'the select stays in place after the run');
+    assert.equal(await settingsLeft(), settingsLeftBefore, 'the settings trigger stays in place after the run');
 
     // A run that fails while another tab is open says so once in a toast; its line keeps the failure.
     summaryGate = new Promise(resolve => { releaseSummary = resolve; });
@@ -564,7 +565,16 @@ const runSummaryReviewScenario = async (browser, width) => {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   const page = await context.newPage();
   await installBaseRoutes(page);
-  const meeting = { ...topicMeeting, id: 'summary-review', title: '회의 요약 확인 안내' };
+  const decision = '장비 점검을 다음 달 첫 주에 시작합니다.';
+  const decisionTranscript = [
+    { start: '00:00:08', end: '00:00:18', speaker: 'SPEAKER_00', text: `일정을 확정했습니다. ${decision}` },
+    { start: '00:00:20', end: '00:00:23', speaker: 'SPEAKER_01', text: '미승인. 추가 논의가 필요합니다.' },
+  ];
+  const meeting = {
+    ...topicMeeting, id: 'summary-review', title: '결정사항 대화록 확인',
+    decisions: [decision, '요약에서만 쓰인 문장입니다.', '승인.'],
+    segments: decisionTranscript, displaySegments: decisionTranscript,
+  };
   const empty = { ...baseMeeting, id: 'summary-review-empty', title: '정리 전 회의록', summary: '', generationStatus: {} };
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
@@ -573,34 +583,38 @@ const runSummaryReviewScenario = async (browser, width) => {
     await openMeeting(page, meeting.title);
     const openOrganize = () => page.getByRole('tab', { name: '기록 정리', exact: true }).click();
     await openOrganize();
-    const note = page.getByLabel('AI 요약 확인 안내', { exact: true });
-    await note.getByText('AI가 정리한 내용에는 누락이나 잘못된 해석이 있을 수 있습니다. 중요한 내용은 대화록과 대조해 주세요.', { exact: true }).waitFor();
-    const tab = page.getByRole('tab', { name: '전체 요약', exact: true });
-    const initialY = (await tab.boundingBox()).y;
-    for (const name of ['주제별 정리', '참석자별 정리', '전체 요약']) {
-      await page.getByRole('tab', { name, exact: true }).click();
-      assert.equal(await note.count(), 1);
-      assert(await note.isVisible());
-      assert(Math.abs((await tab.boundingBox()).y - initialY) <= 1, 'persistent controls should stay in place');
-      assert(await note.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'review guidance must wrap within its work surface');
+    const heading = page.locator('#organize-view-title');
+    assert.equal(await heading.textContent(), '전체 요약');
+    const initialY = (await heading.boundingBox()).y;
+    for (const [view, name] of [['topics', '주제별 정리'], ['speakers', '참석자별 정리'], ['summary', '전체 요약']]) {
+      await selectOrganizeView(page, view);
+      assert.equal(await heading.textContent(), name);
+      assert.equal(await page.getByText(/AI가 정리한 내용에는/).count(), 0);
+      assert.equal(await page.getByRole('button', { name: '대화록 확인', exact: true }).count(), 0);
+      assert(Math.abs((await heading.boundingBox()).y - initialY) <= 1, 'persistent controls should stay in place');
     }
+    const excerpt = page.locator('.detail-decision-excerpt');
+    assert.equal(await excerpt.count(), 1, 'only the literal match offers a transcript excerpt');
+    await excerpt.locator('summary').focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await excerpt.locator('blockquote strong').textContent(), decision);
+    assert(await excerpt.getByText('00:00:08').isVisible());
     if (process.env.SUMMARY_REVIEW_SCREENSHOTS) {
       await mkdir(process.env.SUMMARY_REVIEW_SCREENSHOTS, { recursive: true });
       await page.screenshot({ path: `${process.env.SUMMARY_REVIEW_SCREENSHOTS}/summary-review-${width}.png` });
     }
-    await note.getByRole('button', { name: '대화록 확인', exact: true }).focus();
     await page.keyboard.press('Enter');
-    const scriptTab = page.getByRole('tab', { name: '대화록', exact: true });
-    await page.waitForFunction(() => document.activeElement?.id === 'meeting-detail-tab-script');
-    assert.equal(await scriptTab.getAttribute('aria-selected'), 'true');
+    assert.equal(await excerpt.locator('blockquote').isVisible(), false);
+    await selectOrganizeView(page, 'speakers');
     await openMeeting(page, empty.title);
     await openOrganize();
-    assert(await note.isVisible(), 'guidance should remain before the first summary is generated');
+    assert.equal(await heading.textContent(), '전체 요약', 'a different record starts with the overall summary');
+    assert.equal(await page.locator('.detail-organize-footer .detail-download-control').count(), 0, 'an empty record has no save action');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await openMeeting(page, meeting.title);
     await openOrganize();
-    assert(await note.isVisible(), 'saved summaries should retain the guidance on reopen');
-    console.log(`ok - summary guidance, keyboard transcript review, reopen and stable controls at ${width}px`);
+    assert.equal(await excerpt.locator('blockquote').isVisible(), false, 'reopening starts with the excerpt collapsed');
+    console.log(`ok - optional decision excerpt, empty record actions and stable controls at ${width}px`);
   } finally {
     await context.close();
   }
@@ -644,9 +658,19 @@ const runProductionDetailScenario = async (browser, width) => {
       const status = document.querySelector('.meeting-analysis-status');
       const text = document.querySelector('.script-text');
       const row = document.querySelector('.script-row');
+      const metadata = [...document.querySelectorAll('.meeting-meta-item')].map(item => {
+        const label = item.querySelector('dt');
+        const value = item.querySelector('dd');
+        return {
+          name: label.textContent.trim(),
+          stacked: Math.round(value.getBoundingClientRect().top) >= Math.round(label.getBoundingClientRect().bottom),
+          inset: parseFloat(getComputedStyle(value).paddingInlineStart),
+        };
+      });
       return { statusOverflow: status.scrollHeight - status.clientHeight,
         textRatio: text.getBoundingClientRect().width / row.getBoundingClientRect().width,
-        documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+        documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        metadata };
     });
     if (process.env.DETAIL_SCREENSHOTS) {
       await mkdir(process.env.DETAIL_SCREENSHOTS, { recursive: true });
@@ -655,6 +679,14 @@ const runProductionDetailScenario = async (browser, width) => {
     if (!process.env.DETAIL_BASELINE) {
       assert.ok(metrics.statusOverflow <= 1, 'durable processing guidance must not need a nested scrollbar');
       assert.ok(metrics.documentOverflow <= 0, 'detail must fit the desktop viewport');
+      for (const name of ['일시', '회의 목적', '참석자', '원본 파일']) {
+        const row = metrics.metadata.find(item => item.name === name);
+        assert.ok(row, `${name} is present`);
+        assert.equal(row.inset, row.stacked ? 16 : 0, `${name} indents its value when stacked`);
+      }
+      for (const name of ['음성', '처리 상태']) {
+        assert.equal(metrics.metadata.find(item => item.name === name)?.inset, 0, `${name} controls keep their alignment`);
+      }
       if (width >= 1440) assert.ok(metrics.textRatio >= 0.60, 'speech should own at least 60% of a wide transcript row');
       const edit = page.getByRole('button', { name: '편집', exact: true });
       const rename = page.getByRole('button', { name: '참석자 이름 변경', exact: true });

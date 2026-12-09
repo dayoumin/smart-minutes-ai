@@ -1,3 +1,4 @@
+import { selectOrganizeView } from './meetingDetailUi.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import net from 'node:net';
@@ -269,22 +270,18 @@ const run = async () => {
     await page.getByLabel('참석자01 대화록 수정').fill('사용자가 수정 중인 대화록입니다.');
 
     await page.locator('.tab-list').getByRole('tab', { name: '기록 정리' }).click();
-    const organizeModes = page.locator('.detail-mode-switch');
-    const summaryMode = organizeModes.getByRole('tab', { name: '전체 요약', exact: true });
-    await summaryMode.focus();
-    await summaryMode.press('End');
-    assert.equal(await organizeModes.getByRole('tab', { name: '참석자별 정리', exact: true }).getAttribute('aria-selected'), 'true');
-    await page.keyboard.press('Home');
-    assert.equal(await summaryMode.getAttribute('aria-selected'), 'true');
-    await summaryMode.press('ArrowRight');
-    assert.equal(await organizeModes.getByRole('tab', { name: '주제별 정리', exact: true }).getAttribute('aria-selected'), 'true');
-    assert.equal(await organizeModes.locator('[role="tab"][tabindex="0"]').count(), 1);
+    const organizeViewTitle = page.locator('#organize-view-title');
+    assert.equal(await organizeViewTitle.textContent(), '전체 요약');
+    await selectOrganizeView(page, 'speakers');
+    assert.equal(await organizeViewTitle.textContent(), '참석자별 정리');
+    await selectOrganizeView(page, 'topics');
+    assert.equal(await organizeViewTitle.textContent(), '주제별 정리');
     await page.locator('button.detail-action-button[aria-label="주제별 정리"]').click();
     await page.getByText(guardMessage).waitFor({ timeout: 10000 });
 
     await page.getByRole('button', { name: '기록 정리 HWPX 파일을 다운로드 폴더에 저장' }).click();
     await page.locator('.detail-download-popover-actions').getByRole('button').last().click();
-    await page.getByText(downloadGuardMessage).waitFor({ timeout: 10000 });
+    await page.locator('.detail-organize-footer').getByRole('alert').getByText(downloadGuardMessage).waitFor({ timeout: 10000 });
     assert.equal(
       apiCalls.some(call => call.includes('/api/export-record/')),
       false,
@@ -300,7 +297,7 @@ const run = async () => {
       const firstSummary = id !== meetingId;
       if (firstSummary) await page.getByText('첫 요약 시뮬레이션', { exact: true }).first().click();
       await page.locator('.tab-list').getByRole('tab', { name: '기록 정리' }).click();
-      await page.locator('.detail-mode-switch').getByRole('tab', { name: '전체 요약' }).click();
+      await selectOrganizeView(page, 'summary');
       await page.getByRole('button', { name: '전체 요약 정리' }).click();
       await page.getByText(staleSummaryMessage).waitFor({ timeout: 10000 });
       assert.equal(await page.getByRole('button', { name: '전체 요약 정리' }).isEnabled(), true);

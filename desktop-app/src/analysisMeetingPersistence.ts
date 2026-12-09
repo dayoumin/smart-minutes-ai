@@ -32,6 +32,7 @@ export interface AnalyzeResult {
     completedAudioSeconds?: number;
     transcript_ready?: boolean;
     transcriptReady?: boolean;
+    stage_elapsed_ms?: MeetingRecord['analysisStageElapsedMs'] | null;
     summary?: string;
     segments?: MeetingSegment[];
     display_segments?: MeetingSegment[];
@@ -306,6 +307,9 @@ const mergeRecoveredMeeting = (record: MeetingRecord, matches: MeetingRecord[]):
             sourceFile: userEdited.sourceFile || existing.sourceFile || incomingRecord.sourceFile,
             sourceFileMetadata: incomingRecord.sourceFileMetadata ?? existing.sourceFileMetadata,
             analysisElapsedMs: incomingRecord.analysisElapsedMs ?? existing.analysisElapsedMs,
+            analysisStageElapsedMs: incomingRecord.analysisStageElapsedMs && existing.analysisStageElapsedMs
+                ? { ...existing.analysisStageElapsedMs, ...incomingRecord.analysisStageElapsedMs }
+                : incomingRecord.analysisStageElapsedMs ?? existing.analysisStageElapsedMs,
             analysisNotes: incomingRecord.analysisNotes ?? existing.analysisNotes,
             speakerLabels: Object.keys(userEdited.speakerLabels || {}).length > 0
                 ? userEdited.speakerLabels
@@ -379,6 +383,7 @@ export const meetingRecordFromSavedAnalysis = (
     displaySegments: data.displaySegments || data.display_segments || [],
     speakerLabels: {},
     sourceFile: data.source_file || draft.sourceFilename,
+    analysisStageElapsedMs: data.stage_elapsed_ms ?? undefined,
     jobId: data.job_id || draft.jobId,
     topics: data.topics || [],
     topicSections: data.topicSections || data.topic_sections || [],

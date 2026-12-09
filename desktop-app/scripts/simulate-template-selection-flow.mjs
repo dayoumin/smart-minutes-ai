@@ -298,33 +298,36 @@ const run = async () => {
     await page.getByText('템플릿 선택 검증 회의록').first().click();
     await page.getByText('LMO 위해성 평가와 심사 의견을 검토했습니다.').waitFor({ timeout: 10000 });
     await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
-    await page.getByLabel('이번 정리 기준 선택', { exact: true }).waitFor({ timeout: 10000 });
-    await page.getByRole('tab', { name: '전체 요약', exact: true }).waitFor({ timeout: 10000 });
+    const organizeSettings = page.getByRole('button', { name: '정리 설정', exact: true });
+    const openOrganizeSettings = async () => {
+      if (await organizeSettings.getAttribute('aria-expanded') !== 'true') await organizeSettings.click();
+    };
+    await page.getByRole('heading', { name: '전체 요약', exact: true }).waitFor({ timeout: 10000 });
     const organizeCommandLayout = await page.locator('#meeting-detail-panel-summary .detail-command-bar').evaluate(bar => {
       const primary = bar.querySelector('.detail-command-primary')?.getBoundingClientRect();
       const actions = bar.querySelector('.detail-command-actions')?.getBoundingClientRect();
-      return { primaryTop: primary?.top ?? 0, actionsTop: actions?.top ?? 0 };
+      return { primaryRight: primary?.right ?? 0, actionsLeft: actions?.left ?? 0 };
     });
-    assert.ok(organizeCommandLayout.actionsTop > organizeCommandLayout.primaryTop, '1280px summary controls should use the content-width two-row layout');
+    assert.ok(organizeCommandLayout.actionsLeft >= organizeCommandLayout.primaryRight, '1280px summary title and actions fit on one row');
     assert.equal(await page.getByRole('button', { name: '전체 요약 정리' }).evaluate(button => button.classList.contains('detail-action-button-primary')), true);
     assert.equal(await page.getByLabel('후속 산출물 형식 선택').count(), 0);
     assert.equal(await page.getByText('대화 보관용 회의록').count(), 0);
 
     const contextSelect = page.getByLabel('이번 정리 기준 선택', { exact: true });
+    assert.equal(await contextSelect.count(), 0);
+    await openOrganizeSettings();
     assert.equal(await contextSelect.inputValue(), 'general');
     assert.equal(await page.getByLabel('선택한 정리 기준 설명').count(), 0);
 
-    await page.getByRole('button', { name: '정리 기준 관리', exact: true }).click();
-    const initialContextMenu = page.getByRole('menu', { name: '정리 기준 관리', exact: true });
-    await initialContextMenu.waitFor({ timeout: 10000 });
-    await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'menuitem' && document.activeElement?.textContent?.includes('추가'));
-    await initialContextMenu.getByRole('menuitem', { name: '추가', exact: true }).click();
+    const options = page.getByRole('group', { name: '정리 설정', exact: true });
+    await options.getByRole('button', { name: '기준 추가', exact: true }).click();
     const contextDialog = page.getByRole('dialog', { name: '정리 맥락 추가' });
     await page.getByPlaceholder('예: LMO 심사 회의, 월간 사업 점검').fill('이사회 보고');
     await page.getByPlaceholder('예: 심사 안건, 위해성 평가 쟁점, 보완 요청, 결정사항을 중심으로 정리한다.').fill('보고 안건, 의사결정 배경, 후속 조치 중심으로 간결하게 정리한다.');
     await contextDialog.getByRole('button', { name: '저장', exact: true }).click();
+    await openOrganizeSettings();
     const contextDescription = page.getByLabel('선택한 정리 기준 설명');
-    await contextDescription.getByText('이번 정리 기준: 이사회 보고', { exact: true }).waitFor({ timeout: 10000 });
+    await contextDescription.getByText('정리 기준 설명', { exact: true }).click();
     await contextDescription.getByText('보고 안건, 의사결정 배경, 후속 조치 중심으로 간결하게 정리한다.').waitFor({ timeout: 10000 });
     const customContextId = await contextSelect.inputValue();
     assert.equal(customContextId.startsWith('custom-context-'), true);
@@ -345,21 +348,19 @@ const run = async () => {
     await page.getByText('템플릿 선택 검증 회의록').first().click();
     await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
     const refreshedContextSelect = page.getByLabel('이번 정리 기준 선택', { exact: true });
+    await openOrganizeSettings();
     await refreshedContextSelect.waitFor({ timeout: 10000 });
     assert.equal(await refreshedContextSelect.inputValue(), customContextId);
 
-    await page.getByRole('button', { name: '정리 기준 관리', exact: true }).click();
-    const contextMenu = page.getByRole('menu', { name: '정리 기준 관리', exact: true });
-    await contextMenu.waitFor({ timeout: 10000 });
-    await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'menuitem' && document.activeElement?.textContent?.includes('추가'));
-    await page.keyboard.press('ArrowDown');
-    await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'menuitem' && document.activeElement?.textContent?.includes('변경'));
+    await refreshedContextSelect.focus();
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '기준 추가');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.activeElement?.id === 'context-template-menu-button');
-    assert.equal(await page.getByRole('menu', { name: '정리 기준 관리', exact: true }).count(), 0);
+    assert.equal(await options.count(), 0);
 
-    await page.getByRole('button', { name: '정리 기준 관리', exact: true }).click();
-    await page.getByRole('menuitem', { name: '변경', exact: true }).click();
+    await openOrganizeSettings();
+    await options.getByRole('button', { name: '기준 변경', exact: true }).click();
     const editContextDialog = page.getByRole('dialog', { name: '정리 맥락 수정' });
     await editContextDialog.locator('textarea').fill('수정된 보고 안건과 후속 조치 중심으로 정리한다.');
     await editContextDialog.getByRole('button', { name: '저장', exact: true }).click();
@@ -392,19 +393,21 @@ const run = async () => {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByText('템플릿 선택 검증 회의록').first().click();
     await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
+    await openOrganizeSettings();
     await page.getByLabel('이번 정리 기준 선택', { exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByLabel('이번 정리 기준 선택', { exact: true }).inputValue(), customContextId);
 
-    await page.getByRole('button', { name: '정리 기준 관리', exact: true }).click();
-    await page.getByRole('menuitem', { name: '삭제', exact: true }).click();
+    await openOrganizeSettings();
+    await options.getByRole('button', { name: '기준 삭제', exact: true }).click();
     const deleteDialog = page.getByRole('dialog', { name: '정리 맥락 삭제' });
     await deleteDialog.getByText('이사회 보고', { exact: true }).waitFor({ timeout: 10000 });
     await deleteDialog.getByRole('button', { name: '취소', exact: true }).click();
     assert.equal(await page.getByRole('dialog', { name: '정리 맥락 삭제' }).count(), 0);
+    await openOrganizeSettings();
     assert.equal((await contextSelect.inputValue()).startsWith('custom-context-'), true);
 
-    await page.getByRole('button', { name: '정리 기준 관리', exact: true }).click();
-    await page.getByRole('menuitem', { name: '삭제', exact: true }).click();
+    await openOrganizeSettings();
+    await options.getByRole('button', { name: '기준 삭제', exact: true }).click();
     await page.getByRole('dialog', { name: '정리 맥락 삭제' }).getByRole('button', { name: '삭제', exact: true }).click();
     await page.waitForFunction(async ({ meetingId }) => {
       const request = indexedDB.open('MeetingHistoryDB', 2);
@@ -421,6 +424,7 @@ const run = async () => {
       db.close();
       return record?.selectedContextTemplateId === 'general';
     }, { meetingId }, { timeout: 10000 });
+    await openOrganizeSettings();
     assert.equal(await contextSelect.inputValue(), 'general');
     assert.equal(await page.getByLabel('선택한 정리 기준 설명').count(), 0);
     await page.getByText('정리 맥락을 삭제했습니다.', { exact: true }).waitFor({ timeout: 10000 });
@@ -444,13 +448,14 @@ const run = async () => {
         && record?.transcriptEditMeta?.topicSectionsOutdated === false
         && record?.transcriptEditMeta?.speakerContextOutdated === false;
     }, { meetingId, customContextId }, { timeout: 10000 });
+    await openOrganizeSettings();
     await page.waitForFunction(value => document.querySelector('select[aria-label="이번 정리 기준 선택"]')?.value === value, customContextId);
     assert.equal(await contextSelect.inputValue(), customContextId);
-    await contextDescription.getByText('이번 정리 기준: 이사회 보고', { exact: true }).waitFor({ timeout: 10000 });
+    await contextDescription.getByText('정리 기준 설명', { exact: true }).waitFor({ timeout: 10000 });
     await page.getByText('정리 맥락을 복원했습니다.', { exact: true }).waitFor({ timeout: 10000 });
 
-    await page.getByRole('button', { name: '정리 기준 관리', exact: true }).click();
-    await page.getByRole('menuitem', { name: '삭제', exact: true }).click();
+    await openOrganizeSettings();
+    await options.getByRole('button', { name: '기준 삭제', exact: true }).click();
     await page.getByRole('dialog', { name: '정리 맥락 삭제' }).getByRole('button', { name: '삭제', exact: true }).click();
     await page.waitForFunction(async ({ meetingId }) => {
       const request = indexedDB.open('MeetingHistoryDB', 2);
@@ -467,6 +472,7 @@ const run = async () => {
       db.close();
       return record?.selectedContextTemplateId === 'general';
     }, { meetingId }, { timeout: 10000 });
+    await openOrganizeSettings();
     assert.equal(await contextSelect.inputValue(), 'general');
     assert.equal(await page.getByLabel('선택한 정리 기준 설명').count(), 0);
 
@@ -496,6 +502,7 @@ const run = async () => {
     await retry.click();
     await retry.waitFor({ timeout: 10000 });
     assert.equal(await page.evaluate(() => window.__templateWriteAttempts), 2, 'retry reaches storage even when it still fails');
+    await openOrganizeSettings();
     assert.equal(await contextSelect.inputValue(), 'general');
     await page.evaluate(() => {
       Storage.prototype.setItem = window.__realSetItem;
@@ -513,8 +520,8 @@ const run = async () => {
     assert.equal((await readMeeting(page)).selectedContextTemplateId, customContextId);
 
     // The template save succeeds, but the meeting link fails. Edit the restored template before retrying.
-    await page.getByRole('button', { name: '정리 기준 관리', exact: true }).click();
-    await page.getByRole('menuitem', { name: '삭제', exact: true }).click();
+    await openOrganizeSettings();
+    await options.getByRole('button', { name: '기준 삭제', exact: true }).click();
     await deleteDialog.getByRole('button', { name: '삭제', exact: true }).click();
     const undo = page.getByRole('button', { name: '되돌리기', exact: true });
     await undo.waitFor({ timeout: 10000 });
@@ -522,14 +529,15 @@ const run = async () => {
     await undo.click();
     await retry.waitFor({ timeout: 10000 });
     assert.equal((await readMeeting(page)).selectedContextTemplateId, 'general');
+    await openOrganizeSettings();
     await contextSelect.selectOption(customContextId);
     const retryBounds = await retry.boundingBox();
-    await page.getByRole('button', { name: '정리 기준 관리', exact: true }).click();
-    await page.getByRole('menuitem', { name: '삭제', exact: true }).click();
+    await openOrganizeSettings();
+    await options.getByRole('button', { name: '기준 삭제', exact: true }).click();
     await assertModalBlocksRetry(page, retry, retryBounds, deleteDialog);
     await deleteDialog.getByRole('button', { name: '취소', exact: true }).click();
-    await page.getByRole('button', { name: '정리 기준 관리', exact: true }).click();
-    await page.getByRole('menuitem', { name: '변경', exact: true }).click();
+    await openOrganizeSettings();
+    await options.getByRole('button', { name: '기준 변경', exact: true }).click();
     await assertModalBlocksRetry(page, retry, retryBounds, editContextDialog);
     const revisedPrompt = '부분 복원 중에 새로 저장한 정리 기준';
     await editContextDialog.locator('textarea').fill(revisedPrompt);
@@ -546,6 +554,7 @@ const run = async () => {
     assert.equal(await page.evaluate(id => JSON.parse(localStorage.getItem('meetingContextTemplates'))
       .find(template => template.id === id)?.prompt, customContextId), revisedPrompt);
 
+    await openOrganizeSettings();
     await contextSelect.selectOption('lmo-review');
     await page.waitForFunction(async ({ meetingId }) => {
       const request = indexedDB.open('MeetingHistoryDB', 2);
@@ -574,6 +583,7 @@ const run = async () => {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByText('템플릿 선택 검증 회의록').first().click();
     await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
+    await openOrganizeSettings();
     await page.getByLabel('이번 정리 기준 선택', { exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByLabel('이번 정리 기준 선택', { exact: true }).inputValue(), 'lmo-review');
     assert.equal(await page.getByLabel('후속 산출물 형식 선택').count(), 0);

@@ -273,10 +273,13 @@ const run = async () => {
 
     await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
     await page.getByRole('button', { name: '기록 정리 HWPX 파일을 다운로드 폴더에 저장' }).click();
-    const organizedSaveButton = page.locator('button.detail-download-button').first();
+    const organizedSaveButton = page.locator('.detail-organize-footer button.detail-download-button');
     const filenameEditor = page.locator('.detail-download-popover');
     const filenameInput = filenameEditor.locator('input');
     await filenameInput.waitFor({ timeout: 10000 });
+    assert.equal(await filenameEditor.locator('.detail-download-extension').textContent(), '.hwpx');
+    assert.equal(await filenameEditor.getByRole('combobox').count(), 0, 'the save prompt uses the preferred format');
+    assert.ok((await filenameEditor.boundingBox()).y < (await organizedSaveButton.boundingBox()).y, 'the footer opens its save prompt upward');
     await page.waitForFunction(element => document.activeElement === element, await filenameInput.elementHandle());
     assert.equal(await filenameInput.evaluate(element => document.activeElement === element), true);
     assert.equal(await organizedSaveButton.getAttribute('aria-controls'), await filenameEditor.getAttribute('id'));

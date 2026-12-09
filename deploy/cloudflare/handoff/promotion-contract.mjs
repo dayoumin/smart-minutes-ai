@@ -9,6 +9,13 @@ export const sha = /^[a-f0-9]{64}$/;
 export const installerName = /^Barorok-Local-Engine-Setup-[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?\.exe$/;
 export const maxWebBytes = 16 * 1024 * 1024;
 
+export function engineHandoffInstallerName(title) {
+    const match = typeof title === 'string' && /^Handoff (?:engine|both) (\S+)$/.exec(title);
+    if (!match) return undefined;
+    const name = `Barorok-Local-Engine-Setup-${match[1]}.exe`;
+    return installerName.test(name) ? name : undefined;
+}
+
 export function validateCandidate(record, kind) {
     const key = typeof record?.key === 'string' && record.key.match(/^([a-f0-9]{40})\/[1-9]\d{0,19}\/[1-9]\d{0,19}\/[a-f0-9-]{36}\/(web\.zip|engine\.exe|desktop-install\.zip)$/);
     const max = kind === 'web.zip' ? maxWebBytes : limits.get(kind);

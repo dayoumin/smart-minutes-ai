@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { desktopInstallKind } from './contract.mjs';
-import { apiRoot, approvalPrefix, combineDesktopPublication, combineEnginePublication, desktopDescriptor, installerName, stagingBucket, validateCandidate } from './promotion-contract.mjs';
+import { apiRoot, approvalPrefix, combineDesktopPublication, combineEnginePublication, desktopDescriptor, engineHandoffInstallerName, installerName, stagingBucket, validateCandidate } from './promotion-contract.mjs';
 
 const deploymentDir = fileURLToPath(new URL('../', import.meta.url));
 const root = resolve(deploymentDir, '../..');
@@ -63,7 +63,14 @@ async function candidates(cf, id, attempt) {
         if (objects.length > 1) throw new Error(`More than one staged ${kind}`);
         if (objects.length) {
             const [{ key, size, custom_metadata }] = objects;
-            const record = { key, size, sha256: custom_metadata?.sha256, ...(custom_metadata?.name ? { name: custom_metadata.name } : {}) };
+            // The receiver stores only the engine hash and size. A validated handoff run
+            // names the engine in its title and the sender checks that file against its manifest.
+            const declaredName = kind === 'engine.exe' ? engineHandoffInstallerName(run.display_title) : undefined;
+            if (declaredName && custom_metadata?.name && declaredName !== custom_metadata.name) {
+                throw new Error('The engine object name differs from the verified workflow dispatch');
+            }
+            const artifactName = custom_metadata?.name ?? declaredName;
+            const record = { key, size, sha256: custom_metadata?.sha256, ...(artifactName ? { name: artifactName } : {}) };
             if (validateCandidate(record, kind) !== run.head_sha) throw new Error('R2 object differs from the selected GitHub run');
             if (kind === desktopInstallKind) {
                 record.generatedAt = custom_metadata?.generatedAt;

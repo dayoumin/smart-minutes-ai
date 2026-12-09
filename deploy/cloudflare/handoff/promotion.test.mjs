@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
 import { promote, unpackWeb } from './promote-worker.mjs';
 import { desktopInstallFile, desktopInstallKind } from './contract.mjs';
-import { combineDesktopPublication, combineEnginePublication, desktopDescriptor } from './promotion-contract.mjs';
+import { combineDesktopPublication, combineEnginePublication, desktopDescriptor, engineHandoffInstallerName } from './promotion-contract.mjs';
 
 const digest = data => createHash('sha256').update(data).digest('hex');
 const secret = '1'.repeat(64);
@@ -160,4 +160,12 @@ test('an engine-only candidate keeps the operating web and desktop identities se
     });
     assert.throws(() => combineEnginePublication(existing, { source: webSource, engine }), /engine-only/);
     assert.throws(() => combineEnginePublication(existing, { source: engineSource, engine, web: webRecord }), /engine-only/);
+});
+
+test('unnamed R2 engine objects use the installer version of the successful handoff', () => {
+    assert.equal(engineHandoffInstallerName('Handoff engine 0.1.19-beta-20261209'),
+        'Barorok-Local-Engine-Setup-0.1.19-beta-20261209.exe');
+    assert.equal(engineHandoffInstallerName('Handoff both 0.1.19'), 'Barorok-Local-Engine-Setup-0.1.19.exe');
+    assert.equal(engineHandoffInstallerName('Handoff desktop 0.1.19'), undefined);
+    assert.equal(engineHandoffInstallerName('Handoff engine ../1.2.3'), undefined);
 });

@@ -937,7 +937,7 @@ portable 앱은 프로그램과 사용자 자료가 같은 `lmo_audio` 폴더 �
 
 이 절은 Windows Tauri 데스크톱 EXE와 portable 패키지에 적용한다. HTTPS 웹 배포와 웹 연결용 Windows 설치형 엔진의 제작·배포 절차는 문서 첫머리의 대상별 링크를 따른다. 여러 대상을 함께 배포할 때도 대상별 산출물과 검증 결과를 각각 남긴다.
 
-- GitHub Actions 신규 설치 ZIP 경로는 **전사·저장 결과 조회 및 비공개 R2 해시 검증 완료 · 2026-12-09**다. [실행 48209112676](https://github.com/dayoumin/smart-minutes-ai/actions/runs/48209112676)의 포터블 후보 \ 9828592\가 PyAV 17.0.1로 합성 음성 전사와 저장 결과 조회를 통과했다. 공개 ZIP은 481078537바이트, SHA-256 \$(@{source=0982859220a4e30f36c2530fb4044ffce4e7a498; web=; desktop=; desktopPublication=}.desktop.sha256)\이다. [데스크톱 후보 절차](../deploy/cloudflare/DESKTOP-UPDATES.md#github-actions에서-데스크톱-신규-설치-후보-만들기)에 따라 운영 HTTPS에서 해당 ZIP의 헤더와 부분 응답을 확인한다.
+- GitHub Actions 신규 설치 ZIP 경로는 **공개 HTTPS 검증 완료 · 2026-12-09**다. [실행 48209112676](https://github.com/dayoumin/smart-minutes-ai/actions/runs/48209112676)의 포터블 후보 `09828592`가 PyAV 17.0.1로 합성 음성 전사와 저장 결과 조회를 통과했다. Cloudflare에서 ZIP 전체의 SHA-256 `be51d03aa7b03b90ebcd824eca1c20173ad3431009bb07d1227ede04e09dee20`와 크기 481078537바이트를 검증했다. 공개 HTTPS에서 다운로드 버튼, ZIP 헤더, 처음 4바이트 부분 응답과 회의 목적 아래 필수 입력 안내를 확인했다. [데스크톱 후보 절차](../deploy/cloudflare/DESKTOP-UPDATES.md#github-actions에서-데스크톱-신규-설치-후보-만들기)를 따른다.
 
 혼돈을 줄이기 위해 실제 배포 기준은 `releases\lmo_audio` 폴더 하나로 고정한다. Tauri target 폴더는 중간 산출물이며 사용자가 직접 실행할 기준 폴더가 아니다.
 

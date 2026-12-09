@@ -7,6 +7,7 @@
   "main": "promote-worker.mjs",
   "workers_dev": true,
   "preview_urls": false,
+  "services": [{ "binding": "PUBLIC_WEB", "service": "barorok" }],
   "r2_buckets": [
     { "binding": "APPROVALS", "bucket_name": "barorok-release-control" },
     { "binding": "STAGING", "bucket_name": "barorok-release-staging" },

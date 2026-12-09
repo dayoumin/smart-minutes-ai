@@ -5,14 +5,17 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { desktopInstallKind } from './contract.mjs';
-import { apiRoot, approvalPrefix, combineDesktopPublication, combineEnginePublication, desktopDescriptor, engineHandoffInstallerName, installerName, stagingBucket, validateCandidate } from './promotion-contract.mjs';
+import { requireUnchangedDesktopPublication } from './check-published-desktop.mjs';
+import { apiRoot, approvalPrefix, approvedWebReceipt, approvedWebVersionKey, combineDesktopPublication, combineEnginePublication,
+    desktopDescriptor, engineHandoffInstallerName, installerName, releasesBucket, stagingBucket, validateCandidate,
+    workerVersionId } from './promotion-contract.mjs';
 
 const deploymentDir = fileURLToPath(new URL('../', import.meta.url));
 const root = resolve(deploymentDir, '../..');
 const wrapper = join(deploymentDir, 'wrangler.mjs');
 const github = 'https://api.github.com/repos/dayoumin/smart-minutes-ai/actions/runs';
-const releasesBucket = 'barorok-releases';
 const production = 'barorok';
+const productionRoute = `/workers/scripts/${production}`;
 
 function run(command, args) {
     const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 120_000 });
@@ -83,11 +86,69 @@ async function candidates(cf, id, attempt) {
     return receipt;
 }
 
+export async function activeWorkerVersion(cf) {
+    const { result } = await data(await cf(`${productionRoute}/deployments?per_page=1`), 'Active Worker deployment');
+    const versions = result?.deployments?.[0]?.versions;
+    if (!Array.isArray(versions) || versions.length !== 1 || versions[0]?.percentage !== 100 ||
+        !workerVersionId.test(versions[0]?.version_id ?? '')) {
+        throw new Error('Engine-only preparation requires a single active Worker version at 100%');
+    }
+    return versions[0].version_id;
+}
+
+export async function engineWebBaseline(cf, id, attempt, readStaging = candidates) {
+    const activeVersion = await activeWorkerVersion(cf);
+    const key = approvedWebVersionKey(activeVersion);
+    // R2's object API requires literal path separators within the object key.
+    const response = await cf(`/r2/buckets/${releasesBucket}/objects/${key}`);
+    if (response.status === 404) {
+        const missing = await response.clone().json().catch(() => undefined);
+        if (missing?.errors?.[0]?.code !== 10007) await data(response, 'Active Worker web receipt');
+        // Legacy versions published before approved archives can be adopted
+        // while their verified Actions web ZIP is still in staging.
+        const { result: version } = await data(await cf(`/workers/workers/${production}/versions/${activeVersion}`),
+            'Active Worker version');
+        const tag = version?.annotations?.['workers/tag'];
+        if (version?.id !== activeVersion || !/^[a-f0-9]{40}$/.test(tag ?? '') ||
+            version.annotations['workers/message'] !== `GitHub Actions ${id}`) {
+            throw new Error('The legacy web run must match the active Worker version annotations');
+        }
+        const { source, web, desktop } = await readStaging(cf, id, attempt);
+        if (!web || source !== tag || validateCandidate(web, 'web.zip') !== source) {
+            throw new Error('The legacy web archive must match the active Worker source');
+        }
+        return { source, web, desktop, activeVersion };
+    }
+    const web = approvedWebReceipt(await data(response, 'Active Worker web receipt'));
+    const source = validateCandidate(web, 'web.zip');
+    if (!web.key.startsWith(`${source}/${id}/${attempt}/`)) {
+        throw new Error('The supplied web run and attempt differ from the active Worker archive');
+    }
+    return { source, web, activeVersion, reuseApprovedWeb: true };
+}
+
+async function readCommittedDesktopPublication(file) {
+    run('git', ['diff', '--quiet', 'HEAD', '--', `deploy/cloudflare/${file}`]);
+    return JSON.parse(await readFile(join(deploymentDir, file), 'utf8'));
+}
+
+export async function verifyProductionDesktopFeeds(receipt, readPublication = readCommittedDesktopPublication, request = fetch) {
+    const installation = await readPublication('desktop-install-release.json');
+    if (receipt.desktop && !isDeepStrictEqual(installation, desktopDescriptor(receipt.desktop))) {
+        throw new Error('The checked-in desktop download descriptor must match the verified ZIP');
+    }
+    if (receipt.desktopBaseline && !isDeepStrictEqual(installation, receipt.desktopBaseline)) {
+        throw new Error('The checked-in desktop download descriptor differs from the approved baseline');
+    }
+    if (!receipt.desktop) await requireUnchangedDesktopPublication('/downloads/desktop-install-beta.json', installation, request);
+    const update = await readPublication('desktop-release.json');
+    await requireUnchangedDesktopPublication('/downloads/desktop-beta.json', update, request);
+}
+
 async function workerBundle(source, target, installerChanges, desktopVerified) {
-    const files = ['deploy/cloudflare/src', 'deploy/cloudflare/wrangler.jsonc', 'deploy/cloudflare/desktop-release.json',
-        'desktop-app/src/desktopRelease.ts'];
+    const files = ['deploy/cloudflare/src', 'deploy/cloudflare/wrangler.jsonc', 'desktop-app/src/desktopRelease.ts'];
     if (!installerChanges) files.push('deploy/cloudflare/release.json');
-    if (!desktopVerified) files.push('deploy/cloudflare/desktop-install-release.json');
+    if (!desktopVerified) files.push('deploy/cloudflare/desktop-install-release.json', 'deploy/cloudflare/desktop-release.json');
     run('git', ['diff', '--quiet', source, '--', ...files]);
     const base = JSON.parse(await readFile(join(deploymentDir, 'wrangler.jsonc'), 'utf8'));
     const tempRoot = join(root, '.tmp', 'handoff');
@@ -141,40 +202,16 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
             throw new Error('Web-only preparation would change the operating installer descriptor');
         }
     }
-    if (!isTrial && receipt.desktop) {
-        const path = 'deploy/cloudflare/desktop-install-release.json';
-        run('git', ['diff', '--quiet', 'HEAD', '--', path]);
-        const checkedIn = JSON.parse(await readFile(join(root, path), 'utf8'));
-        if (!isDeepStrictEqual(checkedIn, desktopDescriptor(receipt.desktop))) {
-            throw new Error('The checked-in desktop download descriptor must match the verified ZIP');
-        }
-    }
-    if (receipt.engineSource) {
-        if (isTrial) throw new Error('The operating desktop baseline applies only to production candidates');
-        for (const [file, feed, baseline] of [
-            ['desktop-install-release.json', 'desktop-install-beta.json', receipt.desktopBaseline],
-            ['desktop-release.json', 'desktop-beta.json'],
-        ]) {
-            run('git', ['diff', '--quiet', 'HEAD', '--', `deploy/cloudflare/${file}`]);
-            const checkedIn = JSON.parse(await readFile(join(deploymentDir, file), 'utf8'));
-            const response = await fetch(`https://barorok.ecomarin.workers.dev/downloads/${feed}`, {
-                signal: AbortSignal.timeout(20_000), redirect: 'error',
-            });
-            const live = response.status === 404 ? null : await data(response, 'Active desktop download descriptor');
-            if ((baseline && !isDeepStrictEqual(checkedIn, baseline)) || !isDeepStrictEqual(live, checkedIn.release)) {
-                throw new Error(`The engine-only candidate would change the operating ${feed} descriptor`);
-            }
-        }
-    }
-    const bundle = await workerBundle(receipt.source, target, !isTrial && Boolean(receipt.engine),
-        !isTrial && Boolean(receipt.desktop || receipt.desktopBaseline));
+    if (isTrial && receipt.engineSource) throw new Error('The operating desktop baseline applies only to production candidates');
+    if (!isTrial) await verifyProductionDesktopFeeds(receipt);
+    const bundle = await workerBundle(receipt.source, target, !isTrial && Boolean(receipt.engine), !isTrial);
     const route = `/workers/scripts/${target}`;
     const subdomain = (await data(await cf(`${route}/subdomain`), 'Worker preview policy')).result;
     if (subdomain.previews_enabled !== false) throw new Error('Disable Worker version preview URLs before preparing a version');
 
     const ticket = randomBytes(16).toString('hex');
     const secret = randomBytes(32).toString('hex');
-    const approval = JSON.stringify({ ...receipt, expires: Date.now() + 15 * 60_000,
+    const approval = JSON.stringify({ ...receipt, keepWeb: !isTrial, expires: Date.now() + 15 * 60_000,
         secretHash: createHash('sha256').update(secret).digest('hex'),
     });
     const approvalPath = `/r2/buckets/${controls}/objects/${encodeURIComponent(approvalPrefix + ticket)}`;
@@ -193,9 +230,9 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
             console.log(JSON.stringify({ trialInstaller: installer }));
         }
         if (isTrial && receipt.desktop) desktop = await relayCall('desktop-install');
-        const manifest = await relayCall('manifest');
+        const manifest = await relayCall(isTrial ? 'manifest' : 'approved-web-manifest');
         const webIndexHash = manifest['/index.html']?.hash;
-        if (!/^[a-f0-9]{32}$/.test(webIndexHash ?? '')) throw new Error('The staged web index hash is missing or malformed.');
+        if (!/^[a-f0-9]{32}$/.test(webIndexHash ?? '')) throw new Error('The web index hash is missing or malformed.');
         if (receipt.engineSource) {
             const response = await fetch('https://barorok.ecomarin.workers.dev/', {
                 signal: AbortSignal.timeout(20_000), redirect: 'error', cache: 'no-store',
@@ -204,6 +241,9 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
             const base64 = Buffer.from(await response.arrayBuffer()).toString('base64');
             const liveWebHash = createHash('sha256').update(base64 + 'html').digest('hex').slice(0, 32);
             if (liveWebHash !== webIndexHash) throw new Error('The engine-only candidate would change the operating web assets');
+            if (await activeWorkerVersion(cf) !== receipt.activeVersion) {
+                throw new Error('The active Worker version changed during engine-only preparation');
+            }
         }
         const session = (await data(await cf(`${route}/assets-upload-session`, {
             method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ manifest }),
@@ -228,9 +268,17 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
         };
         form.set('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }), 'metadata.json');
         form.set(main, new Blob([contents], { type: 'application/javascript+module' }), main);
+        if (receipt.activeVersion && await activeWorkerVersion(cf) !== receipt.activeVersion) {
+            throw new Error('The active Worker version changed during engine-only preparation');
+        }
         const version = (await data(await cf(`${route}/versions`, { method: 'POST', body: form }), 'Worker version upload')).result;
+        if (!isTrial && !isDeepStrictEqual(await relayCall('web-version', { version: version.id }), approvedWebReceipt(receipt.web))) {
+            throw new Error('The Worker version did not retain the verified web archive');
+        }
         return { source: receipt.source, ...(receipt.engineSource ? { engineSource: receipt.engineSource } : {}),
-            worker: target, version: version.id, webIndexHash, assetCount: Object.keys(manifest).length, installer, desktop };
+            worker: target, version: version.id, webIndexHash, assetCount: Object.keys(manifest).length, installer, desktop,
+            ...(!isTrial ? { webArchive: approvedWebReceipt(receipt.web) } : {}),
+            ...(receipt.activeVersion ? { previousWorkerVersion: receipt.activeVersion } : {}) };
     } finally {
         try {
             const response = await cf(approvalPath, { method: 'DELETE' });
@@ -241,7 +289,7 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
     }
 }
 
-try {
+async function main() {
     const [, , mode, id, attempt = '1', releaseOption = '', pairedRun, pairedAttempt = '1', pairedEngineVersion, ...extra] = process.argv;
     const counter = /^[1-9]\d{0,19}$/;
     const pairDesktop = releaseOption === '--desktop-run';
@@ -254,7 +302,7 @@ try {
         throw new Error('Usage: node promote.mjs <inspect|trial|production-candidate> <run-id> [attempt] [engine-version|--desktop-run <run-id> [attempt]|--engine-run <run-id> <attempt> <engine-version>]');
     }
     const cf = cloudflare();
-    const webReceipt = await candidates(cf, id, attempt);
+    const webReceipt = pairEngine ? await engineWebBaseline(cf, id, attempt) : await candidates(cf, id, attempt);
     let receipt = webReceipt;
     if (paired) {
         const other = await candidates(cf, pairedRun, pairedAttempt);
@@ -264,7 +312,9 @@ try {
         ? { ...receipt, ...(receipt.desktop ? { desktopPublication: desktopDescriptor(receipt.desktop) } : {}) }
         : await prepare(cf, receipt, mode, id, pairEngine ? pairedEngineVersion : pairDesktop ? '' : releaseOption);
     console.log(JSON.stringify(result, null, 2));
-} catch (error) {
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => {
     console.error(error.message);
     process.exitCode = 1;
-}
+});

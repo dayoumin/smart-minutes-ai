@@ -1,6 +1,8 @@
 import { unzipSync } from 'fflate';
+import { DESKTOP_RELEASE_ORIGIN } from '../../../desktop-app/src/desktopRelease.ts';
 import { desktopInstallKind } from './contract.mjs';
-import { apiRoot, approvalPrefix, desktopDescriptor, hex, installerName, sha, validateCandidate } from './promotion-contract.mjs';
+import { apiRoot, approvalPrefix, approvedWebArchiveKey, approvedWebReceipt, approvedWebVersionKey, desktopDescriptor,
+    hex, installerName, sha, validateCandidate, workerVersionId } from './promotion-contract.mjs';
 
 const maxExpandedBytes = 32 * 1024 * 1024;
 const maxFiles = 256;
@@ -22,7 +24,16 @@ async function digest(bytes) {
     return hex(await crypto.subtle.digest('SHA-256', bytes));
 }
 
-export async function unpackWeb(bytes) {
+async function webAssetHash(content, extension) {
+    const base64 = Buffer.from(content).toString('base64');
+    return { base64, hash: (await digest(new TextEncoder().encode(base64 + extension))).slice(0, 32) };
+}
+
+function assetExtension(path) {
+    return path.split('/').at(-1).split('.').slice(1).at(-1) ?? '';
+}
+
+export async function unpackWeb(bytes, includeBodies = true) {
     let size = 0;
     const entries = new Set();
     const files = unzipSync(bytes, { filter({ name, originalSize }) {
@@ -31,7 +42,8 @@ export async function unpackWeb(bytes) {
         const safePath = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(path) &&
             !path.split('/').some(segment => segment === '.' || segment === '..' || segment === '__proto__');
         size += originalSize;
-        if (!safePath || entries.has(path) || ['_headers', '_redirects', '.assetsignore'].includes(path) ||
+        if (!safePath || entries.has(path) || ['_headers', '_redirects', '.assetsignore', 'downloads'].includes(path) ||
+            path.startsWith('downloads/') ||
             entries.size >= maxFiles || originalSize > 25 * 1024 * 1024 || size > maxExpandedBytes) {
             throw new Rejected(422, 'Unsupported or oversized web asset archive');
         }
@@ -42,16 +54,46 @@ export async function unpackWeb(bytes) {
     const bodies = new Map();
     for (const [name, content] of Object.entries(files)) {
         const path = name.replace(/^\.\//, '');
-        const extension = path.split('/').at(-1).split('.').slice(1).at(-1) ?? '';
-        const base64 = Buffer.from(content).toString('base64');
-        const hash = (await digest(new TextEncoder().encode(base64 + extension))).slice(0, 32);
+        const extension = assetExtension(path);
+        const { base64, hash } = await webAssetHash(content, extension);
         manifest[`/${path}`] = { hash, size: content.byteLength };
-        bodies.set(hash, { base64, type: types[extension] ?? 'application/octet-stream' });
+        if (includeBodies) bodies.set(hash, { base64, type: types[extension] ?? 'application/octet-stream' });
     }
     if (!manifest['/index.html'] || Object.keys(manifest).length !== entries.size) {
         throw new Rejected(422, 'Web archive must contain index.html and each listed file exactly once');
     }
     return { manifest, bodies };
+}
+
+async function readExactAsset(response, size) {
+    if (response.status !== 200 || !response.body) throw new Rejected(409, 'An operating web asset could not be verified');
+    const content = new Uint8Array(size);
+    let offset = 0;
+    for await (const chunk of response.body) {
+        if (chunk.byteLength > size - offset) {
+            throw new Rejected(409, 'The staged archive differs from the operating web asset size');
+        }
+        content.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    if (offset !== size) throw new Rejected(409, 'The staged archive differs from the operating web asset size');
+    return content;
+}
+
+async function verifyLegacyWeb(publicWeb, manifest) {
+    if (!publicWeb) throw new Rejected(503, 'The operating web service binding is required');
+    // Legacy deployments have no version receipt. Compare their files on
+    // Cloudflare before adopting an archive, including files outside the index.
+    for (const [path, expected] of Object.entries(manifest)) {
+        const publicPath = path === '/index.html' ? '/' : path;
+        const response = await publicWeb.fetch(new Request(DESKTOP_RELEASE_ORIGIN + publicPath, {
+            redirect: 'error', signal: AbortSignal.timeout(15_000),
+        }));
+        const content = await readExactAsset(response, expected.size);
+        if ((await webAssetHash(content, assetExtension(path))).hash !== expected.hash) {
+            throw new Rejected(409, 'The staged archive differs from the operating web assets');
+        }
+    }
 }
 
 async function staged(bucket, record, kind) {
@@ -67,6 +109,54 @@ async function staged(bucket, record, kind) {
 function matchingDownload(object, record) {
     return object?.size === record.size && object.customMetadata?.sha256 === record.sha256 &&
         object.checksums?.sha256 && hex(object.checksums.sha256) === record.sha256;
+}
+
+async function readWebArchive(env, data, retained) {
+    const file = retained
+        ? await env.OUTPUT.get(approvedWebArchiveKey(data.web))
+        : await staged(env.STAGING, data.web, 'web.zip');
+    if (!file?.body || (retained && !matchingDownload(file, data.web))) {
+        throw new Rejected(409, 'The approved web archive is missing or has invalid metadata');
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.byteLength !== data.web.size || await digest(bytes) !== data.web.sha256) {
+        throw new Rejected(409, 'Web archive failed SHA-256');
+    }
+    return bytes;
+}
+
+async function retainWebArchive(env, record, bytes) {
+    const key = approvedWebArchiveKey(record);
+    const existing = await env.OUTPUT.head(key);
+    if (!existing) {
+        await env.OUTPUT.put(key, bytes, { onlyIf: noOverwrite, sha256: record.sha256,
+            customMetadata: { sha256: record.sha256 }, httpMetadata: { contentType: 'application/zip' } });
+    }
+    if (!matchingDownload(existing ?? await env.OUTPUT.head(key), record)) {
+        throw new Rejected(409, 'Approved archive storage differs from the web receipt');
+    }
+}
+
+async function recordWebVersion(env, approval, request) {
+    const length = Number(request.headers.get('content-length'));
+    if (!Number.isSafeInteger(length) || length < 1 || length > 128) throw new Rejected(400, 'Invalid Worker version receipt size');
+    const { version } = await request.json();
+    if (typeof version !== 'string' || !workerVersionId.test(version)) throw new Rejected(400, 'Invalid Worker version ID');
+    const key = approvedWebVersionKey(version);
+    const record = approvedWebReceipt(approval.web);
+    if (!matchingDownload(await env.OUTPUT.head(approvedWebArchiveKey(record)), record)) {
+        throw new Rejected(409, 'A verified web archive is required for the Worker version');
+    }
+    const body = JSON.stringify(record);
+    const stored = await env.OUTPUT.put(key, body, { onlyIf: noOverwrite,
+        httpMetadata: { contentType: 'application/json' } });
+    if (!stored) {
+        const existing = await env.OUTPUT.get(key);
+        if (await existing?.text() !== body) {
+            throw new Rejected(409, 'This Worker version already has a different approved web archive');
+        }
+    }
+    return record;
 }
 
 async function copyDownload(env, record, kind) {
@@ -133,7 +223,7 @@ async function uploadAssets(bodies, upload) {
 
 export async function promote(request, env) {
     try {
-        const route = new URL(request.url).pathname.match(/^\/v1\/promotion\/([a-f0-9]{32})\/(manifest|assets|installer|desktop-install)$/);
+        const route = new URL(request.url).pathname.match(/^\/v1\/promotion\/([a-f0-9]{32})\/(manifest|approved-web-manifest|web-version|assets|installer|desktop-install)$/);
         if (!route || request.method !== 'POST' || !env.APPROVALS || !env.OUTPUT) {
             throw new Rejected(404, 'Unknown promotion route');
         }
@@ -146,17 +236,28 @@ export async function promote(request, env) {
             !sha.test(data.secretHash ?? '') || await digest(new TextEncoder().encode(secret)) !== data.secretHash) {
             throw new Rejected(401, 'Release approval expired or invalid');
         }
+        const durable = env.TRIAL !== 'true' && data.keepWeb === true;
+        if ((action === 'approved-web-manifest' || action === 'web-version') && !durable) {
+            throw new Rejected(404, 'Approved web storage is available only for production');
+        }
         let result;
         if (action === 'installer') {
             result = await copyDownload(env, data.engine, 'engine.exe');
         } else if (action === 'desktop-install') {
             result = await copyDownload(env, data.desktop, desktopInstallKind);
+        } else if (action === 'web-version') {
+            result = await recordWebVersion(env, data, request);
         } else {
-            const file = await staged(env.STAGING, data.web, 'web.zip');
-            const bytes = new Uint8Array(await file.arrayBuffer());
-            if (await digest(bytes) !== data.web.sha256) throw new Rejected(409, 'Web archive failed SHA-256');
-            const { manifest, bodies } = await unpackWeb(bytes);
-            if (action === 'manifest') {
+            const retained = durable && (action === 'assets' || data.reuseApprovedWeb === true);
+            const bytes = await readWebArchive(env, data, retained);
+            const { manifest, bodies } = await unpackWeb(bytes, action === 'assets');
+            if (action === 'approved-web-manifest') {
+                if (!retained) {
+                    if (data.activeVersion) await verifyLegacyWeb(env.PUBLIC_WEB, manifest);
+                    await retainWebArchive(env, data.web, bytes);
+                }
+                result = manifest;
+            } else if (action === 'manifest') {
                 result = manifest;
             } else {
                 const length = Number(request.headers.get('content-length'));

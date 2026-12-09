@@ -4,10 +4,12 @@ import { DESKTOP_RELEASE_ORIGIN, parseDesktopInstallRelease } from '../../../des
 export const accountId = '57140ab2a81a65bf7507b8de95334a06';
 export const apiRoot = `https://api.cloudflare.com/client/v4/accounts/${accountId}`;
 export const stagingBucket = 'barorok-release-staging';
+export const releasesBucket = 'barorok-releases';
 export const approvalPrefix = '_release-approvals/';
 export const sha = /^[a-f0-9]{64}$/;
 export const installerName = /^Barorok-Local-Engine-Setup-[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?\.exe$/;
 export const maxWebBytes = 16 * 1024 * 1024;
+export const workerVersionId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 export function engineHandoffInstallerName(title) {
     const match = typeof title === 'string' && /^Handoff (?:engine|both) (\S+)$/.exec(title);
@@ -24,6 +26,21 @@ export function validateCandidate(record, kind) {
         throw new Error(`Invalid ${kind} candidate`);
     }
     return key[1];
+}
+
+export function approvedWebArchiveKey(record) {
+    validateCandidate(record, 'web.zip');
+    return `approved-web/${record.key}`;
+}
+
+export function approvedWebVersionKey(version) {
+    if (typeof version !== 'string' || !workerVersionId.test(version)) throw new Error('Invalid Worker version ID');
+    return `approved-web-versions/${version}.json`;
+}
+
+export function approvedWebReceipt(record) {
+    validateCandidate(record, 'web.zip');
+    return { key: record.key, size: record.size, sha256: record.sha256 };
 }
 
 export function desktopDescriptor(record) {
@@ -59,6 +76,8 @@ export function combineEnginePublication(web, engine) {
         throw new Error('The desktop baseline belongs to a different handoff');
     }
     return { source: web.source, web: web.web, engine: engine.engine, engineSource: engine.source,
+        ...(web.activeVersion ? { activeVersion: web.activeVersion } : {}),
+        ...(web.reuseApprovedWeb ? { reuseApprovedWeb: true } : {}),
         ...(web.desktop ? { desktopBaseline: desktopDescriptor(web.desktop) } : {}) };
 }
 

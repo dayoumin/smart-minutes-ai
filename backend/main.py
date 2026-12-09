@@ -21,7 +21,7 @@ import zipfile
 from datetime import datetime, timezone
 from contextvars import copy_context
 from pathlib import Path
-from typing import AsyncIterator
+from typing import AsyncIterator, Iterator
 from xml.etree import ElementTree
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -4449,7 +4449,7 @@ async def get_output_diarization_source(job_id: str, request: Request, payload: 
         return JSONResponse({"available": True}, headers={"Cache-Control": "no-store"})
     output_dir = resolve_config_path(config["paths"]["output_dir"])
     saved = _load_saved_analysis_result(os.path.join(output_dir, f"{job_id}_result.json"))
-    recoverable = _resolve_recoverable_source_path(config, job_id, payload, saved)
+    recoverable = await asyncio.to_thread(_resolve_recoverable_source_path, config, job_id, payload, saved)
     has_source_identity = saved is not None or bool(_source_filename_candidates(payload))
     available = bool(recoverable) if recoverable or has_source_identity else None
     return JSONResponse({"available": available}, headers={"Cache-Control": "no-store"})
@@ -4496,13 +4496,11 @@ async def generate_output_diarization(job_id: str, payload: dict | None = Body(N
         if not source_audio_path:
             _record_generation_progress(generation_key, 12, "원본 파일에서 참석자 구분용 음성 파일을 준비하는 중")
             _raise_if_generation_stopped(generation_key)
-            recoverable_source_path = _resolve_recoverable_source_path(config, job_id, payload, result_data)
-            if recoverable_source_path:
-                source_audio_path = await asyncio.to_thread(
-                    lambda: _restore_job_audio_path_for_diarization(config, job_id, recoverable_source_path)
-                )
-                restored_source_audio = bool(source_audio_path)
-                _raise_if_generation_stopped(generation_key)
+            source_audio_path = await asyncio.to_thread(
+                _restore_recoverable_job_audio, config, job_id, payload, result_data, generation_key,
+            )
+            restored_source_audio = bool(source_audio_path)
+            _raise_if_generation_stopped(generation_key)
         if not source_audio_path:
             raise HTTPException(status_code=404, detail="audio_required_for_diarization")
 
@@ -5601,59 +5599,83 @@ def _resolve_job_upload_source_path(config: dict, job_id: str, source_filenames:
     return None
 
 
-def _resolve_known_source_file_path(source_filenames: list[str]) -> str | None:
-    source_filenames = [
-        filename
-        for filename in source_filenames
-        if _is_recoverable_source_filename(filename)
-    ]
-    if not source_filenames:
-        return None
+def _matches_source_fingerprint(path: str, fingerprint: str) -> bool:
+    try:
+        return hash_file_contents(path) == fingerprint
+    except OSError:
+        return False
 
-    roots = _known_source_roots()
-    for filename in source_filenames:
-        for root in roots:
-            candidate = os.path.abspath(os.path.join(root, filename))
-            if _path_is_within(candidate, root) and os.path.isfile(candidate):
-                return candidate
 
+def _known_source_file_candidates(source_filenames: list[str]) -> Iterator[str]:
     match_keys: set[str] = set()
     for filename in source_filenames:
-        match_keys.update(_source_filename_match_keys(filename))
+        if _is_recoverable_source_filename(filename):
+            match_keys.update(_source_filename_match_keys(filename))
+    if not match_keys:
+        return
 
-    for root in roots:
-        matches: list[str] = []
+    for root in _known_source_roots():
         try:
-            for entry in os.scandir(root):
-                if not entry.is_file():
-                    continue
-                if _source_filename_match_keys(entry.name) & match_keys:
-                    matches.append(os.path.abspath(entry.path))
+            with os.scandir(root) as entries:
+                for entry in entries:
+                    if not (_source_filename_match_keys(entry.name) & match_keys):
+                        continue
+                    candidate = os.path.realpath(entry.path)
+                    if _path_is_within(candidate, os.path.realpath(root)) and entry.is_file():
+                        yield candidate
         except OSError:
             continue
-        if len(matches) == 1:
-            return matches[0]
-        if len(matches) > 1:
-            logging.warning("Ambiguous source file match for diarization restore: %s", matches)
-            return None
-    return None
 
 
-def _resolve_recoverable_source_path(
+def _recoverable_source_candidates(
     config: dict,
     job_id: str,
     payload: dict | None,
     result_data: dict | None,
-) -> str | None:
+) -> Iterator[tuple[str, str | None]]:
     temp_dir = os.path.abspath(resolve_config_path(config["paths"]["temp_dir"]))
     checkpoint_paths = build_job_checkpoint_paths(temp_dir, job_id)
     state = _load_job_state(checkpoint_paths)
     source_filenames = _source_filename_candidates(payload, result_data, state)
+    fingerprint = state.get("input_fingerprint")
+    if not isinstance(fingerprint, str) or not re.fullmatch(r"[a-f0-9]{64}", fingerprint):
+        fingerprint = None
 
     upload_source_path = _resolve_job_upload_source_path(config, job_id, source_filenames)
     if upload_source_path:
-        return upload_source_path
-    return _resolve_known_source_file_path(source_filenames)
+        yield upload_source_path, fingerprint
+    if fingerprint is not None:
+        for path in _known_source_file_candidates(source_filenames):
+            yield path, fingerprint
+
+
+def _resolve_recoverable_source_path(config, job_id, payload, result_data) -> str | None:
+    for path, fingerprint in _recoverable_source_candidates(config, job_id, payload, result_data):
+        if fingerprint is None or _matches_source_fingerprint(path, fingerprint):
+            return path
+    return None
+
+
+def _restore_recoverable_job_audio(config, job_id, payload, result_data, generation_key) -> str | None:
+    temp_dir = os.path.abspath(resolve_config_path(config["paths"]["temp_dir"]))
+    for path, fingerprint in _recoverable_source_candidates(config, job_id, payload, result_data):
+        _raise_if_generation_stopped(generation_key)
+        if fingerprint is None:
+            # A legacy upload is trusted only within this job's own directory.
+            return _restore_job_audio_path_for_diarization(config, job_id, path)
+        # Verify the bytes that FFmpeg will open, even if the original is replaced during recovery.
+        with tempfile.TemporaryDirectory(prefix="diarization-source-", dir=temp_dir) as directory:
+            snapshot = os.path.join(directory, os.path.basename(path))
+            try:
+                source = open(path, "rb")
+            except OSError:
+                continue
+            with source, open(snapshot, "wb") as target:
+                shutil.copyfileobj(source, target)
+            if _matches_source_fingerprint(snapshot, fingerprint):
+                _raise_if_generation_stopped(generation_key)
+                return _restore_job_audio_path_for_diarization(config, job_id, snapshot)
+    return None
 
 
 def _restore_job_audio_path_for_diarization(

@@ -617,6 +617,84 @@ class AnalyzeApiTest(unittest.TestCase):
                 self.assertEqual(self.client.post(url, headers=headers, json={"sourceFile": "meeting.mp4"}).json(), {"available": True})
                 self.assertFalse(Path(paths.source_wav_path).exists())
 
+    def test_diarization_source_requires_matching_contents_outside_the_job(self) -> None:
+        with tempfile.TemporaryDirectory() as work_dir:
+            root = Path(work_dir)
+            output_dir = root / "outputs"
+            first = root / "first"
+            second = root / "second"
+            for directory in (output_dir, first, second):
+                directory.mkdir()
+            job_id = "unit_diarization_same_filename"
+            wrong_source = first / "meeting.mp4"
+            wrong_source.write_bytes(b"different meeting")
+            original = second / "meeting.mp4"
+            original.write_bytes(_pcm_wav_fixture())
+            config = {"paths": {"temp_dir": work_dir, "output_dir": str(output_dir)}}
+            payload = {"sourceFile": "meeting.mp4"}
+            url = f"/api/outputs/{job_id}/generation-diarization-source"
+            headers = {"Origin": "http://tauri.localhost"}
+            paths = build_job_checkpoint_paths(work_dir, job_id)
+            with patch.object(main, "load_config", return_value=config), patch.object(
+                main, "_known_source_roots", return_value=[str(first), str(second)],
+            ):
+                # A legacy result or caller-supplied name cannot identify an external file.
+                self.assertEqual(self.client.post(url, headers=headers, json=payload).json(), {"available": False})
+                main._write_job_state(paths, {"input_fingerprint": main.hash_file_contents(str(original))})
+                self.assertEqual(self.client.post(url, headers=headers, json=payload).json(), {"available": True})
+                self.assertEqual(main._resolve_recoverable_source_path(config, job_id, payload, {}), str(original))
+
+                # Re-resolve when starting generation, even if the source was available during the probe.
+                original.write_bytes(b"source changed since the probe")
+                self.assertIsNone(main._resolve_recoverable_source_path(config, job_id, payload, {}))
+                upload = Path(paths.upload_dir) / "source.mp4"
+                upload.parent.mkdir(parents=True)
+                upload.write_bytes(wrong_source.read_bytes())
+                self.assertEqual(self.client.post(url, headers=headers, json=payload).json(), {"available": False})
+
+    def test_diarization_converts_only_a_verified_snapshot_when_external_source_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as work_dir:
+            known_root = Path(work_dir) / "samples"
+            locked_root = Path(work_dir) / "locked"
+            known_root.mkdir()
+            locked_root.mkdir()
+            original = known_root / "meeting.mp4"
+            locked = locked_root / "meeting.mp4"
+            locked.write_bytes(b"different meeting")
+            audio = _pcm_wav_fixture()
+            original.write_bytes(audio)
+            job_id = "unit_diarization_snapshot"
+            config = {"paths": {"temp_dir": work_dir}}
+            paths = build_job_checkpoint_paths(work_dir, job_id)
+            main._write_job_state(paths, {"input_fingerprint": main.hash_file_contents(str(original))})
+            payload = {"sourceFile": original.name}
+            matches = main._matches_source_fingerprint
+
+            def replace_after_copy(snapshot, fingerprint):
+                original.write_bytes(b"different meeting")
+                return matches(snapshot, fingerprint)
+
+            def deny_locked_source(path, mode):
+                if Path(path) == locked:
+                    raise PermissionError("file is locked")
+                return open(path, mode)
+
+            def convert_snapshot(_config, _job_id, snapshot):
+                self.assertNotEqual(Path(snapshot), original)
+                self.assertEqual(Path(snapshot).read_bytes(), audio)
+                return "restored.wav"
+
+            with (
+                patch.object(main, "_known_source_roots", return_value=[str(locked_root), str(known_root)]),
+                patch.object(main, "open", side_effect=deny_locked_source, create=True),
+                patch.object(main, "_matches_source_fingerprint", side_effect=replace_after_copy),
+                patch.object(main, "_restore_job_audio_path_for_diarization", side_effect=convert_snapshot) as restore,
+            ):
+                self.assertEqual(main._restore_recoverable_job_audio(config, job_id, payload, {}, None), "restored.wav")
+                self.assertIsNone(main._restore_recoverable_job_audio(config, job_id, payload, {}, None))
+                restore.assert_called_once()
+                self.assertFalse(Path(restore.call_args.args[2]).exists())
+
     def test_diarization_restore_requires_upload_source_filename(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             job_id = "unit_restore_upload_without_filename"
@@ -668,6 +746,7 @@ class AnalyzeApiTest(unittest.TestCase):
                     "privacy": {"preserve_extracted_audio": True},
                 }
                 paths = build_job_checkpoint_paths(tmpdir, job_id)
+                main._write_job_state(paths, {"input_fingerprint": main.hash_file_contents(str(source_path))})
 
                 def fake_convert(input_path, output_path, ffmpeg_path, preprocessing):
                     self.assertEqual(input_path, str(source_path))

@@ -227,7 +227,7 @@ jobs:
             $null = $voice.Speak('This is the weekly release meeting. Please verify the transcript and save the report on Friday.')
           } finally { $speech.Close() }
           ./scripts/verify_portable.ps1 -PortableDir desktop-app/src-tauri/target/release/portable/lmo_audio `
-            -AllowMissingEmbeddedOllama -AnalysisSmokeInput $sample
+            -AllowMissingEmbeddedOllama -AnalysisSmokeInput $sample -AnalysisSmokeLanguage en
           $package = "lmo_audio_install_$env:GITHUB_SHA"
           ./scripts/create_handoff_package.ps1 -PackageName $package
           $zip = Get-Item -LiteralPath "releases/handoff/$package.zip"

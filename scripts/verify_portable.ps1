@@ -5,7 +5,8 @@ param(
     [switch]$ExistingInstallation,
     [switch]$Handoff,
     [switch]$AllowMissingEmbeddedOllama,
-    [string]$AnalysisSmokeInput = ""
+    [string]$AnalysisSmokeInput = "",
+    [string]$AnalysisSmokeLanguage = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -523,8 +524,14 @@ try {
 
         if ($AnalysisSmokeInput) {
             $analysisJob = "portable_voice_$([Guid]::NewGuid().ToString('N'))"
+            $configBeforeAnalysis = [IO.File]::ReadAllBytes($backendConfigFile)
             try {
-                $events = & curl.exe --fail --silent --show-error --max-time 240 `
+                if ($AnalysisSmokeLanguage) {
+                    $testConfig = [Text.Encoding]::UTF8.GetString($configBeforeAnalysis).TrimStart([char]0xfeff) | ConvertFrom-Json
+                    $testConfig.stt.language = $AnalysisSmokeLanguage
+                    [IO.File]::WriteAllText($backendConfigFile, ($testConfig | ConvertTo-Json -Depth 32))
+                }
+                $events = & curl.exe --noproxy '*' --fail --silent --show-error --max-time 240 `
                     -F "file=@$AnalysisSmokeInput" -F "title=Portable analysis smoke" `
                     -F "date=2026-01-01 10:00" -F "job_id=$analysisJob" -F "mode=real" `
                     -F "diarization_during_analysis=false" "$baseUrl/api/analyze"
@@ -539,7 +546,14 @@ try {
                 Add-Result "real audio analysis and saved output" (@($saved.segments | Where-Object { $_.text }).Count -gt 0) "synthesized speech only"
             }
             finally {
-                Invoke-RestMethod -Uri "$baseUrl/api/outputs/$analysisJob" -Method Delete -TimeoutSec 10 | Out-Null
+                try {
+                    Invoke-RestMethod -Uri "$baseUrl/api/outputs/$analysisJob" -Method Delete -TimeoutSec 10 | Out-Null
+                }
+                finally {
+                    if ($AnalysisSmokeLanguage) {
+                        [IO.File]::WriteAllBytes($backendConfigFile, $configBeforeAnalysis)
+                    }
+                }
             }
         }
 

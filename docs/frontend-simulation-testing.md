@@ -2,6 +2,11 @@
 
 > 경로 안내: 저장소 폴더 이름은 PC마다 다르다(예: `D:\Projects\audio`, `D:\Projects\LMO_audio`). 아래 실행 기록의 절대 경로는 당시 PC 기준이므로 그대로 복사하지 말고 저장소 기준 경로로 읽는다. Storybook 검사와 브라우저 시뮬레이션은 `desktop-app/scripts/playwrightBrowsers.mjs`로 저장소의 `.cache/ms-playwright`를 기본값으로 쓰므로 `PLAYWRIGHT_BROWSERS_PATH`를 따로 지정하지 않아도 된다. 다른 위치를 쓸 때만 지정한다.
 
+## 웹 엔진 설치와 음성 인식 모델 받기 확인 — 2026-12-09
+
+- `corepack pnpm --dir desktop-app exec node scripts/simulate-local-engine-update.mjs`를 격리 Vite와 모의 엔진에서 실행했다. 설치 안내에서 엔진 파일 받기·연결 확인·음성 인식 모델 첫 받기, 받는 중 초점·진행률, 이어받기, 실패 후 재시도, 분석 준비 완료와 1280px·760px 표시를 확인했다. 기록 정리 모델을 받기 전에도 음성 인식 준비를 완료할 수 있다.
+- 운영 `engine-beta.json`의 `0.1.14-beta-20261206` EXE와 기존 데스크톱 신규 설치 ZIP 주소는 HTTP 200을 반환했다. 회사 PC에서 이 EXE를 실행하는 단계의 실패는 재현 환경과 실제 로그를 확보한 뒤 판정한다. 음성 인식 모델 전체를 내려받은 근거는 아래 2026-12-08 격리 HTTPS 검사에 있다.
+
 ## 분석 장치 설정으로 이어지는 설치 안내 — 2026-12-08
 
 - 모델이 설치됐고 GPU를 쓸 수 없는 경우 설치 안내에는 `분석 장치 설정` 버튼을 표시한다. CPU 선택 안내는 설정의 `분석 장치`에서 확인했다. `simulate-local-engine-update.mjs`와 `simulate-writer-model-readiness.mjs`의 `recovery-completion`에서 설치 안내 문구, 설정 초점, CPU 저장 후 분석 준비를 검증했다.

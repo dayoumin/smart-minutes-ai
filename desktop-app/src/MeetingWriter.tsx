@@ -32,6 +32,7 @@ import {
 } from './analysisResumeDrafts';
 import type { LeaveGuard } from './appView';
 import { Button, IconButton, Input, ProgressBar, StatusBanner, AppToast, AppToastMessage, AppToastTone, getAppToastHost, useAppDialog } from './components/common';
+import { DesktopInstallDownload } from './DesktopInstallDownload';
 import type { MeetingRecord } from './meetingRepository';
 import { getApiBase, isTauriRuntime, openSavedFileLocation, writeFrontendLog } from './apiBase';
 import { BRAND_NAME, LOCAL_ENGINE_NAME, withJosa } from './brand';
@@ -3045,7 +3046,10 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             )}
             <div className="writer-header">
                 <h2 className="page-title" tabIndex={-1}>{writerHeading}</h2>
-                {showInputForm && <p className="m-0 text-xs text-muted-foreground"><span aria-hidden="true">*</span> 필수 입력</p>}
+                {showInputForm && <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+                    <p className="m-0 shrink-0 text-xs text-muted-foreground"><span aria-hidden="true">*</span> 필수 입력</p>
+                    {!desktopApp && <DesktopInstallDownload />}
+                </div>}
             </div>
 
             <div className="writer-panel">

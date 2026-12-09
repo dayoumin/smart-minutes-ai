@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
-import { audience, issuer, partSize } from './contract.mjs';
+import { audience, desktopInstallFile, desktopInstallKind, issuer, partSize } from './contract.mjs';
 import { uploadCandidate } from './send.mjs';
 import { handoffWorker } from './worker.mjs';
 
@@ -103,6 +103,31 @@ test('only a main-branch handoff workflow identity can stage a candidate', async
     assert.equal((await start(await token())).status, 201);
     assert.equal((await start(await token())).status, 409);
     assert.equal(bucket.pending.size, 1);
+});
+
+test('desktop ZIP transfer binds the file name to the workflow SHA and persists its build timestamp', async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'desktop-handoff-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const content = Buffer.from('portable ZIP fixture');
+    const sha256 = createHash('sha256').update(content).digest('hex');
+    const file = desktopInstallFile(claims.sha);
+    const path = join(dir, file);
+    const generatedAt = '2026-12-09T12:00:00.1234567+00:00';
+    await writeFile(path, content);
+    const bucket = bucketFixture();
+    const send = sender(bucket, await token());
+    const headers = { 'x-release-size': String(content.length), 'x-release-sha256': sha256,
+        'x-release-name': desktopInstallFile('b'.repeat(40)), 'x-release-generated-at': generatedAt };
+    assert.equal((await send(`/v1/${desktopInstallKind}/start`, { method: 'POST', headers })).status, 400);
+    assert.equal((await send(`/v1/${desktopInstallKind}/start`, { method: 'POST', headers: {
+        ...headers, 'x-release-name': file, 'x-release-generated-at': '2026-02-30T12:00:00Z',
+    } })).status, 400);
+    assert.equal(bucket.pending.size, 0);
+
+    const result = await uploadCandidate(desktopInstallKind, path, send, { file, bytes: content.length, sha256, generatedAt });
+    assert.deepEqual(bucket.objects.get(result.key).customMetadata, { size: String(content.length), sha256, name: file, generatedAt });
+    assert.equal(result.sha256, sha256);
+    assert.ok(result.key.endsWith(`/${desktopInstallKind}`));
 });
 
 test('two-part installer transfer checks the full SHA-256 and isolates the run', async (t) => {

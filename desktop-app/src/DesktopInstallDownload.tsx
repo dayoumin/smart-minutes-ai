@@ -1,0 +1,83 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Download, MonitorDown, X } from 'lucide-react';
+import { Button, IconButton, StatusBanner } from './components/common';
+import { fetchDesktopInstallRelease, type DesktopInstallLookup } from './desktopRelease';
+
+type LoadRelease = typeof fetchDesktopInstallRelease;
+
+function DesktopInstallGuide({ loadRelease, onClose }: { loadRelease: LoadRelease; onClose: () => void }) {
+    const dialogRef = useRef<HTMLDialogElement>(null);
+    const [lookup, setLookup] = useState<DesktopInstallLookup | null>(null);
+    const [attempt, setAttempt] = useState(0);
+
+    useEffect(() => {
+        const dialog = dialogRef.current;
+        dialog?.showModal();
+        return () => dialog?.close();
+    }, []);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        void loadRelease(controller.signal).then(result => {
+            if (!controller.signal.aborted) setLookup(result);
+        });
+        return () => controller.abort();
+    }, [attempt, loadRelease]);
+
+    return createPortal(
+        <dialog ref={dialogRef} className="local-engine-pairing-dialog m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-auto"
+            aria-labelledby="desktop-install-title" aria-describedby="desktop-install-description"
+            onCancel={event => { event.preventDefault(); onClose(); }}
+            onKeyDown={event => {
+                if (event.key === 'Tab' || event.key === 'Escape') event.stopPropagation();
+            }}>
+            <div className="local-engine-pairing-header">
+                <h3 id="desktop-install-title">데스크톱 앱 받기</h3>
+                <IconButton aria-label="데스크톱 앱 안내 닫기" variant="ghost" icon={<X size={18} />} onClick={onClose} />
+            </div>
+            <div className="mt-4 space-y-4 text-sm leading-6">
+                <p id="desktop-install-description">Windows에서 웹 연결용 프로그램을 설치하지 않고 데스크톱 앱을 실행할 수 있습니다.</p>
+                <ol className="list-decimal space-y-1 pl-5">
+                    <li>받은 ZIP을 원하는 폴더에 모두 압축 풀어 주세요.</li>
+                    <li>폴더 안의 <strong>lmo_audio.exe</strong>를 실행해 주세요.</li>
+                    <li>앱의 모델 준비 안내를 따라 주세요. 인터넷과 추가 저장 공간이 필요합니다.</li>
+                </ol>
+                <p className="border-t border-border pt-3 text-muted-foreground">웹에서 작성한 회의록은 데스크톱 앱으로 자동으로 옮겨지지 않습니다. 기존 데스크톱 앱은 앱 안의 업데이트 안내를 이용해 주세요.</p>
+                {lookup && lookup.status !== 'available' && <StatusBanner tone="warning" heading={
+                    lookup.status === 'unpublished' ? '아직 다운로드가 공개되지 않았습니다' : '다운로드 정보를 확인하지 못했습니다'
+                }>잠시 후 다시 확인해 주세요.</StatusBanner>}
+                <p role="status" className="text-muted-foreground">
+                    {!lookup ? '다운로드 정보를 확인하고 있습니다.'
+                        : lookup.status === 'available' ? `Windows용 ZIP · ${Math.ceil(lookup.release.bytes / 1_000_000)} MB` : ''}
+                </p>
+            </div>
+            <div className="local-engine-pairing-actions flex-wrap">
+                <Button variant="outline" onClick={onClose}>닫기</Button>
+                {lookup?.status === 'available' && <a className="btn btn-primary" href={lookup.release.downloadUrl}
+                    download target="_blank" rel="noopener noreferrer">
+                    <Download size={16} aria-hidden="true" />Windows용 ZIP 받기
+                </a>}
+                {lookup && lookup.status !== 'available' && <Button onClick={() => {
+                    setLookup(null);
+                    setAttempt(current => current + 1);
+                }}>다시 확인</Button>}
+            </div>
+        </dialog>, document.body,
+    );
+}
+
+export function DesktopInstallDownload({ loadRelease = fetchDesktopInstallRelease }: { loadRelease?: LoadRelease }) {
+    const [open, setOpen] = useState(false);
+    const triggerRef = useRef<HTMLButtonElement>(null);
+
+    return <>
+        <Button ref={triggerRef} variant="outline" className="shrink-0" onClick={() => setOpen(true)} aria-haspopup="dialog">
+            <MonitorDown size={16} aria-hidden="true" />데스크톱 앱 받기
+        </Button>
+        {open && <DesktopInstallGuide loadRelease={loadRelease} onClose={() => {
+            setOpen(false);
+            window.requestAnimationFrame(() => triggerRef.current?.focus());
+        }} />}
+    </>;
+}

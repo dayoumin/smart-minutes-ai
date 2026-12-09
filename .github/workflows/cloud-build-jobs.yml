@@ -1,4 +1,4 @@
-name: Shared web and Windows engine build jobs
+name: Shared web, Windows engine and desktop build jobs
 
 on:
   workflow_call:
@@ -19,7 +19,7 @@ defaults:
 jobs:
   web:
     name: Web build
-    if: ${{ inputs.target == 'web' || inputs.target == 'both' }}
+    if: ${{ inputs.target == 'web' || inputs.target == 'both' || (inputs.target == 'desktop' && inputs.handoff) }}
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -162,3 +162,76 @@ jobs:
           $installer = "releases/web-local-engine-installer-poc/Barorok-Local-Engine-Setup-$env:ENGINE_VERSION.exe"
           $manifest = 'releases/web-local-engine-installer-poc/installer-poc-manifest.json'
           node ./deploy/cloudflare/handoff/send.mjs engine.exe $installer $manifest
+
+  desktop:
+    name: Windows portable desktop ZIP
+    if: ${{ inputs.target == 'desktop' }}
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      FFMPEG_VERSION: '9.1'
+      FFMPEG_SHA256: b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
+      PIP_NO_CACHE_DIR: '1'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Prepare build tools
+        run: |
+          corepack install --global pnpm@10.33.2
+          if ($LASTEXITCODE -ne 0) { throw 'Could not activate pnpm.' }
+          corepack pnpm --dir desktop-app install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { throw 'Could not install desktop dependencies.' }
+          rustup show active-toolchain
+          if ($LASTEXITCODE -ne 0) { throw 'The Windows Rust toolchain is missing.' }
+          ./scripts/ensure_backend_build_env.ps1 -Python (Get-Command python.exe).Source
+      - name: Prepare verified FFmpeg and model inputs
+        run: |
+          $version = $env:FFMPEG_VERSION
+          $archive = Join-Path $env:RUNNER_TEMP 'desktop-ffmpeg.zip'
+          Invoke-WebRequest -Uri "https://github.com/GyanD/codexffmpeg/releases/download/$version/ffmpeg-$version-essentials_build.zip" -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive).Hash -ne $env:FFMPEG_SHA256) { throw 'Unexpected FFmpeg archive SHA-256.' }
+          $output = Join-Path $env:RUNNER_TEMP 'desktop-ffmpeg'
+          Expand-Archive -LiteralPath $archive -DestinationPath $output
+          $ffmpeg = @(Get-ChildItem -LiteralPath $output -Filter ffmpeg.exe -Recurse -File)
+          if ($ffmpeg.Count -ne 1) { throw 'Expected one FFmpeg executable.' }
+          Copy-Item -LiteralPath $ffmpeg[0].FullName -Destination 'backend/ffmpeg.exe'
+          ./scripts/prepare_portable_ci_models.ps1
+      - name: Build and verify the desktop package
+        run: |
+          $workDrive = Get-PSDrive -Name (Get-Item -LiteralPath $env:GITHUB_WORKSPACE).PSDrive.Name
+          Write-Host ('Runner workspace free space before portable build: {0:N1} GiB' -f ($workDrive.Free / 1GB))
+          ./scripts/build_user_release.ps1 -NoClearWebViewCache -AllowMissingEmbeddedOllama
+          $package = "lmo_audio_install_$env:GITHUB_SHA"
+          ./scripts/create_handoff_package.ps1 -PackageName $package
+          $zip = Get-Item -LiteralPath "releases/handoff/$package.zip"
+          $qa = Join-Path $PWD '.tmp/ci-desktop-handoff'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $qa
+          $portable = Join-Path $qa 'lmo_audio'
+          ./scripts/verify_portable.ps1 -PortableDir $portable -Handoff -AllowMissingEmbeddedOllama
+          $manifest = Get-Content -LiteralPath (Join-Path $portable 'release-manifest.json') -Raw | ConvertFrom-Json -DateKind String
+          if ($manifest.commit -cne $env:GITHUB_SHA -or $manifest.dirty -ne $false) { throw 'Unexpected desktop build identity.' }
+          $record = [ordered]@{
+            file = $zip.Name
+            bytes = $zip.Length
+            sha256 = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            generatedAt = $manifest.generatedAt
+          }
+          $record | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'portable-candidate.json') -Encoding utf8NoBOM
+          @('## Windows desktop ZIP', "- Source SHA: $env:GITHUB_SHA", "- Archive: $($record.file) ($($record.bytes) bytes)",
+            "- SHA-256: $($record.sha256)", "- Generated at: $($record.generatedAt)",
+            '- Archive integrity and the extracted portable backend smoke check passed.') |
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8NoBOM
+      - name: Transfer and verify the desktop ZIP in Cloudflare R2 staging
+        if: ${{ inputs.handoff }}
+        run: |
+          node ./deploy/cloudflare/handoff/send.mjs desktop-install.zip "releases/handoff/lmo_audio_install_$env:GITHUB_SHA.zip" `
+            (Join-Path $env:RUNNER_TEMP 'portable-candidate.json')

@@ -4,7 +4,7 @@ import { appendFile, open, readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { audience, limits, partSize, sessionPattern } from './contract.mjs';
+import { audience, desktopInstallKind, limits, partSize, sessionPattern } from './contract.mjs';
 
 async function digest(stream) {
     const hash = createHash('sha256');
@@ -71,10 +71,15 @@ export async function uploadCandidate(kind, path, send, expected) {
     const { size, sha256 } = await digest(createReadStream(path));
     if (size !== file.size) throw new Error('Candidate file size changed during hashing');
     if (expected && (expected.bytes !== size || expected.sha256 !== sha256 || expected.file !== basename(path))) {
-        throw new Error('Installer differs from the build manifest before transfer');
+        throw new Error('Candidate differs from the build manifest before transfer');
     }
 
     const manifest = { 'x-release-size': String(size), 'x-release-sha256': sha256 };
+    if (kind === desktopInstallKind) {
+        if (typeof expected?.generatedAt !== 'string') throw new Error('Desktop build timestamp is required');
+        manifest['x-release-name'] = expected.file;
+        manifest['x-release-generated-at'] = expected.generatedAt;
+    }
     const started = await check(await send(`/v1/${kind}/start`, { method: 'POST', headers: manifest }), 'Start upload');
     const { session, uploadId, key } = await started.json();
     if (!sessionPattern.test(session ?? '') || typeof uploadId !== 'string' || typeof key !== 'string') {
@@ -130,8 +135,12 @@ export async function uploadCandidate(kind, path, send, expected) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     try {
         const [, , kind, path, manifestPath] = process.argv;
-        const expected = kind === 'engine.exe' && JSON.parse(await readFile(manifestPath, 'utf8')).installer;
-        if (kind === 'engine.exe' && !expected) throw new Error('Installer build manifest is required');
+        let expected;
+        if (kind === 'engine.exe' || kind === desktopInstallKind) {
+            const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+            expected = kind === 'engine.exe' ? manifest?.installer : manifest;
+            if (!expected) throw new Error('Candidate build manifest is required');
+        }
         const { key, size, sha256 } = await uploadCandidate(kind, path, githubSender(process.env), expected);
         const { GITHUB_SHA, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT } = process.env;
         if (!key.startsWith(`${GITHUB_SHA}/${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}/`)) {

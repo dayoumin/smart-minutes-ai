@@ -183,6 +183,29 @@ const runEmptyHomeScene = async browser => {
   await context.addInitScript(() => localStorage.setItem('writerOptionalInfoOpen', '1'));
   const page = await context.newPage();
   let analysisRequests = 0;
+  let desktopMetadataRequests = 0;
+  let desktopArchiveRequests = 0;
+  const desktopOrigin = 'https://barorok.ecomarin.workers.dev';
+  const desktopCommit = 'a'.repeat(40);
+  const desktopFilename = `lmo_audio_install_${desktopCommit}.zip`;
+  await page.route(`${desktopOrigin}/downloads/desktop-install-beta.json`, route => {
+    desktopMetadataRequests += 1;
+    return route.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: {
+        schemaVersion: 1, type: 'portable-install', origin: desktopOrigin, commit: desktopCommit,
+        generatedAt: '2026-12-09T00:00:00Z', downloadPath: `/downloads/${desktopFilename}`,
+        bytes: 463106588, sha256: 'b'.repeat(64),
+      },
+    });
+  });
+  await context.route(`${desktopOrigin}/downloads/${desktopFilename}`, route => {
+    desktopArchiveRequests += 1;
+    return route.fulfill({
+      headers: { 'content-disposition': `attachment; filename="${desktopFilename}"` },
+      contentType: 'application/zip', body: 'test download',
+    });
+  });
   await page.route('**/api/**', route => route.fulfill({ status: 404, json: {} }));
   await installBaseRoutes(page);
   await page.route('**/api/analyze/draft-statuses', route => route.fulfill({ json: { drafts: [] } }));
@@ -198,7 +221,21 @@ const runEmptyHomeScene = async browser => {
     assert.equal(await page.locator('.ocean-backdrop, .start-workspace, [data-shell-variant]').count(), 0);
     assert.equal(await page.getByRole('button', { name: `${BRAND_NAME} 첫 화면` }).getAttribute('aria-current'), 'page');
     await page.locator('.writer-header').getByText('* 필수 입력', { exact: true }).waitFor();
-    assert.equal(await page.getByRole('button', { name: '데스크톱 앱 받기', exact: true }).count(), 0);
+    const desktopDownload = page.locator('.writer-header').getByRole('button', { name: '데스크톱 앱 받기', exact: true });
+    await desktopDownload.waitFor();
+    assert.equal(desktopMetadataRequests, 0, 'opening the writer does not fetch desktop release metadata');
+    await desktopDownload.click();
+    const desktopGuide = page.getByRole('dialog', { name: '데스크톱 앱 받기' });
+    const zipLink = desktopGuide.getByRole('link', { name: 'Windows용 ZIP 받기' });
+    await zipLink.waitFor();
+    assert.ok(desktopMetadataRequests > 0, 'opening the guide fetches desktop release metadata');
+    assert.equal(desktopArchiveRequests, 0, 'opening the guide does not download the archive');
+    const [download] = await Promise.all([page.waitForEvent('download'), zipLink.click()]);
+    assert.equal(download.suggestedFilename(), desktopFilename);
+    assert.equal(desktopArchiveRequests, 1);
+    await page.keyboard.press('Escape');
+    await desktopGuide.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '데스크톱 앱 받기');
     // Saved records are listed only in the sidebar, even when the work area is empty.
     assert.equal(await page.getByRole('region', { name: '최근 회의록' }).count(), 0);
     assert.equal(await page.locator('.recent-meeting-row, .writer-recovery').count(), 0);
@@ -216,6 +253,9 @@ const runEmptyHomeScene = async browser => {
       assert.ok(layout.date.width >= 190 && layout.dateOverflow <= 1 && layout.date.right <= layout.info.right, 'date and time input fits without clipping');
       assert.equal(await page.locator('.writer-work-column .writer-local-promise').count(), 1, 'privacy guidance belongs to the file work area');
       await assertNoHorizontalOverflow(page);
+      const downloadBounds = await desktopDownload.boundingBox();
+      assert.ok(downloadBounds && downloadBounds.x + downloadBounds.width <= viewport.width,
+        `desktop download stays inside the header at ${viewport.width}px`);
       await assertManualFieldsAbsent(page);
       assert.equal(await glossaryDisclosureOf(page).count(), 0, 'the prior open preference does not put glossary controls on the first screen');
     }

@@ -2615,7 +2615,8 @@ class AnalyzeApiTest(unittest.TestCase):
             patch.object(main, "_ollama_executable_available", return_value=True),
             patch.object(main, "_remember_summary_model"),
             patch.object(main, "ollama_model_exists", return_value=True),
-            patch.object(main.threading, "Thread") as thread_class,
+            patch.object(main, "OLLAMA_PULL_STATUS", {}),
+            patch.object(main.UPDATE_REQUEST_ACTIVITY, "start_background") as start_background,
         ):
             response = self.client.post("/api/models/ollama/pull", json={"model": "llama3.2:3b"})
 
@@ -2623,7 +2624,7 @@ class AnalyzeApiTest(unittest.TestCase):
         payload = response.json()
         self.assertEqual(payload["status"], "starting")
         self.assertTrue(payload["active"])
-        thread_class.assert_called_once()
+        start_background.assert_called_once_with(main._run_ollama_pull, "llama3.2:3b")
 
     def test_update_settings_rejects_invalid_summary_model_name(self) -> None:
         config_ref = main.normalize_app_config({

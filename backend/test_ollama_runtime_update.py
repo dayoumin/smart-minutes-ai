@@ -17,6 +17,7 @@ import main
 import ollama_utils
 from analysis_jobs import AnalysisJobRegistry
 from ollama_runtime_update import RuntimeOwnershipError, checked_runtime_path, replace_runtime_bundle
+from update_activity import UpdateRequestActivity
 
 
 class RuntimeBundleUpdateTest(unittest.TestCase):
@@ -341,6 +342,7 @@ class RuntimeUpdateApiTest(unittest.TestCase):
                 self.assertFalse(main._ollama_runtime_snapshot()["update_required"])
 
     def test_update_explicitly_starts_worker_even_with_installed_executable(self):
+        activity = UpdateRequestActivity()
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "runtime" / "ollama"
             target.mkdir(parents=True)
@@ -349,11 +351,22 @@ class RuntimeUpdateApiTest(unittest.TestCase):
             with (patch.object(main, "find_embedded_ollama_executable", return_value=str(target / "ollama.exe")),
                   patch.object(main, "_ollama_runtime_target_candidates", return_value=[target]),
                   patch.object(main, "_ollama_runtime_download_preflight", return_value=""),
+                  patch.object(main, "UPDATE_REQUEST_ACTIVITY", activity),
+                  patch.object(main, "_run_ollama_runtime_update") as update,
+                  patch.object(main, "_run_ollama_runtime_download") as download,
                   patch.object(main.threading, "Thread") as thread):
                 status = main._start_ollama_runtime_download(update=True)
-            self.assertTrue(status["active"])
-            self.assertTrue(status["update_required"])
-            self.assertEqual(thread.call_args.kwargs["target"], main._run_ollama_runtime_update)
+                self.assertTrue(status["active"])
+                self.assertTrue(status["update_required"])
+                thread.return_value.start.assert_called_once_with()
+                self.assertTrue(activity.is_active())
+                update.assert_not_called()
+
+                thread.call_args.kwargs["target"]()
+
+                update.assert_called_once_with(target)
+                download.assert_not_called()
+                self.assertFalse(activity.is_active())
 
     def test_active_work_refuses_update_and_update_refuses_new_work(self):
         for kind in ("pull", "generation", "analysis"):

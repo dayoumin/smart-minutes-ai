@@ -36,6 +36,17 @@
 
 신규 PC에는 `corepack pnpm package:handoff`로 만든 **신규 설치 패키지(ZIP)**를 제공한다. 기존 설치를 갱신하는 업데이트 패키지와 목적·메타데이터·주소를 구분한다. 현재 신규 설치 ZIP에는 기본 설정과 화자 구분 모델이 들어가며 Whisper·Ollama 실행 파일·요약 모델은 따로 준비한다. 사용자 자료가 들어 있는 `releases/lmo_audio` 전체를 압축하지 않는다.
 
+웹 새 회의록 오른쪽 위의 `데스크톱 앱 받기`는 신규 설치 feed에 연결된다. 안내창을 열면 공개 정보를 조회하고 `Windows용 ZIP 받기`를 누르면 ZIP을 요청한다.
+
+### GitHub Actions에서 데스크톱 신규 설치 후보 만들기
+
+`Cloudflare release candidate handoff`의 `desktop` 대상은 검증된 `main`에서 수동 실행한다. Windows 러너가 포터블과 `lmo_audio_install_<전체 commit>.zip`을 만들고, 새 폴더에 풀어 매니페스트·프로그램 파일·로컬 백엔드 기동을 확인한다. 웹 자산과 ZIP은 같은 실행에서 비공개 R2 저장소로 보내고 다시 읽어 각각 SHA-256을 대조한다. `Web, Windows engine and desktop build`의 `desktop` 대상은 동일한 포터블 검사만 수행한다.
+
+- 러너는 공개 모델 저장소의 고정 리비전과 파일별 SHA-256을 사용한다. Faster Whisper는 포터블 원본 검사에만 쓰고 신규 설치 ZIP에는 포함하지 않는다. ZIP에는 공개 `pyannote-community` 원본의 참석자 구분 모델과 출처·라이선스 고지가 들어간다. 로컬 PC의 모델 폴더나 개인 설정을 옮기지 않는다.
+- `desktop-install.zip`을 받는 Handoff Worker와 `desktop-install` 복사 경로를 쓰는 승격 Worker는 이 계약을 지원하는 버전이어야 한다. 새 버전에서 첫 모의 전송·시험 복사를 확인한 뒤 실제 후보를 사용한다.
+- 성공한 실행의 `node deploy/cloudflare/handoff/promote.mjs inspect <run-id> <attempt>`가 출력하는 `desktopPublication`을 해당 ZIP의 `desktop-install-release.json`에 기록한다. 승인된 PC에서 기존 승격 절차로 같은 실행의 웹 ZIP과 데스크톱 ZIP을 준비한다. ZIP 이름은 내장 매니페스트의 소스 SHA를 따르며, 동일 키에 다른 내용은 덮어쓰지 않는다.
+- `trial`의 ZIP 복사는 비공개 시험 키와 해시를 확인하는 단계다. 앱 실물 시험에는 승인된 계정으로 비공개 R2에서 실행 요약에 적힌 ZIP을 받아 SHA-256을 대조한다. 별도 Windows 계정 또는 VM에서 ZIP을 풀어 `lmo_audio.exe` 실행, 모델 준비, 짧은 음성 분석과 재실행 뒤 회의록 열기를 확인한다. 운영에서는 상단 버튼, 공개 feed, ZIP 다운로드·해시, 기존 웹 엔진 설치 주소와 데스크톱 업데이트 feed를 확인한다.
+
 | 용도 | 공개 정보 | R2 객체 키·파일 주소 |
 | --- | --- | --- |
 | 데스크톱 신규 설치 | `desktop-install-release.json`, `/downloads/desktop-install-beta.json`, `type: portable-install` | `lmo_audio_install_<전체 commit>.zip`, `/downloads/` 아래 같은 이름 |

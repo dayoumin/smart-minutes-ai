@@ -322,7 +322,7 @@ Wrangler `4.151.1`은 별도 의존성으로 고정했다. 설치는 저장소 �
 | 출시 전 확인 | 상태·마지막 확인 | 필요한 증거·종료 기준 |
 | --- | --- | --- |
 | GitHub Windows 실행 환경의 첫 수동 빌드 | 통과 · 2026-12-08 · `dab06b5c` | [실행 #1](https://github.com/dayoumin/smart-minutes-ai/actions/runs/47984990911)에서 웹 48초, Windows 엔진 8분 59초. 엔진 실행·연결과 설치 파일 매니페스트 대조가 통과했다. 실행 요약에 크기와 해시를 기록했고 보관된 빌드 파일은 0개다. |
-| 정식 FFmpeg Windows 빌드의 미디어 호환성 | GitHub 실행 확인 대기 · 2026-12-08 | [Gyan의 FFmpeg 9.1](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) ZIP과 SHA-256을 고정한다. 새 엔진에 포함된 실행 파일로 합성 MP4 음성 추출, MP3와 WAV 변환의 16 kHz 모노 PCM 결과를 확인하고 실행 링크를 기록한다. |
+| 정식 FFmpeg Windows 빌드의 미디어 호환성 | 통과 · 2026-12-08 · `0b2434f8` | [실행 #2의 Windows 엔진 작업](https://github.com/dayoumin/smart-minutes-ai/actions/runs/47991276958/job/147223849452)에서 FFmpeg 9.1 ZIP의 SHA-256 대조, 격리 엔진 실행, MP4 음성 추출·MP3 및 WAV 변환, 설치 EXE 생성과 매니페스트 검증이 통과했다. 각 합성 입력은 16 kHz 모노 PCM 16,000샘플을 생성했다. 작업 시간은 10분 11초이고 보관된 빌드 파일은 0개다. |
 
 ### GitHub Actions에서 Cloudflare로 배포 후보 전달
 
@@ -332,10 +332,17 @@ Wrangler `4.151.1`은 별도 의존성으로 고정했다. 설치는 저장소 �
 
 파일은 GitHub에서 R2로 전송한다. GitHub에서 R2 파일 전체를 다시 읽어 빌드의 크기와 SHA-256과 대조한 뒤 실행 요약에 객체 키·크기·해시를 기록한다. 승격에 사용할 후보는 이 단계까지 성공한 실행에서 고른다. 수신 Worker는 운영 다운로드 버킷과 운영 Worker에 연결하지 않는다.
 
+#### PC 다운로드 없이 Cloudflare 버전 준비
+
+- `node deploy/cloudflare/handoff/promote.mjs inspect <run-id> <attempt>`는 GitHub 성공 이력과 R2 객체의 크기·SHA-256만 가져온다. `trial` 모드는 별도 `barorok-release-promotion-trial`의 트래픽 없는 새 버전과 준비 버킷 내의 시험 설치 사본을 만든다.
+- `node deploy/cloudflare/handoff/promote.mjs production-candidate <run-id> <attempt> <engine-version>`은 승인된 PC에서 실행한다. 웹 전용이면 엔진 버전 인자를 생략한다. 운영 모드에서는 [운영 후보 준비 Worker](../deploy/cloudflare/handoff/promotion-production.jsonc)를 별도로 설정하고 비공개 `barorok-release-control`의 승인 객체에 만료 규칙을 둔다. PC의 Wrangler OAuth는 계정 API 요청에만 쓴다. 짧게 유효한 승인 정보와 정적 자산 업로드 세션은 Cloudflare 내부 전송에 사용하고 GitHub에 넣지 않는다.
+- Windows 후보를 함께 준비할 때는 GitHub 빌드에서 기록한 설치 파일명과 `release.json`의 커밋된 버전·크기·해시를 일치시킨다. 현재 빌드는 미서명 테스트 파일이므로 `testRelease` 안내를 유지한다. Cloudflare 내부에서 설치 파일 전체 체크섬 검증을 거쳐 운영 비공개 R2의 새 키로 복사한다. 웹 ZIP은 Cloudflare Worker에서 풀어 Workers 정적 자산으로 등록하고, PC 명령은 소스에서 묶은 작은 Worker 모듈과 자산 세션을 사용해 새 version ID를 등록한다.
+- 새 version ID는 기존 운영 트래픽을 받지 않는다. 실제 설치·업데이트와 사용자 자료 보존 QA를 마치고 현재 운영 version ID를 기록한 뒤, 별도로 승인된 운영 전환에서 `node deploy/cloudflare/wrangler.mjs versions deploy <version-id>@100% --name barorok`로 같은 버전을 사용한다. [Cloudflare 버전 생성과 트래픽 전환](https://developers.cloudflare.com/workers/versions-and-deployments/)
+
 | 확인 항목 | 상태·마지막 확인 | 필요한 증거·종료 기준 |
 | --- | --- | --- |
-| Cloudflare로 후보 전달 | 로컬 Node 모의 R2·Worker 번들 검사 통과, 실제 전송 대기 · 2026-12-08 | 전용 비공개 버킷과 수신 Worker를 승인된 PC 절차로 만든 뒤 `main` 수동 실행에서 웹과 설치 파일의 전체 SHA-256 일치와 익명 접근 거부를 기록한다. |
-| 후보 파일을 운영 경로에 연결 | 연결 대기 · 2026-12-08 | 웹 ZIP에서 같은 자산을 Cloudflare에서 Workers 정적 자산 버전으로 올리고 버전 ID와 소스 SHA를 확인한다. 설치 파일은 기존 설치·업데이트·롤백 검증을 통과한 뒤 비공개 운영 버킷에 사본을 만들고 크기·해시를 확인한다. 승인된 Worker 버전에서만 새 다운로드 정보를 적용한다. |
+| Cloudflare로 후보 전달 | 실제 전송 통과 · 2026-12-08 | [수동 실행](https://github.com/dayoumin/smart-minutes-ai/actions/runs/47990382136) `314622ee`에서 R2로 전송한 웹 ZIP 2,977,105바이트와 설치 EXE 467,181,935바이트를 GitHub에서 전체 재조회해 각각 SHA-256 일치를 확인했다. 익명 수신 요청은 401이었다. |
+| 후보 파일을 운영 경로에 연결 | 격리 시험 통과, 운영 전환 보류 · 2026-12-08 | Cloudflare 안에서 웹 자산 10개로 시험 버전 `8d652b01-8d45-41dc-aff1-3422363b3d33`을 만들고, 설치 EXE를 시험 경로에 복사해 전체 SHA-256 일치를 확인했다. 운영 후보 준비 Worker와 승인 버킷을 별도로 만들었다. 운영 후보 등록 전 미리보기 설정 확인, 실제 Windows 설치·업데이트·롤백 검증, 직전 운영 버전 기록이 남아 있다. |
 
 ### 일반 사용자 배포까지의 상태와 남은 일
 

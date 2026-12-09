@@ -1,0 +1,235 @@
+import { spawnSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+import { desktopInstallKind } from './contract.mjs';
+import { requireUnchangedDesktopPublication } from './check-published-desktop.mjs';
+import { apiRoot, approvalPrefix, combineDesktopPublication, desktopDescriptor, installerName, stagingBucket, validateCandidate } from './promotion-contract.mjs';
+
+const deploymentDir = fileURLToPath(new URL('../', import.meta.url));
+const root = resolve(deploymentDir, '../..');
+const wrapper = join(deploymentDir, 'wrangler.mjs');
+const github = 'https://api.github.com/repos/dayoumin/smart-minutes-ai/actions/runs';
+const releasesBucket = 'barorok-releases';
+const production = 'barorok';
+
+function run(command, args) {
+    const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 120_000 });
+    if (result.status !== 0) throw new Error(`${args[0]} did not complete successfully`);
+    return result.stdout;
+}
+
+async function data(response, name) {
+    let json;
+    try {
+        json = await response.json();
+    } catch {
+        throw new Error(`${name} returned HTTP ${response.status} without JSON`);
+    }
+    if (!response.ok || json.success === false) {
+        const code = json.errors?.[0]?.code;
+        const relay = typeof json.error === 'string' && /^(?:Cloudflare asset upload HTTP \d{3}(?: \(code \d+\))?|Cloudflare asset transport failed \([A-Za-z]+\)|Cloudflare did not complete the asset upload)$/.test(json.error);
+        throw new Error(`${name} returned HTTP ${response.status}${Number.isInteger(code) ? ` (Cloudflare ${code})` : ''}${relay ? ` · ${json.error}` : ''}`);
+    }
+    return json;
+}
+
+function cloudflare() {
+    const credential = JSON.parse(run(process.execPath, [wrapper, 'auth', 'token', '--json']));
+    if (credential.type !== 'oauth' || typeof credential.token !== 'string') {
+        throw new Error('Use the PC’s existing Wrangler OAuth login');
+    }
+    return async (path, { method = 'GET', headers = {}, body } = {}) => fetch(apiRoot + path, {
+        method, headers: { ...headers, authorization: `Bearer ${credential.token}` }, body,
+        redirect: 'error', signal: AbortSignal.timeout(120_000),
+    });
+}
+
+async function candidates(cf, id, attempt) {
+    const run = await data(await fetch(`${github}/${id}/attempts/${attempt}`, {
+        signal: AbortSignal.timeout(30_000), headers: { 'user-agent': 'barorok-release-handoff' },
+    }), 'GitHub run');
+    if (run.conclusion !== 'success' || run.event !== 'workflow_dispatch' || run.head_branch !== 'main' ||
+        !/^[a-f0-9]{40}$/.test(run.head_sha) || run.path?.split('@')[0] !== '.github/workflows/cloudflare-release-handoff.yml') {
+        throw new Error('Select a successful main-branch Cloudflare handoff attempt');
+    }
+    const prefix = `${run.head_sha}/${id}/${attempt}/`;
+    const response = await data(await cf(`/r2/buckets/${stagingBucket}/objects?per_page=20&prefix=${encodeURIComponent(prefix)}`), 'R2 listing');
+    if (response.result_info?.is_truncated) throw new Error('Too many staged objects for a single handoff attempt');
+    const receipt = { source: run.head_sha };
+    for (const [name, kind] of [['web', 'web.zip'], ['engine', 'engine.exe'], ['desktop', desktopInstallKind]]) {
+        const objects = response.result.filter(object => object.key.endsWith(`/${kind}`));
+        if (objects.length > 1) throw new Error(`More than one staged ${kind}`);
+        if (objects.length) {
+            const [{ key, size, custom_metadata }] = objects;
+            const record = { key, size, sha256: custom_metadata?.sha256, ...(custom_metadata?.name ? { name: custom_metadata.name } : {}) };
+            if (validateCandidate(record, kind) !== run.head_sha) throw new Error('R2 object differs from the selected GitHub run');
+            if (kind === desktopInstallKind) {
+                record.generatedAt = custom_metadata?.generatedAt;
+                desktopDescriptor(record);
+            }
+            receipt[name] = record;
+        }
+    }
+    if (!receipt.web && !receipt.engine && !receipt.desktop) throw new Error('No staged release files found');
+    return receipt;
+}
+
+async function workerBundle(source, target, installerChanges, desktopChanges) {
+    const files = ['deploy/cloudflare/src', 'deploy/cloudflare/wrangler.jsonc', 'deploy/cloudflare/desktop-release.json',
+        'desktop-app/src/desktopRelease.ts'];
+    if (!installerChanges) files.push('deploy/cloudflare/release.json');
+    if (!desktopChanges) files.push('deploy/cloudflare/desktop-install-release.json');
+    run('git', ['diff', '--quiet', source, '--', ...files]);
+    const base = JSON.parse(await readFile(join(deploymentDir, 'wrangler.jsonc'), 'utf8'));
+    const tempRoot = join(root, '.tmp', 'handoff');
+    await mkdir(tempRoot, { recursive: true });
+    const dir = await mkdtemp(join(tempRoot, 'worker-'));
+    const out = join(dir, 'out');
+    const config = join(dir, 'wrangler.json');
+    const { assets, $schema, ...bundledConfig } = base;
+    await writeFile(config, JSON.stringify({ ...bundledConfig, name: target,
+        main: join(deploymentDir, base.main), r2_buckets: [{
+            binding: 'RELEASES', bucket_name: target === production ? releasesBucket : stagingBucket,
+        }],
+    }));
+    run(process.execPath, [wrapper, 'versions', 'upload', '--dry-run', '--config', config, '--outdir', out]);
+    const modules = (await readdir(out)).filter(name => name.endsWith('.js'));
+    if (modules.length !== 1) throw new Error('Expected one bundled Worker module');
+    const [main] = modules;
+    const contents = await readFile(join(out, main));
+    if (contents.length > 512 * 1024) throw new Error('Bundled Worker exceeded the expected size');
+    return { main, contents, base, assets };
+}
+
+async function prepare(cf, receipt, mode, id, engineVersion) {
+    const isTrial = mode === 'trial';
+    const relay = isTrial ? 'barorok-release-promotion-trial' : 'barorok-release-promotion';
+    const target = isTrial ? relay : production;
+    const controls = isTrial ? stagingBucket : 'barorok-release-control';
+    if (!receipt.web) throw new Error('A matching web build is required to prepare a Worker version');
+    if (!isTrial) run('git', ['diff', '--quiet', 'HEAD', '--', 'deploy/cloudflare/release.json']);
+    if (receipt.engine) {
+        const name = `Barorok-Local-Engine-Setup-${engineVersion}.exe`;
+        if (!installerName.test(name) || (receipt.engine.name !== name && (!isTrial || receipt.engine.name))) {
+            throw new Error('The requested installer name must match the recorded build manifest');
+        }
+        receipt.engine.name = name;
+        if (!isTrial) {
+            const release = JSON.parse(await readFile(join(deploymentDir, 'release.json'), 'utf8'));
+            if (release.engineVersion !== engineVersion || release.downloadPath !== `/downloads/${receipt.engine.name}` ||
+                release.bytes !== receipt.engine.size || release.sha256 !== receipt.engine.sha256 ||
+                release.signed !== false || release.testRelease !== true) {
+                throw new Error('The checked-in download descriptor must match the verified installer');
+            }
+        }
+    }
+    if (!isTrial && !receipt.engine) {
+        const release = JSON.parse(await readFile(join(deploymentDir, 'release.json'), 'utf8'));
+        const live = await data(await fetch('https://barorok.ecomarin.workers.dev/downloads/engine-beta.json', {
+            signal: AbortSignal.timeout(20_000), redirect: 'error',
+        }), 'Active engine descriptor');
+        if (!isDeepStrictEqual(live, release)) {
+            throw new Error('Web-only preparation would change the operating installer descriptor');
+        }
+    }
+    if (!isTrial && receipt.desktop) {
+        const path = 'deploy/cloudflare/desktop-install-release.json';
+        run('git', ['diff', '--quiet', 'HEAD', '--', path]);
+        const checkedIn = JSON.parse(await readFile(join(root, path), 'utf8'));
+        if (!isDeepStrictEqual(checkedIn, desktopDescriptor(receipt.desktop))) {
+            throw new Error('The checked-in desktop download descriptor must match the verified ZIP');
+        }
+    }
+    if (!isTrial) {
+        const feeds = [{ route: '/downloads/desktop-beta.json', descriptor: 'desktop-release.json' }];
+        if (!receipt.desktop) feeds.push({ route: '/downloads/desktop-install-beta.json', descriptor: 'desktop-install-release.json' });
+        for (const { route, descriptor } of feeds) {
+            const publication = JSON.parse(await readFile(join(deploymentDir, descriptor), 'utf8'));
+            await requireUnchangedDesktopPublication(route, publication);
+        }
+    }
+    const bundle = await workerBundle(receipt.source, target, !isTrial && Boolean(receipt.engine), !isTrial && Boolean(receipt.desktop));
+    const route = `/workers/scripts/${target}`;
+    const subdomain = (await data(await cf(`${route}/subdomain`), 'Worker preview policy')).result;
+    if (subdomain.previews_enabled !== false) throw new Error('Disable Worker version preview URLs before preparing a version');
+
+    const ticket = randomBytes(16).toString('hex');
+    const secret = randomBytes(32).toString('hex');
+    const approval = JSON.stringify({ ...receipt, expires: Date.now() + 15 * 60_000,
+        secretHash: createHash('sha256').update(secret).digest('hex'),
+    });
+    const approvalPath = `/r2/buckets/${controls}/objects/${encodeURIComponent(approvalPrefix + ticket)}`;
+    const stored = await cf(approvalPath, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: approval });
+    if (!stored.ok) throw new Error(`Storing approval returned HTTP ${stored.status}`);
+
+    const relayCall = async (action, body) => data(await fetch(`https://${relay}.ecomarin.workers.dev/v1/promotion/${ticket}/${action}`, {
+        method: 'POST', headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(240_000), redirect: 'error',
+    }), `Cloudflare ${action}`);
+    try {
+        let installer;
+        let desktop;
+        if (isTrial && receipt.engine) {
+            installer = await relayCall('installer');
+            console.log(JSON.stringify({ trialInstaller: installer }));
+        }
+        if (isTrial && receipt.desktop) desktop = await relayCall('desktop-install');
+        const manifest = await relayCall('manifest');
+        const session = (await data(await cf(`${route}/assets-upload-session`, {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ manifest }),
+        }), 'Cloudflare asset session')).result;
+        if (typeof session?.jwt !== 'string' || !Array.isArray(session.buckets)) {
+            throw new Error('Cloudflare returned an invalid asset session');
+        }
+        const assetToken = session.buckets.length ? (await relayCall('assets', session)).jwt : session.jwt;
+        if (!isTrial && receipt.engine) installer = await relayCall('installer');
+        if (!isTrial && receipt.desktop) desktop = await relayCall('desktop-install');
+        const form = new FormData();
+        const { main, contents, base, assets } = bundle;
+        const metadata = {
+            main_module: main, compatibility_date: base.compatibility_date,
+            annotations: { 'workers/tag': receipt.source, 'workers/message': `GitHub Actions ${id}` },
+            assets: { jwt: assetToken, config: {
+                not_found_handling: assets.not_found_handling, run_worker_first: assets.run_worker_first,
+            } },
+            bindings: [{ type: 'assets', name: 'ASSETS' }, {
+                type: 'r2_bucket', name: 'RELEASES', bucket_name: isTrial ? stagingBucket : releasesBucket,
+            }],
+        };
+        form.set('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }), 'metadata.json');
+        form.set(main, new Blob([contents], { type: 'application/javascript+module' }), main);
+        const version = (await data(await cf(`${route}/versions`, { method: 'POST', body: form }), 'Worker version upload')).result;
+        return { source: receipt.source, worker: target, version: version.id, assetCount: Object.keys(manifest).length, installer, desktop };
+    } finally {
+        try {
+            const response = await cf(approvalPath, { method: 'DELETE' });
+            if (!response.ok) console.error('Approval cleanup failed; the approval expires after 15 minutes');
+        } catch {
+            console.error('Approval cleanup failed; the approval expires after 15 minutes');
+        }
+    }
+}
+
+try {
+    const [, , mode, id, attempt = '1', releaseOption = '', desktopRun, desktopAttempt = '1', ...extra] = process.argv;
+    const counter = /^[1-9]\d{0,19}$/;
+    const pairDesktop = releaseOption === '--desktop-run';
+    if (!['inspect', 'trial', 'production-candidate'].includes(mode) || !counter.test(id ?? '') || !counter.test(attempt) ||
+        extra.length || (pairDesktop && (!counter.test(desktopRun ?? '') || !counter.test(desktopAttempt))) ||
+        (!pairDesktop && desktopRun !== undefined)) {
+        throw new Error('Usage: node promote.mjs <inspect|trial|production-candidate> <run-id> [attempt] [engine-version|--desktop-run <run-id> [attempt]]');
+    }
+    const cf = cloudflare();
+    const webReceipt = await candidates(cf, id, attempt);
+    const receipt = pairDesktop ? combineDesktopPublication(webReceipt, await candidates(cf, desktopRun, desktopAttempt)) : webReceipt;
+    const result = mode === 'inspect'
+        ? { ...receipt, ...(receipt.desktop ? { desktopPublication: desktopDescriptor(receipt.desktop) } : {}) }
+        : await prepare(cf, receipt, mode, id, pairDesktop ? '' : releaseOption);
+    console.log(JSON.stringify(result, null, 2));
+} catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+}

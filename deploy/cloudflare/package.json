@@ -8,10 +8,11 @@
     "whoami": "node wrangler.mjs whoami",
     "login": "node wrangler.mjs login --use-keyring",
     "check": "node wrangler.mjs deploy --dry-run",
-    "test": "node --experimental-strip-types test-download.mjs",
+    "test": "node --experimental-strip-types test-download.mjs && node --experimental-strip-types --test handoff/handoff.test.mjs handoff/promotion.test.mjs",
     "deploy": "node wrangler.mjs deploy"
   },
   "dependencies": {
+    "fflate": "0.8.2",
     "jose": "6.3.0"
   },
   "devDependencies": {

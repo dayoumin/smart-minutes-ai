@@ -503,6 +503,13 @@ try {
         $models = Invoke-RestMethod -Uri "$baseUrl/api/models/status" -TimeoutSec $runtimeRequestTimeoutSeconds
         $missingRequired = @($models.models | Where-Object { $_.required -and -not $_.installed } | Select-Object -ExpandProperty label)
         Add-Result "models endpoint" ($null -ne $models.models) "ready=$($models.ready); missing=$($missingRequired -join ', ')"
+        $bundledDiarization = @($models.models | Where-Object { $_.key -eq 'diarization' })
+        $diarizationLayout = $ModelLayout.models | Where-Object { $_.key -eq 'diarization' }
+        $expectedDiarizationPath = Normalize-FullPath (Join-Path $modelsDir $diarizationLayout.portableDir)
+        $recognizedBundledDiarization = $bundledDiarization.Count -eq 1 -and $bundledDiarization[0].installed -eq $true `
+            -and [System.IO.Path]::IsPathRooted([string]$bundledDiarization[0].path) `
+            -and (Normalize-FullPath $bundledDiarization[0].path) -eq $expectedDiarizationPath
+        Add-Result "bundled diarization recognized" $recognizedBundledDiarization "path=$($bundledDiarization.path); expected=$expectedDiarizationPath"
         if ($Handoff) {
             $missingExceptStt = @(
                 $models.models |

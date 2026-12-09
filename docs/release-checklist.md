@@ -12,6 +12,25 @@
 
 메모리 안정성은 [6-2절](#6-2-메모리-안정성-배포-점검)에서 매 배포 기본 점검과 변경 시 추가 검증을 구분해 판정한다. 기존 기능 성공 기록만으로 메모리 점검을 통과 처리하지 않는다.
 
+## 2026-12-08 이전 웹·설치 엔진 후보 검사 기록
+
+이전 후보의 시험 기록이다. 현재 검증 대상은 아래 배포 검증 행과 TODO에서 확인한다. 설치 엔진 후보의 빌드 소스는 `13e11592219d8e6009f1e4704c68c5fc715a427d`다. 운영 웹에 올릴 새 후보는 `origin/main`의 `40cbc855de1df10170b727abd319a260d08c5988`에서 만들었다. 두 커밋 사이에 설치 엔진·백엔드·빌드 스크립트 변경은 없다. 공개 엔진은 `0.1.14-beta-20261206`이고 운영 웹은 Worker `e20028b7-9ef0-4372-b4b2-63f33bae030c`이다.
+
+| 확인 대상 | 상태와 근거 |
+| --- | --- |
+| 릴리스 자동 검사 | `40cbc855`의 푸시 전 타입·Node 계약 18개·백엔드 계약 35개 통과. `check:release`에서 타입·린트·프런트 계약·빠른 백엔드 169개가 통과했다. API·패키징 344개 중 정션·하드링크·Git 자식 프로세스가 샌드박스에서 차단된 항목은 권한 제한 밖의 집중 재검사 23개로 통과했다. 시뮬레이션 11개는 처음 실행과 전용 Vite 서버 재검사를 합쳐 확인했다. 이어하기 배치 검사는 파일 선택 상자를 기준으로 단언을 바로잡은 로컬 테스트로 통과했다. 배치 검사의 후속 커밋은 아래에 기록했다. `.tmp/push-40cbc855/{push,release-check,restricted-tests-recheck,web-simulations-recheck,resume-draft-recheck}.log`를 참고한다. |
+| Windows 설치 파일 | `Barorok-Local-Engine-Setup-0.1.15-beta-20261208.exe`, 432,023,982바이트, SHA-256 `1fad8cd5d005af4272c2b783cfd7ff5bcbd247fedbd9720d38be4476b72ae0ed`. 서명되지 않은 로컬 검사용 파일이다. 설치 파일에 포함되는 엔진의 실행·연결·복구·재시작과 프로그램 폴더 교체를 격리 환경에서 확인했다. `.tmp/deploy-20261208/frozen-engine-verification.log`와 `installer-build-recheck.log`를 참고한다. |
+| 운영 웹 후보 | 공개 데스크톱 다운로드 정보를 유지해 `40cbc855` 정적 자산 빌드, 다운로드 응답·범위 요청 검사, Cloudflare Worker 모의 배포를 통과했다. 메뉴·설정·연결 안내와 회의록 탭, 모델 받기 행동, 보관용 보고서 저장 요청을 운영 화면과 비교했다. `.tmp/push-40cbc855/web-release-check.log`, `.tmp/required-fields-20261208/{extended,report}-parity-results.json`을 참고한다. |
+| 실제 설치·업데이트 | **대기 · 2026-12-08 재확인.** 이 PC는 Windows 11 Pro이고 Hyper-V는 실행 중이다. 현재 계정은 VM을 조회할 권한이 없고 Windows Sandbox 기능은 비활성이다. `.tmp/install-lab-20261208/LMO-install-test.wsb`와 `README.md`를 준비했다. 호스트의 설치 파일 두 개와 합성 음성만 읽기 전용으로 공유한다. 관리자가 Windows Sandbox를 활성화한 뒤 [설치 프로그램 실측](#사용자가-수행할-설치-프로그램-실측) 절차로 새 설치와 공개 `0.1.14`에서 후보 `0.1.15`로의 업데이트를 확인한다. 같은 게스트 브라우저 프로필의 기존 시험 기록·설정·모델과 게스트 재시작 뒤 기록 열기·새 분석 저장 결과를 남긴다. 실제 설치와 자료 보존, 후보 웹과 설치 엔진의 조합을 확인한 뒤 운영 승격 여부를 판정한다. |
+
+이어하기 화면 배치 검사의 후속 수정은 `09dee545`에 커밋하여 `origin/main`으로 푸시했다. 이어하기 시뮬레이션 전체, pre-push 계약 검사 18개와 백엔드 계약 검사 35개가 통과했다. 검사 스크립트만 바뀌었으므로 위 웹 빌드와 설치 파일의 식별자는 각 빌드 소스를 그대로 기록한다.
+
+새 회의록의 모델 재시도·설치 완료·업데이트 안내 후속 UI는 2026-12-08 로컬 정적 빌드와 모의 엔진에서 확인했다. 실제 설치·업데이트 행의 확인 항목에는 이 UI가 포함된 후보 웹에서 `설치 완료`로 실제 엔진 연결, 모델 받기와 재시도, 업데이트 아이콘에서 해당 설치 파일 받기를 추가한다. 후보 웹의 커밋과 엔진 버전, 실행 결과가 일치하면 이 후속 UI 확인을 완료한다. 모의 검사 결과는 [첫 접속의 음성 인식 모델 안내](frontend-simulation-testing.md#첫-접속의-음성-인식-모델-안내--2026-12-08)에 있다.
+
+설치·필수 업데이트의 실제 후보 조합은 대기(2026-12-08). 격리된 Windows에서 웹 안내창을 열어 둔 채 새 설치를 마쳐 연결 안내가 표시되는지 확인한다. 호환되지 않는 엔진에서는 버전 정보 응답을 차단하고 지정된 설치 파일을 작업 확인 후 받을 수 있는지, 업데이트 후 같은 브라우저에서 연결이 회복되는지 확인한다. 후보 웹 커밋·엔진 버전과 브라우저 순서를 기록하고 위 실제 설치·업데이트 행의 자료 보존 기준과 함께 판정한다.
+
+공개 후보 조합 확인은 **대기 · 2026-12-09 확인**이다. 최신 `main`과 통합한 뒤 Actions의 대상 커밋 검증과 설치본 음성 분석 검사를 확인한다. 같은 소스 SHA의 비공개 후보에서 산출물 해시, 실제 새 설치·업데이트와 기존 자료 재열기, 후보 HTTPS 웹과 엔진 연결 결과를 기록한다. 웹만 바꾸는 경우 후보에서 기존 공개 데스크톱 설치·업데이트 정보가 그대로 조회되는지도 대조한다. 위 증거를 후보 하나에 모두 연결한 뒤 운영 전환 여부를 판정한다.
+
 ## 2026-12-07 웹만 다시 배포(엔진 0.1.14 유지)
 
 사용자 요청으로 웹 화면만 다시 배포했다. 엔진·설치 파일·`release.json`은 바꾸지 않았다(이전 운영 태그 이후 `backend`·엔진 스크립트 변경 없음).
@@ -507,7 +526,7 @@ CPU 기본 경로에서 clean `8e76d159` 웹과 설치 엔진 `0.1.12-beta-20261
 - 저장/다운로드 위치: 자동 저장, 내보내기, 내부 결과 폴더를 구분한다. 사용자가 다운로드한 파일과 앱 내부 결과 파일이 어디에 남는지 혼동되지 않아야 한다.
 - 외부망/내부망: 회사 PC가 외부망이 아니면 Ollama 모델 다운로드나 추가 설치를 앱 안에서 즉시 처리할 수 없을 수 있다. 이 경우 관리자가 모델을 준비하는 절차를 문서에 남긴다.
 - 백신/권한 정책: sidecar 실행, ffmpeg, 대용량 임시 파일 생성이 보안 정책에 막힐 수 있다. 실패 시 사용자에게 내부 구현 용어가 아니라 "분석 기능을 준비하지 못했습니다", "저장 공간 또는 권한을 확인해 주세요"처럼 안내한다.
-- Windows 보안 경고: 코드 서명 또는 SmartScreen/Defender 경고가 뜰 수 있다. 배포 전 회사 PC 기준으로 차단 여부를 확인하고, 허용이 필요한 경우 사용자 안내가 아니라 관리자 배포 절차에 기록한다.
+- Windows 실행 정책과 코드 서명: **회사 PC 실행 확인 대기 · 2026-12-09.** 공개 연결용 `0.1.14-beta-20261206`의 설치 파일은 `signed=false`다. 데스크톱 신규 설치 ZIP은 공개 정보와 SHA-256이 같은 로컬 사본에서 확인했다. ZIP 안의 `lmo_audio.exe`가 로컬 실행 파일과 SHA-256이 같고 서명 상태는 `NotSigned`다. 설치 오류가 발생한 PC의 Windows 보호 기록에는 항목이 없었다는 제보를 받았다. 실행 정책이 원인인지는 미확인이다. 오류 시각의 차단 기록이나 오류창 전문으로 첫 실패 프로그램을 특정한다. 공개 서명 배포를 적용할 때는 배포용 인증서로 새 후보의 설치 파일과 자체 제작 실행 파일·도우미를 타임스탬프와 함께 서명한 뒤 최종 해시를 기록한다. 서명 검증과 해당 Windows 정책에서의 첫 실행을 확인하면 닫는다. 예외 허용이 필요하면 관리자 배포 절차에 기록한다.
 - 경로 조건: 한글, 공백, 긴 경로, OneDrive/네트워크 드라이브, 권한 제한 폴더에서 실행할 때 모델/출력/로그 경로가 깨지지 않는지 확인한다. 첫 배포는 가능하면 로컬 쓰기 가능한 짧은 경로에서 검증한다.
   - 2026-12-08 설치형 엔진 `0.1.14-beta-20261206`에서 `LongPathsEnabled=0`일 때 260자 모델 임시 파일(`.incomplete`)을 만들지 못했다. 이 결과는 격리된 긴 데이터 경로에서 나왔다. 다음 설치형 엔진 검증에서는 같은 조건으로 실제 모델 받기를 실행해 완료하거나, 다운로드 시작 전에 경로를 줄이는 방법이 안내되는지 확인한다.
 - 로그/결과물 민감정보: 로그, 결과 JSON, HWPX/DOCX/TXT에는 회의 파일명, 참석자명, 발화 내용, 로컬 경로가 포함될 수 있다. 지원 요청이나 오류 공유 전에 어떤 파일을 전달해도 되는지 사용자/관리자 안내에 구분한다.
@@ -759,6 +778,24 @@ corepack pnpm check:portable
 - `check:release`·`check:portable`은 Node 22.6 이상이 필요하다(2026-10-20). `test:generation-flow`·`test:topic-generation-ui`가 `node --experimental-strip-types`로 TypeScript를 바로 불러오기 때문이고, 더 낮은 Node에서는 `bad option: --experimental-strip-types`로 실패한다. 빌드 PC에서 먼저 `node --version`을 확인한다.
 - 현재 `check:release`의 백엔드 API unittest는 Ollama 모델 받기/상태/삭제, 직접 입력 모델 저장, 참석자 구분 분석 중 실행 옵션을 포함한다. 프론트 시뮬레이션은 모델 탭 진입, 추천/직접 입력 표시, 참석자 구분 재실행 상태를 일부 확인한다.
 
+### 의존성 점검과 업데이트
+
+- 보안 알림이 오면 현재 운영본 또는 다음 배포 후보의 실제 버전과 영향 경로를 먼저 확인한다. 외부에서 받은 미디어를 처리하는 배포본에 영향을 주는 보안 수정은 월간 점검을 기다리지 않고 검토한다.
+- 월 1회 새 릴리스·지원 종료·다운로드 경로를 확인한다. [Dependabot 보안 알림](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependabot-alerts)에 더해, GitHub Actions나 앱이 URL에서 직접 받는 실행 파일은 공급처 공지와 버전별 배포 경로를 확인한다. 예를 들어 FFmpeg는 [FFmpeg 보안 공지](https://ffmpeg.org/security.html)와 고정된 Windows 파일의 배포 페이지를 함께 본다. 점검에는 공지와 버전 정보를 사용한다.
+- 보안 수정, 실제 호환성·품질 문제, 지원 종료 또는 다음 빌드에서 파일을 받을 수 없는 문제에 우선순위를 둔다. 영향 없는 새 버전은 현재 버전을 유지한다. 교체 후보는 관련 경로를 검증하고 기존 출시 절차로 반영한다.
+
+| 점검 대상 | 버전 확인 기준 | 변경 시 먼저 확인할 기능 |
+| --- | --- | --- |
+| 웹·배포 도구와 API | `desktop-app/pnpm-lock.yaml`, `deploy/cloudflare/pnpm-lock.yaml`, Windows 빌드에 설치된 Python 패키지 목록 | 화면 시작·엔진 연결·저장/복원과 변경된 배포 경로 |
+| Windows 실행 파일과 설치 도구 | [`cloud-build-jobs.yml`](../.github/workflows/cloud-build-jobs.yml)의 FFmpeg 버전·ZIP SHA-256, NSIS 버전과 Actions 참조 | FFmpeg는 MP4 음성 추출과 MP3·WAV 변환. 설치 도구는 새 설치 파일 검증과 영향받는 설치·업데이트 경로 |
+| 음성 인식·화자 구분·요약 | `faster-whisper`·`torch`·`pyannote.audio` 실제 설치 버전, Ollama 실행 프로그램과 모델 버전 | 같은 검사용 음성의 전사·화자 구분·요약과 처리 시간. 실행 프로그램과 모델의 변경을 각각 기록 |
+
+**Ollama 실행 프로그램과 요약 모델**은 따로 검토한다. 새 Ollama 릴리스나 모델 항목이 추가돼도 앱에서 검증한 실행 프로그램 버전과 사용자가 받은 모델을 유지한다. 앱이 관리하는 실행 프로그램 받기·업데이트와 모델 받기는 해당 버튼을 누른 뒤 시작한다. 사용자가 별도로 설치한 공식 Ollama의 업데이트 동작은 [Ollama 안내](https://docs.ollama.com/faq#how-can-i-upgrade-ollama)를 따른다.
+
+현재 추천 모델에 필요한 호환성 수정, 실제 Windows 실행 장애 해결, 또는 같은 회의 자료에서 확인한 요약 품질·속도의 뚜렷한 개선이 있을 때 업데이트 후보를 만든다. 현재 배포본에 영향을 주는 보안 수정은 별도로 우선 검토한다. 실행 프로그램을 교체할 때는 고정 버전·다운로드 주소·SHA-256·파일 크기와 설치 전후 기존 모델 보존을 확인한다. 기본 추천 모델을 바꿀 때는 같은 자료로 비교한 결과와 모델 식별자를 기록한다.
+
+Windows 배포 후보를 만들 때 빌드에 사용한 Python 환경의 실제 버전 목록을 남긴다. 기본 Windows 빌드 환경의 명령은 `backend\.venv-desktop\Scripts\python.exe -m pip list --format=freeze`다. 소스 커밋, 설치 파일 SHA-256, 검증 실행 링크와 함께 기록해 다음 후보와 비교한다. FFmpeg처럼 직접 받는 바이너리를 교체할 때는 버전별 다운로드 주소와 SHA-256을 함께 갱신한다. 새 Windows 후보가 필요하면 [GitHub 수동 빌드](web-local-engine-followup-plan.md#github-actions에서-수동-빌드와-결과-확인)로 검사한다. 설치·업데이트에 영향을 주면 6-1절의 데이터 보존 검사도 적용한다.
+
 ## 6-1. 배포·업데이트·전달 스크립트를 바꿀 때 데이터 안전 체크
 
 GPU 가속 후속 검증(최종 확인2026-10-26): **대기·일반 배포의 필수 조건 아님**. 기본 실행은 CPU에서 검증한다. GPU는 지원 환경에서 처리 속도를 높이는 선택 기능이며, GPU가 없다는 이유로 CPU 검증을 통과한 웹·설치 엔진·데스크톱 배포를 보류하지 않는다. GPU 가속 자체를 새로 지원하거나 변경하는 릴리스는 그 경로와 CPU 복구를 별도로 검증한다. 개발 환경 RTX5080의 CTranslate2/앱 관리 Ollama CUDA12/cuDNN 실제 음성 인식 성공을 새 패키지의 GPU 검증으로 대신하지 않는다. 후속 종료 증거는 NVIDIA GPU PC의 새 패키지에서 `gpu_detected`/`gpu_usable`, 상태 조회 없는 명시적 CUDA 샘플 완료, Ollama 없음·CUDA12 없음에서 CPU 선택/복구, 기존 설정·모델·기록 보존 결과와 빌드 버전이다. GPU용으로 요약 프로그램 받기를 강제하거나 CUDA13 DLL을 CUDA12로 이름 바꾸지 않는다. 모델 재사용 추론 시간과 최초 GPU 준비 시간을 분리해 기록한다. 관련 수정 `pipeline/transcribe.py`, 실험 `docs/audio-performance-improvement-log.md`.
@@ -937,6 +974,8 @@ portable 앱은 프로그램과 사용자 자료가 같은 `lmo_audio` 폴더 �
 
 이 절은 Windows Tauri 데스크톱 EXE와 portable 패키지에 적용한다. HTTPS 웹 배포와 웹 연결용 Windows 설치형 엔진의 제작·배포 절차는 문서 첫머리의 대상별 링크를 따른다. 여러 대상을 함께 배포할 때도 대상별 산출물과 검증 결과를 각각 남긴다.
 
+- GitHub Actions 신규 설치 ZIP 경로는 **후보와 비공개 R2 해시 검증 완료, 실제 앱 시험·공개 전환 대기 · 2026-12-09**다. 첫 실행 `48199568303`은 Windows EXE 컴파일 뒤 `dirty=true`에서 포장을 중단했다. 두 Cargo 파일의 LF를 고정한 `73347fd`의 [두 번째 실행](https://github.com/dayoumin/smart-minutes-ai/actions/runs/48201640132)에서 변경 없는 소스, 일반 포터블 및 압축을 푼 신규 ZIP의 백엔드 기동, 같은 실행의 웹·데스크톱 자산 전송을 확인했다. 비공개 R2에서 내려받은 ZIP은 481,042,513바이트, SHA-256 `f1ee69a7ca51b35371dc9d64e04877cad19a6c1ece71f3e816c3d8cdab372208`이며 내장 매니페스트와 `lmo_audio.exe`의 해시가 일치했다. 공개 전 [데스크톱 후보 절차](../deploy/cloudflare/DESKTOP-UPDATES.md#github-actions에서-데스크톱-신규-설치-후보-만들기)에 따라 Windows에서 실제 앱 실행·모델 준비·짧은 대화록 저장과 재열기를 확인한다. 운영에서 받는 ZIP의 SHA-256이 이 후보와 같으면 공개 검증 완료로 기록한다.
+
 혼돈을 줄이기 위해 실제 배포 기준은 `releases\lmo_audio` 폴더 하나로 고정한다. Tauri target 폴더는 중간 산출물이며 사용자가 직접 실행할 기준 폴더가 아니다.
 
 ### 고정 작업 순서
@@ -1027,6 +1066,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\diagnose_portable.ps
 
 이미 사용자 PC에 `lmo_audio\models`가 준비되어 있으면 전체 모델을 다시 전달하지 않고 업데이트 패키지만 만들 수 있다. 이 패키지는 빌드 manifest에 있는 앱·`binaries`·`backend` 파일만 포함하고, 대상 PC의 `models`, `runtime`, `backend\config.json`, `backend\outputs`·`temp`·`logs`·`database`, DB 파일, 그리고 대상의 이전 manifest 목록에 없는 `backend` 파일은 보존한다(6-1 표).
 
+업데이트 대상에는 음성 인식 모델이 필요하다. 참석자 구분 파일이 빠진 기존 설치도 프로그램 업데이트를 적용할 수 있으며, 누락된 파일을 나중에 복구할 수 있다. 신규 설치 ZIP은 참석자 구분 필수 파일 전체를 검사한다.
+
 업데이트 패키지는 변경 사항을 커밋하고 깨끗한 portable 빌드가 끝난 뒤 만든다. `create_update_package.ps1`는 기본적으로 `release-manifest.json`의 commit이 현재 `HEAD`와 같은지 확인한다. 로컬 테스트에서만 `-AllowStale`을 쓴다.
 
 ```powershell
@@ -1056,6 +1097,7 @@ corepack pnpm package:handoff
 슬림 zip 검수 기준:
 
 - zip 안에 `lmo_audio\models\speaker-diarization-community-1\config.yaml`이 있어야 한다.
+- **회사 PC 참석자 구분 인식 재검사 대기 · 2026-12-09**. 공개 ZIP `09828592`에 `plda/xvec_transform.npz`를 포함한 필수 파일 5개가 있다. 새 후보에서는 5개 파일 검사와 `verify_portable.ps1`의 `bundled diarization recognized`를 통과해야 한다. 회사 PC에서 실제 실행한 EXE의 폴더, `/api/health`의 `backend_dir`, `/api/models/status`의 `diarization` 경로·설치 여부를 대조한다. 해당 ZIP을 푼 앱에서 모델이 인식되고, 자동 참석자 구분을 켠 상태에서 짧은 음성의 대화록과 참석자 구분 결과를 확인하면 닫는다.
 - zip 안에 `lmo_audio\runtime\ollama\ollama.exe`는 없어야 한다.
 - zip 안에 `lmo_audio\models\faster-whisper-large-v3\model.bin`은 없어야 한다.
 - zip 안에 `lmo_audio\models\ollama` 모델 데이터는 없어야 한다.

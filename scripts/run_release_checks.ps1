@@ -17,6 +17,7 @@ $BackendQuickModules = @(
     "backend.test_analysis_errors",
     "backend.test_brand",
     "backend.test_job_checkpoints",
+    "backend.test_model_manager",
     "backend.test_storage_preflight",
     "backend.test_web_local_engine_runtime",
     "tests.test_align_speakers",
@@ -47,6 +48,7 @@ $FrontendSimulationScripts = @(
     "test:close-guard-flow",
     "test:audio-extract-ui",
     "test:meeting-detail-flow",
+    "test:desktop-diarization-readiness",
     "test:settings-backend-restart",
     "test:settings-model-management",
     "test:topic-generation-ui"

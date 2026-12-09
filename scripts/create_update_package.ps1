@@ -365,7 +365,8 @@ $updateManifest = [ordered]@{
         "backend files the release manifest does not list"
     )
     stalePackageFiles = "Only backend files listed by the installed release manifest and unchanged since are removed."
-    requiredModels = $modelLayout.models
+    requiredModels = @($modelLayout.models | Where-Object { $_.role -ne "diarization" })
+    optionalModels = @($modelLayout.models | Where-Object { $_.role -eq "diarization" })
     mutableTargetPaths = @(
         "release-manifest.json"
     )

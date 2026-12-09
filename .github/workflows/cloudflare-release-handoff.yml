@@ -11,6 +11,7 @@ on:
           - web
           - engine
           - both
+          - desktop
       engine_version:
         description: Engine installer version (required when transferring the installer)
         type: string

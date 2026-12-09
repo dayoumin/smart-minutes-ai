@@ -1,75 +1,200 @@
 param(
     [Parameter(Mandatory = $true)][string]$InstallerPath,
-    [Parameter(Mandatory = $true)][string]$EngineVersion
+    [Parameter(Mandatory = $true)][string]$EngineVersion,
+    [string]$VerifyUpgradeFrom
 )
 
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 
 # NSIS uses the Windows profile's actual known folder. This test belongs only on
 # a disposable hosted runner, even when LOCALAPPDATA points somewhere else.
 if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') {
     throw 'Run this installer check on a disposable GitHub-hosted Windows runner.'
 }
-
 $local = [Environment]::GetFolderPath('LocalApplicationData')
 if (!$local -or [IO.Path]::GetFullPath($env:LOCALAPPDATA) -ne [IO.Path]::GetFullPath($local)) {
     throw 'The installer test requires the real LocalAppData directory of the runner.'
 }
 $programs = Join-Path $local 'Programs/Barorok'
 $install = Join-Path $programs 'LocalEngine'
+$dataRoot = Join-Path $local 'Barorok/LocalEngine'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BarorokLocalEngine'
-$existing = @($install, (Join-Path $programs '.LocalEngine-stage'),
-    (Join-Path $programs '.LocalEngine-rollback'), (Join-Path $local 'Barorok/LocalEngine'),
-    $uninstallKey) | Where-Object { Test-Path -LiteralPath $_ }
-if ($existing -or (Get-NetTCPConnection -State Listen | Where-Object LocalPort -eq 17863)) {
-    throw 'The installer test requires a fresh profile with no existing engine or listener.'
+$marker = Join-Path $install '.barorok-transaction-pending'
+$staging = Join-Path $programs '.LocalEngine-stage'
+$rollback = Join-Path $programs '.LocalEngine-rollback'
+$temp = [IO.Path]::GetTempPath()
+$InstallerPath = (Resolve-Path -LiteralPath $InstallerPath).Path
+
+function Test-EngineListener {
+    return [bool](Get-NetTCPConnection -State Listen | Where-Object LocalPort -eq 17863)
 }
 
-$temp = [IO.Path]::GetTempPath()
-$before = @(Get-ChildItem -LiteralPath $temp -Filter 'LMO-engine-install-*.txt' -File |
-    Select-Object -ExpandProperty FullName)
-$process = Start-Process -FilePath (Resolve-Path -LiteralPath $InstallerPath).Path -ArgumentList '/S' -PassThru -WindowStyle Hidden
-try {
-    if (!$process.WaitForExit(180000)) {
-        $process.Kill()
-        $process.WaitForExit()
-        throw 'The fresh-install process did not exit within 180 seconds.'
+function Invoke-InstallerCheckProcess {
+    param([string]$Executable, [string[]]$Arguments, [int]$TimeoutMs, [string]$Operation)
+    $process = Start-Process -FilePath $Executable -ArgumentList $Arguments -PassThru -WindowStyle Hidden
+    try {
+        if (!$process.WaitForExit($TimeoutMs)) {
+            try { $process.Kill($true) } catch [InvalidOperationException] {
+                if (!$process.HasExited) { throw }
+            }
+            [void]$process.WaitForExit(5000)
+            throw "$Operation did not exit within $TimeoutMs ms."
+        }
+        if ($process.ExitCode -ne 0) { throw "$Operation failed with exit code $($process.ExitCode)." }
+    } finally {
+        $process.Dispose()
     }
-    if ($process.ExitCode -ne 0) { throw "Fresh installation failed with exit code $($process.ExitCode)." }
+}
 
+function Assert-InstalledEngine {
+    param([string]$ExpectedVersion)
     $manifestPath = Join-Path $install 'poc-manifest.json'
     $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-    $registered = Get-ItemPropertyValue -LiteralPath $uninstallKey -Name DisplayVersion
-    if ($manifest.engineVersion -cne $EngineVersion -or $registered -cne $EngineVersion -or
-        (Test-Path -LiteralPath (Join-Path $install '.barorok-transaction-pending'))) {
+    $registered = Get-ItemProperty -LiteralPath $uninstallKey
+    if ($manifest.engineVersion -cne $ExpectedVersion -or $registered.DisplayVersion -cne $ExpectedVersion -or
+        (Test-Path -LiteralPath $marker) -or (Test-Path -LiteralPath $staging) -or
+        (Test-Path -LiteralPath $rollback)) {
         throw 'Installed engine identity or transaction state did not match the candidate.'
     }
 
-    $helper = Join-Path $install 'installer/barorok-installer-preflight.exe'
-    # The helper is a Windows GUI binary. Invoking it with & can return
-    # before it exits, without setting LASTEXITCODE.
-    $probe = Start-Process -FilePath $helper -ArgumentList @('--probe-running-engine', '--manifest', ('"{0}"' -f $manifestPath)) -PassThru -WindowStyle Hidden
-    if (!$probe.WaitForExit(30000)) {
-        $probe.Kill()
-        $probe.WaitForExit()
-        throw 'The installed engine startup probe did not exit within 30 seconds.'
+    $payload = @($manifest.payloadFiles | Where-Object path -match '^engine\\barorok-local-engine-[A-Za-z0-9_-]+\.exe$')
+    if ($payload.Count -ne 1) { throw 'The installed manifest does not identify one engine executable.' }
+    $engine = [IO.Path]::GetFullPath((Join-Path $install $payload[0].path))
+    if ((Get-FileHash -LiteralPath $engine -Algorithm SHA256).Hash -ine $payload[0].sha256) {
+        throw 'The installed engine executable differs from the manifest.'
     }
-    if ($probe.ExitCode -ne 0) { throw "The installed engine did not pass its startup probe ($($probe.ExitCode))." }
 
-    $traceFiles = @(Get-ChildItem -LiteralPath $temp -Filter 'LMO-engine-install-*.txt' -File |
-        Where-Object { $_.FullName -notin $before })
-    if ($traceFiles.Count -ne 1) { throw 'Expected one native installer startup trace.' }
-    $trace = Get-Content -LiteralPath $traceFiles[0].FullName
-    foreach ($entry in @("installer.begin version=$EngineVersion", 'stage.copy.complete', 'stage.activated',
-        'engine.start.ready', 'installer.success')) {
-        if ($trace -cnotcontains $entry) { throw "Native installer trace is missing $entry." }
+    $shortcutName = [string]$registered.ConnectShortcut
+    if (!$shortcutName.EndsWith(' 연결.lnk') -or [IO.Path]::GetFileName($shortcutName) -cne $shortcutName) {
+        throw 'The engine connection shortcut is not registered.'
     }
-    if ($trace -cnotcontains 'preflight.end exit=0' -and $trace -cnotcontains 'preflight.end exit=10') {
-        throw 'Native installer trace does not show an accepted preflight result.'
+    $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) ('음성 분석/' + $shortcutName)
+    if (!(Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw 'The engine connection shortcut is missing.' }
+    $shell = New-Object -ComObject WScript.Shell
+    $link = $shell.CreateShortcut($shortcut)
+    if (!$link.TargetPath -or [IO.Path]::GetFullPath($link.TargetPath) -ine $engine -or $link.Arguments -cne '--pair') {
+        throw 'The engine connection shortcut targets the wrong executable or mode.'
     }
-    Write-Host "Fresh Windows installation and installed engine startup passed ($EngineVersion)."
-} finally {
-    Get-ChildItem -LiteralPath $temp -Filter 'LMO-engine-install-*.txt' -File |
-        Where-Object { $_.FullName -notin $before } |
-        ForEach-Object { Get-Content -LiteralPath $_.FullName }
+
+    $helper = Join-Path $install 'installer/barorok-installer-preflight.exe'
+    Invoke-InstallerCheckProcess $helper @('--probe-running-engine', '--manifest', ('"{0}"' -f $manifestPath)) 30000 'Engine startup probe'
+}
+
+function Get-InstallerTraces {
+    Get-ChildItem -LiteralPath $temp -Filter 'LMO-engine-install-*.txt' -File | Select-Object -ExpandProperty FullName
+}
+
+function Invoke-TestInstall {
+    param([string]$Path, [string]$Version, [string]$Operation, [switch]$AllowMissingTrace, [switch]$RequireStagedStop)
+    $before = @(Get-InstallerTraces)
+    try {
+        Invoke-InstallerCheckProcess $Path @('/S') 300000 $Operation
+        Assert-InstalledEngine $Version
+        $newTraces = @(Get-InstallerTraces | Where-Object { $_ -notin $before })
+        if ($AllowMissingTrace -and $newTraces.Count -eq 0) { return }
+        if ($newTraces.Count -ne 1) { throw 'Expected one native installer startup trace.' }
+        $trace = Get-Content -LiteralPath $newTraces[0]
+        foreach ($entry in @("installer.begin version=$Version", 'stage.copy.complete', 'stage.activated',
+            'engine.start.ready', 'installer.success')) {
+            if ($trace -cnotcontains $entry) { throw "Native installer trace is missing $entry." }
+        }
+        if ($trace -cnotcontains 'preflight.end exit=0' -and $trace -cnotcontains 'preflight.end exit=10') {
+            throw 'Native installer trace does not show an accepted preflight result.'
+        }
+        if ($RequireStagedStop) {
+            $validatedEntry = $trace | Where-Object { $_ -cmatch '^process\.end stage=stage\.validate pid=\d+ result=0 win32=0 tree=empty$' } | Select-Object -First 1
+            $staged = [Array]::IndexOf($trace, $validatedEntry)
+            $stopEntry = $trace | Where-Object { $_ -clike 'engine.stop.begin program=*' } | Select-Object -First 1
+            $stopped = [Array]::IndexOf($trace, $stopEntry)
+            $activated = [Array]::IndexOf($trace, 'stage.activated')
+            if ($staged -lt 0 -or $stopped -le $staged -or $activated -le $stopped -or $trace -cnotcontains 'engine.stop.end exit=0') {
+                throw 'The running previous engine must stop after staging and before the candidate is activated.'
+            }
+        }
+    } finally {
+        Get-InstallerTraces | Where-Object { $_ -notin $before } | ForEach-Object { Get-Content -LiteralPath $_ }
+    }
+}
+
+function Get-VerifiedBaselineInstaller {
+    param([string]$DescriptorPath, [string]$Destination)
+    $release = Get-Content -LiteralPath $DescriptorPath -Raw | ConvertFrom-Json
+    if ($release.origin -cne 'https://barorok.ecomarin.workers.dev' -or
+        $release.engineVersion -cnotmatch '^[A-Za-z0-9][A-Za-z0-9.-]{0,63}$' -or
+        $release.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $release.bytes -le 0) {
+        throw 'The previous public engine descriptor is invalid.'
+    }
+    $name = "Barorok-Local-Engine-Setup-$($release.engineVersion).exe"
+    if ($release.downloadPath -cne "/downloads/$name") { throw 'Unexpected previous installer path.' }
+    $path = Join-Path $Destination $name
+    Invoke-WebRequest -Uri ($release.origin + $release.downloadPath) -MaximumRedirection 0 -TimeoutSec 300 -OutFile $path
+    if ((Get-Item -LiteralPath $path).Length -ne $release.bytes -or
+        (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $release.sha256) {
+        throw 'The previous installer download does not match the committed SHA-256 and size.'
+    }
+    return @{ Path = $path; Version = $release.engineVersion }
+}
+
+function New-UpgradeSentinels {
+    param([string]$Root)
+    $sentinels = [ordered]@{}
+    foreach ($directory in @('config', 'models', 'database', 'results')) {
+        $target = Join-Path $Root $directory
+        [void](New-Item -ItemType Directory -Path $target -Force)
+        $file = Join-Path $target ('release-ci-' + [Guid]::NewGuid().ToString('N') + '.sentinel')
+        [IO.File]::WriteAllText($file, "Synthetic data for $directory")
+        $sentinels[$file] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+    }
+    return $sentinels
+}
+
+function Assert-UpgradeSentinels {
+    param([System.Collections.IDictionary]$Sentinels)
+    foreach ($file in $Sentinels.Keys) {
+        if (!(Test-Path -LiteralPath $file -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -cne $Sentinels[$file]) {
+            throw "Update did not preserve the synthetic data in $(Split-Path -Leaf (Split-Path -Parent $file))."
+        }
+    }
+}
+
+$existing = @($install, $staging, $rollback, $dataRoot, $uninstallKey) | Where-Object { Test-Path -LiteralPath $_ }
+if ($existing -or (Test-EngineListener)) {
+    throw 'The installer test requires a fresh profile with no existing engine or listener.'
+}
+Invoke-TestInstall $InstallerPath $EngineVersion 'Fresh installation'
+Write-Host "Fresh Windows installation and installed engine startup passed ($EngineVersion)."
+
+if ($VerifyUpgradeFrom) {
+    # This profile started empty. The product uninstaller clears only the first
+    # test install; move its newly created data aside before installing the baseline.
+    $freshSentinels = New-UpgradeSentinels $dataRoot
+    Invoke-InstallerCheckProcess (Join-Path $install 'Uninstall.exe') @('/S') 180000 'Uninstall of fresh fixture'
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    while ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $uninstallKey) -or (Test-EngineListener)) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'The fresh fixture was not fully uninstalled.' }
+        Start-Sleep -Milliseconds 500
+    }
+    Assert-UpgradeSentinels $freshSentinels
+    $dataItem = Get-Item -LiteralPath $dataRoot
+    if ($dataItem.FullName -ine (Join-Path $local 'Barorok\LocalEngine') -or
+        ($dataItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The fixture data directory is not an ordinary directory in the runner profile.'
+    }
+    Rename-Item -LiteralPath $dataRoot -NewName ('LocalEngine-ci-initial-' + [Guid]::NewGuid().ToString('N'))
+
+    $download = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('engine-upgrade-' + [Guid]::NewGuid()))
+    $baseline = Get-VerifiedBaselineInstaller $VerifyUpgradeFrom $download.FullName
+    if ($baseline.Version -ceq $EngineVersion) { throw 'The upgrade check requires a different, public baseline version.' }
+    Invoke-TestInstall $baseline.Path $baseline.Version 'Previous public installer' -AllowMissingTrace
+    $upgradeSentinels = New-UpgradeSentinels $dataRoot
+    $configPath = Join-Path $dataRoot 'config/config.json'
+    $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json -AsHashtable
+    $config['user_marker'] = [Guid]::NewGuid().ToString('N')
+    [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 100))
+    $upgradeSentinels[$configPath] = (Get-FileHash -LiteralPath $configPath -Algorithm SHA256).Hash
+    Invoke-TestInstall $InstallerPath $EngineVersion 'Upgrade installation' -RequireStagedStop
+    Assert-UpgradeSentinels $upgradeSentinels
+    Write-Host "Windows upgrade $($baseline.Version) -> $EngineVersion preserved synthetic data and the connection shortcut."
 }

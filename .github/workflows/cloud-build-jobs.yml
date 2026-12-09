@@ -127,11 +127,17 @@ jobs:
         run: |
           $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
           ./scripts/build_web_local_engine_installer_poc.ps1 -Makensis $makensis
-      - name: Verify a fresh installation on the Windows runner
+      - name: Verify Windows installation and public-baseline upgrade
+        env:
+          HANDOFF: ${{ inputs.handoff }}
         run: |
           $installer = "releases/web-local-engine-installer-poc/Barorok-Local-Engine-Setup-$env:ENGINE_VERSION.exe"
-          ./scripts/verify_web_local_engine_installer_ci.ps1 -InstallerPath $installer -EngineVersion $env:ENGINE_VERSION
+          $test = @{ InstallerPath = $installer; EngineVersion = $env:ENGINE_VERSION }
+          if ($env:HANDOFF -eq 'true') { $test.VerifyUpgradeFrom = 'deploy/cloudflare/release.json' }
+          ./scripts/verify_web_local_engine_installer_ci.ps1 @test
       - name: Verify and record the installer result
+        env:
+          HANDOFF: ${{ inputs.handoff }}
         run: |
           $output = 'releases/web-local-engine-installer-poc'
           $manifest = Get-Content -LiteralPath (Join-Path $output 'installer-poc-manifest.json') -Raw | ConvertFrom-Json
@@ -145,6 +151,11 @@ jobs:
               $manifest.signed -ne $false -or $manifest.distributionReady -ne $false) {
             throw 'The installer does not match the test release manifest.'
           }
+          $upgrade = if ($env:HANDOFF -eq 'true') {
+            '- Upgrading from the verified public installer preserved synthetic user data and the connection shortcut.'
+          } else {
+            '- The hosted runner performed the first-install check.'
+          }
           @(
             '## Windows engine test build'
             "- Source SHA: $env:GITHUB_SHA"
@@ -154,7 +165,8 @@ jobs:
             '- MP4 audio extraction and MP3/WAV conversion passed with the bundled executable.'
             '- Engine runtime check passed in an isolated profile.'
             '- Fresh installation and installed engine startup passed on the hosted runner.'
-            '- Unsigned test installer. Existing-data update and company PC checks are separate.'
+            $upgrade
+            '- Unsigned test installer. Company PC and real user data checks are separate.'
           ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8NoBOM
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         if: ${{ inputs.handoff }}

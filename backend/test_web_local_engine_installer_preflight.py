@@ -307,6 +307,22 @@ class WebLocalEngineInstallerPreflightTest(unittest.TestCase):
         )
         self.assertEqual(running, InstallerDecision("confirm", "stop_local_engine_and_retry", 10))
 
+    def test_staged_upgrade_ignores_only_the_own_engine_warning(self) -> None:
+        running = {"installer_fixed_port": ("warning", "stop_local_engine_and_retry")}
+        for overrides, decision, action in (
+            (running, "ready", "none"),
+            ({**running, "installer_model_space": ("warning", "free_space_and_retry")}, "confirm", "free_space_and_retry"),
+            ({**running, "installer_local_app_data_write": ("unknown", "check_folder_permissions")}, "retry", "check_folder_permissions"),
+            ({"installer_fixed_port": ("blocked", "close_conflicting_app_and_retry")}, "blocked", "close_conflicting_app_and_retry"),
+        ):
+            with self.subTest(overrides=overrides):
+                result = evaluate_installer_preflight(
+                    self._payload(overrides=overrides),
+                    request_generation=7,
+                    defer_own_engine_stop=True,
+                )
+                self.assertEqual((result.decision, result.primary_action), (decision, action))
+
     def test_evaluate_rejects_stale_duplicate_and_inconsistent_results(self) -> None:
         with self.assertRaisesRegex(ValueError, "identity"):
             evaluate_installer_preflight(self._payload(generation=6), request_generation=7)

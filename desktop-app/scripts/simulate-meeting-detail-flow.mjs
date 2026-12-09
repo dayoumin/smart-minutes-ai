@@ -1889,7 +1889,7 @@ const run = async () => {
     await page.locator('.tab-list').getByRole('tab', { name: '기록 정리' }).click();
     await page.getByText('이미 저장된 전체 요약입니다.').waitFor({ timeout: 10000 });
     await page.getByText('모델 필요').waitFor({ timeout: 10000 });
-    assert.equal(await page.getByRole('button', { name: '전체 요약 정리' }).isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: '전체 요약 다시 정리', exact: true }).isDisabled(), true);
     await selectOrganizeView(page, 'topics');
     await page.getByText('이미 저장된 주제별 정리입니다.').waitFor({ timeout: 10000 });
     assert.equal(await page.locator('button.detail-action-button[aria-label="주제별 정리"]').isDisabled(), true);
@@ -2235,7 +2235,7 @@ const run = async () => {
     await participantCard.getByText('발언 1회 · 텍스트 비중 17%').waitFor({ timeout: 10000 });
     await page.getByText('핵심 발언').first().waitFor({ timeout: 10000 });
 
-    await page.getByRole('button', { name: '기록 정리 HWPX 파일을 다운로드 폴더에 저장' }).click();
+    await page.getByRole('button', { name: '파일 저장 · 기록 정리 HWPX', exact: true }).click();
     await page.getByRole('button', { name: '파일 저장', exact: true }).click();
     for (let attempt = 0; attempt < 50 && exportCalls.length === 0; attempt += 1) {
       await sleep(100);

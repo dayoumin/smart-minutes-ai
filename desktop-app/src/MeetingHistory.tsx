@@ -4678,7 +4678,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                     {organizeTab === 'summary' && (
                                                         <OrganizeRunButton
                                                             className="detail-context-button"
-                                                            ariaLabel="전체 요약 정리"
+                                                            ariaLabel={`전체 요약 ${summaryActionButtonLabel}`}
                                                             disabled={!canRunSummaryGeneration || generatingKind !== null || summaryGenerationStatus === 'generating'}
                                                             onClick={handleGenerateSummary}
                                                             title={initialModelStatusPending ? MODEL_STATUS_PENDING_NOTE : summaryModelUnavailable ? organizeModelGuidanceMessage : summaryActionButtonTitle}

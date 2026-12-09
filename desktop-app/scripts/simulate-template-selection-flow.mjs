@@ -309,7 +309,7 @@ const run = async () => {
       return { primaryRight: primary?.right ?? 0, actionsLeft: actions?.left ?? 0 };
     });
     assert.ok(organizeCommandLayout.actionsLeft >= organizeCommandLayout.primaryRight, '1280px summary title and actions fit on one row');
-    assert.equal(await page.getByRole('button', { name: '전체 요약 정리' }).evaluate(button => button.classList.contains('detail-action-button-primary')), true);
+    assert.equal(await page.getByRole('button', { name: '전체 요약 다시 정리', exact: true }).evaluate(button => button.classList.contains('detail-action-button-primary')), true);
     assert.equal(await page.getByLabel('후속 산출물 형식 선택').count(), 0);
     assert.equal(await page.getByText('대화 보관용 회의록').count(), 0);
 

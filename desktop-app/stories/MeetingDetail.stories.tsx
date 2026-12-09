@@ -91,6 +91,14 @@ export const Organized: Story = {
         const canvas = within(canvasElement);
         await expect(await canvas.findByRole('heading', { name: '전체 요약' })).toBeVisible();
         await expect(await canvas.findByRole('heading', { name: '결정사항' })).toBeVisible();
+        await expect(canvas.getByRole('button', { name: '전체 요약 다시 정리' })).toHaveTextContent('다시 정리');
+        const save = canvas.getByRole('button', { name: '파일 저장 · 기록 정리 HWPX' });
+        await expect(save).toHaveTextContent('파일 저장');
+        await userEvent.click(save);
+        const filenameEditor = canvas.getByRole('dialog', { name: '기록 정리 파일 이름 지정' });
+        await expect(filenameEditor).toBeVisible();
+        await userEvent.click(within(filenameEditor).getByRole('button', { name: '취소' }));
+        await expect(save).toHaveFocus();
         await expect(canvas.queryByText(/AI가 정리한 내용에는/)).not.toBeInTheDocument();
         const excerpt = canvas.getByRole('button', { name: '대화록에서 같은 문구 보기' });
         await expect(canvas.getAllByRole('button', { name: '대화록에서 같은 문구 보기' })).toHaveLength(1);

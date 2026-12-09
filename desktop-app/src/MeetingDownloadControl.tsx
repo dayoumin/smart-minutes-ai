@@ -521,11 +521,14 @@ export const MeetingDownloadControl: React.FC<MeetingDownloadControlProps> = ({
         : downloadState === 'saved'
             ? <Check size={18} aria-hidden="true" />
             : <Download size={18} aria-hidden="true" />;
+    const formatLabel = downloadFormatLabels[downloadKind];
+    const visibleLabel = isDownloading ? '저장 중' : downloadState === 'saved' ? '저장됨' : buttonLabel;
     const title = isDownloading
         ? `${scopeLabel} 저장 중`
         : downloadState === 'saved'
             ? `${scopeLabel} 저장됨`
-            : `${scopeLabel} ${downloadFormatLabels[downloadKind]} 파일을 다운로드 폴더에 저장`;
+            : `${scopeLabel} ${formatLabel} 파일을 다운로드 폴더에 저장`;
+    const accessibleName = title.includes(visibleLabel) ? title : `${visibleLabel} · ${scopeLabel} ${formatLabel}`;
 
     return presentation === 'button' ? (
         <div ref={controlRef} className="detail-download-control">
@@ -539,13 +542,13 @@ export const MeetingDownloadControl: React.FC<MeetingDownloadControlProps> = ({
                 }}
                 disabled={isDownloading || disabled}
                 title={title}
-                aria-label={title}
+                aria-label={accessibleName}
                 aria-expanded={isFileNameEditorOpen}
                 aria-haspopup="dialog"
-                aria-controls={fileNameEditorId}
+                aria-controls={isFileNameEditorOpen ? fileNameEditorId : undefined}
             >
                 {icon}
-                {isDownloading ? '저장 중' : downloadState === 'saved' ? '저장됨' : buttonLabel}
+                {visibleLabel}
             </button>
             {isFileNameEditorOpen && (
                 <div

@@ -188,7 +188,7 @@ const run = async (browser, width) => {
     await screenshot(page, width, 'completed');
 
     await openOrganize(page, existing);
-    await runButton.click();
+    await panel.getByRole('button', { name: '전체 요약 다시 정리', exact: true }).click();
     await status.getByText(preparationMessage, { exact: true }).waitFor();
     const preserved = await readMeeting(page, existing.id);
     assert.equal(preserved.generationStatus.summary, 'completed');
@@ -246,7 +246,8 @@ const run = async (browser, width) => {
       const save = panel.locator('.detail-organize-footer .detail-download-control > button');
       assert.equal(await save.isEnabled(), true, `${field} results can be saved without a whole summary`);
       assert.equal((await save.innerText()).trim(), '파일 저장');
-      assert.match(await save.getAttribute('aria-label'), /^기록 정리 .*파일을 다운로드 폴더에 저장$/);
+      assert.match(await save.getAttribute('aria-label'), /^파일 저장 · 기록 정리 /);
+      assert.match(await save.getAttribute('title'), /^기록 정리 .*파일을 다운로드 폴더에 저장$/);
       await assertToolbarFits(page, width, field);
       await screenshot(page, width, field);
       const callsBefore = exportBodies.length;

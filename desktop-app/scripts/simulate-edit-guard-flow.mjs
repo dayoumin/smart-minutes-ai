@@ -279,7 +279,7 @@ const run = async () => {
     await page.locator('button.detail-action-button[aria-label="주제별 정리"]').click();
     await page.getByText(guardMessage).waitFor({ timeout: 10000 });
 
-    await page.getByRole('button', { name: '기록 정리 HWPX 파일을 다운로드 폴더에 저장' }).click();
+    await page.getByRole('button', { name: '파일 저장 · 기록 정리 HWPX', exact: true }).click();
     await page.locator('.detail-download-popover-actions').getByRole('button').last().click();
     await page.locator('.detail-organize-footer').getByRole('alert').getByText(downloadGuardMessage).waitFor({ timeout: 10000 });
     assert.equal(
@@ -298,9 +298,10 @@ const run = async () => {
       if (firstSummary) await page.getByText('첫 요약 시뮬레이션', { exact: true }).first().click();
       await page.locator('.tab-list').getByRole('tab', { name: '기록 정리' }).click();
       await selectOrganizeView(page, 'summary');
-      await page.getByRole('button', { name: '전체 요약 정리' }).click();
+      const summaryAction = page.getByRole('button', { name: firstSummary ? '전체 요약 정리' : '전체 요약 다시 정리', exact: true });
+      await summaryAction.click();
       await page.getByText(staleSummaryMessage).waitFor({ timeout: 10000 });
-      assert.equal(await page.getByRole('button', { name: '전체 요약 정리' }).isEnabled(), true);
+      assert.equal(await page.getByRole('button', { name: '전체 요약 정리', exact: true }).isEnabled(), true);
 
       await page.reload({ waitUntil: 'domcontentloaded' });
       const saved = await page.evaluate(async key => (await import('/src/meetingRepository.ts')).getMeetingById(key), id);

@@ -69,14 +69,15 @@ try {
   // Both real consumers have encountered an unavailable native engine before it starts.
   await assertEventually(() => modelFailures > 0 && audioFailures > 0);
   await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
-  assert.equal(await page.getByRole('button', { name: '전체 요약 정리', exact: true }).isDisabled(), true,
+  const summaryAction = page.getByRole('button', { name: completedSummary ? '전체 요약 다시 정리' : '전체 요약 정리', exact: true });
+  assert.equal(await summaryAction.isDisabled(), true,
     'Even a previously completed summary must wait for the first model check');
   ready = true;
   const audio = page.locator('audio');
   await audio.waitFor({ state: 'attached', timeout: 15000 });
   await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
-  await page.getByRole('button', { name: '전체 요약 정리', exact: true }).waitFor();
-  await assertEventually(() => page.getByRole('button', { name: '전체 요약 정리', exact: true }).isEnabled());
+  await summaryAction.waitFor();
+  await assertEventually(() => summaryAction.isEnabled());
   assert.equal(await page.getByText('음성을 확인하지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.', { exact: true }).count(), 0);
   await audio.evaluate(async element => element.play());
   await page.waitForFunction(() => document.querySelector('audio')?.currentTime > 0.1);

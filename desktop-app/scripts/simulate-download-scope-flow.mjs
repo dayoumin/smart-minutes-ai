@@ -272,8 +272,10 @@ const run = async () => {
     await page.waitForFunction(() => document.body.innerText.includes('기록 정리 저장은 대화록과 분리해야 합니다.'), null, { timeout: 10000 });
 
     await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
-    await page.getByRole('button', { name: '기록 정리 HWPX 파일을 다운로드 폴더에 저장' }).click();
     const organizedSaveButton = page.locator('.detail-organize-footer button.detail-download-button');
+    const saveTrigger = page.getByRole('button', { name: '파일 저장 · 기록 정리 HWPX', exact: true });
+    assert.equal(await saveTrigger.getAttribute('aria-controls'), null, 'the closed trigger has no missing dialog reference');
+    await saveTrigger.click();
     const filenameEditor = page.locator('.detail-download-popover');
     const filenameInput = filenameEditor.locator('input');
     await filenameInput.waitFor({ timeout: 10000 });
@@ -309,6 +311,7 @@ const run = async () => {
     assert.equal(exportCalls.length, 0);
     await filenameInput.press('Enter');
     await page.waitForFunction(element => element.querySelector('svg')?.classList.contains('lucide-check'), await organizedSaveButton.elementHandle());
+    assert.equal(await page.getByRole('button', { name: '기록 정리 저장됨', exact: true }).count(), 1);
     for (let attempt = 0; attempt < 50 && exportCalls.length < 1; attempt += 1) {
       await sleep(100);
     }

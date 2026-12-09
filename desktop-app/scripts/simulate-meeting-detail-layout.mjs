@@ -382,6 +382,7 @@ const runErrorPlacementScenario = async browser => {
 
     await page.getByRole('button', { name: '전체 요약 정리', exact: true }).click();
     await organizeStatus.getByText('전체 요약을 정리하는 중입니다.', { exact: true }).waitFor({ timeout: 10000 });
+    assert.equal(await page.getByRole('button', { name: '전체 요약 정리 중', exact: true }).isDisabled(), true);
     await page.locator('#organize-mode-panel-summary').getByText('전체 요약이 아직 없습니다.', { exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByText('정리를 실행해 주세요.', { exact: false }).count(), 0, 'no instruction to run 정리 while it runs');
     assert.equal(await settingsLeft(), settingsLeftBefore, '정리 → 정리 중 must not push the settings trigger');
@@ -884,7 +885,7 @@ const runProductionDetailScenario = async (browser, width) => {
       await page.locator('#meeting-detail-panel-script').getByRole('button', { name: '저장', exact: true }).click();
       await page.waitForFunction(() => document.activeElement?.id === 'transcript-edit-trigger');
       await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
-      assert.equal(await page.getByRole('button', { name: '전체 요약 정리', exact: true }).isEnabled(), true, 'managed auto-start must allow summary without visiting settings');
+      assert.equal(await page.getByRole('button', { name: '전체 요약 다시 정리', exact: true }).isEnabled(), true, 'managed auto-start must allow summary without visiting settings');
       assert.equal(await page.getByText('모델 필요', { exact: true }).count(), 0, 'a stopped managed runtime must not be presented as a missing model');
       await page.getByRole('tab', { name: '대화록', exact: true }).click();
       await page.getByRole('textbox', { name: '현재 회의에서 검색', exact: true }).fill('no-matching-speech');

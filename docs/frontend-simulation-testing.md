@@ -2,11 +2,16 @@
 
 > 경로 안내: 저장소 폴더 이름은 PC마다 다르다(예: `D:\Projects\audio`, `D:\Projects\LMO_audio`). 아래 실행 기록의 절대 경로는 당시 PC 기준이므로 그대로 복사하지 말고 저장소 기준 경로로 읽는다. Storybook 검사와 브라우저 시뮬레이션은 `desktop-app/scripts/playwrightBrowsers.mjs`로 저장소의 `.cache/ms-playwright`를 기본값으로 쓰므로 `PLAYWRIGHT_BROWSERS_PATH`를 따로 지정하지 않아도 된다. 다른 위치를 쓸 때만 지정한다.
 
+## 기록 정리 버튼의 접근성 이름 — 2026-12-09
+
+- `corepack pnpm --dir desktop-app storybook:build` 후 `MeetingDetail`의 `Transcript`, `Organized`, `LegacyRecord`를 다시 검사했다. `Organized`의 요약 재정리와 HWPX 저장 버튼에서 발생한 `label-content-name-mismatch` 두 건이 해결됐고, 파일 이름 입력창을 취소한 뒤 저장 버튼으로 초점이 돌아오는 것도 확인했다.
+- 격리된 Windows 브라우저에서 `corepack pnpm --dir desktop-app test:organize-ui`로 요약 첫 생성·재정리와 준비 중 재시도, 기존 요약 보존을 확인했다. `corepack pnpm --dir desktop-app test:download-scope-flow`로 HWPX 범위·파일 이름, 키보드 저장 및 완료 상태를 확인했다. 모의 엔진을 사용했다.
+
 ## 결정사항 팝업과 처리 시간 정렬 — 2026-12-09
 
 - 격리한 Windows Vite와 모의 엔진에서 `corepack pnpm --dir desktop-app exec node --experimental-strip-types scripts/simulate-meeting-detail-layout.mjs <시나리오>`로 `summary-review`, `process-timing`, `columns`, `meta`를 확인했다. 1280px, 860px 및 860×540 창에서 팝업 배치, 길게 인용된 발언의 일치 문구, 마우스·방향키 이동, 창 크기 변경, 닫기·초점 복귀, 다른 화면으로 이동할 때 닫히는 동작을 확인했다. 1440px과 760px 창에서 한 시간 이상 걸린 분석, 모델 다시 확인, 수동 참석자 구분 진행·완료, 시간 값이 없는 기록의 열 배치를 확인했다.
 - 새 브라우저에서 설정의 기록 복구를 실행해 모의 엔진이 돌려준 측정값과 시간이 없는 이전 기록을 확인했다. 별도의 백엔드 집중 검사로 결과 JSON 재생성·복구 응답에서 기존 값, 일부 단계만 있는 값, `0`이 보존되는지 검증했다. 화면 캡처는 `.tmp/meeting-detail-followup-20261209/screens/`에 남겼다.
-- 실제 컴포넌트를 쓰는 Storybook 세 예제(`Transcript`, `Organized`, `LegacyRecord`)의 조작 검사와 열린 팝업의 axe 검사가 통과했다.
+- 실제 컴포넌트를 쓰는 Storybook 세 예제(`Transcript`, `Organized`, `LegacyRecord`)의 조작 검사와 열린 팝업의 axe 검사가 통과했다. 이때 `Organized` 전체 검사에서 확인한 기존 두 버튼의 접근성 이름 불일치는 이후 수정했다. [재검사 결과](#기록-정리-버튼의-접근성-이름--2026-12-09)
 
 ## 웹 엔진 설치와 음성 인식 모델 받기 확인 — 2026-12-09
 

@@ -85,12 +85,14 @@ const detailArgs = (example: string, detailTab: 'summary' | 'report', overrides:
 
 export const Transcript: Story = {
     name: '대화록 · 단계별 처리 시간',
+    args: { analysisMeeting: { ...meeting, analysisNotes: ['이전 음성 인식 진행분 2개 구간을 재사용했습니다.'] } },
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
         const script = await canvas.findByRole('tab', { name: '대화록' });
         await expect(canvas.getByText('소요 1:45')).toBeVisible();
         await expect(canvas.getByText('소요 1:14')).toBeVisible();
         await expect(canvas.getByText('소요 0:26')).toBeVisible();
+        await expect(canvas.getByText('이전 음성 인식 진행분 2개 구간을 재사용했습니다.')).toBeVisible();
         const review = canvas.getByText('인식 확인 필요', { exact: true });
         await userEvent.click(review);
         await expect(canvas.getByText(/영문으로 인식된 부분이 많습니다/)).toBeVisible();

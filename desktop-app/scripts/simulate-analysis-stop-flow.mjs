@@ -10,6 +10,7 @@ import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 import { BRAND_NAME, LOCAL_ENGINE_NAME, withJosa } from '../src/brand.ts';
 import { installAppDialogs } from './appDialogHarness.mjs';
+import { completedAnalysis } from './meetingDetailUi.mjs';
 
 let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173/?view=minutes';
 
@@ -568,7 +569,7 @@ const runScenario = async (
     if (delayStopDecisionResponse) {
       releaseAnalyzeResponse();
       await page.waitForFunction(() => window.__meetingUpdateCount >= 1, undefined, { timeout: 10000 });
-      assert.equal(await page.locator('.meeting-analysis-summary').getByRole('img', { name: '완료', exact: true }).count(), 0);
+      assert.equal(await completedAnalysis(page).count(), 0);
       releaseStopDecisionResponse();
     }
     if (!cancelAccepted) {
@@ -590,7 +591,7 @@ const runScenario = async (
       );
       releaseAnalyzeResponse();
       if (completedResultAfterStop) {
-        await page.locator('.meeting-analysis-summary').getByRole('img', { name: '완료', exact: true }).waitFor({ timeout: 10000 });
+        await completedAnalysis(page).waitFor({ timeout: 10000 });
         const completedMeetings = await page.evaluate(() => new Promise((resolve, reject) => {
           const request = indexedDB.open('MeetingHistoryDB');
           request.onerror = () => reject(request.error);
@@ -636,7 +637,7 @@ const runScenario = async (
       assert.equal(drafts.length, 1);
       assert.equal(drafts[0].status, 'stopped');
       assert.equal(drafts[0].jobId, analyzeJobId);
-      assert.equal(await page.locator('.meeting-analysis-summary').getByRole('img', { name: '완료', exact: true }).count(), 0, 'accepted stop must not claim completion');
+      assert.equal(await completedAnalysis(page).count(), 0, 'accepted stop must not claim completion');
       assert.equal(
         (await page.evaluate(() => window.__meetingStatusesWritten)).includes('completed'),
         false,
@@ -773,7 +774,7 @@ const runFailureScenario = async (browser, fixture) => {
     await page.getByRole('button', { name: '분석 시작' }).click();
     await page.locator('.writer-analysis-panel-error').waitFor({ timeout: 10000 });
     await page.locator('.writer-analysis-panel-error').getByRole('button', { name: '다시 시도' }).click();
-    await page.locator('.meeting-analysis-summary').getByRole('img', { name: '완료', exact: true }).waitFor({ timeout: 10000 });
+    await completedAnalysis(page).waitFor({ timeout: 10000 });
     await page.getByRole('heading', { name: originalTitle, exact: true }).waitFor({ timeout: 10000 });
     // Completion replaces the card with the meeting; focus follows to its title.
     await page.waitForFunction(() => document.activeElement?.classList.contains('meeting-detail-title'), undefined, { timeout: 5000 });
@@ -1272,14 +1273,18 @@ const runDetailContinuityScenario = async (browser, fixture, background = false,
   const analyzeStarted = new Promise(resolve => { markAnalyzeStarted = resolve; });
   const title = '진행부터 같은 회의록';
   let jobId;
-  const anchors = () => page.evaluate(() => Object.fromEntries(
-    ['.meeting-detail-title', '.detail-main-nav', '.detail-search-field', '.detail-command-bar-script'].map(selector => {
-      const element = document.querySelector(selector);
-      if (!element) throw new Error(`Missing continuity anchor ${selector}; title=${document.querySelector('.meeting-detail-title')?.textContent}`);
-      const box = element.getBoundingClientRect();
-      return [selector, { x: box.x, y: box.y }];
-    }),
-  ));
+  const anchors = () => page.evaluate(() => {
+    // Keyboard focus can scroll the workspace in a short window. Compare the layout inside that workspace.
+    const scrollTop = document.querySelector('.barorok-workspace').scrollTop;
+    return Object.fromEntries(
+      ['.meeting-detail-title', '.detail-main-nav', '.detail-search-field', '.detail-command-bar-script'].map(selector => {
+        const element = document.querySelector(selector);
+        if (!element) throw new Error(`Missing continuity anchor ${selector}; title=${document.querySelector('.meeting-detail-title')?.textContent}`);
+        const box = element.getBoundingClientRect();
+        return [selector, { x: box.x, y: box.y + scrollTop }];
+      }),
+    );
+  });
   const assertSameAnchors = (before, after, phase) => {
     for (const selector of Object.keys(before)) {
       assert.ok(Math.abs(before[selector].x - after[selector].x) <= 1, `${phase}: ${selector} stays in the same column`);
@@ -1338,8 +1343,9 @@ const runDetailContinuityScenario = async (browser, fixture, background = false,
     await analyzeStarted;
     assertSameAnchors(preparing, await anchors(), 'running');
     if (viewportWidth === 760) {
-      assert.ok(await page.locator('.sidebar-rail-analysis').isVisible(), 'narrow navigation keeps an entrance to the running analysis');
+      await page.getByRole('button', { name: '메뉴', exact: true }).click();
       assert.ok(await page.locator('.barorok-navigation').getByRole('button', { name: '새 회의록', exact: true }).isDisabled(), 'new meetings stay blocked during analysis');
+      await page.getByRole('button', { name: '메뉴 닫기', exact: true }).click();
     }
     await page.locator('.meeting-analysis-status').getByRole('button', { name: '중지/취소', exact: true }).waitFor();
     await captureState('running');
@@ -1353,6 +1359,7 @@ const runDetailContinuityScenario = async (browser, fixture, background = false,
       appDialogs.once(dialog => dialog.accept());
       await selectSidebarMeeting(page, '다른 회의록');
       await page.getByRole('heading', { name: '다른 회의록', exact: true }).waitFor();
+      await page.getByRole('button', { name: /분석 진행 화면 열기/ }).waitFor();
     }
     releaseResult();
     await page.waitForFunction(async id => (await (await import('/src/meetingRepository.ts')).getMeetingById(id))?.analysisStatus === 'completed', jobId);
@@ -1360,7 +1367,7 @@ const runDetailContinuityScenario = async (browser, fixture, background = false,
       assert.equal(await page.getByRole('heading', { name: '다른 회의록', exact: true }).count(), 1, 'background completion preserves the current meeting');
       await selectSidebarMeeting(page, title);
     }
-    await page.locator('.meeting-analysis-summary').getByRole('img', { name: '완료', exact: true }).waitFor();
+    await completedAnalysis(page).waitFor();
     await page.getByText('같은 화면에서 준비된 첫 대화입니다.', { exact: true }).waitFor();
     if (audioFailure) await page.locator('.meeting-audio-error').waitFor();
     if (!background) {
@@ -1379,12 +1386,14 @@ const runDetailContinuityScenario = async (browser, fixture, background = false,
       await captureState('completed');
       await page.getByRole('button', { name: '회의 정보 수정', exact: true }).click();
       await page.getByLabel('회의 제목', { exact: true }).fill('아직 저장하지 않은 제목');
+      if (collapsed) await expandMenu.click();
       appDialogs.once(dialog => dialog.dismiss());
       await page.getByRole('button', { name: '새 회의록', exact: true }).click();
+      if (collapsed) await page.locator('.sidebar-scrim').waitFor({ state: 'hidden' });
       assert.equal(await page.getByLabel('회의 제목', { exact: true }).inputValue(), '아직 저장하지 않은 제목', 'navigation preserves an unsaved completed-result edit');
       await page.getByRole('button', { name: '수정 취소', exact: true }).click();
       await selectSidebarMeeting(page, title);
-      await page.locator('.meeting-analysis-summary').getByRole('img', { name: '완료', exact: true }).waitFor();
+      await completedAnalysis(page).waitFor();
       assertSameAnchors(preparing, await anchors(), 'reopened result');
       await captureState('reopened');
     }

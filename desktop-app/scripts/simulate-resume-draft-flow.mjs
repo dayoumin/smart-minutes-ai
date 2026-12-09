@@ -9,6 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 import { installAppDialogs } from './appDialogHarness.mjs';
+import { completedAnalysis } from './meetingDetailUi.mjs';
 
 let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173/?view=minutes';
 
@@ -1355,7 +1356,9 @@ const runResumeDraftScenario = async (browser, fixtureUpload, blockStart = false
       console.log('ok - a held mutation blocks resume without marking the stopped draft failed');
       return;
     }
-    await page.getByText('이전 음성 인식 진행분 3개 구간을 재사용했습니다.').waitFor({ timeout: 10000 });
+    await completedAnalysis(page).waitFor({ timeout: 10000 });
+    await page.getByLabel('분석 상태', { exact: true })
+      .getByText('이전 음성 인식 진행분 3개 구간을 재사용했습니다.', { exact: true }).waitFor({ timeout: 10000 });
     assert.equal(resumeCandidatesCalled, true);
     assert.match(analyzeRequestSnapshot ?? '', /name="job_id"\r\n\r\ndraft-job-001/);
     assert.match(analyzeRequestSnapshot ?? '', /name="resume_requested"\r\n\r\ntrue/);
@@ -1892,8 +1895,7 @@ const runSuppressedResumeCandidateScenario = async (browser, fixtureUpload) => {
     await page.getByLabel('회의 목적', { exact: true }).fill('재개 후보 숨김 동작을 확인');
     await page.setInputFiles('#meeting-file-input', fixtureUpload.path);
     await page.getByRole('button', { name: '분석 시작' }).click();
-    await page.getByLabel('분석 상태', { exact: true }).getByRole('status')
-      .getByRole('img', { name: '완료', exact: true }).waitFor({ timeout: 10000 });
+    await completedAnalysis(page).waitFor({ timeout: 10000 });
     assert.equal(await page.locator('.writer-panel .writer-action-row').count(), 0, 'the ready command bar must not compete with the completed result');
     assert.equal(await page.getByRole('button', { name: '결과 보기', exact: true }).count(), 0, 'completion already shows the detail');
     assert.equal(dialogShown, false);
@@ -2072,8 +2074,7 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload) => {
     await page.getByRole('button', { name: '새 분석', exact: true }).click();
     await page.getByRole('heading', { name: '새 회의록' }).waitFor({ timeout: 10000 });
     await page.getByRole('button', { name: '분석 시작' }).click();
-    await page.getByLabel('분석 상태', { exact: true }).getByRole('status')
-      .getByRole('img', { name: '완료', exact: true }).waitFor({ timeout: 10000 });
+    await completedAnalysis(page).waitFor({ timeout: 10000 });
     await page.locator('.meeting-detail-shell').waitFor({ timeout: 10000 });
     assert.equal(await page.locator('.writer-panel .writer-action-row').count(), 0, 'the completed meeting detail replaces the writer controls');
     assert.equal(await page.getByRole('button', { name: '결과 보기', exact: true }).count(), 0, 'completion already shows the detail');

@@ -4484,6 +4484,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                     </div>
                                                 </div>
                                             )}
+                                            {!analysisLocked && !showDiarizationProgress && selectedMeeting.analysisNotes?.map((note, index) => (
+                                                <p key={`${index}-${note}`} className="mt-1 break-words text-sm leading-5 text-muted-foreground">{note}</p>
+                                            ))}
                                             </div>
                                         </dd>
                                     </div>

@@ -7,9 +7,10 @@ import types
 import unittest
 from argparse import Namespace
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from brand import BRAND_NAME
+from update_activity import UpdateRequestActivity
 from web_local_engine_runtime import (
     WindowsNamedEvent,
     WindowsNamedMutex,
@@ -21,11 +22,13 @@ from web_local_engine_runtime import (
     confirm_browser_approval_recovery,
     dispatch_windows_message,
     engine_stop_event_name,
+    installer_stop_event_name,
     load_web_local_engine_settings,
     make_pairing_code_presenter,
     pairing_helper_is_armed,
     pairing_mutex_name,
     prepare_web_local_engine_data,
+    request_installer_stop,
     resolve_web_local_engine_layout,
     signal_windows_named_event,
     signal_engine_stop,
@@ -120,6 +123,8 @@ class WebLocalEngineRuntimeTest(unittest.TestCase):
             backend = types.ModuleType('main')
             backend.LOCAL_ENGINE_PAIRING = types.SimpleNamespace()
             backend.LOCAL_ENGINE_BROWSER_APPROVAL = BrowserApprovalCoordinator(LocalEngineSessionStore())
+            backend.UPDATE_REQUEST_ACTIVITY = UpdateRequestActivity()
+            backend.has_background_update_activity = lambda: False
             backend.app = object()
             lock_held = False
             def acquire():
@@ -490,6 +495,8 @@ class WebLocalEngineRuntimeTest(unittest.TestCase):
             backend = types.ModuleType("main")
             backend.LOCAL_ENGINE_PAIRING = types.SimpleNamespace()
             backend.LOCAL_ENGINE_BROWSER_APPROVAL = types.SimpleNamespace(configure=Mock())
+            backend.UPDATE_REQUEST_ACTIVITY = UpdateRequestActivity()
+            backend.has_background_update_activity = lambda: False
             backend.app = object()
             with (
                 patch("web_local_engine_server._resolve_startup_layout", side_effect=resolve_after_creation) as resolve,
@@ -528,15 +535,18 @@ class WebLocalEngineRuntimeTest(unittest.TestCase):
                 approve_browser_connection, recovery_prompt=confirm_browser_approval_recovery,
             )
             mutex.assert_called_once_with(pairing_mutex_name(resolved))
-            stop_event.assert_called_once_with(engine_stop_event_name(resolved))
+            self.assertEqual(stop_event.call_args_list, [
+                call(engine_stop_event_name(resolved)),
+                call(installer_stop_event_name(resolved, "Request"), manual_reset=False),
+            ])
             presenter.assert_called_once_with(resolved, origin="https://minutes.example")
             helper_armed.assert_called_once_with(resolved, origin="https://minutes.example")
             self.assertEqual(server_config.call_args.kwargs.get("timeout_graceful_shutdown"), 5)
             server.return_value.run.assert_called_once_with()
             stop_runtime.assert_called_once_with()
-            stop_event.return_value.close.assert_called_once_with()
+            self.assertEqual(stop_event.return_value.close.call_count, 2)
             mutex.return_value.release.assert_called_once_with()
-            self.assertEqual(cleanup_order, ["server", "ollama", "event", "mutex"])
+            self.assertEqual(cleanup_order, ["server", "ollama", "event", "event", "mutex"])
 
     @unittest.skipUnless(os.name == "nt", "Windows named mutex contract")
     def test_named_mutex_allows_only_one_server_instance_per_user_data_root(self) -> None:
@@ -568,6 +578,40 @@ class WebLocalEngineRuntimeTest(unittest.TestCase):
             finally:
                 event.close()
             self.assertFalse(signal_windows_named_event(event_name))
+
+    @unittest.skipUnless(os.name == "nt", "Windows installer shutdown contract")
+    def test_installer_stop_refuses_legacy_and_busy_engines_and_reserves_idle_engine(self) -> None:
+        from web_local_engine_server import _accept_installer_stop
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            layout = self._layout(Path(temp_dir))
+            activity = UpdateRequestActivity()
+            self.assertFalse(request_installer_stop(layout))
+
+            with WindowsNamedEvent(installer_stop_event_name(layout, "Request"), manual_reset=False) as request:
+                outcomes = []
+                background_busy = threading.Event()
+
+                def watch():
+                    for _ in range(3):
+                        if not request.wait(timeout_seconds=3):
+                            return
+                        outcomes.append(_accept_installer_stop(layout, activity, background_busy.is_set))
+
+                watcher = threading.Thread(target=watch, daemon=True)
+                watcher.start()
+                try:
+                    self.assertTrue(activity.begin())
+                    self.assertFalse(request_installer_stop(layout, timeout_seconds=2))
+                    activity.end()
+                    background_busy.set()
+                    self.assertFalse(request_installer_stop(layout, timeout_seconds=2))
+                    background_busy.clear()
+                    self.assertTrue(request_installer_stop(layout, timeout_seconds=2))
+                    self.assertFalse(activity.begin())
+                finally:
+                    watcher.join(timeout=4)
+                self.assertEqual(outcomes, [False, False, True])
 
     def test_stop_signal_retries_during_engine_startup(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -32,6 +32,7 @@ OVERRIDE_ENV = "BAROROK_ENGINE_STARTUP_LOG"
 MAX_LOG_BYTES = 256 * 1024
 _KNOWN_MODES = (
     "--stop",
+    "--stop-if-idle",
     "--download-model",
     "--preflight-json",
     "--installer-target-preflight-json",

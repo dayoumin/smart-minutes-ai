@@ -302,8 +302,9 @@ def windows_named_mutex_exists(name: str) -> bool:
 
 
 class WindowsNamedEvent:
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, *, manual_reset: bool = True) -> None:
         self.name = name
+        self.manual_reset = manual_reset
         self._handle: int | None = None
 
     def create(self) -> None:
@@ -319,7 +320,7 @@ class WindowsNamedEvent:
             ctypes.c_wchar_p,
         ]
         kernel32.CreateEventW.restype = ctypes.c_void_p
-        handle = kernel32.CreateEventW(None, True, False, self.name)
+        handle = kernel32.CreateEventW(None, self.manual_reset, False, self.name)
         if not handle:
             raise ctypes.WinError(ctypes.get_last_error())
         self._handle = int(handle)
@@ -401,6 +402,32 @@ def signal_engine_stop(
         if time.monotonic() >= deadline:
             return False
         time.sleep(max(0.01, poll_interval_seconds))
+
+
+def installer_stop_event_name(layout: WebLocalEngineLayout, action: str) -> str:
+    return f"{engine_stop_event_name(layout)}-Update-{action}"
+
+
+def request_installer_stop(layout: WebLocalEngineLayout, *, timeout_seconds: float = 5) -> bool:
+    # Names are scoped to this Windows session and engine data directory. Only one
+    # installer command may own the reply events for that engine at a time.
+    requester = WindowsNamedMutex(installer_stop_event_name(layout, "Requester"))
+    if not requester.acquire():
+        return False
+    try:
+        with (WindowsNamedEvent(installer_stop_event_name(layout, "Accepted")) as accepted,
+              WindowsNamedEvent(installer_stop_event_name(layout, "Busy")) as busy):
+            if not signal_windows_named_event(installer_stop_event_name(layout, "Request")):
+                return False
+            deadline = time.monotonic() + timeout_seconds
+            while time.monotonic() < deadline:
+                if accepted.wait(timeout_seconds=0.05):
+                    return True
+                if busy.wait(timeout_seconds=0):
+                    return False
+            return False
+    finally:
+        requester.release()
 
 
 def arm_pairing_helper(

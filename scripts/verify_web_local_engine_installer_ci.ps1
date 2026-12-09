@@ -31,7 +31,7 @@ function Test-EngineListener {
 }
 
 function Invoke-InstallerCheckProcess {
-    param([string]$Executable, [string[]]$Arguments, [int]$TimeoutMs, [string]$Operation)
+    param([string]$Executable, [string[]]$Arguments, [int]$TimeoutMs, [string]$Operation, [switch]$AllowDeferredStop)
     $process = Start-Process -FilePath $Executable -ArgumentList $Arguments -PassThru -WindowStyle Hidden
     try {
         if (!$process.WaitForExit($TimeoutMs)) {
@@ -41,6 +41,7 @@ function Invoke-InstallerCheckProcess {
             [void]$process.WaitForExit(5000)
             throw "$Operation did not exit within $TimeoutMs ms."
         }
+        if ($process.ExitCode -eq 31 -and $AllowDeferredStop) { return 31 }
         if ($process.ExitCode -ne 0) { throw "$Operation failed with exit code $($process.ExitCode)." }
     } finally {
         $process.Dispose()
@@ -48,7 +49,7 @@ function Invoke-InstallerCheckProcess {
 }
 
 function Assert-InstalledEngine {
-    param([string]$ExpectedVersion)
+    param([string]$ExpectedVersion, [switch]$PassThru)
     $manifestPath = Join-Path $install 'poc-manifest.json'
     $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
     $registered = Get-ItemProperty -LiteralPath $uninstallKey
@@ -79,6 +80,7 @@ function Assert-InstalledEngine {
 
     $helper = Join-Path $install 'installer/barorok-installer-preflight.exe'
     Invoke-InstallerCheckProcess $helper @('--probe-running-engine', '--manifest', ('"{0}"' -f $manifestPath)) 30000 'Engine startup probe'
+    if ($PassThru) { return $engine }
 }
 
 function Get-InstallerTraces {
@@ -86,15 +88,26 @@ function Get-InstallerTraces {
 }
 
 function Invoke-TestInstall {
-    param([string]$Path, [string]$Version, [string]$Operation, [switch]$AllowMissingTrace, [switch]$RequireStagedStop)
+    param([string]$Path, [string]$Version, [string]$Operation, [switch]$AllowMissingTrace, [string]$RunningPreviousVersion)
     $before = @(Get-InstallerTraces)
     try {
-        Invoke-InstallerCheckProcess $Path @('/S') 300000 $Operation
-        Assert-InstalledEngine $Version
+        $exitCode = Invoke-InstallerCheckProcess $Path @('/S') 300000 $Operation -AllowDeferredStop:([bool]$RunningPreviousVersion)
         $newTraces = @(Get-InstallerTraces | Where-Object { $_ -notin $before })
-        if ($AllowMissingTrace -and $newTraces.Count -eq 0) { return }
+        if ($AllowMissingTrace -and $newTraces.Count -eq 0) {
+            Assert-InstalledEngine $Version
+            return
+        }
         if ($newTraces.Count -ne 1) { throw 'Expected one native installer startup trace.' }
         $trace = Get-Content -LiteralPath $newTraces[0]
+        if ($exitCode -eq 31) {
+            if (@($trace -clike 'engine.stop.deferred exit=*').Count -eq 0 -or
+                $trace -ccontains 'stage.activated') {
+                throw 'The installer did not defer the upgrade before changing the previous installation.'
+            }
+            Assert-InstalledEngine $RunningPreviousVersion
+            return 31
+        }
+        Assert-InstalledEngine $Version
         foreach ($entry in @("installer.begin version=$Version", 'stage.copy.complete', 'stage.activated',
             'engine.start.ready', 'installer.success')) {
             if ($trace -cnotcontains $entry) { throw "Native installer trace is missing $entry." }
@@ -102,7 +115,7 @@ function Invoke-TestInstall {
         if ($trace -cnotcontains 'preflight.end exit=0' -and $trace -cnotcontains 'preflight.end exit=10') {
             throw 'Native installer trace does not show an accepted preflight result.'
         }
-        if ($RequireStagedStop) {
+        if ($RunningPreviousVersion) {
             $validatedEntry = $trace | Where-Object { $_ -cmatch '^process\.end stage=stage\.validate pid=\d+ result=0 win32=0 tree=empty$' } | Select-Object -First 1
             $staged = [Array]::IndexOf($trace, $validatedEntry)
             $stopEntry = $trace | Where-Object { $_ -clike 'engine.stop.begin program=*' } | Select-Object -First 1
@@ -113,7 +126,7 @@ function Invoke-TestInstall {
             }
         }
     } finally {
-        Get-InstallerTraces | Where-Object { $_ -notin $before } | ForEach-Object { Get-Content -LiteralPath $_ }
+        Get-InstallerTraces | Where-Object { $_ -notin $before } | ForEach-Object { Get-Content -LiteralPath $_ | Write-Host }
     }
 }
 
@@ -194,7 +207,20 @@ if ($VerifyUpgradeFrom) {
     $config['user_marker'] = [Guid]::NewGuid().ToString('N')
     [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 100))
     $upgradeSentinels[$configPath] = (Get-FileHash -LiteralPath $configPath -Algorithm SHA256).Hash
-    Invoke-TestInstall $InstallerPath $EngineVersion 'Upgrade installation' -RequireStagedStop
+    $upgradeExit = Invoke-TestInstall $InstallerPath $EngineVersion 'Upgrade installation with previous engine running' -RunningPreviousVersion $baseline.Version
+    if ($upgradeExit -eq 31) {
+        Assert-UpgradeSentinels $upgradeSentinels
+        $previousEngine = Assert-InstalledEngine $baseline.Version -PassThru
+        Invoke-InstallerCheckProcess $previousEngine @('--stop') 30000 'Explicit shutdown of previous engine'
+        $deadline = [DateTime]::UtcNow.AddSeconds(30)
+        while (Test-EngineListener) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'The previous engine listener did not stop after explicit shutdown.' }
+            Start-Sleep -Milliseconds 500
+        }
+        $previousHelper = Join-Path $install 'installer/barorok-installer-preflight.exe'
+        Invoke-InstallerCheckProcess $previousHelper @('--probe-stopped-engine') 30000 'Previous engine stopped probe'
+        Invoke-TestInstall $InstallerPath $EngineVersion 'Upgrade installation after explicit shutdown'
+    }
     Assert-UpgradeSentinels $upgradeSentinels
     Write-Host "Windows upgrade $($baseline.Version) -> $EngineVersion preserved synthetic data and the connection shortcut."
 }

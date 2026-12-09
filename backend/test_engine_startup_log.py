@@ -168,6 +168,8 @@ class EngineStartupLogTest(unittest.TestCase):
             backend = types.ModuleType("main")
             backend.LOCAL_ENGINE_PAIRING = types.SimpleNamespace()
             backend.LOCAL_ENGINE_BROWSER_APPROVAL = Mock()
+            backend.UPDATE_REQUEST_ACTIVITY = Mock()
+            backend.has_background_update_activity = lambda: False
             backend.app = object()
             original_import = builtins.__import__
             stages = []

@@ -270,9 +270,8 @@ app.add_middleware(
 )
 
 
-@app.get("/api/update-activity")
-async def update_activity() -> JSONResponse:
-    busy = UPDATE_REQUEST_ACTIVITY.is_active() or ANALYSIS_JOBS.has_active()
+def has_background_update_activity() -> bool:
+    busy = ANALYSIS_JOBS.has_active()
     with GENERATION_STATUS_LOCK:
         busy = busy or bool(ACTIVE_GENERATIONS)
     for lock, statuses in (
@@ -282,6 +281,12 @@ async def update_activity() -> JSONResponse:
     ):
         with lock:
             busy = busy or any(bool(status.get("active")) for status in statuses.values())
+    return busy
+
+
+@app.get("/api/update-activity")
+async def update_activity() -> JSONResponse:
+    busy = UPDATE_REQUEST_ACTIVITY.is_active() or has_background_update_activity()
     return JSONResponse({"busy": busy}, headers={"Cache-Control": "no-store"})
 
 
@@ -1574,8 +1579,7 @@ def _start_model_download(model_key: str) -> dict:
             "cancel_requested": False,
         }
 
-    worker = threading.Thread(target=_run_model_download, args=(model_key,), daemon=True)
-    worker.start()
+    UPDATE_REQUEST_ACTIVITY.start_background(_run_model_download, model_key)
     return _model_download_snapshot(model_key)
 
 
@@ -2201,8 +2205,7 @@ def _admit_ollama_runtime_download(update: bool = False) -> dict:
             "cancel_requested": False,
         }
 
-    worker = threading.Thread(target=_run_ollama_runtime_update if update else _run_ollama_runtime_download, args=(target_path,), daemon=True)
-    worker.start()
+    UPDATE_REQUEST_ACTIVITY.start_background(_run_ollama_runtime_update if update else _run_ollama_runtime_download, target_path)
     return _ollama_runtime_snapshot()
 
 
@@ -2694,8 +2697,7 @@ def _start_ollama_pull(model_name: str) -> dict:
             "eta_seconds": None,
         }
 
-    worker = threading.Thread(target=_run_ollama_pull, args=(model_name,), daemon=True)
-    worker.start()
+    UPDATE_REQUEST_ACTIVITY.start_background(_run_ollama_pull, model_name)
     return _ollama_pull_snapshot(model_name)
 
 

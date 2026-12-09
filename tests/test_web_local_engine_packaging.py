@@ -305,10 +305,11 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         self.assertIn('$PreflightExit == 20', installer)
         self.assertIn('$PreflightExit == 30', installer)
         preflight_run = installer.split('Function RunInstallerPreflight\n', 1)[1].split('FunctionEnd', 1)[0]
-        self.assertLess(preflight_run.index('ClearErrors'), preflight_run.index('ExecWait'))
-        self.assertIn('IfErrors 0 +3\n  StrCpy $PreflightExit "launch_failed"\n  Goto done', preflight_run)
+        self.assertRegex(preflight_run, r'RunInstallerChild "preflight"[^\n]+ 60000 \$PreflightExit')
+        self.assertLess(preflight_run.index('Delete "$PreflightDecision"'), preflight_run.index('RunInstallerChild'))
+        self.assertIn('IfFileExists "$PreflightDecision" decision_ready', preflight_run)
         self.assertIn('$PreflightExit == "launch_failed"', installer)
-        self.assertIn('백신 프로그램이 설치 파일을 차단했는지', installer)
+        self.assertIn('설치 점검 도구를 실행하지 못했습니다', installer)
         self.assertLess(
             installer.index('$PreflightExit == "launch_failed"'),
             installer.index('설치 전 점검 결과를 확인하지 못했습니다'),
@@ -333,15 +334,20 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
             guarded_outputs,
             [
                 ('--probe-stopped-engine', '$1'),
-                ('--cleanup-owned-tree', '$CleanupExit'),
-                ('--validate-owned-tree', '$CleanupExit'),
-                ('--validate-owned-tree', '$CleanupExit'),
-                ('--cleanup-uninstall-tombstone', '$CleanupExit'),
-                ('--probe-running-engine', '$0'),
-                ('--probe-stopped-engine', '$1'),
                 ('--cleanup-owned-tree', '$0'),
             ],
         )
+        for stage, command in (
+            ('engine.stop.probe', '--probe-stopped-engine'),
+            ('program.cleanup', '--cleanup-owned-tree'),
+            ('program.validate', '--validate-owned-tree'),
+            ('stage.validate', '--validate-owned-tree'),
+            ('recovery.uninstall', '--cleanup-uninstall-tombstone'),
+        ):
+            self.assertRegex(installer, rf'RunInstallerChild "{stage}"[^\n]+{command}')
+        observer = (ROOT / "installer" / "process-observer.nsh").read_text(encoding="utf-8")
+        self.assertIn('ReadinessBudget 90000', observer)
+        self.assertRegex(observer, r'RunInstallerChild "\$ReadinessStage"[^\n]+--probe-running-engine')
         self.assertNotIn('StrCpy $CleanupExit 0', installer)
         self.assertNotIn('$CleanupExit <> 0', installer)
         self.assertIn('stop_local_engine_and_retry', installer)
@@ -350,7 +356,7 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         self.assertIn('.LocalEngine-rollback', installer)
         self.assertIn('${INSTALL_MARKER}', installer)
         self.assertIn('${TRANSACTION_MARKER}', installer)
-        self.assertIn('--probe-running-engine --manifest', installer)
+        self.assertIn('--probe-running-engine --manifest', observer)
         self.assertIn('--probe-stopped-engine', installer)
         self.assertIn('--cleanup-owned-tree', installer)
         self.assertIn('--validate-owned-tree', installer)
@@ -362,14 +368,13 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         self.assertIn('StrCpy $CleanupManifest "$INSTDIR\\poc-manifest.json"', installer)
         self.assertIn('IfErrors stage_failed', installer)
         self.assertIn('rollback_cleanup_warning:', installer)
-        self.assertIn('$ReadinessAttempts >= 60', installer)
         self.assertIn('Call RecoverInterruptedTransaction', installer)
         self.assertLess(
             installer.index('Call RecoverInterruptedTransaction'),
-            installer.index('preflight_retry:'),
+            installer.index('Call RunInstallerPreflight'),
         )
         self.assertIn('Goto recovery_failed', installer[installer.index('readiness_failed:'):])
-        self.assertIn('ClearErrors\n  IfFileExists "$INSTDIR\\${TRANSACTION_MARKER}"', installer)
+        self.assertIn('Delete "$INSTDIR\\${TRANSACTION_MARKER}"\n  IfErrors finalize_failed', installer)
         self.assertIn('Rename "$INSTDIR" "$RollbackDir"', installer)
         self.assertIn('Rename "$RollbackDir" "$INSTDIR"', installer)
         first_stage_validation = installer.index(
@@ -398,6 +403,21 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         self.assertNotIn('RMDir /r "$RollbackDir"', installer)
         self.assertNotIn('RMDir /r "$StageDir"', installer)
         self.assertNotIn('RMDir /r "$LOCALAPPDATA\\Barorok\\LocalEngine"', installer)
+
+    def test_installer_defers_upgrade_and_rollback_without_safe_shutdown(self) -> None:
+        installer = (ROOT / "installer" / "web-local-engine.nsi").read_text(encoding="utf-8")
+        stop = installer.split('Function StopInstalledEngine\n', 1)[1].split('FunctionEnd', 1)[0]
+        self.assertIn("'--stop-if-idle'", stop)
+        self.assertNotIn("'--stop'", stop)
+        self.assertLess(stop.index('--probe-stopped-engine'), stop.index('--stop-if-idle'))
+        self.assertRegex(stop, r'\$0 == 0\n    StrCpy \$PreviousStopped 1\n    Call WaitForEngineStopped')
+
+        swap = installer.split('create_stage:\n', 1)[1].split('Rename "$INSTDIR" "$RollbackDir"', 1)[0]
+        self.assertLess(swap.index('Call ValidateCompleteStage'), swap.index('Call StopInstalledEngine'))
+        self.assertIn('Call AbortDeferredEngineStop', swap)
+        rollback = installer.split('\nengine_rollback:\n', 1)[1].split('Call CleanupOwnedTree', 1)[0]
+        self.assertIn('Call StopInstalledEngine', rollback)
+        self.assertIn('Call AbortDeferredEngineStop', rollback)
 
     def test_web_nsis_installer_uses_unbranded_name_and_keeps_upgrade_identity(self) -> None:
         installer = (ROOT / "installer" / "web-local-engine.nsi").read_text(encoding="utf-8")
@@ -432,12 +452,9 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
             '음성 분석 프로그램의 연결(포트 17863)을 쓰고 있습니다. ${BRAND_NAME} 데스크톱 앱 등' in line
             for line in message_lines
         ))
-        self.assertEqual(
-            sum('컴퓨터를 다시 시작한 뒤 설치 파일을 다시 실행해 주세요' in line for line in message_lines),
-            3,
-        )
+        self.assertTrue(any('컴퓨터를 다시 시작한 뒤 설치 파일을 다시 실행해 주세요' in line for line in message_lines))
         self.assertEqual([line for line in message_lines if '선언되지 않은' in line], [])
-        self.assertTrue(any('실행 중인 음성 분석 프로그램을 종료하지 못했습니다' in line for line in message_lines))
+        self.assertTrue(any('진행 중인 분석이나 모델 받기를 마친 뒤' in line for line in message_lines))
         self.assertTrue(any('이전 버전 백업 파일을 정리하지 못했습니다' in line for line in message_lines))
         self.assertTrue(any('이 설치 프로그램이 만들지 않은 파일' in line for line in message_lines))
         old_name_lines = [line.strip() for line in installer.splitlines() if '로컬 엔진' in line]
@@ -526,7 +543,7 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
             'ReadINIStr $PreflightFreeSpaceDrive "$PreflightDecision" "preflight" "free_space_drive"',
             preflight_run,
         )
-        self.assertLess(preflight_run.index('StrCpy $PreflightFreeSpaceGb ""'), preflight_run.index('IfErrors 0 +3'))
+        self.assertLess(preflight_run.index('StrCpy $PreflightFreeSpaceGb ""'), preflight_run.index('IfFileExists "$PreflightDecision"'))
         confirm_branch = installer.split('${ElseIf} $PreflightExit == 10\n', 1)[1].split(
             '${ElseIf} $PreflightExit == 20', 1
         )[0]
@@ -554,7 +571,7 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         )
         self.assertIn('공간을 확보한 뒤 설치 파일을 다시 실행해 주세요.', blocked_branch)
         self.assertEqual(confirm_branch.count('IDYES preflight_ready'), 3)
-        self.assertIn('SetErrorLevel 10\n    !insertmacro InstallerDiagnosticAbort', confirm_branch)
+        self.assertRegex(confirm_branch, r'SetErrorLevel 10\n(?:    !insertmacro InstallerStartup[^\n]*\n)?    !insertmacro InstallerDiagnosticAbort')
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 import asyncio
 import os
 import sys
+import threading
 import unittest
 from contextlib import ExitStack
 from unittest.mock import patch
@@ -100,9 +101,34 @@ class UpdateActivityMiddlewareTest(unittest.IsolatedAsyncioTestCase):
         task = asyncio.create_task(middleware({"type": "http", "method": "GET", "path": "/api/outputs/private/audio"}, noop, noop))
         await body_waiting.wait()
         self.assertTrue(activity.is_active())
+        self.assertFalse(activity.pause_if_idle())
         finish_body.set()
         await task
         self.assertFalse(activity.is_active())
+
+    async def test_installer_stop_reservation_rejects_new_work_until_released(self) -> None:
+        activity = UpdateRequestActivity()
+        dispatched = []
+        response = []
+
+        async def app(scope, receive, send):
+            dispatched.append(scope["path"])
+
+        async def send(message):
+            response.append(message)
+
+        middleware = UpdateActivityMiddleware(app, activity=activity)
+        self.assertTrue(activity.pause_if_idle())
+        self.assertFalse(activity.pause_if_idle())
+        analyze = {"type": "http", "method": "POST", "path": "/api/analyze"}
+        await middleware(analyze, None, send)
+        self.assertEqual(response[0]["status"], 503)
+        self.assertIn(b"engine_updating", response[1]["body"])
+        await middleware({"type": "http", "method": "GET", "path": "/api/health"}, None, send)
+        self.assertEqual(dispatched, ["/api/health"])
+        activity.resume()
+        await middleware(analyze, None, send)
+        self.assertEqual(dispatched, ["/api/health", "/api/analyze"])
 
     async def test_failed_requests_release_activity(self) -> None:
         activity = UpdateRequestActivity()
@@ -115,6 +141,33 @@ class UpdateActivityMiddlewareTest(unittest.IsolatedAsyncioTestCase):
                 {"type": "http", "method": "PATCH", "path": "/api/settings"}, None, None,
             )
         self.assertFalse(activity.is_active())
+
+
+class UpdateBackgroundActivityTest(unittest.TestCase):
+    def test_background_worker_holds_admission_until_its_cleanup_finishes(self) -> None:
+        activity = UpdateRequestActivity()
+        start_cleanup = threading.Event()
+        finish_cleanup = threading.Event()
+        released = threading.Event()
+        end_activity = activity.end
+
+        def perform():
+            start_cleanup.set()
+            finish_cleanup.wait(timeout=5)
+
+        def record_release():
+            end_activity()
+            released.set()
+
+        with patch.object(activity, "end", side_effect=record_release):
+            activity.start_background(perform)
+            try:
+                self.assertTrue(start_cleanup.wait(timeout=2))
+                self.assertFalse(activity.pause_if_idle())
+            finally:
+                finish_cleanup.set()
+            self.assertTrue(released.wait(timeout=2))
+        self.assertTrue(activity.pause_if_idle())
 
 
 if __name__ == "__main__":

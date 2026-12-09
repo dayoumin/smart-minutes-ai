@@ -73,6 +73,7 @@ Var PreflightFreeSpaceDrive
 Var RequestGeneration
 Var HadPreviousInstall
 Var PreviousStopped
+Var EngineStopDeferred
 Var PreviousEngineHint
 Var PreflightStopOption
 Var PreviousMoved
@@ -167,26 +168,32 @@ done:
 FunctionEnd
 
 Function StopInstalledEngine
+  StrCpy $EngineStopDeferred 0
+  !insertmacro RunInstallerChild "engine.stop.check" "$PLUGINSDIR\barorok-installer-preflight.exe" '--probe-stopped-engine' 5000 $0
+  ${If} $0 == 0
+    Return
+  ${EndIf}
+  IfFileExists "$EngineExe" 0 defer_stop
   !insertmacro InstallerDiagnostic "engine.stop.begin exe=$EngineExe"
-  IfFileExists "$EngineExe" 0 done
   !insertmacro InstallerStartup "engine.stop.begin program=${ENGINE_EXE_NAME}"
-  !insertmacro RunInstallerChild "engine.stop" "$EngineExe" '--stop' 30000 $0
+  !insertmacro RunInstallerChild "engine.stop" "$EngineExe" '--stop-if-idle' 30000 $0
   !insertmacro InstallerStartup "engine.stop.end exit=$0"
   !insertmacro InstallerDiagnostic "engine.stop.end exit=$0"
-  ${If} $0 != 0
-  ${AndIf} $0 != 3
-    !insertmacro InstallerDiagnosticError "ENGINE_STOP_FAILED" "종료 명령 실행 실패 exit=$0 exe=$EngineExe"
-    !insertmacro InstallerDiagnosticEngineReport "engine.stop.failed" "$EngineExe"
-    SetErrorLevel 30
-    MessageBox MB_OK|MB_ICONSTOP "실행 중인 음성 분석 프로그램을 안전하게 종료하지 못했습니다. 잠시 후 다시 실행하고, 계속되면 컴퓨터를 다시 시작한 뒤 설치 파일을 다시 실행해 주세요.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}"
-    !insertmacro InstallerDiagnosticAbort
-  ${EndIf}
   ${If} $0 == 0
     StrCpy $PreviousStopped 1
+    Call WaitForEngineStopped
+    Return
   ${EndIf}
-  Call WaitForEngineStopped
-done:
-  !insertmacro InstallerDiagnostic "engine.stop.return"
+defer_stop:
+  StrCpy $EngineStopDeferred 1
+  !insertmacro InstallerStartup "engine.stop.deferred exit=$0"
+FunctionEnd
+
+Function AbortDeferredEngineStop
+  !insertmacro InstallerDiagnosticError "ENGINE_STOP_DEFERRED" "기존 엔진의 안전한 종료를 확인하지 못해 설치를 보류했습니다."
+  SetErrorLevel 31
+  MessageBox MB_OK|MB_ICONINFORMATION "진행 중인 분석이나 모델 받기를 마친 뒤 설치 파일을 다시 실행해 주세요. 이전 버전에서 설치가 계속 보류되면 시작 메뉴에서 ‘음성 분석 종료’를 선택한 뒤 다시 실행해 주세요.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}" /SD IDOK
+  !insertmacro InstallerDiagnosticAbort
 FunctionEnd
 
 Function WaitForEngineStopped
@@ -302,6 +309,9 @@ recovery_current_and_rollback:
 
 recovery_restore_interrupted:
   Call StopInstalledEngine
+  ${If} $EngineStopDeferred == 1
+    Call AbortDeferredEngineStop
+  ${EndIf}
   StrCpy $CleanupTarget "$INSTDIR"
   StrCpy $CleanupManifest "$INSTDIR\poc-manifest.json"
   Call CleanupOwnedTree
@@ -330,6 +340,9 @@ recovery_cleanup_committed_rollback:
 recovery_pending_without_rollback:
   IfFileExists "$INSTDIR\${TRANSACTION_MARKER}" 0 recovery_done
   Call StopInstalledEngine
+  ${If} $EngineStopDeferred == 1
+    Call AbortDeferredEngineStop
+  ${EndIf}
   StrCpy $CleanupTarget "$INSTDIR"
   StrCpy $CleanupManifest "$INSTDIR\poc-manifest.json"
   Call CleanupOwnedTree
@@ -567,6 +580,15 @@ create_stage:
     ${EndIf}
     ; Keep the existing service available while the replacement is staged.
     Call StopInstalledEngine
+    ${If} $EngineStopDeferred == 1
+      StrCpy $CleanupTarget "$StageDir"
+      StrCpy $CleanupManifest "$StageDir\poc-manifest.json"
+      Call CleanupOwnedTree
+      ${If} $CleanupExit != 0
+        Goto recovery_failed
+      ${EndIf}
+      Call AbortDeferredEngineStop
+    ${EndIf}
     ClearErrors
     Rename "$INSTDIR" "$RollbackDir"
     IfErrors swap_failed
@@ -661,15 +683,12 @@ readiness_failed:
 engine_rollback:
   !insertmacro InstallerDiagnostic "rollback.begin activated=$StageActivated previous-moved=$PreviousMoved"
   !insertmacro InstallerStartup "rollback.engine.stop.begin program=${ENGINE_EXE_NAME}"
-  !insertmacro RunInstallerChild "rollback.engine.stop" "$EngineExe" '--stop' 30000 $0
-  !insertmacro InstallerStartup "rollback.engine.stop.end exit=$0"
-  !insertmacro InstallerDiagnostic "rollback.engine.stop exit=$0"
-  ${If} $0 != 0
-  ${AndIf} $0 != 3
-    !insertmacro InstallerDiagnosticError "ROLLBACK_ENGINE_STOP_FAILED" "시작 실패 후 정리 중 종료 명령도 실패 exit=$0"
-    !insertmacro InstallerDiagnosticEngineReport "rollback.engine.stop.failed" "$EngineExe"
+  Call StopInstalledEngine
+  ${If} $EngineStopDeferred == 1
+    !insertmacro InstallerStartup "rollback.engine.stop.deferred"
+    Call AbortDeferredEngineStop
   ${EndIf}
-  Call WaitForEngineStopped
+  !insertmacro InstallerStartup "rollback.engine.stop.complete"
   ${If} $StageActivated == 1
     StrCpy $CleanupTarget "$INSTDIR"
     StrCpy $CleanupManifest "$INSTDIR\poc-manifest.json"

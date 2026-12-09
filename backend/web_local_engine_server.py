@@ -37,13 +37,16 @@ try:
         build_web_local_engine_environment,
         confirm_browser_approval_recovery,
         engine_stop_event_name,
+        installer_stop_event_name,
         load_web_local_engine_settings,
         make_pairing_code_presenter,
         pairing_helper_is_armed,
         pairing_mutex_name,
         prepare_web_local_engine_data,
         resolve_web_local_engine_layout,
+        request_installer_stop,
         signal_engine_stop,
+        signal_windows_named_event,
         show_windows_message,
         validate_production_web_origin,
         windows_named_mutex_exists,
@@ -119,6 +122,7 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--pair", action="store_true")
     mode.add_argument("--stop", action="store_true")
+    mode.add_argument("--stop-if-idle", action="store_true")
     mode.add_argument("--preflight-json", metavar="OUTPUT_PATH")
     mode.add_argument(
         "--installer-target-preflight-json",
@@ -165,6 +169,20 @@ def _resolve_startup_layout(
         install_root=resolved_default_install_root if frozen else args.install_root,
         data_root=None if frozen else args.data_root,
     )
+
+
+def _accept_installer_stop(layout, activity, has_background_work) -> bool:
+    if activity.pause_if_idle():
+        accepted = False
+        try:
+            if not has_background_work():
+                accepted = signal_windows_named_event(installer_stop_event_name(layout, "Accepted"))
+                return accepted
+        finally:
+            if not accepted:
+                activity.resume()
+    signal_windows_named_event(installer_stop_event_name(layout, "Busy"))
+    return False
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -214,6 +232,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.stop:
         # Signal acknowledgement only; installers also probe the mutex and port.
         return 0 if signal_engine_stop(layout) else 3
+    if args.stop_if_idle:
+        return 0 if request_installer_stop(layout) else 4
     origin, engine_version = _resolve_startup_settings(
         layout,
         args,
@@ -243,10 +263,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     stop_event = WindowsNamedEvent(engine_stop_event_name(layout))
+    installer_stop_event = WindowsNamedEvent(installer_stop_event_name(layout, "Request"), manual_reset=False)
     stop_watcher: threading.Thread | None = None
+    installer_stop_watcher: threading.Thread | None = None
+    shutdown = threading.Event()
     try:
         stop_event.create()
-        from main import LOCAL_ENGINE_PAIRING, LOCAL_ENGINE_BROWSER_APPROVAL, app
+        from main import (
+            LOCAL_ENGINE_PAIRING, LOCAL_ENGINE_BROWSER_APPROVAL, UPDATE_REQUEST_ACTIVITY, app,
+            has_background_update_activity,
+        )
 
         if stop_event.wait(timeout_seconds=0):
             return 0
@@ -279,19 +305,40 @@ def main(argv: list[str] | None = None) -> int:
             daemon=True,
         )
         stop_watcher.start()
+        installer_stop_event.create()
+
+        def wait_for_installer_stop() -> None:
+            while installer_stop_event.wait() and not shutdown.is_set():
+                try:
+                    if _accept_installer_stop(layout, UPDATE_REQUEST_ACTIVITY, has_background_update_activity):
+                        logging.info("Installer requested shutdown while the engine was idle")
+                        server.should_exit = True
+                        return
+                except (OSError, RuntimeError):
+                    logging.exception("Installer shutdown request could not be acknowledged")
+
+        installer_stop_watcher = threading.Thread(
+            target=wait_for_installer_stop, name="barorok-installer-stop", daemon=True,
+        )
+        installer_stop_watcher.start()
         logging.info("Starting Barorok local engine on loopback port %s", LOCAL_ENGINE_PORT)
         server.run()
         logging.info("Local-engine server shutdown completed")
         return 0
     finally:
         try:
+            shutdown.set()
+            installer_stop_event.signal()
             stop_event.signal()
+            if installer_stop_watcher is not None:
+                installer_stop_watcher.join(timeout=2)
             if stop_watcher is not None:
                 stop_watcher.join(timeout=2)
         finally:
             try:
                 stop_embedded_ollama_server()
             finally:
+                installer_stop_event.close()
                 stop_event.close()
                 mutex.release()
 

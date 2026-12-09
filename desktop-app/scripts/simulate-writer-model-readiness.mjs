@@ -539,7 +539,7 @@ const verifyDesktopDiarizationFallback = async browser => {
     assert.match(await page.locator(`[id="${describedBy}"]`).innerText(), /참석자 구분 모델이 없습니다/);
     assert.equal(diarizationRequests, 0);
     diarizationInstalled = true;
-    await refreshModelsOnFocus(page);
+    await page.evaluate(() => window.dispatchEvent(new Event('analysis:model-availability-updated')));
     await page.waitForFunction(() => document.querySelector('button[aria-label="참석자 구분 실행"]')?.disabled === false);
     summaryPreparing = false;
     const manualRequest = page.waitForRequest('**/api/outputs/*/generate-diarization');

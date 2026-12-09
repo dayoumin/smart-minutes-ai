@@ -66,6 +66,10 @@ import {
 } from './analysisResumeState';
 import { localEngineClient } from './localEngineClient';
 import { requestFiniteEngineJson } from './localEngineClientCore';
+import {
+    ANALYSIS_SETTINGS_UPDATED, isModelStatusInspectionFailure, notifyModelAvailabilityUpdated, readModelStatus, requestModelStatus,
+    subscribeToModelStatusChanges, type ModelStatus, type ModelsPayload,
+} from './localEngineModelStatus';
 import { useLocalEngineConnection } from './LocalEngineConnectionContext';
 import { canUseLocalEngineCapability, transportFromHealthEvidence } from './localEngineConnection';
 import type { LocalEngineProbePayload } from './localEngineConnection';
@@ -187,31 +191,6 @@ interface ResumeCandidate {
 interface ResumeCandidatesPayload {
     candidates?: ResumeCandidate[];
     recommended_job_id?: string | null;
-}
-
-interface ModelStatus {
-    key: string;
-    label: string;
-    installed: boolean;
-    required: boolean;
-    path?: string;
-    token_available?: boolean;
-    requires_token?: boolean;
-    downloadable?: boolean;
-    configured_model?: string;
-    inventory_checked?: boolean;
-}
-
-interface ModelsPayload {
-    ready: boolean;
-    models: ModelStatus[];
-    errors?: string[];
-    selected_stt_device?: string;
-    stt_hotwords_supported?: boolean;
-    /** The engine offers /api/analyze/stt-hotwords/check, so terms can be checked before uploading. */
-    stt_hotwords_check_supported?: boolean;
-    stt_device_status?: { gpu_usable?: boolean; gpu_reason?: string };
-    diarization_generate_during_analysis?: boolean;
 }
 
 interface AnalysisStoragePreflightPayload {
@@ -559,6 +538,7 @@ export interface AnalysisMeetingView {
 }
 
 interface MeetingWriterProps {
+    onModelStatusRead?: (payload: ModelsPayload) => void;
     onAnalysisViewChange?: (view: AnalysisMeetingView | null) => void;
     analysisStatusTarget?: HTMLElement | null;
     /** The detail screen's toast stack slot, set only while the analysis meeting view is shown. */
@@ -576,7 +556,7 @@ interface MeetingWriterProps {
     idleCompanion?: React.ReactNode;
 }
 
-export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChange, analysisStatusTarget, analysisToastTarget, onOpenSettings, analysisStartBlocked = false, analysisStartBlockedReason = '진행 중인 분석이 끝나면 새 회의록을 만들 수 있습니다.', resumeDraftSelectionRequest, onRegisterLeaveGuard, onOpenTroubleshooting, onOpenAnalysisSettings, idleCompanion }) => {
+export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead, onAnalysisViewChange, analysisStatusTarget, analysisToastTarget, onOpenSettings, analysisStartBlocked = false, analysisStartBlockedReason = '진행 중인 분석이 끝나면 새 회의록을 만들 수 있습니다.', resumeDraftSelectionRequest, onRegisterLeaveGuard, onOpenTroubleshooting, onOpenAnalysisSettings, idleCompanion }) => {
     const appDialog = useAppDialog();
     const { updateInstalling, reportSetup, setupGuideOpen } = useUpdateControls();
     const { snapshot: localEngineConnection, beginTransportCheck, reportTransport, probeLocalEngine } = useLocalEngineConnection();
@@ -707,6 +687,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
     const fileMetadataRequestRef = useRef(0);
     const fileMetadataCleanupRef = useRef<(() => void) | null>(null);
     const analysisSettingsRequestRef = useRef(0);
+    const analysisSettingsLoadedRef = useRef(false);
     const videoFileInputRef = useRef<HTMLInputElement | null>(null);
     const analysisInFlightRef = useRef(false);
     const analysisAbortControllerRef = useRef<AbortController | null>(null);
@@ -772,12 +753,14 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             if (!response.ok) throw new Error(`settings=${response.status}`);
             const data = await response.json() as AnalysisSettingsResponse;
             if (analysisSettingsRequestRef.current !== requestId) return;
+            analysisSettingsLoadedRef.current = true;
             setDiarizationDuringAnalysis(data.diarization?.generate_during_analysis ?? true);
             setPreserveExtractedAudio(data.privacy?.preserve_extracted_audio ?? true);
             setAutoSaveAudioCopy(data.privacy?.auto_save_audio_copy ?? false);
         } catch (error) {
-            if (analysisSettingsRequestRef.current !== requestId) return;
             await writeFrontendLog(`analysis settings load error ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
+            if (analysisSettingsRequestRef.current !== requestId) return;
+            analysisSettingsLoadedRef.current = false;
             setPreserveExtractedAudio(null);
             setAutoSaveAudioCopy(null);
         }
@@ -830,13 +813,19 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             void loadAnalysisSettings();
         };
         window.addEventListener('focus', handleSettingsUpdated);
-        window.addEventListener('analysis:settings-updated', handleSettingsUpdated);
+        window.addEventListener(ANALYSIS_SETTINGS_UPDATED, handleSettingsUpdated);
         return () => {
             window.removeEventListener('focus', handleSettingsUpdated);
-            window.removeEventListener('analysis:settings-updated', handleSettingsUpdated);
+            window.removeEventListener(ANALYSIS_SETTINGS_UPDATED, handleSettingsUpdated);
             analysisSettingsRequestRef.current += 1;
         };
     }, [loadAnalysisSettings]);
+
+    const modelStatusConfirmed = readinessState === 'ready' || readinessState === 'missing-models';
+    useEffect(() => {
+        // The initial settings read can precede engine startup or pairing.
+        if (ANALYSIS_MODE === 'real' && modelStatusConfirmed && !analysisSettingsLoadedRef.current) void loadAnalysisSettings();
+    }, [loadAnalysisSettings, modelStatusConfirmed]);
 
     useEffect(() => {
         const active = isAnalyzing;
@@ -906,7 +895,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
 
             await healthResponse.json().catch(() => null);
 
-            const modelsResponse = await requestWithinPreparationTimeout('/api/models/status', { signal: options.signal });
+            const modelsResponse = await requestModelStatus(PREPARATION_REQUEST_TIMEOUT_MS, { signal: options.signal, readErrorBody: true });
             await writeFrontendLog(`readiness models status=${modelsResponse.status} ok=${modelsResponse.ok}`);
             if (superseded()) return { state: 'checking', message: '' };
             // The engine answered, even if it is not ready yet.
@@ -932,11 +921,12 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                 return { state: options.soft ? 'server-waiting' : 'error', message };
             }
 
-            const payload = await modelsResponse.json() as ModelsPayload;
+            const payload = await readModelStatus(modelsResponse);
             await writeFrontendLog(`readiness models payload ready=${payload.ready} count=${payload.models?.length ?? 0} errors=${payload.errors?.join(' | ') ?? ''}`);
             if (superseded()) return { state: 'checking', message: '' };
             setConnectionCheckRequired(false);
             setModelsPayload(payload);
+            onModelStatusRead?.(payload);
 
             if (payload.ready) {
                 setReadinessState('ready');
@@ -966,7 +956,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             setReadinessMessage(message);
             return { state: 'server-waiting', message, reachable: healthReachable };
         }
-    }, [beginTransportCheck, localEngineConnectionRequired, reportTransport]);
+    }, [beginTransportCheck, localEngineConnectionRequired, onModelStatusRead, reportTransport]);
 
     useEffect(() => {
         if (ANALYSIS_MODE !== 'real') return;
@@ -1007,6 +997,10 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
                 const downloadPending = check.state === 'missing-models' && (check.models?.models || [])
                     .some(model => model.required && !model.installed && model.downloadable);
                 if (check.state === 'missing-models') {
+                    if (check.models && isModelStatusInspectionFailure(check.models)) {
+                        await sleep(pastDeadline ? READINESS_SLOW_POLL_MS : BACKEND_READY_INTERVAL_MS);
+                        continue;
+                    }
                     if (!setupGuideOpen && !downloadPending) return;
                 }
                 if (check.state === 'ready' || check.state === 'missing-models') {
@@ -1023,18 +1017,14 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             }
         };
 
-        const handleSettingsUpdated = () => {
-            void syncReadiness();
-        };
-
         void syncReadiness();
         window.addEventListener('focus', syncReadiness);
-        window.addEventListener('analysis:settings-updated', handleSettingsUpdated);
+        const unsubscribe = subscribeToModelStatusChanges(syncReadiness);
         return () => {
             cancelled = true;
             readinessLoopRef.current += 1;
             window.removeEventListener('focus', syncReadiness);
-            window.removeEventListener('analysis:settings-updated', handleSettingsUpdated);
+            unsubscribe();
         };
     }, [localEngineAuthorizedForReadiness, localEngineConnectionRequired, readinessLoopKey, refreshReadiness, setupGuideOpen]);
 
@@ -1190,8 +1180,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
         },
     });
     const speechModelSetup = writerStatusRow.actions.some(action => action.kind === 'speech-model');
-    const refreshAfterSpeechModel = useCallback(() => { window.dispatchEvent(new Event('analysis:settings-updated')); }, []);
-    const speechDownload = useWriterSpeechModelDownload(speechModelSetup, refreshAfterSpeechModel);
+    const speechDownload = useWriterSpeechModelDownload(speechModelSetup, notifyModelAvailabilityUpdated);
     const reportSpeechDownload = speechModelSetup || speechDownload.pending || speechDownload.status?.active;
     const speechInstalled = modelsPayload?.models?.some(model => model.key === 'stt_faster_whisper' && model.installed);
     const summaryModel = modelsPayload?.models?.find(model => model.key === 'llm');
@@ -1850,6 +1839,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onAnalysisViewChan
             const latestSettings = await settingsResponse.json() as AnalysisSettingsResponse;
             const latestDiarizationDuringAnalysis = latestSettings.diarization?.generate_during_analysis ?? true;
             if (analysisSettingsRequestRef.current === startSettingsRequestId) {
+                analysisSettingsLoadedRef.current = true;
                 setDiarizationDuringAnalysis(latestDiarizationDuringAnalysis);
                 setPreserveExtractedAudio(latestSettings.privacy?.preserve_extracted_audio ?? true);
                 setAutoSaveAudioCopy(latestSettings.privacy?.auto_save_audio_copy ?? false);

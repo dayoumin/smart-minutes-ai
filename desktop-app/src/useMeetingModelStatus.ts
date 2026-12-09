@@ -1,20 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isTauriRuntime } from './apiBase';
 import { readWithDesktopStartupRecovery } from './desktopStartupRead';
-import { localEngineClient } from './localEngineClient';
 import type { LocalEngineAuthorizationState } from './localEngineConnection';
-
-interface ModelsStatusResponse {
-    models?: { key: string; installed?: boolean }[];
-    summary_ready?: boolean;
-    summary_reason?: string;
-    summary_message?: string;
-    ollama_connection?: {
-        status?: string;
-        can_auto_start?: boolean;
-        managed_runtime_available?: boolean;
-    };
-}
+import { readModelStatus, requestModelStatus, subscribeToModelStatusChanges, type ModelsPayload } from './localEngineModelStatus';
 
 export function useMeetingModelStatus(
     authorization: LocalEngineAuthorizationState,
@@ -22,7 +10,7 @@ export function useMeetingModelStatus(
     analysisRunning: boolean,
     onSummaryReady: () => void,
 ) {
-    const [summary, setSummary] = useState<ModelsStatusResponse | null>(null);
+    const [summary, setSummary] = useState<ModelsPayload | null>(null);
     const [initialModelStatusPending, setInitialModelStatusPending] = useState(true);
     const [diarizationModelInstalled, setDiarizationModelInstalled] = useState<boolean | null>(null);
     const [diarizationRecheck, setDiarizationRecheck] = useState<'checking' | 'unconfirmed' | null>(null);
@@ -41,12 +29,12 @@ export function useMeetingModelStatus(
             currentRequest = request;
             try {
                 const payload = await readWithDesktopStartupRecovery(async signal => {
-                    const response = await localEngineClient.request('/api/models/status', { signal, timeoutMs: 10000, bufferJson: true });
+                    const response = await requestModelStatus(10000, { signal });
                     if (!response.ok) throw new Error(`models=${response.status}`);
-                    const status = await response.json() as ModelsStatusResponse;
+                    const status = await readModelStatus(response);
                     // The speaker model status is usable even when the summary service still needs retries.
                     if (!request.signal.aborted && !signal.aborted) {
-                        const installed = status.models?.find(model => model.key === 'diarization')?.installed ?? null;
+                        const installed = status.models.find(model => model.key === 'diarization')?.installed ?? null;
                         setDiarizationModelInstalled(installed);
                         setDiarizationRecheck(current => installed === null && current ? 'unconfirmed' : null);
                     }
@@ -73,12 +61,12 @@ export function useMeetingModelStatus(
         loadRef.current = syncModelStatus;
         syncModelStatus();
         window.addEventListener('focus', syncModelStatus);
-        window.addEventListener('analysis:settings-updated', syncModelStatus);
+        const unsubscribe = subscribeToModelStatusChanges(syncModelStatus);
         return () => {
             loadRef.current = null;
             currentRequest?.abort();
             window.removeEventListener('focus', syncModelStatus);
-            window.removeEventListener('analysis:settings-updated', syncModelStatus);
+            unsubscribe();
         };
     }, [authorization, jobId, analysisRunning, onSummaryReady]);
 

@@ -11,6 +11,7 @@ import { AsrBenchmark } from './AsrBenchmark';
 import { addMeeting, getAllMeetings, MeetingRecord, MeetingSegment } from './meetingRepository';
 import { isTauriRuntime, setTauriCloseGuardActive } from './apiBase';
 import { localEngineClient } from './localEngineClient';
+import { createModelAvailabilityObserver } from './localEngineModelStatus';
 import { AppView, getInitialAppView, type LeaveGuard } from './appView';
 import { AnalysisRecoveryCoordinator } from './AnalysisRecoveryCoordinator';
 import { RecentMeetingsPanel } from './RecentMeetingsPanel';
@@ -171,6 +172,7 @@ export const App: React.FC = () => {
     const [closeGuardActive, setCloseGuardActive] = useState(false);
     const closeGuardSourcesRef = useRef(new Map<string, boolean>());
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+    const [modelAvailability] = useState(createModelAvailabilityObserver);
     const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('general');
     const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection | undefined>(undefined);
     const leaveGuardRef = React.useRef<LeaveGuard>(() => true);
@@ -431,6 +433,7 @@ export const App: React.FC = () => {
             >
                 <div ref={writerSurfaceRef} className={activeTab === 'minutes' && !analysisMeetingView ? 'contents' : 'hidden'}>
                     <MeetingWriter
+                        onModelStatusRead={modelAvailability.seed}
                         key={writerSessionKey}
                         onAnalysisViewChange={setAnalysisMeetingView}
                         analysisStatusTarget={activeTab === 'minutes' ? analysisStatusTarget : null}
@@ -492,6 +495,8 @@ export const App: React.FC = () => {
             {isSettingsOpen && (
                 <Settings
                     onClose={() => setIsSettingsOpen(false)}
+                    onModelStatusRead={modelAvailability.observe}
+                    onEngineRestarted={modelAvailability.engineRestarted}
                     initialTab={settingsInitialTab}
                     initialSection={settingsInitialSection}
                     onMeetingsDeleted={handleMeetingsDeleted}

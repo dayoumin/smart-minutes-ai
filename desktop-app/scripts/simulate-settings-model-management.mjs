@@ -295,6 +295,8 @@ const createRouteState = () => {
     registrationRequests: [],
     searchFailure: false,
     settingsPatches,
+    settingsReads: [],
+    settingsReadFailures: 0,
     patchSettings(patch) {
       settingsPatches.push(patch);
       settingsState = {
@@ -334,6 +336,13 @@ const installRoutes = async (page, state) => {
 
   await page.route('**/api/settings', async route => {
     const method = route.request().method();
+    if (method === 'GET') {
+      state.settingsReads.push(Date.now());
+      if (state.settingsReadFailures > 0) {
+        state.settingsReadFailures -= 1;
+        return route.fulfill({ status: 503, body: 'Engine starting' });
+      }
+    }
     const patch = method === 'PATCH' ? route.request().postDataJSON() : null;
     if (patch) {
       state.patchSettings(patch);
@@ -451,6 +460,8 @@ const installRoutes = async (page, state) => {
       contentType: 'application/json',
       body: JSON.stringify({
         ready: state.sttInstalled,
+        selected_stt_device: state.settingsState.stt.device,
+        diarization_generate_during_analysis: state.settingsState.diarization.generate_during_analysis,
         summary_ready: state.installedModels.has(configuredModel),
         summary_reason: state.summaryReason,
         errors: state.modelStatusErrors,
@@ -818,6 +829,10 @@ const run = async () => {
   let browser = null;
   let page = null;
   const state = createRouteState();
+  if (process.env.SETTINGS_MODEL_SCENARIO === 'status-events') {
+    state.setSttInstalled(true);
+    state.settingsReadFailures = 1;
+  }
   if (process.env.SETTINGS_MODEL_SCENARIO === 'controls') {
     state.settingsState.preprocessing = { enabled: true, normalize_audio: true, normalization_mode: 'auto', noise_gate: false, denoise: false, trim_silence: false };
   }
@@ -835,6 +850,9 @@ const run = async () => {
     console.log('stage: browser ready');
     await page.addInitScript(() => {
       window.__openedUrls = [];
+      window.__modelStatusNotifications = [];
+      window.addEventListener('analysis:settings-updated', () => window.__modelStatusNotifications.push('settings'));
+      window.addEventListener('analysis:model-availability-updated', () => window.__modelStatusNotifications.push('availability'));
       window.open = url => { window.__openedUrls.push(String(url)); return null; };
       window.__TAURI__ = { core: { invoke: async (command, args = {}) => {
         if (command === 'get_backend_base_url') return window.location.origin;
@@ -961,6 +979,97 @@ const run = async () => {
       }
       return row;
     };
+
+    if (process.env.SETTINGS_MODEL_SCENARIO === 'status-events') {
+      const notifications = () => page.evaluate(() => window.__modelStatusNotifications);
+      await waitForSaved(page, () => state.settingsReads.length >= 2, 'writer retries the initial failed settings read once the engine answers');
+      await settingsButton.click();
+      await speechReady().waitFor();
+      assert.deepEqual(await notifications(), [], 'opening Settings does not publish a change');
+
+      const settingsReadsBeforeRefresh = state.settingsReads.length;
+      await refreshModelsOnFocus(page, state, 'visibilitychange');
+      assert.deepEqual(await notifications(), [], 'an unchanged inventory does not publish a change');
+      assert.equal(state.settingsReads.length, settingsReadsBeforeRefresh);
+
+      state.setSttInstalled(false);
+      await refreshModelsOnFocus(page, state, 'visibilitychange');
+      await speechModelCell.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).waitFor();
+      assert.deepEqual(await notifications(), ['availability'], 'an inventory change publishes only model availability');
+      assert.equal(state.settingsReads.length, settingsReadsBeforeRefresh, 'model availability does not reload writer settings');
+
+      const diarizationToggle = modelsPanel.getByRole('checkbox', { name: '참석자 구분 실행', exact: true });
+      const heldSave = holdNextSettingsResponse(state, 'PATCH');
+      await diarizationToggle.check();
+      try {
+        await waitForHeldRequest(heldSave.arrived, 'diarization settings save did not arrive');
+        assert.deepEqual(await notifications(), ['availability'], 'an unconfirmed settings save publishes nothing');
+      } finally {
+        heldSave.release();
+      }
+      await page.waitForFunction(() => window.__modelStatusNotifications.includes('settings'));
+      await waitForSaved(page, () => state.settingsReads.length > settingsReadsBeforeRefresh, 'the confirmed save reloads writer settings');
+      await refreshModelsOnFocus(page, state, 'visibilitychange');
+      assert.deepEqual(await notifications(), ['availability', 'settings'], 'the save and its follow-up read publish one settings change');
+      assert.equal(state.settingsPatches.length, 1);
+
+      await settingsDialog.getByRole('button', { name: '설정 닫기', exact: true }).click();
+      await settingsDialog.waitFor({ state: 'hidden' });
+      state.setSttInstalled(true);
+      await settingsButton.click();
+      await speechReady().waitFor();
+      assert.deepEqual(await notifications(), ['availability', 'settings', 'availability'], 'reopening detects a model that became available while Settings was closed');
+
+      const writerReady = page.locator('.writer-action-row[data-state="ready"]');
+      await writerReady.waitFor();
+      for (const status of [200, 503]) {
+        const notificationsBeforeFailure = await notifications();
+        let failing = true;
+        const routePattern = '**/api/models/status';
+        const simulateFailure = route => failing
+          ? route.fulfill({ status, json: { ready: false, models: [], errors: ['모델 상태를 확인하지 못했습니다.'] } })
+          : route.fallback();
+        await page.route(routePattern, simulateFailure);
+        try {
+          // The real 200 error response blocks the writer immediately. For an HTTP
+          // error, refresh only Settings so its retry is the sole recovery trigger.
+          const failure = page.waitForResponse(response => new URL(response.url()).pathname === '/api/models/status');
+          await page.evaluate(event => {
+            (event === 'focus' ? window : document).dispatchEvent(new Event(event));
+          }, status === 200 ? 'focus' : 'visibilitychange');
+          await failure;
+          if (status === 200) await page.locator('.writer-action-row[data-state="readiness-blocked"]').waitFor();
+          await settingsDialog.getByText(/모델 상태를 확인하지 못했습니다/).first().waitFor();
+          assert.deepEqual(await notifications(), notificationsBeforeFailure, 'a failed lookup does not publish a change');
+
+          const readsBeforeRecovery = state.modelStatusRequests.length;
+          failing = false;
+          await waitForSaved(page, () => state.modelStatusRequests.length > readsBeforeRecovery, 'Settings retries without focus');
+          await speechReady().waitFor();
+          await page.waitForFunction(count => window.__modelStatusNotifications.length > count, notificationsBeforeFailure.length, { timeout: 5000 });
+          await writerReady.waitFor({ timeout: 5000 });
+          await refreshModelsOnFocus(page, state, 'visibilitychange');
+          assert.deepEqual(await notifications(), [...notificationsBeforeFailure, 'availability'], 'recovery publishes exactly one model-only update');
+        } finally {
+          await page.unroute(routePattern, simulateFailure);
+        }
+      }
+
+      await settingsDialog.getByRole('button', { name: '설정 닫기', exact: true }).click();
+      await settingsDialog.waitFor({ state: 'hidden' });
+      const notificationsBeforeWriterFailure = await notifications();
+      let writerLookupFailing = true;
+      await page.route('**/api/models/status', route => writerLookupFailing
+        ? route.fulfill({ json: { ready: false, models: [], errors: ['모델 상태를 확인하지 못했습니다.'] } })
+        : route.fallback());
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await page.locator('.writer-action-row[data-state="readiness-blocked"]').waitFor();
+      writerLookupFailing = false;
+      await writerReady.waitFor({ timeout: 10000 });
+      assert.deepEqual(await notifications(), notificationsBeforeWriterFailure, 'writer recovers on its own with Settings closed');
+      console.log('Settings status events passed');
+      return;
+    }
 
     if (process.env.SETTINGS_MODEL_SCENARIO === 'controls') {
       await settingsButton.click();

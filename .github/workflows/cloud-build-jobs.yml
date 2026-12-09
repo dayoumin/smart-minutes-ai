@@ -218,6 +218,16 @@ jobs:
             git diff --stat
             git diff --ignore-cr-at-eol --stat
           }
+          $sample = Join-Path $env:RUNNER_TEMP 'portable-release-speech.wav'
+          $voice = New-Object -ComObject SAPI.SpVoice
+          $speech = New-Object -ComObject SAPI.SpFileStream
+          $speech.Open($sample, 3, $false)
+          try {
+            $voice.AudioOutputStream = $speech
+            $null = $voice.Speak('This is the weekly release meeting. Please verify the transcript and save the report on Friday.')
+          } finally { $speech.Close() }
+          ./scripts/verify_portable.ps1 -PortableDir desktop-app/src-tauri/target/release/portable/lmo_audio `
+            -AllowMissingEmbeddedOllama -AnalysisSmokeInput $sample
           $package = "lmo_audio_install_$env:GITHUB_SHA"
           ./scripts/create_handoff_package.ps1 -PackageName $package
           $zip = Get-Item -LiteralPath "releases/handoff/$package.zip"

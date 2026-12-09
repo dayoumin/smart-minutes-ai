@@ -4,7 +4,8 @@ param(
     [switch]$AllowDirty,
     [switch]$ExistingInstallation,
     [switch]$Handoff,
-    [switch]$AllowMissingEmbeddedOllama
+    [switch]$AllowMissingEmbeddedOllama,
+    [string]$AnalysisSmokeInput = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -383,6 +384,11 @@ function Test-BackendHealth([string]$BaseUrl) {
     return $null
 }
 
+if ($AnalysisSmokeInput) {
+    if ($ExistingInstallation -or $Handoff) { throw "The optional analysis smoke requires a fresh full portable build." }
+    $AnalysisSmokeInput = (Get-Item -LiteralPath $AnalysisSmokeInput -ErrorAction Stop).FullName
+}
+
 $script:Results = @()
 $script:Failed = $false
 
@@ -513,6 +519,28 @@ try {
         }
         else {
             Add-Result "required models ready" ($models.ready -eq $true) "selected=$($models.selected_stt_model); missing=$($missingRequired -join ', ')"
+        }
+
+        if ($AnalysisSmokeInput) {
+            $analysisJob = "portable_voice_$([Guid]::NewGuid().ToString('N'))"
+            try {
+                $events = & curl.exe --fail --silent --show-error --max-time 240 `
+                    -F "file=@$AnalysisSmokeInput" -F "title=Portable analysis smoke" `
+                    -F "date=2026-01-01 10:00" -F "job_id=$analysisJob" -F "mode=real" `
+                    -F "diarization_during_analysis=false" "$baseUrl/api/analyze"
+                if ($LASTEXITCODE -ne 0) { throw "Frozen analysis HTTP request failed." }
+                $payloads = @($events | Where-Object { $_ -like "data: {*" } | ForEach-Object { $_.Substring(6) | ConvertFrom-Json })
+                $failure = $payloads | Where-Object type -eq "error" | Select-Object -Last 1
+                $result = $payloads | Where-Object type -eq "result" | Select-Object -Last 1
+                if ($failure -or $result.status -ne "completed" -or @($result.segments | Where-Object { $_.text }).Count -eq 0) {
+                    throw "Frozen analysis did not produce a transcript. $($failure.data) $($failure.message)"
+                }
+                $saved = Invoke-RestMethod -Uri "$baseUrl/api/outputs/$analysisJob/json" -TimeoutSec 10
+                Add-Result "real audio analysis and saved output" (@($saved.segments | Where-Object { $_.text }).Count -gt 0) "synthesized speech only"
+            }
+            finally {
+                Invoke-RestMethod -Uri "$baseUrl/api/outputs/$analysisJob" -Method Delete -TimeoutSec 10 | Out-Null
+            }
         }
 
         $previousSttModel = $settings.stt.selected_model

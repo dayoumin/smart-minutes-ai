@@ -214,6 +214,19 @@ backend\.venv-desktop\Scripts\python.exe -B -X utf8 scripts\verify_web_local_eng
 
 ## 설치 화면 전 Python 기동 오류 조사 — 2026-10-28
 
+**다음 설치 후보의 확인 절차 보강 · 2026-12-09.** 일반 설치 파일도 Python 점검 도구를 띄우기 전에 NSIS에서 `%TEMP%\LMO-engine-install-*.txt`를 실행별로 만든다. 실패창의 **설치 기록**에 파일 경로를 표시한다. TXT에는 설치 버전, 사전점검, 파일 복사·검증, 엔진 기동·응답 확인, 복구 단계와 확인 가능한 종료 코드가 남는다. 마지막 `installer.aborted`의 `first_failure`는 복구 오류가 이어져도 최초로 확인한 실패 코드를 유지한다. 회의 자료·설정·사용자 경로는 설치 TXT에 기록하지 않는다.
+
+| TXT의 마지막 단계 또는 최초 실패 | 확인할 경로 |
+| --- | --- |
+| `preflight.begin` 뒤 결과 없음, `preflight.decision.missing`, 또는 `PREFLIGHT_LAUNCH_FAILED`·`PREFLIGHT_RESULT_INVALID` | 설치 화면 전 `barorok-installer-preflight.exe`의 시작, 임시 압축 해제와 점검 결과 파일 생성 |
+| `stage.copy.begin` 뒤 결과 없음, 또는 `STAGE_VALIDATION_FAILED` | 설치 파일 복사와 매니페스트 대조 |
+| `ENGINE_LAUNCH_FAILED` 또는 `ENGINE_START_NOT_READY` | 엔진 프로세스 실행 요청이나 설치 후 응답 확인. 같은 시각의 `%LOCALAPPDATA%\Barorok\LocalEngine\logs\engine-startup.log`에서 Python 코드가 시작됐는지 대조한다. |
+| `INSTALL_FINALIZE_FAILED` | 엔진이 응답한 뒤 설치 완료 표시를 정리하는 단계 |
+
+NSIS가 시작되기 전에 차단되거나 Windows 임시 폴더에 쓸 수 없으면 TXT가 생성되지 않을 수 있다. Python 초기화 전 오류는 엔진의 시작 로그에 남지 않을 수 있다. 파일 이름과 SHA-256, 오류 발생 시각과 창 문구를 설치 TXT와 함께 대조한다.
+
+연결용 엔진 빌드는 빈 GitHub-hosted Windows 프로필에서 실제 NSIS 설치 파일을 실행한 뒤 설치된 버전과 엔진 응답을 검증한다. 일반판·진단판의 NSIS 컴파일과 첫 화면 전 실패 기록은 격리 fixture에서 확인한다. 새 후보의 hosted Windows 최초 설치 결과, 기존 자료를 둔 업데이트 시험, 문제가 발생한 회사 PC의 결과는 각각 기록한다. 현재 공개된 `0.1.14-beta-20261206`은 이 변경 전 파일이다.
+
 **상태: 사용자 보고 확인, 원인 미확정·실제 설치 합격 보류. 최종 확인 2026-10-28.** 다른 PC에서 기존 설치 없이 처음 설치할 때 `Failed to start embedded python interpreter!`가 먼저 뜨고 이어 `실행 중인 음성 분석 프로그램을 안전하게 종료하지 못했습니다`가 나타났다는 제보다. 사용자는 설치 화면이 나오기 전이라고 설명했다. 두 번째 문구만으로 이전 설치가 있거나 실제 분석이 실행 중이라고 판단하지 않는다. 첫 실패 프로세스가 설치 점검 도구인지 설치 과정에서 배치된 엔진인지, 실패 정리/재시도 과정인지 아직 확인하지 못했다. 이는 SmartScreen 보안 경고 대응 문구로 해결됐다고 처리하지 않는다. 발생 PC의 Windows 버전·실제 다운로드 파일 경로·오류 전문은 추가 확인 중이다.
 
 공개 정보와 크기 431,955,440 bytes·전체 SHA-256 `70b3f244b4b4bca2f12c4bd53a520e75da2e361d31daf1f6cbd133ed78e4763c`가 같은 로컬 0.1.13 EXE에서 NSIS zlib 블록을 읽어 점검 도구만 추출했다. 도구는 9,370,029 bytes·SHA-256 `e5bbc1d271ea655466723641c1d05156332248dc4c02498b645861177e20645f`이며 `base_library.zip` 155항목과 encodings 항목을 확인했다. 프로젝트 `backend\.venv-desktop\Scripts\python.exe` 3.12.14 / PyInstaller 6.20.0으로 정적 추출·임시 환경의 `--help` 검사만 실행했다. 일반 경로, 한글·공백 임시 경로, 191자 임시 경로에서 모두 exit0·stderr 없음이다. NSIS 전체는 실행하지 않았고 현재 계정 설치본·등록 정보·사용자 자료는 바꾸지 않았다. 증거 `.tmp/installer-start-error-20261028/{static-report.json,path-report.json}`. 이 결과를 사용자 PC의 파일 무결성·백신 원인·전체 설치 정상으로 확대하지 않는다.

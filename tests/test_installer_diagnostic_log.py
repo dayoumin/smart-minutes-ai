@@ -40,7 +40,9 @@ class InstallerDiagnosticLogTest(unittest.TestCase):
             installer = (ROOT / "installer/web-local-engine.nsi").read_text(encoding="utf-8")
             branch = installer.split("running_engine_missing:\n", 1)[1].split("preflight_ready:", 1)[0]
             branch = "\n".join(line for line in branch.splitlines() if not line.strip().startswith("MessageBox "))
-            initialization = "Function .onInit\n  Call InitInstallerDiagnostic\n" + branch + "\nFunctionEnd\n"
+            defines += f'!define INSTALLER_STARTUP_TRACE\n!include "{ROOT / "installer/startup-log.nsh"}"\n'
+            initialization = ("Function .onInit\n  Call InitInstallerStartup\n  Call InitInstallerDiagnostic\n"
+                              + branch + "\nFunctionEnd\n")
         source.write_text('''Unicode True
 RequestExecutionLevel user
 SilentInstall silent
@@ -132,9 +134,68 @@ SectionEnd
         self.assertEqual(compile_result.returncode, 0, compile_result.stdout + compile_result.stderr)
         return binary, log_dir
 
-    def _run(self, binary, expected_code=0):
-        result = subprocess.run([str(binary)], cwd=binary.parent, capture_output=True, timeout=15)
+    def _run(self, binary, expected_code=0, environment=None):
+        result = subprocess.run([str(binary)], cwd=binary.parent, env=environment, capture_output=True, timeout=15)
         self.assertEqual(result.returncode, expected_code, result.stderr)
+
+    def test_native_startup_trace_survives_abort_before_installation(self):
+        with tempfile.TemporaryDirectory(prefix="nsis-startup-", dir=ROOT / ".tmp") as value:
+            folder = Path(value)
+            binary = folder / "startup-fixture.exe"
+            source = folder / "startup-fixture.nsi"
+            source.write_text(f'''Unicode True
+RequestExecutionLevel user
+SilentInstall silent
+Name "Isolated startup trace regression"
+OutFile "{binary}"
+!include "LogicLib.nsh"
+!define ENGINE_VERSION "startup-fixture"
+!define INSTALLER_STARTUP_TRACE
+!include "{ROOT / "installer/startup-log.nsh"}"
+!include "{ROOT / "installer/diagnostic-log.nsh"}"
+Function .onInit
+  StrCpy $0 "sentinel-register"
+  Call InitInstallerStartup
+  Push "sentinel-stack"
+  ClearErrors
+  !insertmacro InstallerStartup "preflight.begin program=missing-helper.exe"
+  IfErrors failed
+  ExecWait '"$EXEDIR\\missing-helper.exe"' $3
+  !insertmacro InstallerStartup "preflight.end exit=launch_failed"
+  !insertmacro InstallerDiagnosticError "PREFLIGHT_LAUNCH_FAILED" "Non-public detail $EXEDIR"
+  IfErrors 0 failed
+  StrCmp $0 "sentinel-register" 0 failed
+  Pop $1
+  StrCmp $1 "sentinel-stack" 0 failed
+  !insertmacro InstallerDiagnosticError "RECOVERY_FAILED" "Non-public recovery detail $EXEDIR"
+  SetErrorLevel 30
+  !insertmacro InstallerDiagnosticAbort
+failed:
+  SetErrorLevel 91
+  Abort
+FunctionEnd
+Section
+SectionEnd
+''', encoding="utf-8")
+            compile_result = subprocess.run(
+                [str(COMPILER), "/V2", "/INPUTCHARSET", "UTF8", str(source)],
+                cwd=ROOT, capture_output=True, encoding="utf-8", errors="replace", timeout=30,
+            )
+            self.assertEqual(compile_result.returncode, 0, compile_result.stdout + compile_result.stderr)
+            environment = {**os.environ, "TEMP": str(folder), "TMP": str(folder)}
+            for _ in range(2):
+                self._run(binary, expected_code=30, environment=environment)
+            traces = sorted(folder.glob("LMO-engine-install-*.txt"))
+            self.assertEqual(len(traces), 2)
+            for trace in traces:
+                self.assertEqual(trace.read_text(encoding="ascii").splitlines(), [
+                    "installer.begin version=startup-fixture",
+                    "preflight.begin program=missing-helper.exe",
+                    "preflight.end exit=launch_failed",
+                    "failure code=PREFLIGHT_LAUNCH_FAILED",
+                    "failure code=RECOVERY_FAILED",
+                    "installer.aborted exit=30 first_failure=PREFLIGHT_LAUNCH_FAILED",
+                ])
 
     def test_multiple_errors_append_in_one_unicode_log_and_preserve_installer_state(self):
         with tempfile.TemporaryDirectory(prefix="nsis-log-", dir=ROOT / ".tmp") as value:
@@ -189,11 +250,14 @@ SectionEnd
     def test_abort_before_installer_screen_records_the_failure_and_final_result(self):
         with tempfile.TemporaryDirectory(prefix="nsis-init-abort-", dir=ROOT / ".tmp") as value:
             binary, folder = self._compile(Path(value), init_abort=True)
-            self._run(binary, expected_code=30)
+            environment = {**os.environ, "TEMP": folder.parent.as_posix(), "TMP": folder.parent.as_posix()}
+            self._run(binary, expected_code=30, environment=environment)
             text = (folder / "LMO-install-diagnostic.log").read_text(encoding="utf-16")
             self.assertIn("[오류 #1] ENGINE_FILE_MISSING", text)
             self.assertIn("[최종 결과]", text)
             self.assertIn("exit=30 errors=1 first-error=ENGINE_FILE_MISSING", text)
+            trace, = folder.parent.glob("LMO-engine-install-*.txt")
+            self.assertIn("installer.aborted exit=30 first_failure=ENGINE_FILE_MISSING", trace.read_text(encoding="ascii"))
 
     def test_real_installer_compiles_with_and_without_diagnostics_using_inert_payload(self):
         with tempfile.TemporaryDirectory(prefix="nsis-ui-compile-", dir=ROOT / ".tmp") as value:

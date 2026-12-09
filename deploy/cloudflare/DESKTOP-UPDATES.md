@@ -40,7 +40,12 @@
 
 ### GitHub Actions에서 데스크톱 신규 설치 후보 만들기
 
+1. 여러 세션의 변경이 끝나면 이번에 내보낼 파일과 커밋을 먼저 합의한다. 필요한 검사와 정상 `pre-push`를 거쳐 `main`에 올린다. 빌드에는 작업 파일이 남지 않은 worktree에서 검토한 전체 SHA를 사용한다.
+2. `corepack pnpm --dir deploy/cloudflare run candidate:start <대상> <검토한-전체-SHA> [엔진-버전]`을 실행한다. `web`은 웹만, `desktop`은 웹과 신규 설치 ZIP, `engine`은 연결용 엔진, `both`는 웹과 연결용 엔진을 만든다. `engine`과 `both`에만 엔진 버전을 넘긴다. 명령은 작업 트리와 GitHub `main`을 대조하고 같은 SHA·대상·엔진 버전의 성공 또는 진행 중 실행을 재사용한다. Actions 화면에서 직접 요청할 때도 `expected_sha`에 같은 전체 SHA를 넣는다. 워크플로가 실제 선택한 커밋이 다르면 빌드 전에 실패한다.
+3. 운영 전환 전에 비공개 R2에서 해당 실행 시도(attempt)의 산출물과 해시를 확인한다. 웹과 ZIP은 같은 시도에 있어야 한다. 일부 작업만 재실행해 시도가 갈렸거나 전송 완료 후 7일이 지났으면 시작 명령이 완전한 후보를 다시 요청한다. 전송 내역이 성공인데 R2 실물이 없으면 해당 커밋의 작업 전체를 다시 실행한다. `production-candidate`의 `webIndexHash`를 사용해 `corepack pnpm --dir deploy/cloudflare run check:public <Worker-버전-ID> <webIndexHash>`로 트래픽 0% 후보를 확인한다. 승인된 버전을 100%로 전환한 뒤에도 `corepack pnpm --dir deploy/cloudflare run check:public live <webIndexHash>`로 같은 HTML을 대조한다. 웹 해시를 생략하면 운영 상태를 조회할 수 있으며 웹 동일성 판정은 `identityVerified: false`로 남는다. 결과 JSON에 웹 자산 이름, 신규 설치 ZIP·업데이트 ZIP 커밋, 연결용 엔진 버전과 파일 해시가 나온다. ZIP 목록은 부분 다운로드로 확인하며, 전체 해시 근거는 Actions와 Cloudflare의 재검증 결과를 사용한다.
+
 - 웹의 위치·문구만 바뀌면 웹 후보만 새로 빌드한다. 기존 데스크톱 ZIP과 조합할 때는 승격 도구에 `--desktop-run <run-id> [attempt]`를 넘긴다. 두 실행의 성공 여부, 각 소스 커밋, ZIP 파일명과 SHA-256을 따로 확인하고 이미 전송된 ZIP을 Cloudflare 안에서 복사한다.
+- 연결용 엔진만 바꿀 때는 현재 운영 웹의 성공한 실행과 새 엔진 전용 실행을 지정한다. `node deploy/cloudflare/handoff/promote.mjs production-candidate <웹-실행> <웹-시도> --engine-run <엔진-실행> <엔진-시도> <엔진-버전>`으로 준비한다. 도구는 현재 운영 웹 HTML의 해시와 데스크톱 신규 설치 정보를 대조한다. 데스크톱 ZIP을 다시 복사하거나 새로 빌드할 필요가 없다.
 
 `Cloudflare release candidate handoff`의 `desktop` 대상은 검증된 `main`에서 수동 실행한다. Windows 러너가 포터블과 `lmo_audio_install_<전체 commit>.zip`을 만들고, 새 폴더에 풀어 매니페스트·프로그램 파일·로컬 백엔드 기동을 확인한다. 웹 자산과 ZIP은 같은 실행에서 비공개 R2 저장소로 보내고 다시 읽어 각각 SHA-256을 대조한다. `Web, Windows engine and desktop build`의 `desktop` 대상은 동일한 포터블 검사만 수행한다.
 

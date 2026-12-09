@@ -42,6 +42,19 @@ export function combineDesktopPublication(web, desktop) {
     return { ...web, desktop: desktop.desktop };
 }
 
+export function combineEnginePublication(web, engine) {
+    if (!web.web || web.engine || !engine.engine || engine.web || engine.desktop ||
+        validateCandidate(web.web, 'web.zip') !== web.source ||
+        validateCandidate(engine.engine, 'engine.exe') !== engine.source) {
+        throw new Error('Pair a verified web handoff with an engine-only handoff');
+    }
+    if (web.desktop && validateCandidate(web.desktop, desktopInstallKind) !== web.source) {
+        throw new Error('The desktop baseline belongs to a different handoff');
+    }
+    return { source: web.source, web: web.web, engine: engine.engine, engineSource: engine.source,
+        ...(web.desktop ? { desktopBaseline: desktopDescriptor(web.desktop) } : {}) };
+}
+
 export function hex(data) {
     return Array.from(new Uint8Array(data), byte => byte.toString(16).padStart(2, '0')).join('');
 }

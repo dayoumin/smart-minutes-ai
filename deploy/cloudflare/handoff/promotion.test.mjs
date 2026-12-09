@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
 import { promote, unpackWeb } from './promote-worker.mjs';
 import { desktopInstallFile, desktopInstallKind } from './contract.mjs';
-import { combineDesktopPublication, desktopDescriptor } from './promotion-contract.mjs';
+import { combineDesktopPublication, combineEnginePublication, desktopDescriptor } from './promotion-contract.mjs';
 
 const digest = data => createHash('sha256').update(data).digest('hex');
 const secret = '1'.repeat(64);
@@ -146,4 +146,18 @@ test('a fresh web-only build can publish an existing independently verified desk
     assert.deepEqual(combineDesktopPublication(webOnly, { source: oldCommit, desktop }), { ...webOnly, desktop });
     assert.throws(() => combineDesktopPublication(webOnly, { source: webCommit, desktop }), /verified desktop/);
     assert.throws(() => combineDesktopPublication({ ...webOnly, engine: engineRecord }, { source: oldCommit, desktop }), /web-only/);
+});
+
+test('an engine-only candidate keeps the operating web and desktop identities separate', () => {
+    const webSource = prefix.split('/')[0];
+    const engineSource = '4'.repeat(40);
+    const desktop = { key: `${prefix}/${desktopInstallKind}`, name: desktopInstallFile(webSource),
+        generatedAt: '2026-12-09T12:00:00Z', size: 17, sha256: '5'.repeat(64) };
+    const engine = { ...engineRecord, key: engineRecord.key.replace(webSource, engineSource) };
+    const existing = { source: webSource, web: webRecord, desktop };
+    assert.deepEqual(combineEnginePublication(existing, { source: engineSource, engine }), {
+        source: webSource, web: webRecord, engine, engineSource, desktopBaseline: desktopDescriptor(desktop),
+    });
+    assert.throws(() => combineEnginePublication(existing, { source: webSource, engine }), /engine-only/);
+    assert.throws(() => combineEnginePublication(existing, { source: engineSource, engine, web: webRecord }), /engine-only/);
 });

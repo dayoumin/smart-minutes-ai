@@ -4,28 +4,9 @@ import { test } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
 import { promote, unpackWeb } from './promote-worker.mjs';
 import { desktopInstallFile, desktopInstallKind } from './contract.mjs';
-import { requireUnchangedDesktopPublication } from './check-published-desktop.mjs';
-import { combineDesktopPublication, desktopDescriptor } from './promotion-contract.mjs';
+import { combineDesktopPublication, combineEnginePublication, desktopDescriptor, engineHandoffInstallerName } from './promotion-contract.mjs';
 
 const digest = data => createHash('sha256').update(data).digest('hex');
-
-test('a candidate that does not update a desktop ZIP preserves the live feed', async () => {
-    const feed = '/downloads/desktop-install-beta.json';
-    const release = { commit: '4'.repeat(40), bytes: 16384, sha256: '5'.repeat(64) };
-    await requireUnchangedDesktopPublication(feed, { release }, async url => {
-        assert.equal(new URL(url).pathname, feed);
-        return Response.json(release);
-    });
-    await assert.rejects(requireUnchangedDesktopPublication(feed, { release }, async () => (
-        Response.json({ ...release, commit: '6'.repeat(40) })
-    )), /would change/);
-    await assert.rejects(requireUnchangedDesktopPublication(feed, { release }, async () => new Response(null, { status: 404 })), /HTTP 404/);
-    await requireUnchangedDesktopPublication(feed, { release: null }, async () => new Response(null, { status: 404 }));
-    await assert.rejects(requireUnchangedDesktopPublication(feed, { release: null }, async () => Response.json(release)), /would change/);
-    await assert.rejects(requireUnchangedDesktopPublication(feed, {}, async () => new Response(null, { status: 404 })), /HTTP 404/);
-    await assert.rejects(requireUnchangedDesktopPublication(feed, { release: null }, async () => new Response(null, { status: 503 })), /HTTP 503/);
-});
-
 const secret = '1'.repeat(64);
 const ticket = '2'.repeat(32);
 const web = zipSync({ './index.html': strToU8('<!doctype html>'), './assets/app.js': strToU8('test();') });
@@ -165,4 +146,26 @@ test('a fresh web-only build can publish an existing independently verified desk
     assert.deepEqual(combineDesktopPublication(webOnly, { source: oldCommit, desktop }), { ...webOnly, desktop });
     assert.throws(() => combineDesktopPublication(webOnly, { source: webCommit, desktop }), /verified desktop/);
     assert.throws(() => combineDesktopPublication({ ...webOnly, engine: engineRecord }, { source: oldCommit, desktop }), /web-only/);
+});
+
+test('an engine-only candidate keeps the operating web and desktop identities separate', () => {
+    const webSource = prefix.split('/')[0];
+    const engineSource = '4'.repeat(40);
+    const desktop = { key: `${prefix}/${desktopInstallKind}`, name: desktopInstallFile(webSource),
+        generatedAt: '2026-12-09T12:00:00Z', size: 17, sha256: '5'.repeat(64) };
+    const engine = { ...engineRecord, key: engineRecord.key.replace(webSource, engineSource) };
+    const existing = { source: webSource, web: webRecord, desktop };
+    assert.deepEqual(combineEnginePublication(existing, { source: engineSource, engine }), {
+        source: webSource, web: webRecord, engine, engineSource, desktopBaseline: desktopDescriptor(desktop),
+    });
+    assert.throws(() => combineEnginePublication(existing, { source: webSource, engine }), /engine-only/);
+    assert.throws(() => combineEnginePublication(existing, { source: engineSource, engine, web: webRecord }), /engine-only/);
+});
+
+test('unnamed R2 engine objects use the installer version of the successful handoff', () => {
+    assert.equal(engineHandoffInstallerName('Handoff engine 0.1.19-beta-20261209'),
+        'Barorok-Local-Engine-Setup-0.1.19-beta-20261209.exe');
+    assert.equal(engineHandoffInstallerName('Handoff both 0.1.19'), 'Barorok-Local-Engine-Setup-0.1.19.exe');
+    assert.equal(engineHandoffInstallerName('Handoff desktop 0.1.19'), undefined);
+    assert.equal(engineHandoffInstallerName('Handoff engine ../1.2.3'), undefined);
 });

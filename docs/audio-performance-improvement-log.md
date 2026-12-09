@@ -1463,3 +1463,7 @@ References:
 - TXT는 전체 표시108구간이 순서대로 있고 끝1800초까지 보존됐다. MD/DOCX/HWPX는 기록 정리 범위의13개 요약 항목과 일치한다(전체 대화록 내보내기 검사가 아님). DOCX XML13개·HWPX XML6개와 ZIP CRC, HWPX 미리보기 요약도 통과했다. Word/Hancom 실제 열기/인식 정확도/실화자 수/전 쟁점 의미 보존은 미검증이다. QA meetingPurpose가 요약 첫 문장에 포함돼 순수 방송 내용 정확성 통과로 확대하지 않는다. 근거 `evidence/ui/{manifest.json,content-validation.json,record-after-browser-reopen.json,downloads.json}`.
 - 검사 backend와 하위 native 프로세스 상주 합계는 최대8167.9MiB(공유 페이지 중복 가능), 시스템 최소 여유571.8MiB/31861MiB로 관측됐고 뒤에 회복했다. 모델 적재 중 일시 압박은 있었으나 요청 실패는 없었다. 이는 STT 캐시를 재사용한 이번 재개/요약 경로이며 새 STT 모델까지 동시에 적재한 전체 최고치나 최소 지원 RAM이 아니다. 검사 도중 API를 재시작해 모델을 회수하지 않았다. native 모델 unload200 후 QA6개 PID가 모두 종료됐고 기존5173/17863/외부 Ollama는 유지됐다. `resources-fixed-v1/latest.json`, `cleanup-fixed-v1.json`에 원시 근거/복원 명령을 남겼다.
 - 집중 검사: watchdog 신규6+기존stream/stop/cancel8, 시각 helper5+cache/fresh pipeline2, 재사용취소/동일fallback2, 정렬1/표시7 통과. 오래된 unit 임시 폴더 PermissionError는 실제 native 실행 전 fixture 환경 문제로 분리하고 해당6개 기존 테스트만 개별 TemporaryDirectory로 격리했다. 독립 검토에서 invalid cache가 모델 fallback으로 전체 진행분을 삭제할 수 있다는 지적을 반영하고 재검토 차단 없음으로 종료했다. 제품 frontend/디자인/모델/패키지를 변경하지 않았다. 설치본/공개 HTTPS·60분 이상·사람 정답/편집기 관문은 별도다.
+
+## Windows 포터블의 PyAV 호환성 — 2026-12-09
+
+GitHub Actions 실행 `48201640132`의 포터블 ZIP에서 앱 창·백엔드·모델 준비는 통과했고, 합성 음성 분석은 Faster Whisper 1.2.1이 PyAV 19.0.2에서 제거된 `metadata_errors` 인자를 전달해 실패했다. 기존 Windows 빌드 환경의 PyAV 17.0.1에서는 같은 WAV의 디코딩이 통과했다. 포터블 의존성을 이 버전으로 고정하고, 새 후보의 실제 전사와 저장 결과 조회를 ZIP 공개 전에 검사한다. 분석 품질이나 모델 기본값은 이번 검사의 판정 범위 밖이다.

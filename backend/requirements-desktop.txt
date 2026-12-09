@@ -1,2 +1,4 @@
 -r requirements.txt
 pyinstaller>=6.0
+# faster-whisper 1.2.1 calls av.open(metadata_errors=...), removed by PyAV 19.
+av==17.0.1

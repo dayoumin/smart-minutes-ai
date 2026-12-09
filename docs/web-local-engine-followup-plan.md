@@ -326,7 +326,7 @@ Wrangler `4.151.1`은 별도 의존성으로 고정했다. 설치는 저장소 �
 
 ### GitHub Actions에서 Cloudflare로 배포 후보 전달
 
-[Cloudflare release candidate handoff](../.github/workflows/cloudflare-release-handoff.yml)를 `main`에서 수동 실행한다. 웹은 운영 설정으로 빌드한 정적 자산 ZIP을, Windows는 입력한 버전으로 빌드하고 매니페스트를 검사한 설치 EXE를 전송한다. 현재 설치 빌드의 매니페스트는 `signed=false`, `distributionReady=false`다. 기존 **Web and Windows engine build** 작업은 결과 요약을 남기는 수동 검사에 사용한다.
+[후보 빌드 절차](../deploy/cloudflare/DESKTOP-UPDATES.md#github-actions에서-데스크톱-신규-설치-후보-만들기)에 따라 검토한 `main` SHA와 대상 및 엔진 버전을 먼저 확정한다. 웹은 운영 설정으로 빌드한 정적 자산 ZIP을 전송한다. 연결용 엔진은 입력한 버전으로 빌드한 설치 EXE를 새 호스팅 Windows 프로필에서 실행하고, 설치 버전과 실행 중인 엔진을 확인한 뒤 전송한다. 현재 설치 빌드의 매니페스트는 `signed=false`, `distributionReady=false`다. **Web, Windows engine and desktop build**는 결과 요약을 남기는 수동 검사에 사용한다.
 
 설정 대상은 비공개 R2 `barorok-release-staging`과 별도 [수신 Worker](../deploy/cloudflare/handoff/wrangler.jsonc) `barorok-release-handoff`다. R2의 공개 URL과 버킷 도메인은 꺼 두고, 활성화 전에 전용 버킷의 완료 객체와 전송 예약에 7일 만료 규칙을 설정한다. 수신 Worker는 두 고정 워크플로와 `main`을 확인할 수 있는 GitHub 실행 신원(OIDC)만 받아들이고 실행 시도당 파일 종류별로 한 번만 업로드를 시작한다. OIDC는 전달 워크플로의 빌드 작업에 부여되므로 실행하는 소스와 빌드 의존성을 신뢰해야 한다. GitHub에는 Cloudflare 토큰이 필요하지 않다.
 

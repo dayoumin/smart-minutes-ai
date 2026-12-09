@@ -5,8 +5,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { desktopInstallKind } from './contract.mjs';
-import { requireUnchangedDesktopPublication } from './check-published-desktop.mjs';
-import { apiRoot, approvalPrefix, combineDesktopPublication, desktopDescriptor, installerName, stagingBucket, validateCandidate } from './promotion-contract.mjs';
+import { apiRoot, approvalPrefix, combineDesktopPublication, combineEnginePublication, desktopDescriptor, engineHandoffInstallerName, installerName, stagingBucket, validateCandidate } from './promotion-contract.mjs';
 
 const deploymentDir = fileURLToPath(new URL('../', import.meta.url));
 const root = resolve(deploymentDir, '../..');
@@ -64,7 +63,14 @@ async function candidates(cf, id, attempt) {
         if (objects.length > 1) throw new Error(`More than one staged ${kind}`);
         if (objects.length) {
             const [{ key, size, custom_metadata }] = objects;
-            const record = { key, size, sha256: custom_metadata?.sha256, ...(custom_metadata?.name ? { name: custom_metadata.name } : {}) };
+            // The receiver stores only the engine hash and size. A validated handoff run
+            // names the engine in its title and the sender checks that file against its manifest.
+            const declaredName = kind === 'engine.exe' ? engineHandoffInstallerName(run.display_title) : undefined;
+            if (declaredName && custom_metadata?.name && declaredName !== custom_metadata.name) {
+                throw new Error('The engine object name differs from the verified workflow dispatch');
+            }
+            const artifactName = custom_metadata?.name ?? declaredName;
+            const record = { key, size, sha256: custom_metadata?.sha256, ...(artifactName ? { name: artifactName } : {}) };
             if (validateCandidate(record, kind) !== run.head_sha) throw new Error('R2 object differs from the selected GitHub run');
             if (kind === desktopInstallKind) {
                 record.generatedAt = custom_metadata?.generatedAt;
@@ -77,11 +83,11 @@ async function candidates(cf, id, attempt) {
     return receipt;
 }
 
-async function workerBundle(source, target, installerChanges, desktopChanges) {
+async function workerBundle(source, target, installerChanges, desktopVerified) {
     const files = ['deploy/cloudflare/src', 'deploy/cloudflare/wrangler.jsonc', 'deploy/cloudflare/desktop-release.json',
         'desktop-app/src/desktopRelease.ts'];
     if (!installerChanges) files.push('deploy/cloudflare/release.json');
-    if (!desktopChanges) files.push('deploy/cloudflare/desktop-install-release.json');
+    if (!desktopVerified) files.push('deploy/cloudflare/desktop-install-release.json');
     run('git', ['diff', '--quiet', source, '--', ...files]);
     const base = JSON.parse(await readFile(join(deploymentDir, 'wrangler.jsonc'), 'utf8'));
     const tempRoot = join(root, '.tmp', 'handoff');
@@ -143,15 +149,25 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
             throw new Error('The checked-in desktop download descriptor must match the verified ZIP');
         }
     }
-    if (!isTrial) {
-        const feeds = [{ route: '/downloads/desktop-beta.json', descriptor: 'desktop-release.json' }];
-        if (!receipt.desktop) feeds.push({ route: '/downloads/desktop-install-beta.json', descriptor: 'desktop-install-release.json' });
-        for (const { route, descriptor } of feeds) {
-            const publication = JSON.parse(await readFile(join(deploymentDir, descriptor), 'utf8'));
-            await requireUnchangedDesktopPublication(route, publication);
+    if (receipt.engineSource) {
+        if (isTrial) throw new Error('The operating desktop baseline applies only to production candidates');
+        for (const [file, feed, baseline] of [
+            ['desktop-install-release.json', 'desktop-install-beta.json', receipt.desktopBaseline],
+            ['desktop-release.json', 'desktop-beta.json'],
+        ]) {
+            run('git', ['diff', '--quiet', 'HEAD', '--', `deploy/cloudflare/${file}`]);
+            const checkedIn = JSON.parse(await readFile(join(deploymentDir, file), 'utf8'));
+            const response = await fetch(`https://barorok.ecomarin.workers.dev/downloads/${feed}`, {
+                signal: AbortSignal.timeout(20_000), redirect: 'error',
+            });
+            const live = response.status === 404 ? null : await data(response, 'Active desktop download descriptor');
+            if ((baseline && !isDeepStrictEqual(checkedIn, baseline)) || !isDeepStrictEqual(live, checkedIn.release)) {
+                throw new Error(`The engine-only candidate would change the operating ${feed} descriptor`);
+            }
         }
     }
-    const bundle = await workerBundle(receipt.source, target, !isTrial && Boolean(receipt.engine), !isTrial && Boolean(receipt.desktop));
+    const bundle = await workerBundle(receipt.source, target, !isTrial && Boolean(receipt.engine),
+        !isTrial && Boolean(receipt.desktop || receipt.desktopBaseline));
     const route = `/workers/scripts/${target}`;
     const subdomain = (await data(await cf(`${route}/subdomain`), 'Worker preview policy')).result;
     if (subdomain.previews_enabled !== false) throw new Error('Disable Worker version preview URLs before preparing a version');
@@ -178,6 +194,17 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
         }
         if (isTrial && receipt.desktop) desktop = await relayCall('desktop-install');
         const manifest = await relayCall('manifest');
+        const webIndexHash = manifest['/index.html']?.hash;
+        if (!/^[a-f0-9]{32}$/.test(webIndexHash ?? '')) throw new Error('The staged web index hash is missing or malformed.');
+        if (receipt.engineSource) {
+            const response = await fetch('https://barorok.ecomarin.workers.dev/', {
+                signal: AbortSignal.timeout(20_000), redirect: 'error', cache: 'no-store',
+            });
+            if (!response.ok) throw new Error('The operating web index could not be read');
+            const base64 = Buffer.from(await response.arrayBuffer()).toString('base64');
+            const liveWebHash = createHash('sha256').update(base64 + 'html').digest('hex').slice(0, 32);
+            if (liveWebHash !== webIndexHash) throw new Error('The engine-only candidate would change the operating web assets');
+        }
         const session = (await data(await cf(`${route}/assets-upload-session`, {
             method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ manifest }),
         }), 'Cloudflare asset session')).result;
@@ -202,7 +229,8 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
         form.set('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }), 'metadata.json');
         form.set(main, new Blob([contents], { type: 'application/javascript+module' }), main);
         const version = (await data(await cf(`${route}/versions`, { method: 'POST', body: form }), 'Worker version upload')).result;
-        return { source: receipt.source, worker: target, version: version.id, assetCount: Object.keys(manifest).length, installer, desktop };
+        return { source: receipt.source, ...(receipt.engineSource ? { engineSource: receipt.engineSource } : {}),
+            worker: target, version: version.id, webIndexHash, assetCount: Object.keys(manifest).length, installer, desktop };
     } finally {
         try {
             const response = await cf(approvalPath, { method: 'DELETE' });
@@ -214,20 +242,27 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
 }
 
 try {
-    const [, , mode, id, attempt = '1', releaseOption = '', desktopRun, desktopAttempt = '1', ...extra] = process.argv;
+    const [, , mode, id, attempt = '1', releaseOption = '', pairedRun, pairedAttempt = '1', pairedEngineVersion, ...extra] = process.argv;
     const counter = /^[1-9]\d{0,19}$/;
     const pairDesktop = releaseOption === '--desktop-run';
+    const pairEngine = releaseOption === '--engine-run';
+    const paired = pairDesktop || pairEngine;
     if (!['inspect', 'trial', 'production-candidate'].includes(mode) || !counter.test(id ?? '') || !counter.test(attempt) ||
-        extra.length || (pairDesktop && (!counter.test(desktopRun ?? '') || !counter.test(desktopAttempt))) ||
-        (!pairDesktop && desktopRun !== undefined)) {
-        throw new Error('Usage: node promote.mjs <inspect|trial|production-candidate> <run-id> [attempt] [engine-version|--desktop-run <run-id> [attempt]]');
+        extra.length || (paired && (!counter.test(pairedRun ?? '') || !counter.test(pairedAttempt))) ||
+        (!paired && pairedRun !== undefined) || (!pairEngine && pairedEngineVersion !== undefined) ||
+        (pairEngine && (mode === 'trial' || (!pairedEngineVersion && mode !== 'inspect')))) {
+        throw new Error('Usage: node promote.mjs <inspect|trial|production-candidate> <run-id> [attempt] [engine-version|--desktop-run <run-id> [attempt]|--engine-run <run-id> <attempt> <engine-version>]');
     }
     const cf = cloudflare();
     const webReceipt = await candidates(cf, id, attempt);
-    const receipt = pairDesktop ? combineDesktopPublication(webReceipt, await candidates(cf, desktopRun, desktopAttempt)) : webReceipt;
+    let receipt = webReceipt;
+    if (paired) {
+        const other = await candidates(cf, pairedRun, pairedAttempt);
+        receipt = pairEngine ? combineEnginePublication(webReceipt, other) : combineDesktopPublication(webReceipt, other);
+    }
     const result = mode === 'inspect'
         ? { ...receipt, ...(receipt.desktop ? { desktopPublication: desktopDescriptor(receipt.desktop) } : {}) }
-        : await prepare(cf, receipt, mode, id, pairDesktop ? '' : releaseOption);
+        : await prepare(cf, receipt, mode, id, pairEngine ? pairedEngineVersion : pairDesktop ? '' : releaseOption);
     console.log(JSON.stringify(result, null, 2));
 } catch (error) {
     console.error(error.message);

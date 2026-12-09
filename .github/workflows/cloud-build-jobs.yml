@@ -127,6 +127,10 @@ jobs:
         run: |
           $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
           ./scripts/build_web_local_engine_installer_poc.ps1 -Makensis $makensis
+      - name: Verify a fresh installation on the Windows runner
+        run: |
+          $installer = "releases/web-local-engine-installer-poc/Barorok-Local-Engine-Setup-$env:ENGINE_VERSION.exe"
+          ./scripts/verify_web_local_engine_installer_ci.ps1 -InstallerPath $installer -EngineVersion $env:ENGINE_VERSION
       - name: Verify and record the installer result
         run: |
           $output = 'releases/web-local-engine-installer-poc'
@@ -149,7 +153,8 @@ jobs:
             "- Bundled FFmpeg: $env:FFMPEG_VERSION (archive SHA-256: $env:FFMPEG_SHA256)"
             '- MP4 audio extraction and MP3/WAV conversion passed with the bundled executable.'
             '- Engine runtime check passed in an isolated profile.'
-            '- Unsigned test installer. Windows installation and update QA is pending.'
+            '- Fresh installation and installed engine startup passed on the hosted runner.'
+            '- Unsigned test installer. Existing-data update and company PC checks are separate.'
           ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8NoBOM
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         if: ${{ inputs.handoff }}
@@ -209,7 +214,24 @@ jobs:
         run: |
           $workDrive = Get-PSDrive -Name (Get-Item -LiteralPath $env:GITHUB_WORKSPACE).PSDrive.Name
           Write-Host ('Runner workspace free space before portable build: {0:N1} GiB' -f ($workDrive.Free / 1GB))
-          ./scripts/build_user_release.ps1 -NoClearWebViewCache -AllowMissingEmbeddedOllama
+          git ls-files --eol -- desktop-app/src-tauri/Cargo.toml desktop-app/src-tauri/Cargo.lock
+          $sample = Join-Path $env:RUNNER_TEMP 'portable-release-speech.wav'
+          $voice = New-Object -ComObject SAPI.SpVoice
+          $speech = New-Object -ComObject SAPI.SpFileStream
+          $speech.Open($sample, 3, $false)
+          try {
+            $voice.AudioOutputStream = $speech
+            $null = $voice.Speak('This is the weekly release meeting. Please verify the transcript and save the report on Friday.')
+          } finally { $speech.Close() }
+          try {
+            ./scripts/build_user_release.ps1 -NoClearWebViewCache -AllowMissingEmbeddedOllama `
+              -AnalysisSmokeInput $sample -AnalysisSmokeLanguage en
+          } finally {
+            Write-Host 'Source status after the portable build:'
+            git -c core.excludesFile= status --short --untracked-files=all
+            git diff --stat
+            git diff --ignore-cr-at-eol --stat
+          }
           $package = "lmo_audio_install_$env:GITHUB_SHA"
           ./scripts/create_handoff_package.ps1 -PackageName $package
           $zip = Get-Item -LiteralPath "releases/handoff/$package.zip"

@@ -2680,6 +2680,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         if (diarizationRunUnavailable) return isTauriRuntime()
             ? '참석자 구분 모델이 없습니다. 앱을 푼 폴더에서 models 폴더를 확인해 주세요.'
             : '참석자 구분 모델이 없습니다.';
+        if (canGenerateDiarization && diarizationModelInstalled === true && selectedMeeting?.diarizationSkipReason === 'model_not_ready') {
+            return '대화록은 저장되었습니다. 참석자 구분을 실행할 수 있습니다.';
+        }
         if (selectedMeeting?.analysisStatus === 'diarization_failed') {
             return '참석자 구분 중 오류가 발생했습니다. 대화록은 저장되어 있습니다.';
         }

@@ -3,10 +3,10 @@
     "schemaVersion": 1,
     "type": "portable-install",
     "origin": "https://barorok.ecomarin.workers.dev",
-    "commit": "73347fdbe79eeaf6f86e7569e0d1cfbc6d3864d1",
-    "generatedAt": "2026-12-09T01:17:29.0502833+00:00",
-    "downloadPath": "/downloads/lmo_audio_install_73347fdbe79eeaf6f86e7569e0d1cfbc6d3864d1.zip",
-    "bytes": 481042513,
-    "sha256": "f1ee69a7ca51b35371dc9d64e04877cad19a6c1ece71f3e816c3d8cdab372208"
+    "commit": "0982859220a4e30f36c2530fb4044ffce4e7a498",
+    "generatedAt": "2026-12-09T02:07:54.447397+00:00",
+    "downloadPath": "/downloads/lmo_audio_install_0982859220a4e30f36c2530fb4044ffce4e7a498.zip",
+    "bytes": 481078537,
+    "sha256": "be51d03aa7b03b90ebcd824eca1c20173ad3431009bb07d1227ede04e09dee20"
   }
 }

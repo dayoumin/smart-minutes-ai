@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm, rmdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
 import { requireUnchangedDesktopPublication } from './check-published-desktop.mjs';
@@ -22,6 +25,16 @@ const engineRecord = { key: `${prefix}/engine.exe`, name: 'Barorok-Local-Engine-
 const previousVersion = '11111111-1111-1111-1111-111111111111';
 const candidateVersion = '22222222-2222-2222-2222-222222222222';
 const interveningVersion = '33333333-3333-3333-3333-333333333333';
+
+async function activationFixture(t) {
+    const dir = await mkdtemp(join(tmpdir(), 'barorok-activation-test-'));
+    const lockPath = join(dir, 'activation.lock');
+    t.after(async () => {
+        await rm(lockPath, { force: true });
+        await rmdir(dir);
+    });
+    return { lockPath };
+}
 
 function productionDeployment(initial, { deployResult = candidateVersion } = {}) {
     let active = initial;
@@ -50,22 +63,52 @@ test('production preparation captures the active baseline and detects a change w
     await assert.rejects(requireProductionBaseline(cf, baseline), /active Worker version changed/);
 });
 
-test('production activation cannot switch a stale candidate or replay a completed activation', async () => {
+test('production activation cannot switch a stale candidate or replay a completed activation', async (t) => {
+    const lock = await activationFixture(t);
     const candidate = { worker: 'barorok', version: candidateVersion, previousWorkerVersion: previousVersion };
     const { cf, deployments, setActive } = productionDeployment(interveningVersion);
-    await assert.rejects(activateProductionCandidate(cf, candidate), /active Worker version changed/);
-    await assert.rejects(activateProductionCandidate(cf, { ...candidate, worker: 'trial' }), /production-candidate/);
+    await assert.rejects(activateProductionCandidate(cf, candidate, lock), /active Worker version changed/);
+    await assert.rejects(activateProductionCandidate(cf, { ...candidate, worker: 'trial' }, lock), /production-candidate/);
     assert.deepEqual(deployments, []);
     setActive(previousVersion);
-    assert.equal((await activateProductionCandidate(cf, candidate)).alreadyActive, false);
-    assert.equal((await activateProductionCandidate(cf, candidate)).alreadyActive, true);
+    assert.equal((await activateProductionCandidate(cf, candidate, lock)).alreadyActive, false);
+    assert.equal((await activateProductionCandidate(cf, candidate, lock)).alreadyActive, true);
     assert.deepEqual(deployments, [{ strategy: 'percentage', versions: [{ version_id: candidateVersion, percentage: 100 }] }]);
 });
 
-test('production activation does not report success when the candidate is not serving 100% after the request', async () => {
+test('production activation holds the lock when the candidate is not confirmed after the request', async (t) => {
+    const lock = await activationFixture(t);
     const candidate = { worker: 'barorok', version: candidateVersion, previousWorkerVersion: previousVersion };
-    const { cf } = productionDeployment(previousVersion, { deployResult: interveningVersion });
-    await assert.rejects(activateProductionCandidate(cf, candidate), /not confirmed at 100%/);
+    const { cf, deployments } = productionDeployment(previousVersion, { deployResult: interveningVersion });
+    await assert.rejects(activateProductionCandidate(cf, candidate, lock), /not confirmed at 100%/);
+    assert.equal(JSON.parse(await readFile(lock.lockPath, 'utf8')).version, candidateVersion);
+    await assert.rejects(activateProductionCandidate(cf, candidate, lock), /running or needs reconciliation/);
+    assert.equal(deployments.length, 1);
+});
+
+test('two activation attempts on one PC cannot both reach the Cloudflare API', async (t) => {
+    const lock = await activationFixture(t);
+    const candidate = { worker: 'barorok', version: candidateVersion, previousWorkerVersion: previousVersion };
+    const { cf, deployments } = productionDeployment(previousVersion);
+    const posted = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const first = activateProductionCandidate(async (path, options) => {
+        if (options?.method === 'POST') {
+            posted.resolve();
+            await release.promise;
+        }
+        return cf(path, options);
+    }, candidate, lock);
+    try {
+        await Promise.race([posted.promise, first]);
+        const secondApi = () => assert.fail('A competing attempt must not read or change the active deployment');
+        await assert.rejects(activateProductionCandidate(secondApi, { ...candidate, version: interveningVersion }, lock), /running or needs reconciliation/);
+    } finally {
+        release.resolve();
+        await first;
+    }
+    assert.equal(deployments.length, 1);
+    await assert.rejects(activateProductionCandidate(cf, { ...candidate, version: interveningVersion }, lock), /active Worker version changed/);
 });
 
 function request(action, token = secret, payload) {

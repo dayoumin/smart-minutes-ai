@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { mkdir, mkdtemp, open, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { desktopInstallKind } from './contract.mjs';
@@ -16,6 +17,7 @@ const wrapper = join(deploymentDir, 'wrangler.mjs');
 const github = 'https://api.github.com/repos/dayoumin/smart-minutes-ai/actions/runs';
 const production = 'barorok';
 const productionRoute = `/workers/scripts/${production}`;
+const activationLockPath = join(homedir(), '.barorok-release', 'production-activation.lock');
 
 function run(command, args) {
     const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 120_000 });
@@ -105,26 +107,44 @@ export async function requireProductionBaseline(cf, expected) {
     return activeVersion;
 }
 
-export async function activateProductionCandidate(cf, candidate) {
+export async function activateProductionCandidate(cf, candidate, { lockPath = activationLockPath } = {}) {
     const { worker, version, previousWorkerVersion } = candidate ?? {};
     if (worker !== production || typeof version !== 'string' || !workerVersionId.test(version) ||
         typeof previousWorkerVersion !== 'string' || !workerVersionId.test(previousWorkerVersion) ||
         previousWorkerVersion === version) {
         throw new Error('Use the receipt from production-candidate for the barorok Worker');
     }
-    const active = await activeWorkerVersion(cf);
-    if (active === version) return { worker, version, previousWorkerVersion, alreadyActive: true };
-    if (active !== previousWorkerVersion) {
-        throw new Error('The active Worker version changed; prepare and verify a new production candidate');
+    await mkdir(dirname(lockPath), { recursive: true });
+    const lock = await open(lockPath, 'wx').catch(error => {
+        if (error.code !== 'EEXIST') throw error;
+        throw new Error(`A production activation is running or needs reconciliation. Lock: ${lockPath}`);
+    });
+    let activationUnconfirmed = false;
+    try {
+        await lock.writeFile(JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), version, previousWorkerVersion }));
+        const active = await activeWorkerVersion(cf);
+        if (active === version) return { worker, version, previousWorkerVersion, alreadyActive: true };
+        if (active !== previousWorkerVersion) {
+            throw new Error('The active Worker version changed; prepare and verify a new production candidate');
+        }
+        activationUnconfirmed = true;
+        await data(await cf(`${productionRoute}/deployments`, {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ strategy: 'percentage', versions: [{ version_id: version, percentage: 100 }] }),
+        }), 'Activate verified Worker candidate');
+        if (await activeWorkerVersion(cf) !== version) {
+            throw new Error('The candidate is not confirmed at 100% of traffic; check the active deployment');
+        }
+        activationUnconfirmed = false;
+        return { worker, version, previousWorkerVersion, alreadyActive: false };
+    } catch (error) {
+        if (!activationUnconfirmed) throw error;
+        // A timed-out request may still change production. Keep the lock until reconciled.
+        throw new Error(`${error.message}. Confirm the active deployment before releasing the lock: ${lockPath}`, { cause: error });
+    } finally {
+        await lock.close();
+        if (!activationUnconfirmed) await unlink(lockPath);
     }
-    await data(await cf(`${productionRoute}/deployments`, {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ strategy: 'percentage', versions: [{ version_id: version, percentage: 100 }] }),
-    }), 'Activate verified Worker candidate');
-    if (await activeWorkerVersion(cf) !== version) {
-        throw new Error('The candidate is not confirmed at 100% of traffic; check the active deployment');
-    }
-    return { worker, version, previousWorkerVersion, alreadyActive: false };
 }
 
 export async function engineWebBaseline(cf, id, attempt, readStaging = candidates) {

@@ -117,7 +117,7 @@ function Test-RequiredMarkers {
 function Get-HandoffPayloadFiles([string]$PortableRoot) {
     $portableRootPath = Normalize-FullPath $PortableRoot
     $files = @()
-    foreach ($name in @($PortableAppExeName, "START_HERE.txt")) {
+    foreach ($name in @($PortableAppExeName, $PortableGuideName)) {
         $path = Join-Path $PortableRoot $name
         if (Test-Path -LiteralPath $path) {
             $files += [ordered]@{
@@ -358,19 +358,19 @@ function Write-HandoffReadmes([string]$PortableRoot, [object[]]$IncludedModels, 
 
     $includedLines = @($IncludedModels | ForEach-Object { "- models\$($_.portableDir)" }) -join "`r`n"
     $excludedLines = @($ExcludedModels | ForEach-Object { "- models\$($_.portableDir)" }) -join "`r`n"
-    $modelsReadme = (ConvertFrom-Utf8Base64 "TE1PIO2ajOydmCDsnbjsgqzsnbTtirgg66qo6424IOyViOuCtAoK7J20IOyghOuLrOyaqSDtjIzsnbzsl5Ag7Y+s7ZWo65CcIOuqqOuNuDoKe3tJTkNMVURFRF9MSU5FU319CgrsnbQg7KCE64us7JqpIO2MjOydvOyXkCDtj6ztlajrkJjsp4Ag7JWK7J2AIOuqqOuNuDoKe3tFWENMVURFRF9MSU5FU319Cgrtj6ztlajrkJjsp4Ag7JWK7J2AIOuqqOuNuOydgCDrjIDtmZTroZ0g7J6R7ISx7JeQIO2VhOyalO2VqeuLiOuLpC4K7Iuk7KCcIOydjOyEsS/smIHsg4Eg67aE7ISd7J2EIO2VmOugpOuptCDrsLDtj6wg64u064u57J6Q6rCAIO2VtOuLuSDrqqjrjbgg7Y+0642U66W8IOykgOu5hO2VtOyVvCDtlanri4jri6QuCgrsmpTslb0g6riw64ql7J2AIOuzhOuPhOyeheuLiOuLpC4K7KCE7LK0IOyalOyVvSwg7KO87KCc67OEIOygleumrCwg7LC47ISd7J6Q67OEIOygleumrOulvCDsgqzsmqntlZjroKTrqbQg7JWxIOyEpOyglSA+IOuqqOuNuOyXkOyEnCAi7JqU7JW9IO2UhOuhnOq3uOueqCLqs7wgIu2ajOydmCDsmpTslb0g66qo6424IuydhCDspIDruYTtlZjshLjsmpQuCgrtmozsgqwg67O07JWIIOuYkOuKlCDsnbjthLDrhLcg7LCo64uo7Jy866GcIOuqqOuNuCDspIDruYTqsIAg7Iuk7Yyo7ZWY66m0IOq0gOumrOyekOyXkOqyjCDrqqjrjbgg7KSA67mE66W8IOyalOyyre2VmOyEuOyalC4K7Jew65297LKYOiAyMDI3LTAzLTMx6rmM7KeAIGVjb21hcmluZUBrb3JlYS5rciwgMjAyNy0wNC0wMeu2gO2EsCBlY29tYXJpbkBuYXZlci5jb20K").Replace("{{INCLUDED_LINES}}", $includedLines).Replace("{{EXCLUDED_LINES}}", $excludedLines)
+    $modelsReadme = (ConvertFrom-Utf8Base64 "TE1PIO2ajOydmCDsnbjsgqzsnbTtirgg66qo6424IOyViOuCtAoK7J20IOyghOuLrOyaqSDtjIzsnbzsl5Ag7Y+s7ZWo65CcIOuqqOuNuDoKe3tJTkNMVURFRF9MSU5FU319CgrsnbQg7KCE64us7JqpIO2MjOydvOyXkCDtj6ztlajrkJjsp4Ag7JWK7J2AIOuqqOuNuDoKe3tFWENMVURFRF9MSU5FU319Cgrtj6ztlajrkJjsp4Ag7JWK7J2AIOuqqOuNuOydgCDrjIDtmZTroZ0g7J6R7ISx7JeQIO2VhOyalO2VqeuLiOuLpC4K7Iuk7KCcIOydjOyEsS/smIHsg4Eg67aE7ISd7J2EIO2VmOugpOuptCDrsLDtj6wg64u064u57J6Q6rCAIO2VtOuLuSDrqqjrjbgg7Y+0642U66W8IOykgOu5hO2VtOyVvCDtlanri4jri6QuCgrsmpTslb0g6riw64ql7J2AIOuzhOuPhOyeheuLiOuLpC4K7KCE7LK0IOyalOyVvSwg7KO87KCc67OEIOygleumrCwg7LC47ISd7J6Q67OEIOygleumrOulvCDsgqzsmqntlZjroKTrqbQg7JWxIOyEpOyglSA+IOuqqOuNuOyXkOyEnCAi7JqU7JW9IO2UhOuhnOq3uOueqCLqs7wgIu2ajOydmCDsmpTslb0g66qo6424IuydhCDspIDruYTtlZjshLjsmpQuCgrtmozsgqwg67O07JWIIOuYkOuKlCDsnbjthLDrhLcg7LCo64uo7Jy866GcIOuqqOuNuCDspIDruYTqsIAg7Iuk7Yyo7ZWY66m0IOq0gOumrOyekOyXkOqyjCDrqqjrjbgg7KSA67mE66W8IOyalOyyre2VmOyEuOyalC4K7Jew65297LKYOiAyMDI3LTAzLTMx6rmM7KeAIGVjb21hcmluZUBrb3JlYS5rciwgMjAyNy0wNC0wMeu2gO2EsCBlY29tYXJpbkBuYXZlci5jb20K").Replace("{{INCLUDED_LINES}}", $includedLines).Replace("{{EXCLUDED_LINES}}", $excludedLines) -replace '(?m)^.*ecomarine@korea\.kr.*\r?\n?', ''
     [System.IO.File]::WriteAllText(
         (Join-Path $modelsDir "README.txt"),
         $modelsReadme,
         [System.Text.UTF8Encoding]::new($false)
     )
 
-    $topLevelReadme = ConvertFrom-Utf8Base64 "TE1PIO2ajOydmCDsnbjsgqzsnbTtirggLSDsoITri6zsmqkg7JWI64K0CgoxLiDsi6Ttlokg67Cp67KVCiAgIC0g7J20IO2PtOuNlCDslYjsnZggbG1vX2F1ZGlvLmV4ZeulvCDsi6Ttlontlanri4jri6QuCiAgIC0gZXhlIO2MjOydvOunjCDrlLDroZwg7Jiu6riw7KeAIOunkOqzoCBsbW9fYXVkaW8g7Y+0642UIOyghOyytOulvCDtlajqu5gg7Jiu6rKoIOyjvOyEuOyalC4KCjIuIOydtCDsoITri6wg7YyM7J287JeQIO2PrO2VqOuQnCDqsoMKICAgLSDslbEg7Iuk7ZaJIO2MjOydvOqzvCDrtoTshJ3sl5Ag7ZWE7JqU7ZWcIOuCtOu2gCDtjIzsnbwKICAgLSDssLjshJ3snpAg6rWs67aEIOuqqOuNuAoKMy4g7LaU6rCA66GcIOykgOu5hO2VtOyVvCDtlZjripQg6rKDCiAgIC0g64yA7ZmU66GdIOyekeyEsSDrqqjrjbjsnYAg7J20IOyghOuLrCDtjIzsnbzsl5Ag7Y+s7ZWo65CY7Ja0IOyeiOyngCDslYrsirXri4jri6QuCiAgIC0g7Iuk7KCcIOydjOyEsS/smIHsg4Eg67aE7ISd7J2EIO2VmOugpOuptCDrsLDtj6wg64u064u57J6Q6rCAIOuMgO2ZlOuhnSDsnpHshLEg66qo6424IO2PtOuNlOulvCDspIDruYTtlbTslbwg7ZWp64uI64ukLgogICAtIOu2hOyEne2VoCDsnYzshLEv7JiB7IOBIO2MjOydvOydgCDslbHsl5DshJwg7ISg7YOd7ZWY66m0IOuQqeuLiOuLpC4g7J20IO2PtOuNlCDslYjsnLzroZwg67O17IKs7ZW0IOuRmCDtlYTsmpTripQg7JeG7Iq164uI64ukLgoKNC4g7ZqM7J2YIOyalOyVvSDquLDriqUKICAgLSDrjIDtmZTroZ0g7J6R7ISx66eMIO2VoCDrlYzripQg7JqU7JW9IO2UhOuhnOq3uOueqOydtCDtlYTsmpTtlZjsp4Ag7JWK7Iq164uI64ukLgogICAtIOyghOyytCDsmpTslb0sIOyjvOygnOuzhCDsoJXrpqwsIOywuOyEneyekOuzhCDsoJXrpqzrpbwg7IKs7Jqp7ZWY66Ck66m0IOyVsSDshKTsoJUgPiDrqqjrjbjsl5DshJwgIuyalOyVvSDtlITroZzqt7jrnqgi6rO8ICLtmozsnZgg7JqU7JW9IOuqqOuNuCLsnYQg7KSA67mE7ZWY7IS47JqULgogICAtIOyduO2EsOuEt+ydtCDssKjri6jrkJwgUEPsl5DshJzripQg7JWx7JeQ7IScIOyalOyVvSDtlITroZzqt7jrnqjsnbTrgpgg7JqU7JW9IOuqqOuNuOydhCDrsJvsnYQg7IiYIOyXhuydhCDsiJgg7J6I7Iq164uI64ukLgoKNS4g66y47KCc6rCAIOyeiOycvOuptAogICAtIOuovOyggCDslbEg7ISk7KCVID4g66qo64247JeQ7IScIOuqqOuNuCDsg4Htg5zrpbwg7ZmV7J247ZWY7IS47JqULgogICAtIOuqqOuNuOydhCDri6Tsi5wg67O17IKs7ZWcIOuSpOyXkOuKlCDspIDruYQg7IOB7YOcIO2ZleyduOydhCDriITrpbTqsbDrgpgg7JWx7J2EIOuLpOyLnCDsi6TtlontlZjshLjsmpQuCiAgIC0g7ZqM7IKsIOuztOyViCDrmJDripQg7J247YSw64S3IOywqOuLqOycvOuhnCDrqqjrjbgg7KSA67mE6rCAIOyLpO2MqO2VmOuptCDqtIDrpqzsnpDsl5Dqsowg66qo6424IOykgOu5hOulvCDsmpTssq3tlZjshLjsmpQuCgrsl7Drnb3sspg6IDIwMjctMDMtMzHquYzsp4AgZWNvbWFyaW5lQGtvcmVhLmtyLCAyMDI3LTA0LTAx67aA7YSwIGVjb21hcmluQG5hdmVyLmNvbQo="
-    [System.IO.File]::WriteAllText(
-        (Join-Path $PortableRoot "START_HERE.txt"),
-        $topLevelReadme,
-        [System.Text.UTF8Encoding]::new($false)
-    )
+    $sourceManifest = Join-Path $PortableRoot 'release-manifest.json'
+    $build = Get-Content -LiteralPath $sourceManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+    $buildTime = if ($build.generatedAt) { [datetimeoffset]$build.generatedAt } else { (Get-Item -LiteralPath $sourceManifest).LastWriteTimeUtc }
+    Write-PortableUsageGuide (Join-Path $PortableRoot $PortableGuideName) $buildTime -Handoff
+    $oldGuide = Join-Path $PortableRoot $LegacyPortableGuideName
+    if (Test-Path -LiteralPath $oldGuide -PathType Leaf) { Remove-Item -LiteralPath $oldGuide }
 }
 
 function Update-HandoffManifest([string]$PortableRoot, [object[]]$IncludedModels, [object[]]$ExcludedModels, $PayloadEntries) {
@@ -379,7 +379,7 @@ function Update-HandoffManifest([string]$PortableRoot, [object[]]$IncludedModels
         throw "Release manifest missing: $manifestPath"
     }
 
-    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if (($manifest.PSObject.Properties.Name -contains "dirty") -and [bool]$manifest.dirty -and -not $AllowDirty) {
         throw "Refusing to package a dirty release manifest. Rebuild cleanly or pass -AllowDirty for local testing."
     }
@@ -408,17 +408,19 @@ function Update-HandoffManifest([string]$PortableRoot, [object[]]$IncludedModels
     }) -Force
 
     if ($manifest.files -and ($manifest.files.PSObject.Properties.Name -contains "startHere")) {
-        $startHere = Join-Path $PortableRoot "START_HERE.txt"
+        $startHere = Join-Path $PortableRoot $PortableGuideName
+        $manifest.files.startHere.path = $PortableGuideName
         $manifest.files.startHere.sha256 = Get-FileHashValue $startHere
     }
     if ($manifest.files -and ($manifest.files.PSObject.Properties.Name -contains "backendConfig")) {
         $manifest.files.backendConfig.sha256 = Get-FileHashValue (Join-Path $PortableRoot "backend\config.json")
     }
-    # Keep the build's verified list. Only START_HERE.txt is rewritten for the
+    # Keep the build's verified list. Only the usage guide is rewritten for the
     # handoff, so its entry follows the new file.
-    $startHerePath = Join-Path $PortableRoot "START_HERE.txt"
+    $startHerePath = Join-Path $PortableRoot $PortableGuideName
     foreach ($entry in @($PayloadEntries)) {
-        if ([string]$entry.path -eq "START_HERE.txt") {
+        if ([string]$entry.path -in @($PortableGuideName, $LegacyPortableGuideName)) {
+            $entry.path = $PortableGuideName
             $entry.sha256 = Get-FileHashValue $startHerePath
             $entry.bytes = (Get-Item -LiteralPath $startHerePath).Length
         }
@@ -513,7 +515,7 @@ $commitLabel = "unknown"
 $manifestPath = Join-Path $portablePath "release-manifest.json"
 if (Test-Path -LiteralPath $manifestPath) {
     try {
-        $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+        $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($manifest.commit) {
             $commitLabel = ([string]$manifest.commit).Substring(0, [Math]::Min(7, ([string]$manifest.commit).Length))
         }
@@ -537,7 +539,7 @@ if ($PackageName -match '[\\/:*?"<>|]') {
 if (-not $AllowStale) {
     $commit = "unknown"
     if (Test-Path -LiteralPath $manifestPath) {
-        $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+        $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($manifest.commit) {
             $commit = [string]$manifest.commit
         }

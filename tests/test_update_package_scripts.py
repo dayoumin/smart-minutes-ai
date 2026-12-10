@@ -533,6 +533,21 @@ class UpdatePackageScriptTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as target_dir:
             portable = _make_fake_portable(Path(source_dir))
             target = _make_fake_target(Path(target_dir))
+            guide_name = "사용안내.txt"
+            (portable / "START_HERE.txt").rename(portable / guide_name)
+            source_manifest = portable / "release-manifest.json"
+            manifest = json.loads(source_manifest.read_text(encoding="utf-8-sig"))
+            manifest["files"]["startHere"] = {"path": guide_name, "sha256": _sha256(portable / guide_name)}
+            for entry in manifest["portablePayloadFiles"]:
+                if entry["path"] == "START_HERE.txt":
+                    entry["path"] = guide_name
+            source_manifest.write_text(json.dumps(manifest), encoding="utf-8")
+            legacy_guide = target / "START_HERE.txt"
+            _write(legacy_guide, "old packaged guide")
+            target_manifest = target / "release-manifest.json"
+            installed = json.loads(target_manifest.read_text(encoding="utf-8-sig"))
+            installed["portablePayloadFiles"].append({"path": legacy_guide.name, "sha256": _sha256(legacy_guide)})
+            target_manifest.write_text(json.dumps(installed), encoding="utf-8")
             config_before = (target / "backend" / "config.json").read_text(encoding="utf-8")
             model_marker = target / "models" / "faster-whisper-large-v3" / "model.bin"
             model_before = model_marker.read_text(encoding="utf-8")
@@ -550,9 +565,21 @@ class UpdatePackageScriptTest(unittest.TestCase):
                 )
                 self.assertEqual(create_completed.returncode, 0, create_completed.stdout + create_completed.stderr)
 
+                apply_args = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                              str(package_root / "update_lmo_audio.ps1"), "-TargetDir", str(target)]
+                personal_guide = target / guide_name
+                _write(personal_guide, "personal instructions")
+                subprocess.run(["attrib.exe", "+H", str(personal_guide)], check=True, capture_output=True)
+                app_before = (target / "lmo_audio.exe").read_bytes()
+                collision = subprocess.run(apply_args, cwd=ROOT, capture_output=True, timeout=90)
+                self.assertNotEqual(collision.returncode, 0)
+                self.assertIn(b"contains a file the package cannot replace", collision.stderr)
+                self.assertEqual((target / "lmo_audio.exe").read_bytes(), app_before)
+                self.assertEqual(personal_guide.read_text(encoding="utf-8"), "personal instructions")
+                personal_guide.unlink()
+
                 apply_completed = subprocess.run(
-                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                     str(package_root / "update_lmo_audio.ps1"), "-TargetDir", str(target)],
+                    apply_args,
                     cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
                 )
                 self.assertEqual(apply_completed.returncode, 0, apply_completed.stdout + apply_completed.stderr)
@@ -565,6 +592,8 @@ class UpdatePackageScriptTest(unittest.TestCase):
                 self.assertEqual(verify_completed.returncode, 0, verify_completed.stdout + verify_completed.stderr)
 
                 self.assertEqual((target / "lmo_audio.exe").read_text(encoding="utf-8"), "new app exe")
+                self.assertEqual((target / guide_name).read_bytes(), (portable / guide_name).read_bytes())
+                self.assertFalse(legacy_guide.exists())
                 self.assertEqual((target / "backend" / "main.py").read_text(encoding="utf-8"), "new backend")
                 for relative in ("stale.py", "module/stale.txt", "retired/only.py", "shared/old.py"):
                     self.assertFalse((target / "backend" / relative).exists(), relative)

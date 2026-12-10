@@ -1,3 +1,47 @@
+$PortableGuideName = (-join ([char[]]@(49324, 50857, 50504, 45236))) + '.txt'
+$LegacyPortableGuideName = 'START_HERE.txt'
+
+function Get-PortableGuideFileName([string]$PortableRoot) {
+    if (Test-Path -LiteralPath (Join-Path $PortableRoot $PortableGuideName) -PathType Leaf) { return $PortableGuideName }
+    return $LegacyPortableGuideName
+}
+
+function Write-PortableUsageGuide([string]$Path, [datetimeoffset]$BuildTime, [switch]$Handoff) {
+    $buildDate = $BuildTime.ToOffset([timespan]::FromHours(9)).Date
+    $contact = if ($buildDate -ge [datetime]::new(2027, 7, 1)) { 'ecomarin@naver.com' } else { 'ecoamrine@korea.kr' }
+    $template = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'portable_usage_guide.txt'), [System.Text.Encoding]::UTF8)
+    $handoffText = if ($Handoff) { '$1' } else { '' }
+    $text = ($template -replace '(?s)\{\{HANDOFF\}\}(.*?)\{\{/HANDOFF\}\}\r?\n', $handoffText).Replace('{{CONTACT}}', $contact)
+    [System.IO.File]::WriteAllText($Path, $text, [System.Text.UTF8Encoding]::new($false))
+}
+
+function Assert-PortableGuideDestination([string]$TargetRoot, [string]$SourceRoot, $PreviousEntries) {
+    $source = Join-Path $SourceRoot $PortableGuideName
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { return }
+    $path = Join-Path $TargetRoot $PortableGuideName
+    $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if (-not $file) { return }
+    if (-not $file.PSIsContainer -and -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        $hash = Get-PortableSha256 $path
+        $entry = $PreviousEntries | Where-Object { [string]$_.path -eq $PortableGuideName } | Select-Object -First 1
+        if ($hash -eq (Get-PortableSha256 $source) -or ($entry -and $hash -eq [string]$entry.sha256)) { return }
+    }
+    throw "The existing usage guide path contains a file the package cannot replace: $path"
+}
+
+function Remove-SupersededPortableGuide([string]$TargetRoot, [string]$SourceRoot, $PreviousEntries) {
+    if (-not (Test-Path -LiteralPath (Join-Path $SourceRoot $PortableGuideName) -PathType Leaf)) { return }
+    if (Test-Path -LiteralPath (Join-Path $SourceRoot $LegacyPortableGuideName)) { return }
+    $entry = $PreviousEntries | Where-Object { [string]$_.path -eq $LegacyPortableGuideName } | Select-Object -First 1
+    if (-not $entry -or -not $entry.sha256) { return }
+    $path = Join-Path $TargetRoot $LegacyPortableGuideName
+    $file = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+    if ($file -and -not $file.PSIsContainer -and -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+        (Get-PortableSha256 $path) -eq [string]$entry.sha256) {
+        Remove-Item -LiteralPath $path -Force
+    }
+}
+
 function Test-PortablePathWithin([string]$Path, [string]$Root) {
     $fullPath = [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
     $fullRoot = [System.IO.Path]::GetFullPath($Root).TrimEnd('\', '/')

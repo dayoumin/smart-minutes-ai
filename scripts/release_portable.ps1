@@ -268,7 +268,7 @@ function Get-FrontendAssets {
 function Get-PortablePayloadFiles([string]$PortableDir) {
     $portableRoot = Normalize-FullPath $PortableDir
     $files = @()
-    $rootPayloadNames = @($PortableAppExeName, "START_HERE.txt")
+    $rootPayloadNames = @($PortableAppExeName, (Get-PortableGuideFileName $PortableDir))
 
     foreach ($name in $rootPayloadNames) {
         $path = Join-Path $PortableDir $name
@@ -319,12 +319,13 @@ function Get-PortablePayloadFiles([string]$PortableDir) {
     return @($files)
 }
 
-function Write-ReleaseManifest([string]$PortableDir) {
+function Write-ReleaseManifest([string]$PortableDir, [datetimeoffset]$BuildTime = [datetimeoffset]::UtcNow) {
     $appExe = Join-Path $PortableDir $PortableAppExeName
     $sidecarExe = Join-Path $PortableDir "binaries\meeting-backend-x86_64-pc-windows-msvc.exe"
     $backendMain = Join-Path $PortableDir "backend\main.py"
     $configJson = Join-Path $PortableDir "backend\config.json"
-    $startHere = Join-Path $PortableDir "START_HERE.txt"
+    $guideName = Get-PortableGuideFileName $PortableDir
+    $startHere = Join-Path $PortableDir $guideName
     $modelMarkers = @(
         foreach ($model in @($ModelLayout.models)) {
             foreach ($marker in @($model.requiredMarkers)) {
@@ -338,7 +339,7 @@ function Write-ReleaseManifest([string]$PortableDir) {
 
     $manifest = [ordered]@{
         app = "lmo_audio"
-        generatedAt = (Get-Date).ToString("o")
+        generatedAt = $BuildTime.ToString("o")
         repoRoot = $RepoRoot.Path
         commit = $commit
         branch = $branch
@@ -362,7 +363,7 @@ function Write-ReleaseManifest([string]$PortableDir) {
                 sha256 = Get-FileHashValue $configJson
             }
             startHere = [ordered]@{
-                path = "START_HERE.txt"
+                path = $guideName
                 sha256 = Get-FileHashValue $startHere
             }
         }
@@ -395,9 +396,11 @@ function Sync-PortableToDeploy([string]$SourceDir, [string]$DestinationDir) {
     $previousManifest = Join-Path $DestinationDir "release-manifest.json"
     $hadPreviousManifest = Test-Path -LiteralPath $previousManifest
     $previousPackageEntries = Get-PortablePackageEntries $previousManifest
+    Assert-PortableGuideDestination $DestinationDir $SourceDir $previousPackageEntries
 
     Copy-Item -Force (Join-Path $SourceDir $PortableAppExeName) (Join-Path $DestinationDir $PortableAppExeName)
-    Copy-Item -Force (Join-Path $SourceDir "START_HERE.txt") (Join-Path $DestinationDir "START_HERE.txt")
+    $guideName = Get-PortableGuideFileName $SourceDir
+    Copy-Item -LiteralPath (Join-Path $SourceDir $guideName) -Destination (Join-Path $DestinationDir $guideName) -Force
 
     robocopy (Join-Path $SourceDir "binaries") (Join-Path $DestinationDir "binaries") /MIR /R:2 /W:2 /NFL /NDL /NP | Out-Host
     if ($LASTEXITCODE -gt 7) {
@@ -425,6 +428,7 @@ function Sync-PortableToDeploy([string]$SourceDir, [string]$DestinationDir) {
     # new one no longer ships, then copy without purging.
     if ($null -ne $previousPackageEntries) {
         Remove-StalePortablePackageFiles $DestinationDir $SourceDir $previousPackageEntries "backend"
+        Remove-SupersededPortableGuide $DestinationDir $SourceDir $previousPackageEntries
     }
     elseif ($hadPreviousManifest) {
         Write-Warning "The deploy folder's previous manifest has no package file list from a build, so backend files the new build no longer ships were left in place."
@@ -480,9 +484,10 @@ if (-not $SkipTauriBuild) {
     & corepack pnpm --dir (Join-Path $RepoRoot "desktop-app") run desktop:build:exe
 }
 
-& (Join-Path $PSScriptRoot "package_desktop_portable.ps1") -Configuration $Configuration -AllowMissingEmbeddedOllama:$AllowMissingEmbeddedOllama
+$buildTime = [datetimeoffset]::UtcNow
+& (Join-Path $PSScriptRoot "package_desktop_portable.ps1") -Configuration $Configuration -AllowMissingEmbeddedOllama:$AllowMissingEmbeddedOllama -BuildTime $buildTime
 
-$targetManifest = Write-ReleaseManifest $TargetPortableDir
+$targetManifest = Write-ReleaseManifest $TargetPortableDir $buildTime
 Write-Host "Wrote target manifest: $targetManifest"
 
 # Run the owned smoke against the clean build before syncing files into an

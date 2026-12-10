@@ -89,6 +89,23 @@ BACKEND_USER_FILES = {
 
 
 class PortableReleaseScriptTest(unittest.TestCase):
+    def test_usage_guide_uses_korean_build_date_and_package_contents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = _run_powershell(f"""
+. '{ROOT / 'scripts/portable_data_safety.ps1'}'
+Write-PortableUsageGuide (Join-Path '{tmp}' $PortableGuideName) ([datetimeoffset]'2027-06-30T14:59:59Z')
+Write-PortableUsageGuide (Join-Path '{tmp}' 'handoff.txt') ([datetimeoffset]'2027-06-30T15:00:00Z') -Handoff
+""")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            portable = (Path(tmp) / "사용안내.txt").read_text(encoding="utf-8")
+            handoff = (Path(tmp) / "handoff.txt").read_text(encoding="utf-8")
+            self.assertIn("문의 ecoamrine@korea.kr", portable)
+            self.assertIn("문의 ecomarin@naver.com", handoff)
+            self.assertNotIn("모델 준비", portable)
+            self.assertIn("모델 준비", handoff)
+            self.assertNotIn("문제", portable + handoff)
+            self.assertNotIn("{{", portable + handoff)
+
     def test_root_build_script_targets_user_ready_portable_release(self):
         root_package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
         desktop_package = json.loads((ROOT / "desktop-app" / "package.json").read_text(encoding="utf-8"))
@@ -380,9 +397,10 @@ Test-RequiredMarkers $modelDir @("config.json") "sample"
                         names,
                     )
                     self.assertIn("lmo_audio/models/README.txt", names)
-                    self.assertIn("lmo_audio/START_HERE.txt", names)
-                    start_here = archive.read("lmo_audio/START_HERE.txt").decode("utf-8")
-                    self.assertIn("대화록 작성 모델은 이 전달 파일에 포함되어 있지 않습니다.", start_here)
+                    self.assertIn("lmo_audio/사용안내.txt", names)
+                    self.assertNotIn("lmo_audio/START_HERE.txt", names)
+                    start_here = archive.read("lmo_audio/사용안내.txt").decode("utf-8")
+                    self.assertIn("대화록 작성 모델은 앱 안내에 따라 받으세요.", start_here)
                     self.assertIn("요약 프로그램", start_here)
                     self.assertNotIn("Ollama", start_here)
                     models_readme_bytes = archive.read("lmo_audio/models/README.txt")
@@ -398,12 +416,12 @@ Test-RequiredMarkers $modelDir @("config.json") "sample"
                     self.assertEqual(manifest["handoff"]["packageFormat"], "lmo-audio-slim-handoff-v1")
                     payload_by_path = {entry["path"]: entry for entry in manifest["portablePayloadFiles"]}
                     self.assertEqual(
-                        payload_by_path["START_HERE.txt"]["sha256"],
-                        hashlib.sha256(archive.read("lmo_audio/START_HERE.txt")).hexdigest(),
+                        payload_by_path["사용안내.txt"]["sha256"],
+                        hashlib.sha256(archive.read("lmo_audio/사용안내.txt")).hexdigest(),
                     )
                     # The archive lists the build's verified files, minus the Ollama runtime.
                     self.assertEqual(set(payload_by_path), {
-                        "lmo_audio.exe", "START_HERE.txt", "backend\\main.py",
+                        "lmo_audio.exe", "사용안내.txt", "backend\\main.py",
                         "binaries\\meeting-backend-x86_64-pc-windows-msvc.exe", "runtime\\ollama\\README.txt",
                     })
                     marker_by_path = {marker["path"]: marker for marker in manifest["modelMarkers"]}
@@ -528,7 +546,7 @@ foreach ($unsafe in @($RepoRoot.Path, (Join-Path $RepoRoot "lmo_audio"), (Join-P
         self.assertIn('"-c", "core.excludesFile="', script)
         self.assertIn("status --short --untracked-files=all", script)
         self.assertIn("Unable to read git metadata for release manifest", script)
-        self.assertIn("START_HERE.txt", script)
+        self.assertIn("Get-PortableGuideFileName", script)
         self.assertIn("startHere", script)
         self.assertIn("[System.Security.Cryptography.SHA256]::Create()", script)
 
@@ -890,6 +908,7 @@ Assert-PortableDataLayout '{portable}'
             result = _run_powershell(f'''
 $ErrorActionPreference = "Stop"
 $PortableAppExeName = "lmo_audio.exe"
+. '{ROOT / 'scripts/portable_data_safety.ps1'}'
 {helpers}
 [ordered]@{{dirty=$false; files=@{{}}; modelMarkers=@(); portablePayloadFiles=@(Get-PortablePayloadFiles '{portable}')}} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath '{manifest}' -Encoding UTF8
 ''')
@@ -1328,6 +1347,7 @@ exit 0
             completed = _run_powershell(f'''
 $ErrorActionPreference = "Stop"
 $PortableAppExeName = "lmo_audio.exe"
+. '{ROOT / 'scripts/portable_data_safety.ps1'}'
 function Normalize-FullPath([string]$Path) {{ return [System.IO.Path]::GetFullPath($Path) }}
 function Get-FileHashValue([string]$Path) {{ return "fixture-hash" }}
 {payload.group(0)}

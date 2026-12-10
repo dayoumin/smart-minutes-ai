@@ -254,7 +254,7 @@ function Update-TargetReleaseManifest([string]$TargetRoot, $UpdateManifest, $Pre
         return
     }
 
-    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($null -ne $PreviousEntries -and $manifest.PSObject.Properties.Name -contains "portablePayloadFiles") {
         # The update does not ship runtime, so the installed runtime entries stay
         # the true description of those files.
@@ -319,7 +319,7 @@ if (-not (Test-Path -LiteralPath $updateManifestPath)) {
     throw "Update manifest missing: $updateManifestPath"
 }
 
-$updateManifest = Get-Content -LiteralPath $updateManifestPath -Raw | ConvertFrom-Json
+$updateManifest = Get-Content -LiteralPath $updateManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
 Assert-UpdatePackageIntegrity $packagePath $payloadPath $updateManifest
 if (-not (Test-Path -LiteralPath (Join-Path $targetPath "backend\config.json"))) {
     throw "Existing backend config is missing. This update package is for an existing portable install, not a fresh install."
@@ -330,18 +330,21 @@ Assert-PortableDataLayout $targetPath
 # Read before the new manifest replaces it: it names the files the installed
 # version owns, which is what the backend cleanup below may remove.
 $previousPackageEntries = Get-PortablePackageEntries (Join-Path $targetPath "release-manifest.json")
+Assert-PortableGuideDestination $targetPath $payloadPath $previousPackageEntries
 Stop-TargetProcesses $targetPath
 Start-Sleep -Seconds 1
 
 Copy-Item -LiteralPath (Join-Path $payloadPath "lmo_audio.exe") -Destination (Join-Path $targetPath "lmo_audio.exe") -Force
-if (Test-Path -LiteralPath (Join-Path $payloadPath "START_HERE.txt")) {
-    Copy-Item -LiteralPath (Join-Path $payloadPath "START_HERE.txt") -Destination (Join-Path $targetPath "START_HERE.txt") -Force
+$guideName = Get-PortableGuideFileName $payloadPath
+if (Test-Path -LiteralPath (Join-Path $payloadPath $guideName)) {
+    Copy-Item -LiteralPath (Join-Path $payloadPath $guideName) -Destination (Join-Path $targetPath $guideName) -Force
 }
 Sync-PackageOwnedTree (Join-Path $payloadPath "binaries") (Join-Path $targetPath "binaries")
 # backend also holds settings, records and files users put there. Remove only
 # files the installed version listed and left unchanged, then copy the new code.
 if ($null -ne $previousPackageEntries) {
     Remove-StalePortablePackageFiles $targetPath $payloadPath $previousPackageEntries "backend"
+    Remove-SupersededPortableGuide $targetPath $payloadPath $previousPackageEntries
 }
 else {
     Write-Warning "The installed release manifest has no package file list from a build, so backend files the new version no longer ships were left in place."

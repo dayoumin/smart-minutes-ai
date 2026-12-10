@@ -151,7 +151,7 @@ function Test-ReleaseManifest([string]$PortableRoot, [string]$ManifestPath, [boo
     }
 
     try {
-        $manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
+        $manifest = Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     }
     catch {
         Add-Result "manifest hash check" $false "manifest parse failed: $($_.Exception.Message)"
@@ -239,7 +239,7 @@ function Test-ReleaseManifest([string]$PortableRoot, [string]$ManifestPath, [boo
 
 function Test-CleanPortableSurface([string]$PortableRoot) {
     $allowedRootNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($name in @($PortableAppExeName, "release-manifest.json", "START_HERE.txt", "backend", "binaries", "models", "runtime")) {
+    foreach ($name in @($PortableAppExeName, "release-manifest.json", $PortableGuideName, $LegacyPortableGuideName, "backend", "binaries", "models", "runtime")) {
         $null = $allowedRootNames.Add($name)
     }
 

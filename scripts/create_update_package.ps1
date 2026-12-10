@@ -141,7 +141,7 @@ function Get-GitValue([string[]]$Arguments) {
 # models stay as the installation has them.
 function Test-IsUpdatePayloadPath([string]$RelativePath) {
     $normalizedPath = Normalize-RelativePath $RelativePath
-    if ($normalizedPath -in @("lmo_audio.exe", "START_HERE.txt")) {
+    if ($normalizedPath -in @("lmo_audio.exe", $PortableGuideName, $LegacyPortableGuideName)) {
         return $true
     }
     return $normalizedPath.StartsWith("binaries\", [System.StringComparison]::OrdinalIgnoreCase) -or
@@ -267,7 +267,7 @@ if (-not (Test-Path -LiteralPath $ModelLayoutFile)) {
     throw "Portable model layout missing: $ModelLayoutFile"
 }
 
-$releaseManifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+$releaseManifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
 if (($releaseManifest.PSObject.Properties.Name -contains "dirty") -and [bool]$releaseManifest.dirty -and -not $AllowDirty) {
     throw "Refusing to package a dirty release manifest. Rebuild cleanly or pass -AllowDirty for local testing."
 }
@@ -310,11 +310,6 @@ New-Item -ItemType Directory -Path $payloadRoot -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $portablePath "lmo_audio.exe") -Destination (Join-Path $payloadRoot "lmo_audio.exe") -Force
 Copy-Item -LiteralPath (Join-Path $portablePath "release-manifest.json") -Destination (Join-Path $payloadRoot "release-manifest.json") -Force
 
-$startHere = Join-Path $portablePath "START_HERE.txt"
-if (Test-Path -LiteralPath $startHere) {
-    Copy-Item -LiteralPath $startHere -Destination (Join-Path $payloadRoot "START_HERE.txt") -Force
-}
-
 Copy-ListedPayloadFiles $portablePath $payloadRoot (Get-UpdatePayloadEntries $releaseManifest)
 
 foreach ($scriptName in @("update_lmo_audio.ps1", "verify_update.ps1", "portable_data_safety.ps1")) {
@@ -353,7 +348,7 @@ $updateManifest = [ordered]@{
     }
     preservedTargetPaths = $PreservedTargetPaths
     preservedTargetPatterns = $PreservedTargetPatterns
-    payloadSource = "release-manifest.json portablePayloadFiles: lmo_audio.exe, START_HERE.txt, binaries, backend"
+    payloadSource = "release-manifest.json portablePayloadFiles: lmo_audio.exe, usage guide, binaries, backend"
     excludedPayloadPaths = @(
         "payload\models",
         "payload\runtime",

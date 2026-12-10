@@ -5,6 +5,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot 'portable_data_safety.ps1')
 $script:FileHashCommandResolved = $false
 $script:FileHashCommand = $null
 
@@ -203,7 +204,7 @@ function Test-ReleaseManifest([string]$TargetRoot, $Manifest) {
     }
 
     try {
-        $releaseManifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+        $releaseManifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     }
     catch {
         Add-Result "release manifest" $false "parse failed: $($_.Exception.Message)"
@@ -262,7 +263,7 @@ function Test-ReleaseManifest([string]$TargetRoot, $Manifest) {
             # runtime and models are the installation's own; the update checks
             # only what it ships.
             $normalizedPath = ($relativePath -replace '/', '\').TrimStart('\')
-            if (-not ($normalizedPath -in @("lmo_audio.exe", "START_HERE.txt") -or
+            if (-not ($normalizedPath -in @("lmo_audio.exe", $PortableGuideName, $LegacyPortableGuideName) -or
                 $normalizedPath.StartsWith("binaries\", [System.StringComparison]::OrdinalIgnoreCase) -or
                 $normalizedPath.StartsWith("backend\", [System.StringComparison]::OrdinalIgnoreCase))) {
                 continue
@@ -325,7 +326,7 @@ if (-not (Test-Path -LiteralPath $manifestPath)) {
     throw "Update manifest missing: $manifestPath"
 }
 
-$updateManifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+$updateManifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
 Add-Result "update manifest format" ([string]$updateManifest.packageFormat -eq "lmo-audio-manual-update-v1") ([string]$updateManifest.packageFormat)
 Add-Result "payload exists" (Test-Path -LiteralPath $payloadPath) $payloadPath
 Add-Result "payload excludes models" (-not (Test-Path -LiteralPath (Join-Path $payloadPath "models"))) "payload\models"

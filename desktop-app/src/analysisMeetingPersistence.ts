@@ -109,6 +109,13 @@ export interface AnalyzeResult {
     };
 }
 
+export const AUDIO_RETENTION_COMPLETION_NOTE = '분석이 끝났을 때 음성 파일을 이 앱에 보관했습니다.';
+
+export const formatSavedAnalysisNote = (note: string): string => note.replace(
+    '음성 파일은 앱 안에 보관됩니다. 결과 화면에서 필요할 때 저장할 수 있습니다.',
+    AUDIO_RETENTION_COMPLETION_NOTE,
+);
+
 const meetingHasTranscript = (meeting: MeetingRecord): boolean => (
     Boolean(meeting.displaySegments?.length) || Boolean(meeting.segments?.length)
 );

@@ -342,7 +342,7 @@ export const appendMeetingLibrary = async (
                 const existingMeetings = currentMeetings.result as StoredMeetingRecord[];
                 const pending = blocked();
                 const ids = new Set([...existingMeetings.map(record => record.id), ...pending.map(intent => intent.recordId)]);
-                const jobs = new Set([...existingMeetings.map(record => record.jobId), ...pending.map(intent => intent.jobId)]);
+                const blockedJobs = new Set(pending.map(intent => intent.jobId));
                 const existingFolders = currentFolders.result as MeetingFolder[];
                 const folderIds = new Set(existingFolders.map(folder => folder.id));
                 const folderNames = new Map(existingFolders.map(folder => [normalizeFolderName(folder.name), folder.id]));
@@ -358,13 +358,13 @@ export const appendMeetingLibrary = async (
                     result.foldersAdded++;
                 }
                 for (const meeting of snapshot.meetings) {
-                    if (ids.has(meeting.id) || (meeting.jobId && jobs.has(meeting.jobId))) {
+                    // An analysis can be shared by distinct legacy records with their own edits.
+                    if (ids.has(meeting.id) || (meeting.jobId && blockedJobs.has(meeting.jobId))) {
                         result.meetingsSkipped++;
                         continue;
                     }
                     meetingStore.add({ ...meeting, folderId: meeting.folderId ? folderMap.get(meeting.folderId) : undefined });
                     ids.add(meeting.id);
-                    if (meeting.jobId) jobs.add(meeting.jobId);
                     result.meetingsAdded++;
                 }
             } catch (error) {

@@ -168,10 +168,16 @@ export const meetingBackupActions: MeetingBackupActions = {
             throw new MeetingBackupError('이 버전에서 가져올 수 있는 LMO 회의록 백업 파일을 선택해 주세요.');
         }
         const snapshot = readSnapshot(value);
-        const meetings = snapshot.meetings.map(item => ({
-            ...item,
-            generationStatus: restoreMeetingGenerationStatus(item.generationStatus),
-        }));
+        const meetings = snapshot.meetings.map((item): MeetingLibrarySnapshot['meetings'][number] => {
+            const restored = { ...item, generationStatus: restoreMeetingGenerationStatus(item.generationStatus) };
+            // A backup carries saved results but cannot carry a running engine request.
+            if (item.analysisStatus !== 'diarization_in_progress') return restored;
+            return {
+                ...restored,
+                analysisStatus: item.diarizationApplied ? 'completed' : 'diarization_stopped',
+                diarizationDeferred: !item.diarizationApplied,
+            };
+        });
         return appendMeetingLibrary({ ...snapshot, meetings }, pendingDeletions);
     },
 };

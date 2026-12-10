@@ -20,6 +20,7 @@ import {
 import { MeetingDownloadControl } from './MeetingDownloadControl';
 import { MeetingDecisionList, type DecisionExcerpt } from './MeetingDecisionList';
 import { MeetingDetailMenu } from './MeetingDetailMenu';
+import { formatSavedAnalysisNote } from './analysisMeetingPersistence';
 import { formatAnalysisDuration } from './analysisTimeEstimate';
 import { MeetingScrollToTop } from './MeetingScrollToTop';
 import { MeetingParticipants } from './MeetingParticipants';
@@ -356,11 +357,17 @@ const decisionQuote = (source: string, index: number, match: string) => {
     }
     const original = source.slice(start, end);
     const displayed = toParticipantCopy(original);
-    const innerStart = displayed.indexOf(match);
+    if (displayed !== match) {
+        // A match can begin within a replaced label. Quote a literal match only
+        // if it uniquely identifies the original text inside that span.
+        const exact = original.indexOf(match);
+        if (exact < 0 || original.indexOf(match, exact + 1) >= 0) return undefined;
+        return { before: source.slice(0, start + exact), match, after: source.slice(start + exact + match.length) };
+    }
     return {
-        before: source.slice(0, start) + (innerStart > 0 ? displayed.slice(0, innerStart) : ''),
+        before: source.slice(0, start),
         match,
-        after: (innerStart >= 0 ? displayed.slice(innerStart + match.length) : '') + source.slice(end),
+        after: source.slice(end),
         original: original !== displayed ? original : undefined,
     };
 };
@@ -3430,15 +3437,22 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             const phrase = toParticipantCopy(decision).trim();
             if (!phrase) continue;
             const wordCharacter = '[\\p{L}\\p{M}\\p{N}]';
-            const matchPhrase = new RegExp(`(?<!${wordCharacter})${escapeRegExp(phrase)}(?!${wordCharacter})`, 'u');
+            const matchPhrase = new RegExp(`(?<!${wordCharacter})${escapeRegExp(phrase)}(?!${wordCharacter})`, 'gu');
+            let matchedSegment = false;
             for (const segment of displayedTranscript) {
-                const match = matchPhrase.exec(segment.text);
-                if (!match) continue;
-                if (excerpts.has(decision)) {
+                const matches = [...segment.text.matchAll(matchPhrase)];
+                if (!matches.length) continue;
+                if (matchedSegment) {
                     excerpts.delete(decision);
                     break;
                 }
-                excerpts.set(decision, { ...decisionQuote(segment.source, match.index, match[0]), time: segment.time, speaker: segment.speaker });
+                matchedSegment = true;
+                for (const match of matches) {
+                    const quote = decisionQuote(segment.source, match.index, match[0]);
+                    if (!quote) continue;
+                    excerpts.set(decision, { ...quote, time: segment.time, speaker: segment.speaker });
+                    break;
+                }
             }
         }
         return excerpts;
@@ -4485,7 +4499,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                 </div>
                                             )}
                                             {!analysisLocked && !showDiarizationProgress && selectedMeeting.analysisNotes?.map((note, index) => (
-                                                <p key={`${index}-${note}`} className="mt-1 break-words text-sm leading-5 text-muted-foreground">{note}</p>
+                                                <p key={`${index}-${note}`} className="mt-1 break-words text-sm leading-5 text-muted-foreground">{formatSavedAnalysisNote(note)}</p>
                                             ))}
                                             </div>
                                         </dd>

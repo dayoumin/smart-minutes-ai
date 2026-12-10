@@ -140,6 +140,12 @@ const openArchive = async page => {
     await page.getByRole('heading', { name: '기록 찾기', exact: true }).waitFor({ timeout: 10000 });
 };
 
+const importBackup = async (page, backupFile) => {
+  const chooseBackup = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: '가져오기', exact: true }).click();
+  await (await chooseBackup).setFiles(backupFile);
+};
+
 const runArchiveFlow = async browser => {
   const context = await browser.newContext({ viewport: { width: 1100, height: 720 } });
   const page = await context.newPage();
@@ -154,6 +160,7 @@ const runArchiveFlow = async browser => {
     await putMeetings(page, [
       {
         id: 'archive-recent-meeting',
+        jobId: 'legacy-shared-analysis',
         title: '하반기 운영 회의',
         date: recentDate,
         createdAt: recentDate,
@@ -167,9 +174,15 @@ const runArchiveFlow = async browser => {
         segments: [{ start: '00:00:10', end: '00:00:20', speaker: '김대리', text: '예산은 3천만 원으로 확정하겠습니다.' }],
         displaySegments: [{ start: '00:00:10', end: '00:00:20', speaker: '김대리', text: '예산은 3천만 원으로 확정하겠습니다.' }],
         speakerLabels: {},
+        analysisStatus: 'diarization_in_progress',
+        analysisNotes: [
+          '회의록 HWPX을 다운로드 폴더에 자동 저장했습니다. 음성 파일은 앱 안에 보관됩니다. 결과 화면에서 필요할 때 저장할 수 있습니다.',
+          '이전 음성 인식 진행분 2개 구간을 재사용했습니다.',
+        ],
       },
       {
         id: 'archive-old-meeting',
+        jobId: 'legacy-shared-analysis',
         title: '이전 장비 회의',
         date: oldDate,
         createdAt: oldDate,
@@ -195,11 +208,42 @@ const runArchiveFlow = async browser => {
     const { meetings, format } = JSON.parse(await readFile(backupFile, 'utf8'));
     assert.equal(format, 'lmo-meeting-library');
     assert.deepEqual(meetings.map(record => record.id).sort(), ['archive-old-meeting', 'archive-recent-meeting']);
-    const chooseBackup = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: '가져오기', exact: true }).click();
-    await (await chooseBackup).setFiles(backupFile);
+    await importBackup(page, backupFile);
     await page.getByRole('status').filter({ hasText: '기록 2건은 건너뛰었습니다.' }).waitFor();
     await page.getByText('회의록 백업', { exact: true }).click();
+
+    const restoredContext = await browser.newContext({ viewport: { width: 1100, height: 720 } });
+    try {
+      const restoredPage = await restoredContext.newPage();
+      await installBaseRoutes(restoredPage);
+      await restoredPage.route('**/api/outputs/**', route => {
+        const path = new URL(route.request().url()).pathname;
+        if (path.endsWith('/generation-progress/diarization')) return route.fulfill({ json: { active: false, status: 'idle' } });
+        if (path.endsWith('/generation-diarization-source')) return route.fulfill({ json: { available: true } });
+        return route.fulfill({ status: 404 });
+      });
+      await restoredPage.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+      await openArchive(restoredPage);
+      await restoredPage.getByText('회의록 백업', { exact: true }).click();
+      await importBackup(restoredPage, backupFile);
+      await restoredPage.getByRole('status').filter({ hasText: '회의록 2건과 폴더 0개를 가져왔습니다.' }).waitFor();
+      await restoredPage.getByRole('button', { name: '결정', exact: true }).click();
+      await restoredPage.getByText('하반기 예산을 3천만 원으로 확정', { exact: true }).waitFor();
+      await restoredPage.getByText('구형 장비를 1년 더 유지', { exact: true }).waitFor();
+      await restoredPage.locator('.meeting-archive-item-decision')
+        .filter({ hasText: '하반기 예산을 3천만 원으로 확정' }).getByRole('button').click();
+      await restoredPage.locator('.meeting-detail-shell').getByRole('heading', { name: '하반기 운영 회의' }).waitFor();
+      await restoredPage.getByText('중지됨', { exact: true }).waitFor();
+      const retryDiarization = restoredPage.getByRole('button', { name: '참석자 구분 실행' });
+      await retryDiarization.waitFor();
+      assert.equal(await retryDiarization.isEnabled(), true);
+      await restoredPage.getByText('회의록 HWPX을 다운로드 폴더에 자동 저장했습니다. 분석이 끝났을 때 음성 파일을 이 앱에 보관했습니다.', { exact: true }).waitFor();
+      await restoredPage.getByText('이전 음성 인식 진행분 2개 구간을 재사용했습니다.', { exact: true }).waitFor();
+      assert.equal(await restoredPage.getByText('결과 화면에서 필요할 때 저장할 수 있습니다.', { exact: false }).count(), 0);
+      assert.equal(await restoredPage.getByRole('button', { name: '음성 파일을 다운로드 폴더에 저장' }).count(), 0);
+    } finally {
+      await restoredContext.close();
+    }
 
     await page.getByRole('button', { name: '결정', exact: true }).click();
     await page.getByText('하반기 예산을 3천만 원으로 확정', { exact: true }).waitFor();

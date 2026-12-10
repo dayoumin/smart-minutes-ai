@@ -1,4 +1,5 @@
 import {
+    AUDIO_RETENTION_COMPLETION_NOTE,
     upsertMeetingRecord,
     deleteMeetingRecordForJob,
     updateMeetingAnalysisStatus,
@@ -485,7 +486,7 @@ const getAutoSaveCompletionNote = (result: AnalyzeResult): string | undefined =>
         notes.push(`${savedKinds.join(', ')}을 다운로드 폴더에 자동 저장했습니다.`);
     }
     if (!result.auto_saved_files?.audio && result.outputs?.audio && !result.auto_save_errors?.audio) {
-        notes.push('음성 파일은 앱 안에 보관됩니다. 결과 화면에서 필요할 때 저장할 수 있습니다.');
+        notes.push(AUDIO_RETENTION_COMPLETION_NOTE);
     }
     if (failedKinds.length) {
         notes.push(`${failedKinds.join(', ')} 자동 저장은 실패했습니다.`);

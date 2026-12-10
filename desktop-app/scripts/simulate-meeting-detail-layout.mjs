@@ -585,10 +585,16 @@ const runSummaryReviewScenario = async (browser, width) => {
     { ...decisionTranscript[0], text: `${'장비를 창고에서 점검한 경과를 공유합니다. '.repeat(80)}${decision}` },
   ] };
   longQuote.displaySegments = longQuote.segments;
+  const labelQuote = {
+    ...meeting, id: 'summary-review-label', title: '참석자 라벨 인용',
+    decisions: ['라벨 확인.', '참석자 라벨 확인.', '참석자 라벨'],
+    segments: [{ ...decisionTranscript[0], text: '화자 라벨 확인. 참석자 라벨 확정.' }],
+  };
+  labelQuote.displaySegments = labelQuote.segments;
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
     await waitForNavigation(page);
-    await putMeetings(page, [meeting, empty, longQuote]);
+    await putMeetings(page, [meeting, empty, longQuote, labelQuote]);
     await openMeeting(page, meeting.title);
     const rows = page.locator('.meeting-process-row');
     await rows.first().waitFor();
@@ -670,6 +676,16 @@ const runSummaryReviewScenario = async (browser, width) => {
     await openMeeting(page, meeting.title);
     await openOrganize();
     assert.equal(await popup.count(), 0, 'reopening starts with no popup');
+    await openMeeting(page, labelQuote.title);
+    await openOrganize();
+    assert.equal(await trigger.count(), 2, 'an excerpt needs a match that maps to source text');
+    for (const [index, decisionIndex] of [0, 2].entries()) {
+      await trigger.nth(index).click();
+      await popup.waitFor();
+      assert.equal(await popup.locator('blockquote').textContent(), labelQuote.segments[0].text);
+      assert.equal(await popup.locator('blockquote strong').textContent(), labelQuote.decisions[decisionIndex]);
+      await popup.getByRole('button', { name: '팝업 닫기' }).click();
+    }
     if (width === 860) {
       await page.setViewportSize({ width, height: 540 });
       await openMeeting(page, longQuote.title);

@@ -820,9 +820,13 @@ Windows의 push 전 자동 검사는 각 체크아웃에서 `git config core.hoo
 
 일반 문서의 허용 범위는 루트 `README.md`·`todo.md`·`roadmap.md`·`PROJECT_SPEC.md`, `docs/` 아래 `.md`·`.txt`, 일반 폴더의 `README.md`다. `AGENTS.md`, `.agents`·`.claude` 아래 파일, `docs/index.html`·CSV·MDX 등은 이 허용 범위에 넣지 않는다. 실행 권한이나 심볼릭 링크가 있는 문서도 검사한다. 마지막 커밋만 보지 않고 Git이 알려 준 실제 원격 tip 이후의 모든 전송 커밋·병합 결과와 최종 파일 상태를 함께 살핀다. 앞선 코드 변경을 나중에 되돌렸어도 검사하며, 이름 변경은 이전·이후 경로를 함께 판정한다. 원격에 이미 있는 코드를 다시 담는 문서 병합은 생략할 수 있지만, 병합 결과가 원격 코드를 과거 상태로 되돌리면 검사한다. ref 삭제만 전송하면 실행할 코드가 없어 검사를 생략한다. 실행 권한·링크·범위 판정 실패는 문서 경로가 뒤에 나오더라도 보수적 검사 상태를 취소하지 않는다.
 
-코드 검사 전에 로컬 설정 등 보존할 변경은 직접 커밋하지 말고 안전하게 임시 보관한다. 이 hook은 전체 린트·패키징·브라우저·실모델 검사를 대신하지 않으며 기존 프로젝트 Python/Node를 재사용한다. 같은 커밋의 이전 검사 결과를 재사용하는 캐시는 없다.
+전송 범위에 `AGENTS.md`가 있으면 함께 보내는 파일이 설명 문서뿐이어도 프론트·백엔드·훅 회귀 세 그룹을 실행한다. AI 지침 변경을 푸시할 때는 위험과 검증 결과를 공유하고 사용자 확인을 받는 [공통 규칙 2번](../AGENTS.md#브랜치배포-공통-규칙)을 적용한다.
 
-실제 push 없이 검사하려면 `.tmp/pre-push-empty-refs.txt`에 빈 파일을 만들고 `git hook run --to-stdin=.tmp/pre-push-empty-refs.txt pre-push`를 실행한다. 빈 입력은 범위를 판정할 수 없어 코드 검사 경로를 확인한다. 문서 전용 생략을 재현할 때는 입력 파일에 실제 local ref/OID와 remote ref/OID를 지정해야 한다. 입력 파일을 생략한 수동 호출은 현재 도구 환경에서 입력 종료를 기다릴 수 있으므로 사용하지 않는다. 실제 push에서는 Git이 ref 목록과 입력 종료를 전달한다. PowerShell이 없는 클라우드 세션은 이 hook을 우회해 push하지 않는다.
+코드 검사 전에 로컬 설정 등 보존할 변경은 직접 커밋하지 말고 안전하게 임시 보관한다. 훅은 위 표에서 선택한 자동 검사에 기존 프로젝트 Python/Node를 쓰며, 같은 커밋의 검사 결과를 캐시하지 않는다. 필요한 전체 린트·패키징·브라우저·실모델 검사는 각각 해당 단계에서 수행한다.
+
+수정 중에는 바뀐 동작의 집중 검사를 하고, 필요한 에이전트 리뷰와 시뮬레이션은 [프로젝트 작업 지침의 재사용 기준](../AGENTS.md#agent-coordination)을 따른다. 푸시할 때는 Git이 `pre-push`에 실제 전송 ref 목록을 전달하고, 훅이 해당 범위의 자동 검사를 한 번 실행한다. 필수 검사가 실패하면 원인을 수정하고 영향받은 경로를 다시 확인한다. 실제 설치·업데이트·자료 보존은 배포 후보에서 검증한다.
+
+훅 자체의 변경을 검증하거나 실패 원인을 조사할 때는 원격 전송 없이 `git hook run --to-stdin=<ref-목록-파일> pre-push`를 실행할 수 있다. 실제 푸시 범위나 문서 전용 생략을 재현할 때는 파일에 `local ref`, `local OID`, `remote ref`, `remote OID`를 한 줄에 넣는다. 빈 파일은 전송 범위를 알 수 없는 경우의 기본 검사 경로를 재현한다. 도구 환경에서 입력 종료를 기다리지 않도록 입력 파일을 지정한다. PowerShell이 없는 클라우드 세션은 이 훅을 우회해 푸시하지 않는다.
 
 ```powershell
 corepack pnpm check:quick
@@ -830,8 +834,8 @@ corepack pnpm check:release
 corepack pnpm check:portable
 ```
 
-- 세 단계 모두 실패한 단계가 있어도 멈추지 않고 끝까지 실행한 뒤, 마지막에 실패한 단계 목록을 출력하고 exit 1로 끝난다(2026-11-08). 앞 단계 실패가 뒤 단계의 실패를 가리지 않게 하기 위해서다. 로그의 `FAIL` 줄과 마지막 목록을 함께 본다.
-- `check:quick`: 수정 중 반복 실행한다. 프론트 타입체크/린트, 가벼운 백엔드 unittest, 배포 스크립트 계약 테스트를 실행한다.
+- 각 명령은 검사 하나가 실패해도 나머지 검사를 이어서 실행한다. 실패가 있으면 마지막에 실패 목록을 출력하고 exit 1로 끝난다. 로그의 `FAIL` 줄과 마지막 목록을 함께 본다.
+- `check:quick`: 여러 영역을 함께 빠르게 확인할 때 실행한다. 프론트 타입체크·린트, 백엔드 unittest, 배포 스크립트 계약 테스트를 묶어서 실행한다. 일상적인 수정에는 변경 경로의 집중 검사를 사용하고, 전송 범위에 해당하는 공통 검사는 실제 푸시 훅에서 실행한다.
 - `check:release`: 배포 후보에서 실행한다. `check:quick` 범위에 백엔드 API·업데이트 작업 상태 unittest, hook 자체 회귀, 업데이트 패키지 테스트, 프론트 엔진/업데이트 Node 계약 3모듈과 사용자 흐름 시뮬레이션을 추가한다. push의 모든 검사 그룹을 포함하며 `-SkipFrontend`·`-SkipBackend`·`-SkipSimulations`로 일부를 생략한 결과는 부분 검증으로 기록한다.
 - `check:portable`: 이미 `releases\lmo_audio`를 만든 뒤 실행한다. `check:release` 범위에 portable 폴더의 읽기 전용 무결성 검사(`-ExistingInstallation`)를 추가한다. 앱 실행 smoke는 빌드 중 깨끗한 중간 빌드 폴더에서 이미 실행하며, 사용자 기록이 있을 수 있는 deploy 폴더에서는 다시 실행하지 않는다.
 - 실제 모델을 사용하는 STT smoke는 기본 자동 게이트에서 제외한다. 필요할 때 `scripts\run_release_checks.ps1 -Tier release -IncludeModelSmoke`로 별도 실행한다.
@@ -1052,7 +1056,7 @@ portable 앱은 프로그램과 사용자 자료가 같은 `lmo_audio` 폴더 �
 
 1. 변경 범위를 분류한다: 웹 UI, 데스크탑/Tauri, 백엔드, 배포 스크립트, 모델/성능.
 2. 변경 범위에 맞는 좁은 검증을 먼저 실행한다.
-   - 공통 빠른 점검: `corepack pnpm check:quick`.
+   - 여러 검사 영역을 한 번에 확인할 때는 6절의 `check:quick`을 사용할 수 있다.
    - 프론트엔드: `corepack pnpm --dir desktop-app run typecheck`, `corepack pnpm --dir desktop-app run lint`, 필요한 `desktop-app/scripts/simulate-*.mjs`.
    - Tauri/Rust: `cargo check` in `desktop-app\src-tauri`.
    - 백엔드: 관련 Python unittest 또는 `py_compile`.

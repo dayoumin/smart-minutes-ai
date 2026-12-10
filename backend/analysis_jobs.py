@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import Callable, Coroutine
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum, auto
 from typing import Any
@@ -17,6 +18,45 @@ class AnalysisCancelledError(RuntimeError):
 
 class AnalysisSourceActiveError(ValueError):
     pass
+
+
+class SpeechWorkerFinishingError(RuntimeError):
+    pass
+
+
+class SpeechExecutionGate:
+    """Serialize model execution without releasing a cancelled native call early."""
+
+    def __init__(self) -> None:
+        self._available = threading.Condition()
+        self._owner: threading.Event | None = None
+
+    @contextmanager
+    def claim(self, cancelled: threading.Event | None, on_wait: Callable[[], None]):
+        event = cancelled if cancelled is not None else threading.Event()
+        reported_wait = False
+        while True:
+            with self._available:
+                if event.is_set():
+                    raise AnalysisCancelledError("분석이 취소되었습니다.")
+                if self._owner is None:
+                    self._owner = event
+                    break
+                if self._owner.is_set():
+                    raise SpeechWorkerFinishingError(
+                        "앞선 음성 인식 작업을 정리하고 있습니다. 잠시 후 다시 시도해 주세요."
+                    )
+                if reported_wait:
+                    self._available.wait(timeout=0.1)
+                    continue
+            on_wait()
+            reported_wait = True
+        try:
+            yield
+        finally:
+            with self._available:
+                self._owner = None
+                self._available.notify_all()
 
 
 class _JobPhase(Enum):

@@ -1,4 +1,42 @@
-from typing import Dict, List, Optional
+import time
+from typing import Callable, Dict, List, Optional, TypedDict
+
+
+class DiarizationStepProgress(TypedDict):
+    completed: int
+    total: int
+
+
+DiarizationProgressCallback = Callable[[str, Optional[DiarizationStepProgress]], None]
+
+
+def _make_progress_hook(report: DiarizationProgressCallback) -> Callable:
+    messages = {
+        "segmentation": "참석자 음성 구간 찾는 중",
+        "embeddings": "참석자별 음성 특징 계산 중",
+    }
+    last_step = None
+    last_percent = None
+    last_reported_at = 0.0
+
+    def hook(step, _artifact, *, completed=None, total=None, **_kwargs):
+        nonlocal last_step, last_percent, last_reported_at
+        if step not in messages:
+            return
+        if completed is None or total is None or total <= 0:
+            # pyannote calls the hook again without counts after extracting embeddings.
+            if step == "embeddings":
+                report("같은 참석자의 음성 구간 묶는 중", None)
+            return
+        done = min(int(total), max(0, int(completed)))
+        percent = done * 100 // int(total)
+        now = time.monotonic()
+        if step == last_step and (percent == last_percent or (done < total and now - last_reported_at < 1)):
+            return
+        last_step, last_percent, last_reported_at = step, percent, now
+        report(messages[step], {"completed": done, "total": int(total)})
+
+    return hook
 
 
 def diarize_audio(
@@ -6,6 +44,8 @@ def diarize_audio(
     diarization_model_path: str,
     min_speakers: Optional[int] = None,
     max_speakers: Optional[int] = None,
+    *,
+    progress_callback: Optional[DiarizationProgressCallback] = None,
 ) -> List[Dict]:
     import soundfile as sf
     import torch
@@ -35,6 +75,8 @@ def diarize_audio(
         kwargs["min_speakers"] = min_speakers
     if max_speakers is not None:
         kwargs["max_speakers"] = max_speakers
+    if progress_callback is not None:
+        kwargs["hook"] = _make_progress_hook(progress_callback)
 
     waveform, sample_rate = sf.read(wav_path, dtype="float32", always_2d=True)
     waveform_tensor = torch.from_numpy(waveform.T)

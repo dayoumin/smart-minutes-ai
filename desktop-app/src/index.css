@@ -2392,6 +2392,13 @@
     background: var(--color-neutral-0);
   }
 
+  @media (max-width: 900px) {
+    .selected-file-card {
+      min-height: 0;
+      padding: 1rem;
+    }
+  }
+
   .selected-file-main {
     @apply flex min-w-0 flex-1 items-center gap-3;
   }
@@ -2407,6 +2414,36 @@
 
   .writer-file-support {
     @apply grid gap-2 empty:hidden;
+  }
+
+  .writer-model-picker {
+    @apply flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-sm font-medium;
+  }
+
+  .writer-model-current {
+    @apply font-normal text-muted-foreground;
+  }
+
+  .writer-model-select {
+    @apply relative max-w-full;
+    width: 13.5rem;
+  }
+
+  .writer-model-select select {
+    @apply h-9 w-full appearance-none truncate rounded-[var(--radius-btn)] border pl-3 pr-8 text-sm;
+    border-color: var(--border-default);
+    background: var(--color-neutral-0);
+    color: var(--text-default);
+    cursor: pointer;
+  }
+
+  .writer-model-select svg {
+    @apply pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground;
+  }
+
+  @media (forced-colors: active) {
+    .writer-model-select select { appearance: auto; }
+    .writer-model-select svg { display: none; }
   }
 
   .writer-file-tools {

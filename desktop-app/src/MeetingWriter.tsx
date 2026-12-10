@@ -5,11 +5,13 @@ import {
     updateMeetingAnalysisStatus,
 } from './analysisMeetingPersistence';
 import type { AnalyzeResult } from './analysisMeetingPersistence';
+import { getDiarizationStepPercent } from './diarizationProgress';
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, CheckCircle2, CircleHelp, FileAudio, FolderOpen, Loader2, Pause, RefreshCw, Settings, ShieldCheck, Square, Trash2, UploadCloud, X } from 'lucide-react';
 import { ReplaceMeetingFileButton } from './ReplaceMeetingFileButton';
+import { WriterSpeechModelPicker } from './WriterSpeechModelPicker';
 import {
     ANALYSIS_RESUME_DRAFTS_UPDATED_EVENT,
     AnalysisResumeDraft,
@@ -17,7 +19,7 @@ import {
     AnalysisResumeDraftStatus,
     AnalysisResumeDraftUnavailableReason,
     getAnalysisResumeDraft,
-    getResumeDraftKey,
+    getResumeCandidateKey,
     listAnalysisResumeDrafts,
     listSuppressedResumeCandidateKeys,
     markAnalysisResumeDraftUnavailable,
@@ -552,7 +554,7 @@ interface MeetingWriterProps {
     /** Opens Settings at 문제 해결 (desktop: restart the analysis engine). */
     onOpenTroubleshooting?: () => void;
     /** Opens Settings > 일반 at 분석 장치 (GPU unusable) or 참석자 구분까지 이어서 실행 (its model is missing). */
-    onOpenAnalysisSettings?: (section: 'device' | 'diarization') => void;
+    onOpenAnalysisSettings?: (section: 'device' | 'diarization' | 'nano-model') => void;
     /** Shown under the input form while no analysis, completion or resume selection is on screen. */
     idleCompanion?: React.ReactNode;
 }
@@ -599,6 +601,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const [operationToast, setOperationToast] = useState<AppToastMessage | null>(null);
     const [diarizationDuringAnalysis, setDiarizationDuringAnalysis] = useState(true);
     const [rawStatusMessage, setRawStatusMessage] = useState('');
+    const [analysisStage, setAnalysisStage] = useState<string | undefined>();
+    const [diarizationStepPercent, setDiarizationStepPercent] = useState<number | null>(null);
     const [transcriptReady, setTranscriptReady] = useState(false);
     const [analysisEtaSeconds, setAnalysisEtaSeconds] = useState<number | null>(null);
     const [analysisEtaReceivedAt, setAnalysisEtaReceivedAt] = useState<number | null>(null);
@@ -607,6 +611,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const [storedErrorMessage, setErrorMessage] = useState('');
     // Why the analysis failed and, when the transcript was already saved, which meeting holds it.
     const [analysisFailure, setAnalysisFailure] = useState<{ cause: UserErrorCause; savedMeetingId: string | null; onGpu?: boolean } | null>(null);
+    const [stoppedTranscript, setStoppedTranscript] = useState<{ id: string; input: string } | null>(null);
     const [hasAttemptedStart, setHasAttemptedStart] = useState(false);
     const [fileDurationSeconds, setFileDurationSeconds] = useState<number | null>(null);
     const fileDurationLimitError = getAnalysisDurationLimitError(fileDurationSeconds);
@@ -634,6 +639,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         setReadinessLoopKey(key => key + 1);
     };
     const [modelsPayload, setModelsPayload] = useState<ModelsPayload | null>(null);
+    const [sttModelChoice, setSttModelChoice] = useState<AnalysisResumeDraft['sttModel']>();
     const [completionNotice, setCompletionNotice] = useState<CompletionNotice | null>(null);
     const [analysisViewMeeting, setAnalysisViewMeeting] = useState<MeetingRecord | null>(null);
     const [audioExtractFile, setAudioExtractFile] = useState<File | null>(null);
@@ -645,6 +651,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const resumeSnapshot = useAnalysisResumeSnapshot();
     const resumeDrafts = resumeSnapshot.drafts;
     const [selectedResumeDraftId, setSelectedResumeDraftId] = useState<string | null>(null);
+    const nanoModelStatus = modelsPayload?.models?.find(model => model.key === 'stt_cohere_nano');
     const [deletingResumeDraftIds, setDeletingResumeDraftIds] = useState<Set<string>>(() => new Set());
     const selectedReportTemplate = useMemo(
         () => getReportTemplateById(selectedReportTemplateId),
@@ -715,6 +722,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const clearSelectedFileState = React.useCallback(() => {
         invalidateFileMetadata();
         setFile(null);
+        setStoppedTranscript(null);
         setFileDurationSeconds(null);
         if (fileInputRef.current) {
             fileInputRef.current.value = '';
@@ -737,7 +745,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             return nextEtaSeconds;
         });
     }, []);
-    const analysisStalled = isAnalyzing && analysisPhase === 'analyzing' && analysisNow - lastRealProgressAt >= ANALYSIS_STALL_WARNING_MS;
+    const analysisStalled = isAnalyzing && analysisPhase === 'analyzing' && analysisStage !== 'stt_waiting'
+        && analysisNow - lastRealProgressAt >= ANALYSIS_STALL_WARNING_MS;
     const showOperationToast = React.useCallback((message: string, tone: AppToastTone = 'neutral') => {
         setOperationToast({
             id: Date.now(),
@@ -1095,6 +1104,13 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     }, [hasSelectedResumeDraft]);
     const resumeTermsChanged = selectedResumeDraft !== null
         && !sameSttHotwords(submittedKeyTerms, getMeetingKeyTerms(selectedResumeDraft.termGlossaries));
+    const whisperInstalled = modelsPayload?.models.some(model => model.key === 'stt_faster_whisper' && model.installed);
+    const preferredModelInstalled = sttModelChoice === 'cohere-transcribe-2.0-nano' ? nanoModelStatus?.installed : whisperInstalled;
+    const selectedSttModel = selectedResumeDraft
+        ? selectedResumeDraft.sttModel ?? 'faster-whisper-large-v3'
+        : sttModelChoice && preferredModelInstalled ? sttModelChoice
+            : nanoModelStatus?.installed && !whisperInstalled ? 'cohere-transcribe-2.0-nano' : 'faster-whisper-large-v3';
+    const writerInputSnapshot = JSON.stringify([title, date, meetingPurpose, selectedReportTemplateId, selectedSttModel]);
     const selectedResumeDraftActive = selectedResumeDraft?.status === 'active';
 
     const activeResumeDrafts = useMemo(
@@ -1149,19 +1165,22 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     }, [readinessRound, watchReadinessResponse]);
     const writerStatusRef = useRef<HTMLDivElement | null>(null);
     const diarizationModelMissing = modelsPayload?.models?.some(model => model.key === 'diarization' && model.installed === false);
+    const nanoReady = selectedSttModel === 'cohere-transcribe-2.0-nano' && modelsPayload?.nano_stt_ready === true;
+    const selectedReadinessState = nanoReady && readinessState === 'missing-models' ? 'ready' : readinessState;
     const writerStatusRow = selectWriterStatusRow({
         connection: localEngineConnectionRequired ? connectionControls.view : null,
         desktopApp,
         canOpenTroubleshooting: Boolean(onOpenTroubleshooting),
         // Only the development UI asks for this; the web connection build's connection step handles a refusal.
         connectionCheckRequired: connectionCheckRequired && !localEngineConnectionRequired,
-        readinessState,
+        readinessState: selectedReadinessState,
         readinessMessage,
         readinessNoResponse,
         missingModels: missingRequiredModels,
         diarizationDuringAnalysis: modelsPayload?.diarization_generate_during_analysis === true,
         diarizationModelMissing,
-        gpuUnavailable: modelsPayload?.selected_stt_device === 'cuda' && modelsPayload?.stt_device_status?.gpu_usable === false,
+        gpuUnavailable: selectedSttModel !== 'cohere-transcribe-2.0-nano'
+            && modelsPayload?.selected_stt_device === 'cuda' && modelsPayload?.stt_device_status?.gpu_usable === false,
         installerAvailable: Boolean(connectionControls.installerUrl),
         canOpenModelSettings: Boolean(onOpenSettings),
         canOpenAnalysisSettings: Boolean(onOpenAnalysisSettings),
@@ -1183,7 +1202,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const speechModelSetup = writerStatusRow.actions.some(action => action.kind === 'speech-model');
     const speechDownload = useWriterSpeechModelDownload(speechModelSetup, notifyModelAvailabilityUpdated);
     const reportSpeechDownload = speechModelSetup || speechDownload.pending || speechDownload.status?.active;
-    const speechInstalled = modelsPayload?.models?.some(model => model.key === 'stt_faster_whisper' && model.installed);
+    const speechInstalled = Boolean(whisperInstalled || nanoModelStatus?.installed);
     const summaryModel = modelsPayload?.models?.find(model => model.key === 'llm');
     const setupSummaryModel = summaryModel?.installed ? 'installed'
         : summaryModel?.inventory_checked === true && isOllamaSummaryModel(summaryModel.configured_model) ? 'missing' : 'needs-settings';
@@ -1219,7 +1238,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         || selectedResumeDraftUnavailable
         || resumeDraftFileMismatch
         || Boolean(fileDurationLimitError)
-        || readinessState !== 'ready'
+        || selectedReadinessState !== 'ready'
         || (localEngineConnectionRequired && !localEngineAnalysisReady)
         || writerStatusRow.blocksStart
         || analysisStartBlocked;
@@ -1291,7 +1310,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         return { state: 'error', message };
     };
 
-    const ensureModelsReady = async (): Promise<ReadinessCheck | null> => {
+    const ensureModelsReady = async (usesNano: boolean): Promise<ReadinessCheck | null> => {
         if (ANALYSIS_MODE !== 'real') return { state: 'ready', message: '' };
 
         setAnalysisPhase('checking-models');
@@ -1299,6 +1318,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         const check = await waitForBackendReady(analysisAbortControllerRef.current?.signal);
         if (analysisCancelledRef.current) return null;
         if (check.state === 'ready') return check;
+        if (usesNano && check.state === 'missing-models' && check.models?.nano_stt_ready) return check;
 
         if (check.state === 'missing-models') {
             // Keep refreshReadiness' sentence: it already prefers the engine's own reason over the generic one.
@@ -1377,6 +1397,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             // A resumed job keeps the key terms it started with; the form has no terms to replace them.
             termGlossaries: keyTermGlossaries.length > 0 ? keyTermGlossaries : existing?.termGlossaries ?? [],
             sttHotwords: analysisSttHotwordsRef.current ?? existing?.sttHotwords,
+            sttModel: selectedSttModel,
             sourceFilename: file.name,
             sourceSize: file.size,
             sourceLastModified: file.lastModified,
@@ -1425,7 +1446,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
 
     const handleStartFreshFromResume = () => {
         if (selectedResumeDraft) {
-            suppressResumeCandidateKey(getResumeDraftKey(selectedResumeDraft));
+            suppressResumeCandidateKey(getResumeCandidateKey(selectedResumeDraft, selectedResumeDraft.sttModel));
+            setSttModelChoice(selectedSttModel);
         }
         clearResumeSelectionOnly();
         setStatusMessage('');
@@ -1445,7 +1467,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         setSelectedReportTemplateId(draft.selectedReportTemplateId || DEFAULT_REPORT_TEMPLATE_ID);
         setSelectedResumeDraftId(draft.jobId);
         if (canResumeDraft(draft)) {
-            unsuppressResumeCandidateKey(getResumeDraftKey(draft));
+            unsuppressResumeCandidateKey(getResumeCandidateKey(draft, draft.sttModel));
         }
         setCompletionNotice(null);
         // The status row says this itself (이전 분석을 이어서 진행할 수 없습니다).
@@ -1576,6 +1598,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         setCompletionNotice(null);
         invalidateFileMetadata();
         const metadataRequestId = fileMetadataRequestRef.current;
+        setStoppedTranscript(null);
         setFile(selectedFile);
         if (desktopApp && diarizationModelMissing) restartReadinessLoop();
         setFileDurationSeconds(null);
@@ -1770,7 +1793,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             return;
         }
 
-        if (missingFields.length > 0) {
+        if (missingFields.length > 0 || !file) {
             setHasAttemptedStart(true);
             setProgress(0);
             setStatusMessage('');
@@ -1801,6 +1824,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         analysisPreparationStoppedRef.current = false;
         transcriptMeetingSavePromiseRef.current = null;
         transcriptSavedMeetingIdRef.current = null;
+        setStoppedTranscript(null);
         setAnalysisFailure(null);
         analysisAbortControllerRef.current = new AbortController();
         const startedAt = getNowMs();
@@ -1809,6 +1833,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         setAnalysisPhase('checking-server');
         setProgress(0);
         setRawStatusMessage('');
+        setAnalysisStage(undefined);
+        setDiarizationStepPercent(null);
         updateAnalysisEtaSeconds(null);
         setLastRealProgressAt(getNowMs());
         setIsAnalysisStopConfirmOpen(false);
@@ -1845,10 +1871,17 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                 setPreserveExtractedAudio(latestSettings.privacy?.preserve_extracted_audio ?? true);
                 setAutoSaveAudioCopy(latestSettings.privacy?.auto_save_audio_copy ?? false);
             }
-            const modelsReady = await ensureModelsReady();
+            const usesNano = selectedSttModel === 'cohere-transcribe-2.0-nano';
+            const modelsReady = await ensureModelsReady(usesNano);
             if (!modelsReady) return;
             if (analysisCancelledRef.current) return;
-            const supportsHotwords = modelsReady.models?.stt_hotwords_supported === true;
+            if (usesNano && !modelsReady.models?.models.some(model => model.key === 'stt_cohere_nano' && model.installed)) {
+                throw new Error('설정의 모델에서 Transcribe 2 Nano를 먼저 받아 주세요.');
+            }
+            if (!usesNano && modelsReady.models?.models.some(model => model.key === 'stt_faster_whisper' && !model.installed)) {
+                throw new Error('설정의 모델에서 Whisper를 먼저 받아 주세요.');
+            }
+            const supportsHotwords = !usesNano && modelsReady.models?.stt_hotwords_supported === true;
             // 2026-12-07: key terms are a summary reference only. No measured gain from STT hints (synthetic
             // comparison, docs/audio-performance-improvement-log.md) against slower runs and a token limit, so new
             // analyses send none. A draft started with hints keeps them, so its finished chunks can still resume.
@@ -1872,11 +1905,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             let analysisJobId: string = initialAnalysisId;
             let resumeRequested = false;
             let resumePayload: ResumeCandidatesPayload | null = null;
-            const currentFileResumeKey = getResumeDraftKey({
-                sourceFilename: (file as File).name,
-                sourceSize: (file as File).size,
-                sourceLastModified: (file as File).lastModified,
-            });
+            const currentFileResumeKey = getResumeCandidateKey(toResumeDraftFileKey(file), selectedSttModel);
             const suppressedResumeKeys = new Set(listSuppressedResumeCandidateKeys());
             if (ANALYSIS_MODE === 'real' && file) {
                 try {
@@ -1887,6 +1916,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                             source_filename: file.name,
                             source_size: file.size,
                             source_last_modified: file.lastModified,
+                            ...(usesNano ? { stt_model: selectedSttModel } : {}),
                             ...(supportsHotwords ? { stt_hotwords: hotwords } : {}),
                         }),
                         signal: analysisAbortControllerRef.current?.signal,
@@ -2081,6 +2111,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             formData.append('selected_term_glossary_ids', '[]');
             formData.append('term_glossaries', JSON.stringify(requestTermGlossaries));
             if (supportsHotwords) formData.append('stt_hotwords', JSON.stringify(hotwords));
+            if (usesNano) formData.append('stt_model', selectedSttModel);
             formData.append('mode', ANALYSIS_MODE);
             formData.append('job_id', analysisJobId);
             formData.append('file', file as File);
@@ -2230,12 +2261,15 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                     if (typeof parsed.progress === 'number') {
                         setProgress(Math.min(100, Math.max(0, parsed.progress)));
                     }
+                    if (parsed.stage) setAnalysisStage(parsed.stage);
+                    else if (parsed.status === 'diarizing') setAnalysisStage('diarization');
+                    setDiarizationStepPercent(getDiarizationStepPercent(parsed.diarization_step_progress));
                     const parsedEtaSeconds = typeof parsed.eta_seconds === 'number'
                         ? parsed.eta_seconds
                         : typeof parsed.etaSeconds === 'number'
                             ? parsed.etaSeconds
                             : null;
-                    updateAnalysisEtaSeconds(parsedEtaSeconds);
+                    if (!parsed.heartbeat) updateAnalysisEtaSeconds(parsedEtaSeconds);
                     const nextTranscriptReady = transcriptReadyRef.current
                         || Boolean(parsed.transcript_ready || parsed.transcriptReady || parsed.status === 'completed');
                     if (nextTranscriptReady) {
@@ -2385,6 +2419,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                         errorMessage: completedDraftMessage,
                         exceptJobId: completedJobId,
                         sttHotwords: hotwords,
+                        sttModel: selectedSttModel,
                     },
                 );
             }
@@ -2436,7 +2471,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                 } else if (requestedStopAction === 'cancel') {
                     const cancelledJobId = analysisResumeDraftIdRef.current;
                     if (file) {
-                        suppressResumeCandidateKey(getResumeDraftKey(toResumeDraftFileKey(file)));
+                        suppressResumeCandidateKey(getResumeCandidateKey(toResumeDraftFileKey(file), existingDraft?.sttModel ?? selectedSttModel));
                     }
                     if (cancelledJobId) {
                         removeAnalysisResumeDraft(cancelledJobId);
@@ -2453,6 +2488,9 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                     });
                 }
                 const stoppedJobId = existingDraft?.jobId || analysisResumeDraftIdRef.current;
+                const keptTranscriptId = !analysisPreserveExistingRef.current && requestedStopAction === 'stop'
+                    ? transcriptSavedMeetingIdRef.current : null;
+                setStoppedTranscript(keptTranscriptId ? { id: keptTranscriptId, input: writerInputSnapshot } : null);
                 if (!analysisPreserveExistingRef.current && requestedStopAction !== 'cancel' && stoppedJobId && (transcriptReadyRef.current || existingDraft?.transcriptReady)) {
                     try {
                         await queueMeetingMutation(
@@ -2467,9 +2505,11 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                 setRawStatusMessage('');
                 updateAnalysisEtaSeconds(null);
                 setStatusMessage('');
-                showOperationToast(requestedStopAction === 'cancel'
-                    ? '분석을 취소했습니다.'
-                    : '분석을 중지했습니다. 같은 파일을 선택하면 이어서 진행할 수 있습니다.', 'warning');
+                if (!keptTranscriptId) {
+                    showOperationToast(requestedStopAction === 'cancel'
+                        ? '분석을 취소했습니다.'
+                        : '분석을 중지했습니다. 같은 파일을 선택하면 이어서 진행할 수 있습니다.', 'warning');
+                }
                 setErrorMessage('');
                 return;
             }
@@ -2478,7 +2518,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             // GPU guidance only when this run used the GPU and the engine's own text names it: a host RAM failure
             // (bad_alloc) while 분석 장치 is GPU is not helped by switching to CPU.
             const rawFailureText = error instanceof Error ? error.message : String(error);
-            const failedOnGpuRun = modelsPayload?.selected_stt_device === 'cuda'
+            const failedOnGpuRun = selectedSttModel !== 'cohere-transcribe-2.0-nano' && modelsPayload?.selected_stt_device === 'cuda'
                 && (failure.cause === 'gpu' || /cuda|cublas|cudnn|gpu/i.test(rawFailureText));
             await writeFrontendLog(`analysis failed ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
             const failedJobId = analysisResumeDraftIdRef.current;
@@ -2681,7 +2721,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             }
         } else {
             if (file) {
-                suppressResumeCandidateKey(getResumeDraftKey(toResumeDraftFileKey(file)));
+                suppressResumeCandidateKey(getResumeCandidateKey(toResumeDraftFileKey(file), getAnalysisResumeDraft(jobId)?.sttModel ?? selectedSttModel));
             }
             removeAnalysisResumeDraft(jobId);
             try {
@@ -2801,10 +2841,16 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         window.requestAnimationFrame(() => fileInputRef.current?.click());
     };
 
-    // The transcript was saved before the failure; open that meeting like 결과 보기 after a completed analysis.
-    const handleOpenFailedMeeting = () => {
-        const meetingId = analysisFailure?.savedMeetingId;
+    const handleOpenSavedTranscript = (meetingId?: string | null) => {
         if (!meetingId) return;
+        const openTranscript = () => window.dispatchEvent(new CustomEvent('meetings:updated', {
+            detail: { id: meetingId, openHistory: true, detailTab: 'script', focusHeading: true },
+        }));
+        if (stoppedTranscript?.id === meetingId && stoppedTranscript.input !== writerInputSnapshot) {
+            // Leave newly edited fields in place and let the writer's navigation guard confirm the move.
+            openTranscript();
+            return;
+        }
         // The form's content now lives in that meeting, so clear it as a completed analysis does;
         // otherwise leaving the writer would ask about unsaved input.
         autoDerivedTitleRef.current = null;
@@ -2822,11 +2868,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         setErrorMessage('');
         setStatusMessage('');
         // Open after the cleared form is committed, so the writer's leave guard sees no input.
-        window.requestAnimationFrame(() => {
-            window.dispatchEvent(new CustomEvent('meetings:updated', {
-                detail: { id: meetingId, openHistory: true, detailTab: 'script' },
-            }));
-        });
+        window.requestAnimationFrame(openTranscript);
     };
 
     // Engine unreachable (web): check again; once it answers, return to the form where 분석 시작 is ready.
@@ -2880,12 +2922,13 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     // WR-4: each change of the analysis card removes the control that had focus (분석 시작, 중지, 다시 시도).
     // Give focus a destination per state instead of leaving it on body.
     const analysisFocusState = completionNotice ? 'completed'
-        : !showAnalysisPanel ? ''
+        : !showAnalysisPanel ? (stoppedTranscript ? 'stopped-transcript' : '')
         : showAnalysisFailure ? `failed:${failureAction}`
         : isAnalysisStopConfirmOpen ? 'stop-choice'
         : analysisStopRequestedAction ? 'stopping'
         : analysisPhase === 'analyzing' ? 'analyzing' : 'preparing';
     const analysisPanelRef = useRef<HTMLDivElement>(null);
+    const stoppedTranscriptActionRef = useRef<HTMLButtonElement>(null);
     const analysisFocusStateRef = useRef('');
     const analysisFocusTargetRef = useRef<HTMLElement | null>(null);
     useEffect(() => {
@@ -2911,6 +2954,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                 if (!target) return;
             } else if (analysisFocusState.startsWith('failed:')) {
                 target = panel?.querySelector<HTMLElement>('.writer-analysis-result-actions button:not(:disabled)');
+            } else if (analysisFocusState === 'stopped-transcript') {
+                target = stoppedTranscriptActionRef.current;
             } else if (analysisFocusState === 'stop-choice') {
                 target = panel?.querySelector<HTMLElement>('[data-analysis-stop-continue]');
             } else if (previous === 'stop-choice' && analysisFocusState === 'analyzing') {
@@ -2978,6 +3023,10 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             : '회의록은 이 PC에만 보관합니다.';
 
     const currentStatusMessage = statusMessage || getFallbackAnalysisMessage(analysisPhase, progressPercent);
+    const waitingForSpeechSlot = analysisPhase === 'analyzing' && analysisStage === 'stt_waiting';
+    const showingDiarizationProgress = analysisPhase === 'analyzing' && (analysisStage
+        ? analysisStage === 'diarization'
+        : rawStatusMessage.startsWith('Speaker Diarization') || rawStatusMessage.startsWith('참석자 구간 확인'));
     const transcriptProgressPercent = getTranscriptReadyProgressPercent(
         progressPercent,
         rawStatusMessage || currentStatusMessage,
@@ -2986,7 +3035,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const analysisProgressGuidance = getAnalysisProgressGuidance(
         fileDurationSeconds,
         transcriptReady,
-        diarizationDuringAnalysis,
+        diarizationDuringAnalysis && analysisStage !== 'diarization_skipped' && analysisStage !== 'diarization_deferred',
     );
     const writerHeading = completionNotice
         ? '분석 완료'
@@ -3238,6 +3287,19 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                         </div>
                     )}
                     <div className="writer-file-support">
+                    {nanoModelStatus && (whisperInstalled || nanoModelStatus.installed || selectedResumeDraft) && (
+                        <WriterSpeechModelPicker
+                            value={selectedSttModel}
+                            whisperInstalled={Boolean(whisperInstalled)}
+                            nanoInstalled={nanoModelStatus.installed}
+                            disabled={isAnalyzing || Boolean(selectedResumeDraft)}
+                            onChange={setSttModelChoice}
+                            onOpenModelSettings={selectedResumeDraft && !isAnalyzing
+                                ? selectedSttModel === 'cohere-transcribe-2.0-nano' && onOpenAnalysisSettings
+                                    ? () => onOpenAnalysisSettings('nano-model') : onOpenSettings
+                                : undefined}
+                        />
+                    )}
                     {selectedFileGuidance && (
                         <div className="detail-inline-note">
                             {selectedFileGuidance}
@@ -3291,6 +3353,16 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                         </div>
                     )}
                     </div>
+                    {stoppedTranscript && (
+                        <StatusBanner tone="neutral" action={(
+                            <Button ref={stoppedTranscriptActionRef} variant="outline" className="status-action-button"
+                                onClick={() => handleOpenSavedTranscript(stoppedTranscript.id)}>
+                                대화록 보기
+                            </Button>
+                        )}>
+                            분석을 중지했습니다. 지금까지 만든 대화록은 저장했습니다.
+                        </StatusBanner>
+                    )}
                     {writerActions}
                 </section>
                     {localEngineConnectionRequired && connectionControls.codeDialogOpen && (
@@ -3338,7 +3410,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                                 {/* The primary action follows the cause: saved transcript, connection, unreadable file, or a retry. */}
                                 <div className="writer-analysis-result-actions">
                                     {failureAction === 'open-result' && (
-                                        <Button variant="primary" onClick={handleOpenFailedMeeting}>
+                                        <Button variant="primary" onClick={() => handleOpenSavedTranscript(analysisFailure?.savedMeetingId)}>
                                             결과 보기
                                         </Button>
                                     )}
@@ -3410,15 +3482,21 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                         </div>
                         <div className="writer-analysis-timing" aria-hidden="true">
                             <span className="writer-analysis-elapsed">경과 {elapsedLabel}</span>
-                            <span className="writer-analysis-percent">{Math.round(transcriptProgressPercent)}%</span>
+                            {!showingDiarizationProgress && !waitingForSpeechSlot && (
+                                <span className="writer-analysis-percent">{Math.round(transcriptProgressPercent)}%</span>
+                            )}
+                            {showingDiarizationProgress && !analysisStopRequestedAction && diarizationStepPercent !== null && (
+                                <span className="writer-analysis-percent">단계 {diarizationStepPercent}%</span>
+                            )}
                         </div>
-                        <ProgressBar
-                            value={transcriptProgressPercent}
+                        {waitingForSpeechSlot ? <div className="writer-analysis-bar" aria-hidden="true" /> : <ProgressBar
+                            value={showingDiarizationProgress ? diarizationStepPercent ?? 0 : transcriptProgressPercent}
+                            indeterminate={showingDiarizationProgress && (diarizationStepPercent === null || Boolean(analysisStopRequestedAction))}
                             size="sm"
                             tone={errorMessage ? 'error' : 'primary'}
                             className="writer-analysis-bar"
-                            label="대화록 생성률"
-                        />
+                            label={showingDiarizationProgress ? '참석자 구분 단계 진행률' : '대화록 생성률'}
+                        />}
                         <div className="writer-analysis-control">
                             {/* Before the stream starts there is nothing to keep or cancel, so 중지 acts at once. */}
                             {analysisPhase !== 'analyzing' && !analysisStopRequestedAction && (

@@ -36,6 +36,11 @@ const ACTIVE_SYNC_INTERVAL_MS = 10_000;
 const isRecoveryBlocked = (jobId: string): boolean => (
     isAnalysisJobClaimed(jobId) || Boolean(readMeetingDeletionIntent(jobId))
 );
+const canSyncDraft = (draft: AnalysisResumeDraft): boolean => (
+    draft.status !== 'completed'
+    && (draft.status !== 'unavailable'
+        || (draft.sttModel === 'cohere-transcribe-2.0-nano' && draft.resumeUnavailableReason === 'not-candidate'))
+);
 
 const dispatchMeetingsUpdated = (id: string): void => {
     window.dispatchEvent(new CustomEvent('meetings:updated', {
@@ -65,7 +70,7 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
         const currentDraftForReply = (observed: AnalysisResumeDraft): AnalysisResumeDraft | null => {
             if (isRecoveryBlocked(observed.jobId)) return null;
             const latest = getAnalysisResumeDraft(observed.jobId);
-            if (!latest || latest.status === 'completed' || latest.status === 'unavailable') return null;
+            if (!latest || !canSyncDraft(latest)) return null;
             // Another tab can resume the job while this tab waits for an earlier engine response.
             if (JSON.stringify(latest) !== JSON.stringify(observed)) {
                 syncQueuedRef.current = true;
@@ -142,14 +147,17 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                 }
 
                 localDrafts = listAnalysisResumeDrafts().filter(draft => (
-                    draft.status !== 'completed' && draft.status !== 'unavailable' && !isRecoveryBlocked(draft.jobId)
+                    canSyncDraft(draft) && !isRecoveryBlocked(draft.jobId)
                 ));
                 if (localDrafts.length > 0) {
                     const requestedDrafts = new Map(localDrafts.map(draft => [draft.jobId, draft]));
                     const response = await localEngineClient.request('/api/analyze/draft-statuses', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ job_ids: localDrafts.map(draft => draft.jobId) }),
+                        body: JSON.stringify({
+                            job_ids: localDrafts.map(draft => draft.jobId),
+                            ...(localDrafts.some(draft => draft.status === 'unavailable') ? { check_nano_resume: true } : {}),
+                        }),
                     });
                     if (!response.ok) {
                         throw new Error(`이어서 할 분석의 상태를 확인하지 못했습니다 (${response.status})`);
@@ -165,6 +173,8 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                         if (!currentDraft) continue;
 
                         const remote = remoteDraftByJobId.get(draft.jobId);
+                        if (currentDraft.status === 'unavailable' && remote?.status !== 'completed'
+                            && (remote?.nano_resume_compatible !== true || remote.status === 'cancelled')) continue;
                         // A resumed upload may still expose the previous run's terminal checkpoint.
                         if (remote?.active === true && remote.status !== 'active') continue;
                         if (!remote || remote.status === 'missing') {
@@ -261,9 +271,10 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                             const completedCandidates = listAnalysisResumeDrafts()
                                 .filter(candidate => {
                                     if (candidate.jobId === draft.jobId) return true;
+                                    if (candidate.status === 'unavailable') return false;
                                     const siblingRemote = remoteDraftByJobId.get(candidate.jobId);
                                     const siblingRequested = requestedDrafts.get(candidate.jobId);
-                                    return canRetireMatchingResumeDraft(candidate, currentDraft, currentDraft.sttHotwords)
+                                    return canRetireMatchingResumeDraft(candidate, currentDraft, currentDraft.sttHotwords, currentDraft.sttModel)
                                         && siblingRemote !== undefined && siblingRemote.status !== 'active' && siblingRemote.active !== true
                                         && siblingRequested !== undefined && currentDraftForReply(siblingRequested) !== null;
                                 });
@@ -293,6 +304,7 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                                         ? 'stopped'
                                         : 'failed';
                         const resumeEligible = Boolean(remote.resume_supported) && Number(remote.completed_chunk_count || 0) > 0;
+                        if (currentDraft.status === 'unavailable' && !resumeEligible && nextStatus !== 'active') continue;
                         const nextDraft: AnalysisResumeDraft = {
                             ...currentDraft,
                             status: nextStatus,

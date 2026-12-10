@@ -2,6 +2,11 @@
 
 > 경로 안내: 저장소 폴더 이름은 PC마다 다르다(예: `D:\Projects\audio`, `D:\Projects\LMO_audio`). 아래 실행 기록의 절대 경로는 당시 PC 기준이므로 그대로 복사하지 말고 저장소 기준 경로로 읽는다. Storybook 검사와 브라우저 시뮬레이션은 `desktop-app/scripts/playwrightBrowsers.mjs`로 저장소의 `.cache/ms-playwright`를 기본값으로 쓰므로 `PLAYWRIGHT_BROWSERS_PATH`를 따로 지정하지 않아도 된다. 다른 위치를 쓸 때만 지정한다.
 
+## Nano 받기·대기·이어하기 회귀 검사 — 2026-12-10
+
+- 격리 Vite와 모의 엔진으로 `simulate-analysis-stop-flow.mjs`의 `nano-diarization`, `stop-actions`, `admission-preservation`, `failure-recovery`를 실행했다. 760px에서 Nano 다운로드 바로가기, 다시 받기, 창을 닫을 때 모델 선택으로 돌아오는 초점, Whisper GPU를 쓸 수 없을 때 Nano 선택을 확인했다. 전사 대기·자동 참석자 구분에는 백분율이 없고, 중지 후 대화록을 열 수 있다. 중지 뒤 제목을 바꾸고 이동을 취소하면 제목과 파일을 보존한다.
+- 같은 파일에 완료 분석, 호환되는 Nano 초안, 설정이 달라진 Nano 초안을 둔 모의 실행에서 완료 건만 완료 처리하고 호환되는 초안만 다시 열었다. 기존 Whisper의 이어하기 숨김도 검사했다. Storybook에서는 Nano 받기·중지·다시 받기와 참석자 구분의 숫자 없는 진행 표시를 확인했다. 설치형 검증은 [릴리스 체크리스트](release-checklist.md)에 남겼다.
+
 ## 기록 정리·보고서 작업 줄 단순화 — 2026-12-09
 
 - `corepack pnpm --dir desktop-app storybook:build` 후 실제 `MeetingDetail` 예제를 955px·760px에서 검사했다. 별도 보기 메뉴와 통합 양식 메뉴의 키보드 선택·초점 복귀, 설정을 닫은 뒤 사용자 기준 표시, 긴 양식 이름의 버튼 폭 제한, 양식 변경 후 기존 보고서 보존을 확인했다. 760×615 창에서는 메뉴가 위로 열리고, 버튼이 화면을 벗어나면 메뉴가 닫힌다. 대상 예제의 조작 검사와 axe 검사가 통과했다.

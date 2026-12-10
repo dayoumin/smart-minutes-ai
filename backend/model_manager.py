@@ -6,6 +6,7 @@ from typing import Dict, Optional
 
 from config_normalization import (
     DEFAULT_SUMMARY_MODEL,
+    NANO_STT_MODEL,
     get_summary_candidate_models,
     get_summary_model_options,
     get_summary_option_models,
@@ -48,7 +49,11 @@ class ModelSpec:
     install_options: tuple[dict[str, str], ...] = field(default_factory=tuple)
 
 
+NANO_STT_KEY = "stt_cohere_nano"
+NANO_STT_REVISION = "5c711e69110b7a9759876fe2e1ad4d831ab7bdc8"
+
 MODEL_MARKER_MIN_BYTES = {
+    NANO_STT_KEY: {"model.safetensors": 900_000_000},
     "stt_faster_whisper": {
         "model.bin": 1_000_000_000,
         "tokenizer.json": 100_000,
@@ -72,6 +77,18 @@ MODEL_SPECS = [
             "모델 페이지는 참고용입니다. 관리자가 준비한 faster-whisper-large-v3 전체 묶음을 "
             "models\\faster-whisper-large-v3 폴더에 넣어 주세요."
         ),
+    ),
+    ModelSpec(
+        key=NANO_STT_KEY,
+        label="Transcribe 2 Nano",
+        repo_id=f"CohereLabs/{NANO_STT_MODEL}",
+        local_dir=f"../models/{NANO_STT_MODEL}",
+        marker_files=("model.safetensors", "config.json", "processor_config.json", "generation_config.json",
+                      "chat_template.jinja", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json",
+                      "alignment_tokenizer/tokenizer.json", "alignment_tokenizer/tokenizer_config.json"),
+        required=False,
+        license_name="Apache 2.0",
+        license_url=f"https://huggingface.co/CohereLabs/{NANO_STT_MODEL}",
     ),
     ModelSpec(
         key="diarization",
@@ -136,7 +153,7 @@ def directory_has_model_payload(path: str) -> bool:
 
 def path_has_model_payload(path: str, spec: Optional[ModelSpec] = None) -> bool:
     if os.path.isfile(path):
-        return os.path.getsize(path) > 0
+        return (spec is None or spec.key != NANO_STT_KEY) and os.path.getsize(path) > 0
     if os.path.isdir(path):
         if spec and spec.marker_files:
             marker_min_bytes = MODEL_MARKER_MIN_BYTES.get(spec.key, {})
@@ -348,7 +365,7 @@ def get_model_status(base_dir: str, config: Optional[dict] = None, *, start_olla
             "install_url": spec.install_url,
             "install_command": spec.install_command,
             "install_options": list(spec.install_options),
-            "downloadable": spec.key == "stt_faster_whisper",
+            "downloadable": spec.key in {"stt_faster_whisper", NANO_STT_KEY},
         })
     models.append(_summary_model_status(base_dir, config, start_ollama=start_ollama))
 

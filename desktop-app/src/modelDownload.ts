@@ -40,7 +40,7 @@ export const getSpeechModelDownloadControls = (download?: Pick<SpeechModelDownlo
     const active = Boolean(status?.active);
     const pending = Boolean(download?.pending || status?.status === 'cancelling');
     const failed = Boolean(download?.error || status?.status === 'failed');
-    const label = active ? '중지' : status?.can_resume ? '이어받기' : failed ? '다시 받기' : '모델 받기';
+    const label = active ? '중지' : status?.can_resume ? '이어받기' : failed || status?.status === 'cancelled' ? '다시 받기' : '모델 받기';
     return { active, pending, failed, label };
 };
 

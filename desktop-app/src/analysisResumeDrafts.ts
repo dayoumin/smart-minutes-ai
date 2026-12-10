@@ -14,6 +14,7 @@ export interface AnalysisResumeDraft {
     selectedTermGlossaryIds?: string[];
     termGlossaries?: TermGlossary[];
     sttHotwords?: string[];
+    sttModel?: 'faster-whisper-large-v3' | 'cohere-transcribe-2.0-nano';
     sourceFilename: string;
     sourceSize: number;
     sourceLastModified: number;
@@ -103,12 +104,19 @@ export const getResumeDraftKey = (value: AnalysisResumeDraftFileKey): string => 
     `${value.sourceFilename}::${value.sourceSize}::${value.sourceLastModified}`
 );
 
+export const getResumeCandidateKey = (source: AnalysisResumeDraftFileKey, model: AnalysisResumeDraft['sttModel']): string => {
+    const fileKey = getResumeDraftKey(source);
+    // Previously stored suppressions belong to the original Whisper flow.
+    return model === 'cohere-transcribe-2.0-nano' ? `${fileKey}::${model}` : fileKey;
+};
+
 export const canRetireMatchingResumeDraft = (
-    draft: AnalysisResumeDraft, source: AnalysisResumeDraftFileKey, sttHotwords?: string[],
+    draft: AnalysisResumeDraft, source: AnalysisResumeDraftFileKey, sttHotwords?: string[], sttModel?: AnalysisResumeDraft['sttModel'],
 ): boolean => (
     draft.status !== 'active'
     && getResumeDraftKey(draft) === getResumeDraftKey(source)
     && sameSttHotwords(draft.sttHotwords, sttHotwords)
+    && (draft.sttModel ?? 'faster-whisper-large-v3') === (sttModel ?? 'faster-whisper-large-v3')
 );
 
 export const listAnalysisResumeDrafts = (): AnalysisResumeDraft[] => (
@@ -246,7 +254,7 @@ export const removeAnalysisResumeDraft = (jobId: string): boolean => {
 };
 
 export const dismissAnalysisResumeDraft = (draft: AnalysisResumeDraft): void => {
-    suppressResumeCandidateKey(getResumeDraftKey(draft));
+    suppressResumeCandidateKey(getResumeCandidateKey(draft, draft.sttModel));
     removeAnalysisResumeDraft(draft.jobId);
 };
 
@@ -307,14 +315,15 @@ export const markAnalysisResumeDraftsForKeyUnavailable = (
         exceptJobId?: string | null;
         clearSuppression?: boolean;
         sttHotwords?: string[];
+        sttModel?: AnalysisResumeDraft['sttModel'];
     } = {},
 ): void => {
-    const draftKey = getResumeDraftKey(value);
+    const draftKey = getResumeCandidateKey(value, options.sttModel);
     const now = options.updatedAt || new Date().toISOString();
     const drafts = readDrafts();
     let draftsChanged = false;
     const next = drafts.map(draft => {
-        if (draft.jobId === options.exceptJobId || !canRetireMatchingResumeDraft(draft, value, options.sttHotwords)) return draft;
+        if (draft.jobId === options.exceptJobId || !canRetireMatchingResumeDraft(draft, value, options.sttHotwords, options.sttModel)) return draft;
         draftsChanged = true;
         return {
             ...draft,

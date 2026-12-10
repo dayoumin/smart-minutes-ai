@@ -134,8 +134,10 @@ function Assert-PythonBuildRequirements([string]$PythonCommand) {
 import importlib.util
 import sys
 
-required = ["PyInstaller", "fastapi", "faster_whisper", "huggingface_hub", "torch"]
+required = ["PyInstaller", "fastapi", "faster_whisper", "huggingface_hub", "torch", "transformers", "torchaudio"]
 missing = [name for name in required if importlib.util.find_spec(name) is None]
+if "transformers" not in missing and importlib.util.find_spec("transformers.models.cohere_asr_v2") is None:
+    missing.append("transformers.models.cohere_asr_v2")
 if missing:
     print("Missing backend build requirements: " + ", ".join(missing))
     sys.exit(42)
@@ -203,6 +205,10 @@ try {
         --collect-data "pyannote.audio" `
         --collect-submodules "faster_whisper" `
         --collect-data "faster_whisper" `
+        --collect-submodules "transformers.models.cohere_asr_v2" `
+        --hidden-import "transformers.models.cohere_asr.feature_extraction_cohere_asr" `
+        --collect-submodules "transformers.models.auto" `
+        --recursive-copy-metadata "transformers" `
         --collect-submodules "huggingface_hub" `
         --collect-data "huggingface_hub" `
         --collect-submodules "av" `

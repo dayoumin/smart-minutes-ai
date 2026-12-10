@@ -2631,6 +2631,47 @@ const runPendingCancelledCleanupKeepsGlobalLockScenario = async (browser, fixtur
   }
 };
 
+const runNanoDraftCompatibilityRecovery = async (browser, fixtureUpload) => {
+  const context = await browser.newContext();
+  try {
+    const stale = {
+      sttModel: 'cohere-transcribe-2.0-nano', status: 'unavailable',
+      resumeEligible: false, resumeUnavailableReason: 'not-candidate',
+    };
+    const compatible = createRecoveryDraft('legacy-nano-compatible', '이어갈 Nano', fixtureUpload, stale);
+    const incompatible = createRecoveryDraft('legacy-nano-incompatible', '설정이 바뀐 Nano', fixtureUpload, stale);
+    const finished = createRecoveryDraft('legacy-nano-finished', '완료한 Nano', fixtureUpload, { sttModel: stale.sttModel });
+    await context.addInitScript(drafts => {
+      window.localStorage.setItem('analysisResumeDrafts', JSON.stringify(drafts));
+    }, [finished, compatible, incompatible]);
+    const page = await context.newPage();
+    await installBaseRoutes(page);
+    await page.route('**/api/analyze/draft-statuses', route => {
+      assert.ok(route.request().postDataJSON().check_nano_resume);
+      return route.fulfill({ json: { drafts: [finished, compatible, incompatible].map(draft => ({
+        job_id: draft.jobId, status: draft === finished ? 'completed' : 'stopped', resume_supported: draft !== finished,
+        completed_chunk_count: 1,
+        nano_resume_compatible: draft === compatible,
+      })) } });
+    });
+    await page.route(`**/api/analyze/${finished.jobId}/recoverable-result`, route => route.fulfill({ json: {
+      job_id: finished.jobId, source_file: fixtureUpload.name, summary: '완료 결과',
+      segments: [{ start: '00:00', end: '00:01', speaker: '', text: '완료된 대화록' }],
+      outputs: { job_id: finished.jobId },
+    } }));
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.waitForFunction(({ good, bad, done }) => {
+      const drafts = JSON.parse(window.localStorage.getItem('analysisResumeDrafts') || '[]');
+      return drafts.some(draft => draft.jobId === good && draft.status === 'stopped' && draft.resumeEligible)
+        && drafts.some(draft => draft.jobId === bad && draft.status === 'unavailable' && !draft.resumeEligible)
+        && drafts.some(draft => draft.jobId === done && draft.status === 'completed');
+    }, { good: compatible.jobId, bad: incompatible.jobId, done: finished.jobId });
+    console.log('ok - only the Nano draft with compatible engine settings becomes resumable again');
+  } finally {
+    await context.close();
+  }
+};
+
 const runCompletedJobPreservesSameFileActiveJobScenario = async (browser, fixtureUpload, previousCheckpoint = false) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const completedDraft = createRecoveryDraft('same-file-completed-job', '완료된 분석', fixtureUpload);
@@ -3049,6 +3090,7 @@ const run = async () => {
     ['cancelled-draft-immediate-delete', runCancelledDraftImmediateDeleteScenario],
     ['pending-cancelled-cleanup-keeps-global-lock', runPendingCancelledCleanupKeepsGlobalLockScenario],
     ['completed-job-preserves-same-file-active-job', runCompletedJobPreservesSameFileActiveJobScenario],
+    ['nano-draft-compatibility-recovery', runNanoDraftCompatibilityRecovery],
     ['active-resume-preserves-previous-checkpoint', (browser, fixture) => runCompletedJobPreservesSameFileActiveJobScenario(browser, fixture, true)],
     ['stale-missing-after-restart', (browser, fixture) => runStaleRecoveryResponseScenario(browser, fixture, 'missing')],
     ['stale-cancel-after-restart', (browser, fixture) => runStaleRecoveryResponseScenario(browser, fixture, 'cancelled')],

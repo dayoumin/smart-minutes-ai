@@ -26,7 +26,7 @@ def mock_transcribe_audio(wav_path, model_path, language="ko", device="auto", ch
         {"start": 6.5, "end": 8.0, "text": "내일 오후까지 서버에 업로드하겠습니다."}
     ]
 
-def mock_diarize_audio(wav_path, model_path, min_speakers=None, max_speakers=None):
+def mock_diarize_audio(wav_path, model_path, min_speakers=None, max_speakers=None, *, progress_callback=None):
     print(f"[Mock] Diarizing audio with {model_path}...")
     return [
         {"start": 0.0, "end": 2.2, "speaker": "SPEAKER_00"},

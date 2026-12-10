@@ -16,14 +16,17 @@ import {
     getReportTemplateById,
 } from './meetingKnowledge';
 import type { ContextTemplate, ReportTemplate, TermGlossary } from './meetingKnowledge';
+import type { DiarizationStepProgress } from './diarizationProgress';
 
 export interface AnalyzeResult {
     job_id?: string;
     source_file?: string;
     partial?: boolean;
     status?: string;
+    stage?: string;
     heartbeat?: boolean;
     progress?: number;
+    diarization_step_progress?: DiarizationStepProgress | null;
     eta_seconds?: number | null;
     etaSeconds?: number | null;
     total_audio_seconds?: number;
@@ -425,6 +428,7 @@ export interface DraftStatusPayload {
         stage?: string;
         updated_at?: string;
         resume_supported?: boolean;
+        nano_resume_compatible?: boolean;
         completed_chunk_count?: number;
         last_progress?: {
             message?: string;

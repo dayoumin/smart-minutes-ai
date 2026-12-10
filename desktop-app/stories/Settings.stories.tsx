@@ -37,6 +37,11 @@ export const Ready: Story = {
     },
 };
 export const Missing: Story = { name: '처음 받기', parameters: { settingsScenario: 'missing' } };
+export const Nano: Story = {
+    name: '음성 인식 · Nano 받기',
+    args: { initialSection: 'nano-model' },
+    parameters: { settingsScenario: 'nano' },
+};
 export const RequestedSummaryDownload: Story = {
     name: '설치 안내에서 선택한 요약 모델 받기',
     args: { initialSection: 'summary-model-download' },

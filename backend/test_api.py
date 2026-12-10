@@ -24,12 +24,13 @@ sys.path.insert(0, os.path.dirname(__file__))
 import main
 import model_manager
 import ollama_utils
-from analysis_jobs import AnalysisCancelledError, AnalysisJobRegistry
+from analysis_jobs import AnalysisCancelledError, AnalysisJobRegistry, SpeechExecutionGate, SpeechWorkerFinishingError
 from job_checkpoints import atomic_write_json, build_job_checkpoint_paths, load_json_checkpoint
 from main import app, make_analysis_heartbeat, normalize_stt_config, process_audio_pipeline, stream_real_analysis
 from model_manager import MODEL_MARKER_MIN_BYTES, get_model_status, list_ollama_models, normalize_windows_path, resolve_backend_path
 from pipeline.audio_preprocess import resolve_preprocessing_plan
 from pipeline.chunk_audio import ChunkTimestampError
+from pipeline.diarize import _make_progress_hook
 import pipeline.transcribe as transcribe_module
 from pipeline.transcribe import transcribe_audio_fallback_whisper
 
@@ -576,6 +577,103 @@ class AnalyzeApiTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 404)
 
+    def test_cancelled_diarization_request_cannot_overwrite_retry_progress(self) -> None:
+        job_id = "unit_diarization_callback_after_request_cancel"
+        generation_key = (job_id, "diarization")
+
+        async def scenario():
+            model_started = asyncio.Event()
+            report_step = None
+
+            async def wait_for_model(_model, *_args, progress_callback):
+                nonlocal report_step
+                report_step = progress_callback
+                model_started.set()
+                await asyncio.Future()
+
+            result = {"segments": [{"start": 0, "end": 1, "text": "hello"}], "settings": {}}
+            with (
+                patch.object(main, "_load_or_rebuild_job_result", return_value=(result, False)),
+                patch.object(main, "load_config", return_value={"diarization": {"enabled": True}}),
+                patch.object(main, "_resolve_job_audio_path", return_value=TEST_AUDIO_PATH),
+                patch.object(main, "_require_analysis_wav_duration", return_value=1800),
+                patch.object(main, "resolve_diarization_model_path", return_value=TEST_AUDIO_PATH),
+                patch.object(main.asyncio, "to_thread", side_effect=wait_for_model),
+            ):
+                request = asyncio.create_task(main.generate_output_diarization(job_id, {}))
+                await asyncio.wait_for(model_started.wait(), timeout=2)
+                report_step("발화 구간 확인 중", {"completed": 5, "total": 100})
+                request.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await request
+
+            with main.GENERATION_STATUS_LOCK:
+                main._begin_generation(job_id, "diarization")
+                try:
+                    main._set_generation_progress(generation_key, 8, "새 작업 준비 중")
+                    report_step("이전 작업의 늦은 알림", {"completed": 80, "total": 100})
+                    progress = main.GENERATION_PROGRESS[generation_key]
+                    self.assertEqual(progress["message"], "새 작업 준비 중")
+                    self.assertIsNone(progress["diarization_step_progress"])
+                finally:
+                    main._end_generation(generation_key)
+
+        asyncio.run(scenario())
+
+    def test_diarization_retry_starts_with_a_fresh_progress_timestamp(self) -> None:
+        key = ("unit_diarization_retry_progress", "diarization")
+        with main.GENERATION_STATUS_LOCK:
+            main._begin_generation(*key)
+            try:
+                first_attempt = main.GENERATION_PROGRESS[key]["attempt_id"]
+                main._set_generation_progress(key, 30, "첫 실행", diarization_step_progress={"completed": 25, "total": 100})
+                main.GENERATION_PROGRESS[key]["started_at"] = "2026-12-10T09:00:00"
+                main._end_generation(key)
+                main._begin_generation(*key)
+                progress = main.GENERATION_PROGRESS[key]
+                self.assertNotEqual(progress["attempt_id"], first_attempt)
+                self.assertNotEqual(progress["started_at"], "2026-12-10T09:00:00")
+                self.assertEqual(progress["progress"], 0)
+                self.assertIsNone(progress["diarization_step_progress"])
+            finally:
+                main._end_generation(key)
+                main.GENERATION_PROGRESS.pop(key, None)
+
+    def test_diarization_stop_only_applies_to_the_current_active_attempt(self) -> None:
+        job_id = "unit_diarization_stop_attempt"
+        key = (job_id, "diarization")
+        path = f"/api/outputs/{job_id}/generation-stop/diarization"
+        with main.GENERATION_STATUS_LOCK:
+            main._begin_generation(*key)
+            old_attempt = main.GENERATION_PROGRESS[key]["attempt_id"]
+            main._end_generation(key)
+            main._begin_generation(*key)
+            current_attempt = main.GENERATION_PROGRESS[key]["attempt_id"]
+        try:
+            with patch.object(main, "_apply_diarization_stop_to_result", return_value=False) as apply_stop:
+                stale_stop = self.client.post(path, json={"action": "cancel", "attempt_id": old_attempt})
+                self.assertEqual(stale_stop.status_code, 409)
+                self.assertEqual(stale_stop.json()["detail"], "diarization_attempt_changed")
+                apply_stop.assert_not_called()
+                current_stop = self.client.post(path, json={"action": "cancel", "attempt_id": current_attempt})
+                self.assertTrue(current_stop.json()["accepted"])
+                self.assertEqual(current_stop.json()["attempt_id"], current_attempt)
+                apply_stop.assert_called_once()
+                conflicting_stop = self.client.post(path, json={"action": "defer", "attempt_id": current_attempt})
+                self.assertTrue(conflicting_stop.json()["accepted"])
+                self.assertEqual(conflicting_stop.json()["action"], "cancel")
+                apply_stop.assert_called_once()
+                with main.GENERATION_STATUS_LOCK:
+                    main._set_generation_progress(key, 100, "완료", status="completed", active=False)
+                already_completed = self.client.post(path, json={"action": "cancel", "attempt_id": current_attempt})
+                self.assertFalse(already_completed.json()["accepted"])
+                self.assertEqual(already_completed.json()["status"], "completed")
+                apply_stop.assert_called_once()
+        finally:
+            with main.GENERATION_STATUS_LOCK:
+                main._end_generation(key)
+                main.GENERATION_PROGRESS.pop(key, None)
+
     def test_diarization_restore_uses_preserved_upload_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             job_id = "unit_restore_upload"
@@ -840,6 +938,7 @@ class AnalyzeApiTest(unittest.TestCase):
     def test_diarization_generation_omits_audio_output_when_restored_wav_is_deleted(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             job_id = "unit_diarization_restore_delete"
+            attempt_id = "180cabb5-781b-4edc-91a3-052cbe78ac95"
             output_dir = os.path.join(tmpdir, "outputs")
             temp_dir = os.path.join(tmpdir, "temp")
             os.makedirs(output_dir, exist_ok=True)
@@ -890,10 +989,12 @@ class AnalyzeApiTest(unittest.TestCase):
             ):
                 response = self.client.post(
                     f"/api/outputs/{job_id}/generate-diarization",
-                    json={"sourceFile": "meeting.mp4"},
+                    json={"sourceFile": "meeting.mp4", "attempt_id": attempt_id},
                 )
 
             self.assertEqual(response.status_code, 200, response.text)
+            progress = self.client.get(f"/api/outputs/{job_id}/generation-progress/diarization").json()
+            self.assertEqual(progress["attempt_id"], attempt_id)
             payload = response.json()
             self.assertNotIn("audio", payload["outputs"])
             self.assertEqual(payload["stage_elapsed_ms"]["transcript"], 74000)
@@ -1988,6 +2089,69 @@ class AnalyzeApiTest(unittest.TestCase):
         get_status.assert_called_once_with(main.BASE_DIR, config, start_ollama=False)
         summary_readiness.assert_called_once_with(config, model_status, connection_status)
 
+    def test_cpu_nano_readiness_is_independent_of_whisper_gpu(self) -> None:
+        config = main.normalize_app_config({"stt": {"device": "cuda"}, "diarization": {"enabled": True}})
+        for diarization_installed in (True, False):
+            with self.subTest(diarization_installed=diarization_installed):
+                inventory = {"models": [
+                    {"key": "stt_faster_whisper", "installed": True},
+                    {"key": main.NANO_STT_KEY, "installed": True},
+                    {"key": "diarization", "installed": diarization_installed},
+                ]}
+                with (
+                    patch.object(main, "load_config", return_value=config),
+                    patch.object(main, "DESKTOP_ACTION_TOKEN", ""),
+                    patch.object(main, "_should_generate_diarization_during_analysis", return_value=True),
+                    patch.object(main, "get_model_status", return_value=inventory),
+                    patch.object(main, "get_stt_device_status", return_value={"gpu_usable": False}),
+                    patch.object(main, "_ollama_connection_status", return_value={"status": "missing"}),
+                ):
+                    response = self.client.get("/api/models/status")
+
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertFalse(response.json()["ready"])
+                self.assertEqual(response.json()["nano_stt_ready"], diarization_installed)
+
+    def test_nano_only_inventory_preserves_legacy_whisper_contract(self) -> None:
+        inventory = {"models": [
+            {"key": "stt_faster_whisper", "installed": False},
+            {"key": main.NANO_STT_KEY, "installed": True},
+        ]}
+        with (
+            patch.object(main, "get_model_status", return_value=inventory),
+            patch.object(main, "get_stt_device_status", return_value={"gpu_usable": False}),
+            patch.object(main, "_ollama_connection_status", return_value={"status": "missing"}),
+            patch.object(main, "model_exists", side_effect=lambda _base, spec: spec.key == main.NANO_STT_KEY),
+            patch.object(main, "save_analysis_upload") as save,
+        ):
+            status = self.client.get("/api/models/status").json()
+            response = self.client.post("/api/analyze", data={"mode": "real", "title": "legacy", "date": "2026-12-10"},
+                                        files={"file": ("fixture.wav", _pcm_wav_fixture(), "audio/wav")})
+
+        self.assertFalse(status["ready"])
+        self.assertTrue(status["nano_stt_ready"])
+        self.assertTrue(next(row for row in status["models"] if row["key"] == "stt_faster_whisper")["required"])
+        self.assertEqual(response.status_code, 409, response.text)
+        save.assert_not_called()
+
+    def test_legacy_nano_draft_recheck_requires_current_config(self) -> None:
+        config = main.normalize_app_config({"paths": {"temp_dir": "."}, "stt": {"language": "ko"}})
+        nano_config = copy.deepcopy(config)
+        main._prepare_nano_analysis_config(nano_config)
+        fingerprint = main._analysis_config_fingerprint(nano_config)
+        with (
+            patch.object(main, "load_config", return_value=config),
+            patch.object(main, "model_exists", return_value=True),
+            patch.object(main, "_load_job_state", side_effect=[
+                {"config_fingerprint": fingerprint}, {"config_fingerprint": "from-different-settings"},
+            ]),
+        ):
+            response = self.client.post("/api/analyze/draft-statuses", json={
+                "job_ids": ["matching-nano", "incompatible-nano"], "check_nano_resume": True,
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([draft["nano_resume_compatible"] for draft in response.json()["drafts"]], [True, False])
+
     def test_summary_readiness_from_status_distinguishes_stopped_runtime(self) -> None:
         config = main.normalize_app_config({"summary": {"enabled": True, "model": "gemma4:e2b"}})
         model_status = {
@@ -2141,17 +2305,18 @@ class AnalyzeApiTest(unittest.TestCase):
         self.assertTrue(status["managed_runtime_available"])
 
     def test_start_model_download_accepts_stt_only(self) -> None:
-        with patch.object(main, "_start_model_download", return_value={
-            "key": "stt_faster_whisper",
-            "active": True,
-            "status": "starting",
-            "message": "",
-        }) as start_download:
-            response = self.client.post("/api/models/download", json={"key": "stt_faster_whisper"})
+        for model_key in ("stt_faster_whisper", main.NANO_STT_KEY):
+            with self.subTest(model_key=model_key), patch.object(main, "_start_model_download", return_value={
+                "key": model_key,
+                "active": True,
+                "status": "starting",
+                "message": "",
+            }) as start_download:
+                response = self.client.post("/api/models/download", json={"key": model_key})
 
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["status"], "starting")
-        start_download.assert_called_once_with("stt_faster_whisper")
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["status"], "starting")
+                start_download.assert_called_once_with(model_key)
 
     def test_start_model_download_rejects_diarization(self) -> None:
         response = self.client.post("/api/models/download", json={"key": "diarization"})
@@ -2252,6 +2417,60 @@ class AnalyzeApiTest(unittest.TestCase):
             self.assertEqual(status["downloaded_bytes"], 1024)
             self.assertEqual(status["expected_bytes"], 2048)
             self.assertEqual(status["progress_percent"], 50.0)
+
+    def test_nano_requires_chat_template_and_generation_config(self) -> None:
+        from model_manager import path_has_model_payload
+
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = main.get_model_spec(main.NANO_STT_KEY)
+            target = Path(tmp) / "model"
+            for name in spec.marker_files:
+                path = target / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"x")
+            with patch.dict(MODEL_MARKER_MIN_BYTES[main.NANO_STT_KEY], {"model.safetensors": 1}):
+                self.assertTrue(path_has_model_payload(str(target), spec))
+                for name in ("chat_template.jinja", "generation_config.json", "tokenizer_config.json"):
+                    with self.subTest(name=name):
+                        path = target / name
+                        path.unlink()
+                        self.assertFalse(path_has_model_payload(str(target), spec))
+                        path.write_bytes(b"x")
+
+    def test_model_retry_removes_only_abandoned_transfer_before_checking_disk(self) -> None:
+        import base64
+        from filelock import FileLock
+        from model_download_worker import discard_abandoned_snapshot_transfers
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)
+            cache = target / ".cache" / "huggingface" / "download" / "alignment_tokenizer"
+            cache.mkdir(parents=True)
+            prefix = base64.urlsafe_b64encode(hashlib.sha1(b"tokenizer.json.metadata").digest()).decode()
+            abandoned = cache / f"{prefix}.etag.ab1200cd.incomplete"
+            legacy = cache / f"{prefix}.etag.incomplete"
+            model_file = target / "model.safetensors"
+            for path in (abandoned, legacy, model_file):
+                path.write_bytes(b"x")
+            with FileLock(cache / "tokenizer.json.lock"):
+                discard_abandoned_snapshot_transfers(str(target), ("alignment_tokenizer/tokenizer.json",))
+                self.assertTrue(abandoned.is_file(), "another downloader owns this file")
+            def preflight(_key, _path):
+                self.assertFalse(abandoned.exists())
+                self.assertTrue(legacy.is_file())
+                self.assertTrue(model_file.is_file())
+                return "space check"
+
+            key = main.NANO_STT_KEY
+            with (
+                patch.dict(main.MODEL_DOWNLOAD_STATUS, clear=True),
+                patch.object(main, "resolve_model_path", return_value=str(target)),
+                patch.object(main, "model_exists", return_value=False),
+                patch.object(main, "_model_download_preflight", side_effect=preflight),
+            ):
+                status = main._start_model_download(key)
+            self.assertEqual(status["status"], "failed")
+            self.assertFalse(status["can_resume"])
 
     def test_model_download_stop_marks_active_download_as_cancelling(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -3501,7 +3720,7 @@ class AnalyzeApiTest(unittest.TestCase):
             state = load_json_checkpoint(paths.state_path)
             self.assertEqual(state["last_progress"]["eta_seconds"], 123)
 
-    def test_analysis_heartbeat_preserves_null_eta_seconds_in_job_state(self) -> None:
+    def test_analysis_heartbeat_preserves_diarization_step_progress_in_job_state(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             job_id = "unit_heartbeat_null_eta"
             paths = build_job_checkpoint_paths(temp_dir, job_id)
@@ -3515,10 +3734,31 @@ class AnalyzeApiTest(unittest.TestCase):
                     "progress": 70,
                     "status": "processing",
                     "eta_seconds": None,
+                    "diarization_step_progress": {"completed": 25, "total": 100},
                 })
 
             state = load_json_checkpoint(paths.state_path)
             self.assertIsNone(state["last_progress"]["eta_seconds"])
+            self.assertEqual(state["last_progress"]["diarization_step_progress"], {"completed": 25, "total": 100})
+
+    def test_diarization_hook_limits_updates_without_delaying_step_boundaries(self) -> None:
+        updates = []
+        hook = _make_progress_hook(lambda message, step: updates.append((message, step)))
+
+        with patch("pipeline.diarize.time.monotonic", side_effect=[1.0, 1.4, 2.1, 2.2, 2.3]):
+            hook("segmentation", None, completed=0, total=100)
+            hook("segmentation", None, completed=10, total=100)
+            hook("segmentation", None, completed=50, total=100)
+            hook("segmentation", None, completed=100, total=100)
+            hook("embeddings", None, completed=0, total=50)
+            hook("embeddings", None)
+
+        self.assertEqual([step for _, step in updates], [
+            {"completed": 0, "total": 100}, {"completed": 50, "total": 100},
+            {"completed": 100, "total": 100}, {"completed": 0, "total": 50}, None,
+        ])
+        self.assertNotEqual(updates[2][0], updates[3][0])
+        self.assertNotEqual(updates[3][0], updates[4][0])
 
     def test_real_analysis_stream_sends_heartbeat_during_long_worker_gap(self) -> None:
         work_dir = self.enterContext(tempfile.TemporaryDirectory(prefix="analysis-heartbeat-"))
@@ -3708,6 +3948,40 @@ class AnalyzeApiTest(unittest.TestCase):
         self.assertIn("test_audio.wav", body)
 
     def test_real_analysis_stream_errors_after_stall_timeout(self) -> None:
+        body = self._transcription_timeout_stream(waiting=False)
+        self.assertIn("event: error", body)
+        self.assertIn("너무 오래", body)
+        self.assertIn("event: done", body)
+
+    def test_real_analysis_does_not_timeout_while_waiting_for_stt(self) -> None:
+        body = self._transcription_timeout_stream(waiting=True)
+        self.assertIn('"stage": "stt_waiting"', body)
+        self.assertIn("event: result", body)
+        self.assertNotIn("event: error", body)
+
+    def test_speech_waiter_can_retry_after_cancelled_native_owner_returns(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        gate = SpeechExecutionGate()
+        owner_cancelled = Event()
+        waiter_reported = Event()
+
+        def wait_for_speech():
+            with gate.claim(None, waiter_reported.set):
+                self.fail("waiter ran while cancelled native work still owned the slot")
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            with gate.claim(owner_cancelled, lambda: self.fail("initial owner waited")):
+                waiter = executor.submit(wait_for_speech)
+                self.assertTrue(waiter_reported.wait(timeout=2))
+                owner_cancelled.set()
+                with self.assertRaises(SpeechWorkerFinishingError):
+                    waiter.result(timeout=2)
+            with gate.claim(None, lambda: self.fail("slot was not released")):
+                pass
+
+    def _transcription_timeout_stream(self, *, waiting: bool) -> str:
         work_dir = self.enterContext(tempfile.TemporaryDirectory(prefix="analysis-stall-"))
         fake_config = {
             "paths": {
@@ -3723,7 +3997,10 @@ class AnalyzeApiTest(unittest.TestCase):
         def fake_process_audio_pipeline(upload_path, job_id, config, progress_callback, cancel_event=None):
             import time
 
-            progress_callback("Transcribing chunk 1/10...", 30)
+            if waiting:
+                progress_callback("Waiting for STT", 25, {"stage": "stt_waiting"})
+            else:
+                progress_callback("Transcribing chunk 1/10...", 30)
             time.sleep(0.2)
             return {
                 "job_id": job_id,
@@ -3747,8 +4024,10 @@ class AnalyzeApiTest(unittest.TestCase):
 
         with (
             patch("main.ANALYSIS_HEARTBEAT_SECONDS", 0.01),
-            patch("main.ANALYSIS_STALL_ERROR_SECONDS", 0.02),
-            patch("main.ANALYSIS_STALL_ERROR_SECONDS_TRANSCRIBE", 0.02),
+            patch("main.get_analysis_stall_timeout_seconds", side_effect=lambda progress: (
+                0.02 if progress.get("stage") == "stt_waiting"
+                or str(progress.get("message")).startswith("Transcribing chunk") else 5
+            )),
             patch("main.load_config", return_value=fake_config),
             patch("main.model_exists", return_value=True),
             patch("main.resolve_model_path", return_value="mock-model-path"),
@@ -3756,10 +4035,7 @@ class AnalyzeApiTest(unittest.TestCase):
         ):
             events = asyncio.run(collect_events())
 
-        body = "\n".join(events)
-        self.assertIn("event: error", body)
-        self.assertIn("너무 오래", body)
-        self.assertIn("event: done", body)
+        return "\n".join(events)
 
     def test_real_analysis_stream_rejects_duplicate_job_id_without_overwriting_registry(self) -> None:
         async def collect_events() -> list[str]:
@@ -4277,6 +4553,26 @@ class AnalyzeApiTest(unittest.TestCase):
                     self.assertEqual(saved.status_code, 200, saved.text)
                     self.assertEqual(saved.json()["stt_hotwords"], terms)
                 self.assertEqual(old_chunk.read_bytes(), old_bytes)
+
+    def test_nano_job_configuration_cannot_reuse_whisper_checkpoints(self) -> None:
+        whisper = normalize_stt_config({})
+        nano = copy.deepcopy(whisper)
+        nano["stt"]["device"] = "cuda"
+        main._prepare_nano_analysis_config(nano)
+        nano = normalize_stt_config(nano)
+        self.assertEqual(nano["stt"]["selected_model"], main.NANO_STT_MODEL)
+        self.assertEqual(nano["stt"]["device"], "cpu")
+        self.assertTrue(nano["paths"]["stt_model"].endswith(main.NANO_STT_MODEL))
+        self.assertTrue(main._analysis_compatible_config_fingerprints(whisper).isdisjoint(
+            main._analysis_compatible_config_fingerprints(nano)))
+
+    def test_nano_requested_without_model_rejects_before_upload(self) -> None:
+        with patch.object(main, "model_exists", return_value=False), patch.object(main, "save_analysis_upload") as save:
+            result = self.client.post("/api/analyze", data={"title": "Nano test", "date": "2026-12-10",
+                                      "stt_model": main.NANO_STT_MODEL},
+                                      files={"file": ("fixture.wav", _pcm_wav_fixture(), "audio/wav")})
+        self.assertEqual(result.status_code, 409, result.text)
+        save.assert_not_called()
 
     def test_analysis_config_fingerprint_ignores_summary_and_diarization_execution_policy(self) -> None:
         base_config = {
@@ -5685,6 +5981,12 @@ class AnalyzeApiTest(unittest.TestCase):
             progress_events.append((step, progress))
             progress_payloads.append((step, progress, extra or {}))
 
+        def fake_diarize(*_args, progress_callback):
+            progress_callback("참석자 음성 구간 찾는 중", {"completed": 20, "total": 100})
+            progress_callback("참석자 음성 구간 찾는 중", {"completed": 60, "total": 100})
+            progress_callback("같은 참석자의 음성 구간 묶는 중", None)
+            return []
+
         with tempfile.TemporaryDirectory() as work_dir:
             config = {
                 "paths": {
@@ -5712,7 +6014,7 @@ class AnalyzeApiTest(unittest.TestCase):
                     {"path": TEST_AUDIO_PATH, "offset": 1.0, "duration": 1.0, "index": 1},
                 ]),
                 patch("pipeline.transcribe.transcribe_audio", return_value=[{"start": 0.0, "end": 1.0, "text": "hello"}]),
-                patch("pipeline.diarize.diarize_audio", return_value=[]),
+                patch("pipeline.diarize.diarize_audio", side_effect=fake_diarize),
                 patch("pipeline.align_speakers.align_segments_with_speakers", side_effect=lambda segments, speakers: segments),
                 patch("pipeline.summarize.summarize_meeting", return_value={"overview": "요약"}),
                 patch.object(main, "_summary_model_readiness", return_value={"ready": True, "status": "ready", "message": ""}),
@@ -5725,6 +6027,15 @@ class AnalyzeApiTest(unittest.TestCase):
 
         self.assertIn(("음성 인식이 완료되었습니다. 후처리를 준비하고 있습니다.", 65), progress_events)
         self.assertIn(("Speaker Diarization & Alignment...", 70), progress_events)
+        diarization_steps = [payload for _, _, payload in progress_payloads if "diarization_step_progress" in payload]
+        self.assertEqual(
+            [(payload["stage"], payload["diarization_step_progress"]) for payload in diarization_steps],
+            [("diarization", {"completed": 20, "total": 100}),
+             ("diarization", {"completed": 60, "total": 100}), ("diarization", None)],
+        )
+        step_etas = [payload["eta_seconds"] for payload in diarization_steps]
+        self.assertTrue(all(isinstance(eta, int) and 0 < eta <= 60 for eta in step_etas))
+        self.assertEqual(step_etas, sorted(step_etas, reverse=True))
         self.assertIn(("Summarizing with Local LLM...", 85), progress_events)
         self.assertIn(("Saving results...", 95), progress_events)
         first_transcribe_payload = next(

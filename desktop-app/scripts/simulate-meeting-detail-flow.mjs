@@ -47,6 +47,7 @@ const topicSectionsRequested = new Promise(resolve => {
 let releaseDiarizationResponse = () => {};
 let diarizationStopRequested = false;
 let diarizationFinished = false;
+let diarizationAttemptId;
 const diarizationResponseDelay = new Promise(resolve => {
   releaseDiarizationResponse = () => {
     diarizationFinished = true;
@@ -61,6 +62,7 @@ const diarizationStopBodies = [];
 let releaseCancelDiarizationResponse = () => {};
 let cancelDiarizationStopRequested = false;
 let cancelDiarizationFinished = false;
+let cancelDiarizationAttemptId;
 const cancelDiarizationResponseDelay = new Promise(resolve => {
   releaseCancelDiarizationResponse = () => {
     cancelDiarizationFinished = true;
@@ -906,6 +908,7 @@ const installRoutes = async (page) => {
   });
 
   await page.route(`**/api/outputs/${jobId}/generate-diarization`, async route => {
+    diarizationAttemptId = route.request().postDataJSON().attempt_id;
     markDiarizationRequested();
     await diarizationResponseDelay;
     try {
@@ -930,6 +933,7 @@ const installRoutes = async (page) => {
       body: JSON.stringify({
         job_id: jobId,
         kind: 'diarization',
+        attempt_id: diarizationAttemptId,
         action,
         status: 'stopping',
         active: true,
@@ -943,24 +947,24 @@ const installRoutes = async (page) => {
   });
 
   await page.route(`**/api/outputs/${jobId}/generation-progress/diarization`, route => {
-    const active = diarizationStopRequested && !diarizationFinished;
+    const active = Boolean(diarizationAttemptId) && !diarizationFinished;
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
         job_id: jobId,
         kind: 'diarization',
-        progress: active ? 30 : 30,
-        message: active
-          ? '참석자 구분을 중지하고 있습니다. 원본 음성이 남아 있으면 이 회의록에서 다시 실행할 수 있습니다.'
-          : '참석자 구분을 멈췄습니다. 원본 음성이 남아 있으면 이 회의록에서 다시 실행할 수 있습니다.',
-        status: active ? 'stopping' : 'deferred',
+        attempt_id: diarizationAttemptId,
+        progress: 30,
+        message: active && !diarizationStopRequested ? '참석자 구분 중' : '참석자 구분을 멈췄습니다. 원본 음성이 남아 있으면 이 회의록에서 다시 실행할 수 있습니다.',
+        status: active ? (diarizationStopRequested ? 'stopping' : 'processing') : 'deferred',
         active,
       }),
     });
   });
 
   await page.route(`**/api/outputs/${cancelJobId}/generate-diarization`, async route => {
+    cancelDiarizationAttemptId = route.request().postDataJSON().attempt_id;
     markCancelDiarizationRequested();
     await cancelDiarizationResponseDelay;
     try {
@@ -993,6 +997,7 @@ const installRoutes = async (page) => {
       body: JSON.stringify({
         job_id: cancelJobId,
         kind: 'diarization',
+        attempt_id: cancelDiarizationAttemptId,
         action: stopBody.action ?? 'cancel',
         status: 'stopping',
         active: true,
@@ -1004,18 +1009,17 @@ const installRoutes = async (page) => {
   });
 
   await page.route(`**/api/outputs/${cancelJobId}/generation-progress/diarization`, route => {
-    const active = cancelDiarizationStopRequested && !cancelDiarizationFinished;
+    const active = Boolean(cancelDiarizationAttemptId) && !cancelDiarizationFinished;
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
         job_id: cancelJobId,
         kind: 'diarization',
-        progress: active ? 30 : 30,
-        message: active
-          ? '참석자 구분 실행을 취소하고 있습니다. 나중에 다시 실행할 수 있습니다.'
-          : '참석자 구분을 취소했습니다.',
-        status: active ? 'stopping' : 'cancelled',
+        attempt_id: cancelDiarizationAttemptId,
+        progress: 30,
+        message: active && !cancelDiarizationStopRequested ? '참석자 구분 중' : '참석자 구분을 취소했습니다.',
+        status: active ? (cancelDiarizationStopRequested ? 'stopping' : 'processing') : 'cancelled',
         active,
       }),
     });
@@ -2006,7 +2010,8 @@ const run = async () => {
     await cancelPanel.getByRole('button', { name: '취소' }).click();
     await page.getByText('참석자 구분 실행을 취소하고 있습니다. 나중에 다시 실행할 수 있습니다.').first().waitFor({ timeout: 10000 });
     releaseCancelDiarizationResponse();
-    assert.deepEqual(cancelDiarizationStopBodies, [{ action: 'cancel' }]);
+    assert.match(cancelDiarizationAttemptId, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(cancelDiarizationStopBodies, [{ action: 'cancel', attempt_id: cancelDiarizationAttemptId }]);
     const readCancelledRecord = () => page.evaluate(async ({ cancelMeetingId }) => {
       const request = indexedDB.open('MeetingHistoryDB', 2);
       const db = await new Promise((resolve, reject) => {
@@ -2108,7 +2113,8 @@ const run = async () => {
     await page.getByText('참석자 구분을 중지하고 있습니다. 원본 음성이 남아 있으면 이 회의록에서 다시 실행할 수 있습니다.').first().waitFor({ timeout: 10000 });
     assert.equal(await stopDiarizationButton.count(), 0, 'accepted stop requests cannot be submitted a second time');
     releaseDiarizationResponse();
-    assert.deepEqual(diarizationStopBodies, [{ action: 'defer' }]);
+    assert.match(diarizationAttemptId, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(diarizationStopBodies, [{ action: 'defer', attempt_id: diarizationAttemptId }]);
     const deferredRecord = await page.evaluate(async ({ meetingId }) => {
       const request = indexedDB.open('MeetingHistoryDB', 2);
       const db = await new Promise((resolve, reject) => {

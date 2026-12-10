@@ -15,7 +15,7 @@ export const requestMeetingOutputMutation = (
     meetingId: string,
     jobId: string,
     action: 'sync-record' | `generate-${string}`,
-    payload?: MeetingRecord & { topicTitle?: string },
+    payload?: MeetingRecord & { topicTitle?: string; attempt_id?: string },
     signal?: AbortSignal,
 ): Promise<Response> => {
     const unavailable = () => Response.json({ detail: '이 회의록은 삭제 중이거나 이미 삭제되었습니다.' }, { status: 409 });

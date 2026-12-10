@@ -22,6 +22,8 @@ import { MeetingDecisionList, type DecisionExcerpt } from './MeetingDecisionList
 import { MeetingDetailMenu } from './MeetingDetailMenu';
 import { formatSavedAnalysisNote } from './analysisMeetingPersistence';
 import { formatAnalysisDuration } from './analysisTimeEstimate';
+import { getDiarizationStepPercent } from './diarizationProgress';
+import { DiarizationRequestError, parseDiarizationTimestamp, useDiarizationGeneration, type DiarizationAttempt, type DiarizationStopAction } from './useDiarizationGeneration';
 import { MeetingScrollToTop } from './MeetingScrollToTop';
 import { MeetingParticipants } from './MeetingParticipants';
 import { KeyTermsDialog } from './KeyTermsDialog';
@@ -116,7 +118,6 @@ const MODEL_STATUS_PENDING_NOTE = '요약 준비 상태를 확인하고 있습�
 const REPORT_PREPARATION_NOTE = '요약 프로그램이 아직 준비되지 않았습니다. 잠시 후 생성을 다시 눌러 주세요.';
 
 type GenerationKind = 'diarization' | 'summary' | 'topicSections' | 'speakerContextSummaries' | 'meetingReport';
-type DiarizationStopAction = 'cancel' | 'defer';
 type TemplateDeleteTarget = {
     kind: 'context';
     id: string;
@@ -260,27 +261,6 @@ interface GenerateDiarizationResponse {
     export_error?: string | null;
 }
 
-interface GenerationProgressResponse {
-    active?: boolean;
-    progress?: number;
-    message?: string;
-    status?: 'idle' | 'processing' | 'completed' | 'failed' | string;
-    action?: DiarizationStopAction;
-    started_at?: string;
-    updated_at?: string;
-    eta_seconds?: number | null;
-    etaSeconds?: number | null;
-}
-
-interface StopDiarizationResponse {
-    accepted?: boolean;
-    active?: boolean;
-    running?: boolean;
-    status?: string;
-    action?: DiarizationStopAction;
-    message?: string;
-}
-
 interface SyncOutputRecordResponse {
     outputs?: MeetingRecord['outputFiles'];
     export_error?: string | null;
@@ -372,51 +352,15 @@ const decisionQuote = (source: string, index: number, match: string) => {
     };
 };
 
-const getFallbackDiarizationProgressPercent = (elapsedMs: number): number => {
-    if (elapsedMs <= 0) return 3;
-    const elapsedMinutes = elapsedMs / 60_000;
-    const easedProgress = 1 - Math.exp(-elapsedMinutes / 3);
-    return Math.min(92, Math.max(3, Math.round(8 + easedProgress * 84)));
-};
-
-const getDisplayedDiarizationProgressPercent = (
-    reportedProgress: number | null,
-    elapsedMs: number,
-): number => {
-    const fallbackProgress = getFallbackDiarizationProgressPercent(elapsedMs);
-    if (typeof reportedProgress !== 'number' || reportedProgress <= 0) {
-        return fallbackProgress;
-    }
-    if (reportedProgress <= 30) {
-        return Math.max(reportedProgress, Math.min(68, fallbackProgress));
-    }
-    return reportedProgress;
-};
-
 const formatDiarizationRemainingEstimate = (
-    elapsedMs: number,
-    progressPercent: number,
-    status?: string,
     backendEtaSeconds?: number | null,
     backendUpdatedAtMs?: number | null,
     nowMs: number = getCurrentTimeMs(),
 ): string => {
-    if (status === 'stopping') return '중지 중';
-    if (progressPercent >= 99) return '곧 완료';
-    if (typeof backendEtaSeconds === 'number' && backendEtaSeconds >= 0) {
-        const elapsedSinceBackendUpdateMs = backendUpdatedAtMs
-            ? Math.max(0, nowMs - backendUpdatedAtMs)
-            : 0;
-        const remainingMs = Math.max(0, (backendEtaSeconds * 1000) - elapsedSinceBackendUpdateMs);
-        if (remainingMs < 15_000) return progressPercent >= 70 ? '곧 완료' : '계산 중';
-        return `약 ${formatAnalysisDuration(remainingMs)}`;
-    }
-    if (elapsedMs < 5_000 || progressPercent < 10) return '측정 중';
-
-    const estimatedTotalMs = elapsedMs / (Math.max(1, progressPercent) / 100);
-    const remainingMs = Math.max(0, estimatedTotalMs - elapsedMs);
-    if (remainingMs < 15_000) return progressPercent >= 70 ? '곧 완료' : '계산 중';
-    return `약 ${formatAnalysisDuration(remainingMs)}`;
+    if (typeof backendEtaSeconds !== 'number' || backendEtaSeconds < 0) return '계산 중';
+    const elapsedSinceUpdateMs = backendUpdatedAtMs ? Math.max(0, nowMs - backendUpdatedAtMs) : 0;
+    const remainingMs = backendEtaSeconds * 1000 - elapsedSinceUpdateMs;
+    return remainingMs > 0 ? `약 ${formatAnalysisDuration(remainingMs)}` : '계산 중';
 };
 
 const formatDiarizationProgressMessage = (message: string): string => {
@@ -431,17 +375,7 @@ const formatDiarizationProgressMessage = (message: string): string => {
     return statusMap[normalized] || normalized || '참석자 구분 중';
 };
 
-const parseGenerationStartedAt = (value?: string): number | null => {
-    if (!value) return null;
-    const parsed = Date.parse(value);
-    return Number.isNaN(parsed) ? null : parsed;
-};
-
 const speakerToneCount = 6;
-
-interface GenerationRequestError extends Error {
-    detail?: string;
-}
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -1170,18 +1104,12 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const [generatingKind, setGeneratingKind] = useState<GenerationKind | null>(null);
     const [generationStartedAt, setGenerationStartedAt] = useState<{ meetingId: string; kind: GenerationKind; at: number } | null>(null);
     const [topicGenerationIntent, setTopicGenerationIntent] = useState<TopicGenerationRequestIntent | null>(null);
-    const [diarizationStartedAt, setDiarizationStartedAt] = useState<number | null>(null);
-    const [diarizationNow, setDiarizationNow] = useState(getCurrentTimeMs);
-    const [diarizationProgress, setDiarizationProgress] = useState<GenerationProgressResponse | null>(null);
-    const [diarizationProgressJobId, setDiarizationProgressJobId] = useState<string | null>(null);
-    const [isDiarizationStopConfirmOpen, setIsDiarizationStopConfirmOpen] = useState(false);
+    const [diarizationStopConfirmation, setDiarizationStopConfirmation] = useState<{ jobId: string; attempt: DiarizationAttempt } | null>(null);
     const diarizationProgressRegionRef = useRef<HTMLDivElement>(null);
     const diarizationFocusIntentRef = useRef<'stop' | 'choice' | null>(null);
     const diarizationPanelVisibleRef = useRef(false);
     const diarizationPanelFocusedRef = useRef(false);
     const meetingDetailTitleRef = useRef<HTMLHeadingElement>(null);
-    const [isStoppingDiarization, setIsStoppingDiarization] = useState(false);
-    const [stoppingDiarizationAction, setStoppingDiarizationAction] = useState<DiarizationStopAction | null>(null);
     const [customTopicTitle, setCustomTopicTitle] = useState('');
     const [selectedTopicKey, setSelectedTopicKey] = useState<string | null>(null);
     const [selectedSpeakerSummaryKey, setSelectedSpeakerSummaryKey] = useState<string>('all');
@@ -1237,10 +1165,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const meetingUpdateQueuesRef = useRef<Record<string, Promise<MeetingRecord>>>({});
     const hydratedMeetingIdRef = useRef<string | null>(null);
     const appDialog = useAppDialog();
-    const diarizationProgressJobIdRef = useRef<string | null>(null);
-    const diarizationAbortControllerRef = useRef<AbortController | null>(null);
-    const diarizationStopActionRef = useRef<DiarizationStopAction | null>(null);
-    const diarizationFailureToastKeyRef = useRef<string | null>(null);
     const topicSectionRefs = useRef<Record<string, HTMLElement | null>>({});
     const topicSectionsSectionRef = useRef<HTMLDivElement | null>(null);
     const speakerSummarySectionRef = useRef<HTMLDivElement | null>(null);
@@ -1416,7 +1340,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         setSelectedSpeakerSummaryKey('all');
         setCollapsedSpeakerSummaryKeys({});
         setIsSpeakerLabelPanelOpen(false);
-        setIsDiarizationStopConfirmOpen(false);
+        setDiarizationStopConfirmation(null);
     }, [selectedMeeting?.id]);
 
     // An editor opened before the deletion was saved would keep taking input while its 저장 sits in a locked bar,
@@ -1448,130 +1372,25 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         selectedMeetingRef.current = selectedMeeting;
     }, [selectedMeeting]);
 
-    useEffect(() => {
-        diarizationProgressJobIdRef.current = diarizationProgressJobId;
-    }, [diarizationProgressJobId]);
-
-    useEffect(() => {
-        if (generatingKind !== 'diarization' && !diarizationProgress?.active) return undefined;
-        setDiarizationNow(getCurrentTimeMs());
-        const timerId = window.setInterval(() => setDiarizationNow(getCurrentTimeMs()), 1000);
-        return () => window.clearInterval(timerId);
-    }, [diarizationProgress?.active, generatingKind]);
-
-    useEffect(() => {
-        if (!selectedMeeting?.jobId || selectedMeeting.diarizationApplied) return undefined;
-
-        let cancelled = false;
-        const jobId = selectedMeeting.jobId;
-        const loadDiarizationProgress = async () => {
-            try {
-                const response = await localEngineClient.request(`/api/outputs/${encodeURIComponent(jobId)}/generation-progress/diarization`);
-                if (!response.ok) return;
-                const payload = await response.json() as GenerationProgressResponse;
-                if (cancelled) return;
-                setDiarizationProgressJobId(jobId);
-                setDiarizationProgress(payload);
-                if (payload.active) {
-                    setDiarizationStartedAt(parseGenerationStartedAt(payload.started_at) ?? getCurrentTimeMs());
-                    return;
-                }
-                const terminalProgressStatuses = new Set(['completed', 'failed', 'deferred', 'cancelled', 'stopped']);
-                if (!payload.status || !terminalProgressStatuses.has(payload.status)) return;
-                const latestMeeting = await getMeetingById(selectedMeeting.id);
-                if (cancelled || latestMeeting?.analysisStatus !== 'diarization_in_progress') return;
-                const nextAnalysisStatus: MeetingRecord['analysisStatus'] = payload.status === 'failed'
-                    ? 'diarization_failed'
-                    : payload.status === 'completed'
-                        ? 'completed'
-                        : 'diarization_stopped';
-                // Change only the status inside the transaction so results saved after the read survive.
-                const reconciledMeeting = await modifyMeeting(selectedMeeting.id, latest => (
-                    latest.analysisStatus === 'diarization_in_progress'
-                        ? { ...latest, analysisStatus: nextAnalysisStatus }
-                        : latest
-                ));
-                if (cancelled) return;
-                selectedMeetingRef.current = reconciledMeeting;
-                setSelectedMeeting(current => current?.id === reconciledMeeting.id ? reconciledMeeting : current);
-                setRecords(current => {
-                    const nextRecords = current.map(record => record.id === reconciledMeeting.id ? reconciledMeeting : record);
-                    recordsRef.current = nextRecords;
-                    return nextRecords;
-                });
-            } catch {
-                // Older backends will simply keep the local elapsed-time fallback visible.
+    const diarization = useDiarizationGeneration({
+        selectedJobId: selectedMeeting?.diarizationApplied ? undefined : selectedMeeting?.jobId,
+        onFailure: (jobId, message) => {
+            showOperationToast('참석자 구분을 마치지 못했습니다.', 'error', { echo: true });
+            if (selectedMeetingRef.current?.jobId === jobId) {
+                showDetailError('meeting', toUserFacingError(message, '참석자 구분을 마치지 못했습니다.', { desktopApp: isTauriRuntime() }));
             }
-        };
-
-        void loadDiarizationProgress();
-        return () => {
-            cancelled = true;
-        };
-    }, [selectedMeeting?.diarizationApplied, selectedMeeting?.id, selectedMeeting?.jobId]);
-
-    useEffect(() => {
-        const jobId = diarizationProgressJobId;
-        const shouldPoll = Boolean(jobId && (generatingKind === 'diarization' || diarizationProgress?.active));
-        if (!jobId || !shouldPoll) return undefined;
-
-        let cancelled = false;
-        let inFlight = false;
-        const loadDiarizationProgress = async () => {
-            if (inFlight) return;
-            inFlight = true;
-            try {
-                const response = await localEngineClient.request(`/api/outputs/${encodeURIComponent(jobId)}/generation-progress/diarization`);
-                if (!response.ok) return;
-                const payload = await response.json() as GenerationProgressResponse;
-                if (cancelled) return;
-                const startedAt = parseGenerationStartedAt(payload.started_at);
-                if (startedAt) {
-                    setDiarizationStartedAt(current => current ?? startedAt);
-                }
-                setDiarizationProgress(current => {
-                    const currentProgress = typeof current?.progress === 'number' ? current.progress : 0;
-                    const nextProgress = typeof payload.progress === 'number' ? payload.progress : currentProgress;
-                    if (payload.active && nextProgress < currentProgress) {
-                        return current;
-                    }
-                    return {
-                        ...payload,
-                        progress: nextProgress,
-                        action: payload.action ?? current?.action,
-                    };
-                });
-                if (payload.status === 'failed') {
-                    const failureKey = `${jobId}:${payload.updated_at ?? payload.message ?? 'failed'}`;
-                    if (diarizationFailureToastKeyRef.current !== failureKey) {
-                        diarizationFailureToastKeyRef.current = failureKey;
-                        // Short toast for someone scrolled away; the cause stays beside 처리 상태.
-                        showOperationToast('참석자 구분을 마치지 못했습니다.', 'error', { echo: true });
-                        if (selectedMeetingRef.current?.jobId === jobId) {
-                            showDetailError('meeting', toUserFacingError(
-                                payload.message,
-                                '참석자 구분을 마치지 못했습니다.',
-                                { desktopApp: isTauriRuntime() },
-                            ));
-                        }
-                    }
-                }
-            } catch {
-                // Older backends will simply keep the local elapsed-time fallback visible.
-            } finally {
-                inFlight = false;
-            }
-        };
-
-        void loadDiarizationProgress();
-        const timerId = window.setInterval(() => {
-            void loadDiarizationProgress();
-        }, 1500);
-        return () => {
-            cancelled = true;
-            window.clearInterval(timerId);
-        };
-    }, [diarizationProgress?.active, diarizationProgressJobId, generatingKind, showDetailError, showOperationToast]);
+        },
+        onTerminalStatus: async (jobId, status, isCurrent) => {
+            const meeting = selectedMeetingRef.current;
+            if (meeting?.jobId !== jobId || meeting.analysisStatus !== 'diarization_in_progress') return;
+            const analysisStatus = status === 'failed' ? 'diarization_failed' : status === 'completed' ? 'completed' : 'diarization_stopped';
+            await updateSelectedMeeting(latest => (
+                isCurrent() && latest.jobId === jobId && latest.analysisStatus === 'diarization_in_progress'
+                    ? { analysisStatus }
+                    : {}
+            ), meeting.id);
+        },
+    });
 
     useEffect(() => {
         if (!noticeToast) return undefined;
@@ -2229,58 +2048,24 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         }
 
         const targetMeeting = selectedMeeting;
-        const targetJobId = selectedMeeting.jobId;
-        const abortController = new AbortController();
         try {
             clearDetailError();
             setNoticeMessage('');
             setOperationToast(null);
-            setIsDiarizationStopConfirmOpen(false);
-            diarizationStopActionRef.current = null;
-            diarizationFailureToastKeyRef.current = null;
-            diarizationAbortControllerRef.current = abortController;
-            const startedAt = getCurrentTimeMs();
-            setDiarizationStartedAt(startedAt);
-            setDiarizationNow(startedAt);
-            diarizationProgressJobIdRef.current = targetJobId;
-            setDiarizationProgressJobId(targetJobId);
-            setDiarizationProgress({
-                active: true,
-                progress: 0,
-                message: '참석자 구분 준비 중',
-                status: 'processing',
-            });
+            setDiarizationStopConfirmation(null);
             diarizationFocusIntentRef.current = 'stop';
             setGeneratingKind('diarization');
-            const response = await requestMeetingOutputMutation(
-                targetMeeting.id, targetJobId, 'generate-diarization', targetMeeting, abortController.signal,
-            );
-            if (!response.ok) {
-                const errorInfo = await getGenerationErrorInfo(response, '참석자 구분을 실행하지 못했습니다.');
-                const requestError = new Error(errorInfo.message) as GenerationRequestError;
-                requestError.detail = errorInfo.detail;
-                throw requestError;
-            }
-
-            const data = await response.json() as GenerateDiarizationResponse;
-            const elapsedMs = getCurrentTimeMs() - startedAt;
-            if (diarizationProgressJobIdRef.current === targetJobId) {
-                setDiarizationNow(getCurrentTimeMs());
-                setDiarizationProgress({
-                    active: false,
-                    progress: 100,
-                    message: '참석자 구분 완료',
-                    status: 'completed',
-                });
-            }
-            await updateSelectedMeeting(currentMeeting => ({
+            const completed = await diarization.start<GenerateDiarizationResponse>(targetMeeting);
+            if (!completed) return;
+            const { data, elapsedMs } = completed;
+            await updateSelectedMeeting(currentMeeting => !completed.isCurrent() || currentMeeting.jobId !== targetMeeting.jobId ? {} : ({
                 segments: data.segments ?? currentMeeting.segments,
                 displaySegments: data.displaySegments ?? data.display_segments ?? currentMeeting.displaySegments,
                 diarizationApplied: data.diarizationApplied ?? data.diarization_applied ?? true,
                 analysisStageElapsedMs: {
                     ...currentMeeting.analysisStageElapsedMs,
                     ...data.stage_elapsed_ms,
-                    diarization: data.stage_elapsed_ms?.diarization ?? Math.max(0, elapsedMs),
+                    diarization: data.stage_elapsed_ms?.diarization ?? elapsedMs,
                 },
                 diarizationRequested: data.diarizationRequested ?? data.diarization_requested ?? true,
                 diarizationSkipped: data.diarizationSkipped ?? data.diarization_skipped ?? false,
@@ -2298,33 +2083,15 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 },
                 outputFiles: data.outputs ?? currentMeeting.outputFiles,
             }), targetMeeting.id);
-            if (currentSelectedMeetingIdRef.current === targetMeeting.id) {
+            if (completed.isCurrent() && currentSelectedMeetingIdRef.current === targetMeeting.id) {
                 setDetailTab('script');
                 setNoticeMessage(data.export_error || '참석자 구분을 완료했습니다.');
             }
         } catch (error) {
-            const isAbortError = error instanceof DOMException
-                ? error.name === 'AbortError'
-                : error instanceof Error && error.name === 'AbortError';
-            if (isAbortError && diarizationStopActionRef.current) {
-                return;
-            }
-                const message = describeFailure(error, '참석자 구분을 실행하지 못했습니다.');
-                const detail = error instanceof Error ? (error as GenerationRequestError).detail : undefined;
-            if (diarizationProgressJobIdRef.current === targetJobId) {
-                setDiarizationNow(getCurrentTimeMs());
-                if (detail === 'audio_required_for_diarization') {
-                    if (currentSelectedMeetingIdRef.current === targetMeeting.id) markAudioMissing();
-                }
-                setDiarizationProgress(current => ({
-                    ...(current ?? {}),
-                    active: false,
-                    message,
-                    status: 'failed',
-                }));
-                // The reason is saved under 처리 상태 or shown on the line below it.
-                showOperationToast('참석자 구분을 마치지 못했습니다.', 'error', { echo: true });
-            }
+            const message = describeFailure(error, '참석자 구분을 실행하지 못했습니다.');
+            const failure = error instanceof DiarizationRequestError ? error : undefined;
+            const detail = failure?.detail;
+            if (failure?.isCurrent?.() === false) return;
             const skipReasonByDetail: Record<string, string> = {
                 audio_required_for_diarization: 'source_not_preserved',
                 diarization_resource_limit: 'resource_limit',
@@ -2334,7 +2101,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             const skipReason = detail ? skipReasonByDetail[detail] : undefined;
             if (skipReason === 'model_not_ready') recheckDiarizationModel();
             if (skipReason) {
-                await updateSelectedMeeting(() => ({
+                await updateSelectedMeeting(latest => failure?.isCurrent?.() === false || latest.jobId !== targetMeeting.jobId ? {} : ({
                     diarizationApplied: false,
                     diarizationRequested: true,
                     diarizationSkipped: true,
@@ -2344,103 +2111,63 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     diarizationDeferMessage: '',
                 }), targetMeeting.id);
             }
-            if (currentSelectedMeetingIdRef.current === targetMeeting.id) {
+            if (failure?.isCurrent?.() !== false && currentSelectedMeetingIdRef.current === targetMeeting.id) {
+                if (detail === 'audio_required_for_diarization') markAudioMissing();
+                showOperationToast('참석자 구분을 마치지 못했습니다.', 'error', { echo: true });
                 setNoticeMessage('');
-                // A known reason is saved as the meeting's 참석자 구분 note under 처리 상태; do not say it twice.
                 if (skipReason) clearDetailError();
                 else showDetailError('meeting', message);
             }
         } finally {
-            if (diarizationAbortControllerRef.current === abortController) {
-                diarizationAbortControllerRef.current = null;
-            }
-            diarizationStopActionRef.current = null;
-            setGeneratingKind(null);
+            setGeneratingKind(current => current === 'diarization' ? null : current);
         }
     };
 
     const handleOpenDiarizationStopConfirm = () => {
+        if (!selectedMeeting?.jobId || !diarization.attempt || !diarization.progress?.active) return;
         diarizationFocusIntentRef.current = 'choice';
-        setIsDiarizationStopConfirmOpen(true);
+        setDiarizationStopConfirmation({ jobId: selectedMeeting.jobId, attempt: diarization.attempt });
         setNoticeMessage('');
         clearDetailError();
     };
 
     const handleStopDiarization = async (action: DiarizationStopAction) => {
         const targetMeeting = selectedMeetingRef.current;
-        const targetJobId = diarizationProgressJobIdRef.current ?? targetMeeting?.jobId;
-        if (!targetMeeting || !targetJobId) return;
-
-        const finalMessage = action === 'defer'
-            ? '참석자 구분을 중지하고 있습니다. 원본 음성이 남아 있으면 이 회의록에서 다시 실행할 수 있습니다.'
-            : '참석자 구분 실행을 취소하고 있습니다. 나중에 다시 실행할 수 있습니다.';
+        const targetJobId = targetMeeting?.jobId;
+        const confirmation = diarizationStopConfirmation;
+        if (!targetJobId || confirmation?.jobId !== targetJobId) return;
 
         try {
-            setIsStoppingDiarization(true);
-            setStoppingDiarizationAction(action);
             clearDetailError();
-            diarizationStopActionRef.current = action;
-            const response = await localEngineClient.request(`/api/outputs/${encodeURIComponent(targetJobId)}/generation-stop/diarization`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action }),
-            });
-            if (!response.ok) throw new Error(await getGenerationErrorMessage(response, '참석자 구분을 중지하지 못했습니다.'));
-            const data = await response.json() as StopDiarizationResponse;
-
-            if (data.accepted === false) {
-                setIsDiarizationStopConfirmOpen(false);
-                setDiarizationNow(getCurrentTimeMs());
-                setDiarizationProgress(current => ({
-                    ...(current ?? {}),
-                    active: false,
-                    progress: current?.progress ?? 0,
-                    message: data.message || '진행 중인 참석자 구분이 없습니다.',
-                    status: data.status || 'idle',
-                }));
-                await updateSelectedMeeting({ analysisStatus: 'diarization_stopped' }, targetMeeting.id);
-                if (currentSelectedMeetingIdRef.current === targetMeeting.id) {
-                    setNoticeMessage(data.message || '진행 중인 참석자 구분이 없습니다.');
-                }
+            const result = await diarization.stop(targetJobId, confirmation.attempt, action);
+            setDiarizationStopConfirmation(current => current === confirmation ? null : current);
+            if (!result?.isCurrent()) return;
+            if (result.accepted === false) {
+                if (currentSelectedMeetingIdRef.current === targetMeeting.id) setNoticeMessage(result.message ?? '');
                 return;
             }
 
-            diarizationAbortControllerRef.current?.abort();
-            setIsDiarizationStopConfirmOpen(false);
-            setDiarizationNow(getCurrentTimeMs());
-            setDiarizationProgress(current => ({
-                ...(current ?? {}),
-                active: data.active ?? true,
-                progress: current?.progress ?? 0,
-                action: data.action ?? action,
-                message: data.message || finalMessage,
-                status: data.status || 'stopping',
-            }));
-            await updateSelectedMeeting(currentMeeting => ({
+            const deferred = (result.action ?? action) === 'defer';
+            await updateSelectedMeeting(currentMeeting => !result.isCurrent() || currentMeeting.jobId !== targetJobId || currentMeeting.diarizationApplied ? {} : ({
                 diarizationApplied: false,
                 diarizationRequested: true,
                 diarizationSkipped: false,
-                diarizationDeferred: action === 'defer',
+                diarizationDeferred: deferred,
                 diarizationSkipMessage: '',
                 diarizationSkipReason: '',
-                diarizationDeferMessage: action === 'defer' ? '원본 음성이 남아 있으면 참석자 구분은 나중에 이 회의록에서 다시 실행할 수 있습니다.' : '',
+                diarizationDeferMessage: deferred ? '원본 음성이 남아 있으면 참석자 구분은 나중에 이 회의록에서 다시 실행할 수 있습니다.' : '',
                 speakerContextSummaries: [],
                 participantSummaries: [],
                 generationStatus: normalizeGenerationStatus(currentMeeting.generationStatus, { speakerContextSummaries: 'not_started' }),
             }), targetMeeting.id);
-            if (currentSelectedMeetingIdRef.current === targetMeeting.id) {
-                showOperationToast(data.message || finalMessage, 'warning');
+            if (result.isCurrent() && currentSelectedMeetingIdRef.current === targetMeeting.id && result.message) {
+                showOperationToast(result.message, 'warning');
             }
         } catch (error) {
-            diarizationStopActionRef.current = null;
             if (currentSelectedMeetingIdRef.current === targetMeeting.id) {
                 setNoticeMessage('');
                 showDetailError('meeting', describeFailure(error, '참석자 구분을 중지하지 못했습니다.'));
             }
-        } finally {
-            setIsStoppingDiarization(false);
-            setStoppingDiarizationAction(null);
-            setGeneratingKind(current => current === 'diarization' ? null : current);
         }
     };
 
@@ -2588,19 +2315,15 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const transcriptLooksSingleSpeaker = hasTranscriptData && transcriptSpeakerCount === 1;
     const summarySkippedForDeferredAnalysis = summaryGenerationStatus === 'skipped'
         && Boolean(selectedMeeting?.summary?.includes('정리는 회의 기록에서 별도로 실행'));
-    const diarizationProgressMatchesSelected = Boolean(
-        selectedMeeting?.jobId
-        && diarizationProgressJobId === selectedMeeting.jobId,
-    );
-    const diarizationIsRunning = Boolean(
-        selectedMeeting?.analysisStatus === 'diarization_in_progress'
-        || (
-            diarizationProgressMatchesSelected
-            && (generatingKind === 'diarization' || diarizationProgress?.active)
-        ),
-    );
-    const diarizationStopRequested = Boolean(diarizationIsRunning && diarizationProgress?.status === 'stopping');
-    const diarizationStopAction = stoppingDiarizationAction ?? diarizationProgress?.action;
+    const selectedDiarizationProgress = diarization.progress;
+    const isDiarizationStopConfirmOpen = Boolean(diarizationStopConfirmation
+        && diarizationStopConfirmation.jobId === selectedMeeting?.jobId && diarizationStopConfirmation.attempt === diarization.attempt);
+    const stoppingDiarizationAction = diarization.stoppingAction;
+    const isStoppingDiarization = Boolean(stoppingDiarizationAction);
+    const diarizationCanStop = Boolean(selectedDiarizationProgress?.active);
+    const diarizationIsRunning = selectedMeeting?.analysisStatus === 'diarization_in_progress' || diarizationCanStop;
+    const diarizationStopRequested = Boolean(diarizationCanStop && selectedDiarizationProgress?.status === 'stopping');
+    const diarizationStopAction = stoppingDiarizationAction ?? selectedDiarizationProgress?.action;
     const diarizationStopLabel = diarizationStopAction === 'cancel' ? '취소 중' : '중지 중';
     const diarizationApplied = selectedMeeting?.diarizationApplied;
     const diarizationCanRetryAfterSkip = selectedMeeting?.diarizationSkipReason === 'runtime_error'
@@ -2672,7 +2395,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         if (selectedMeeting?.analysisStatus === 'diarization_failed') {
             return '참석자 구분 중 오류가 발생했습니다. 대화록은 저장되어 있습니다.';
         }
-        if (diarizationRetryable && selectedMeeting?.diarizationSkipMessage) {
+        if ((diarizationRetryable || selectedMeeting?.diarizationSkipReason === 'source_not_preserved') && selectedMeeting?.diarizationSkipMessage) {
             return toParticipantCopy(selectedMeeting.diarizationSkipMessage);
         }
         if (diarizationNeedsSourceAudio && transcriptLooksSingleSpeaker) {
@@ -3576,7 +3299,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     }, [hasUnsavedDraftChanges]);
 
     useEffect(() => {
-        const active = Boolean(generatingKind || diarizationProgress?.active);
+        const active = Boolean(generatingKind || diarization.hasActiveAttempt);
         window.dispatchEvent(new CustomEvent('backend-task:state', {
             detail: { source: 'meeting-history-generation', active },
         }));
@@ -3585,7 +3308,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 detail: { source: 'meeting-history-generation', active: false },
             }));
         };
-    }, [diarizationProgress?.active, generatingKind]);
+    }, [diarization.hasActiveAttempt, generatingKind]);
 
     useEffect(() => {
         if (isTauriRuntime()) return;
@@ -3973,37 +3696,22 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             diarizationFocusIntentRef.current = null;
         }
         diarizationPanelVisibleRef.current = showDiarizationProgress;
-    }, [showDiarizationProgress, isDiarizationStopConfirmOpen]);
-    const diarizationElapsedMs = showDiarizationProgress && diarizationStartedAt
-        ? Math.max(0, diarizationNow - diarizationStartedAt)
-        : 0;
-    const reportedDiarizationProgress = typeof diarizationProgress?.progress === 'number'
-        ? diarizationProgress.progress
-        : null;
-    const diarizationProgressPercent = showDiarizationProgress
-        ? Math.min(100, Math.max(
-            0,
-            getDisplayedDiarizationProgressPercent(reportedDiarizationProgress, diarizationElapsedMs),
-        ))
-        : 0;
-    const diarizationProgressIsEstimated = showDiarizationProgress
-        && (typeof reportedDiarizationProgress !== 'number' || reportedDiarizationProgress <= 30);
+    }, [showDiarizationProgress, diarizationCanStop, isDiarizationStopConfirmOpen]);
+    const diarizationElapsedMs = diarization.elapsedMs;
+    const diarizationStepPercent = diarizationStopRequested ? null : getDiarizationStepPercent(selectedDiarizationProgress?.diarization_step_progress);
     const diarizationProgressMessage = formatDiarizationProgressMessage(
-        diarizationProgress?.message || (diarizationStopRequested ? '참석자 구분 중지 중' : '참석자 구분 중'),
+        selectedDiarizationProgress?.message || (diarizationStopRequested ? '참석자 구분 중지 중' : '참석자 구분 중'),
     );
-    const backendDiarizationEtaSeconds = typeof diarizationProgress?.eta_seconds === 'number'
-        ? diarizationProgress.eta_seconds
-        : typeof diarizationProgress?.etaSeconds === 'number'
-            ? diarizationProgress.etaSeconds
+    const backendDiarizationEtaSeconds = typeof selectedDiarizationProgress?.eta_seconds === 'number'
+        ? selectedDiarizationProgress.eta_seconds
+        : typeof selectedDiarizationProgress?.etaSeconds === 'number'
+            ? selectedDiarizationProgress.etaSeconds
             : null;
-    const backendDiarizationUpdatedAtMs = parseGenerationStartedAt(diarizationProgress?.updated_at);
+    const backendDiarizationUpdatedAtMs = parseDiarizationTimestamp(selectedDiarizationProgress?.updated_at);
     const diarizationRemainingEstimate = formatDiarizationRemainingEstimate(
-        diarizationElapsedMs,
-        diarizationProgressPercent,
-        diarizationProgress?.status,
         backendDiarizationEtaSeconds,
         backendDiarizationUpdatedAtMs,
-        diarizationNow,
+        diarization.now,
     );
     const effectiveDiarizationRemainingEstimate = diarizationStopRequested
         ? diarizationStopLabel
@@ -4026,18 +3734,19 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 </div>
                 <div className="writer-analysis-timing" aria-hidden="true">
                     <span>경과 {formatAnalysisDuration(diarizationElapsedMs)}</span>
-                    <span>{diarizationProgressIsEstimated ? '추정 ' : ''}{Math.round(diarizationProgressPercent)}%</span>
-                    <span>{diarizationProgressIsEstimated ? '추정 남은 시간' : '예상 남은 시간'} {effectiveDiarizationRemainingEstimate}</span>
+                    {diarizationStepPercent !== null && <span>단계 {diarizationStepPercent}%</span>}
+                    <span>예상 남은 시간 {effectiveDiarizationRemainingEstimate}</span>
                 </div>
                 <ProgressBar
-                    value={diarizationProgressPercent}
+                    value={diarizationStepPercent ?? 0}
+                    indeterminate={diarizationStepPercent === null}
                     size="sm"
-                    tone={diarizationProgress?.status === 'failed' ? 'error' : 'primary'}
+                    tone={selectedDiarizationProgress?.status === 'failed' ? 'error' : 'primary'}
                     className="writer-analysis-bar"
-                    label={diarizationProgressIsEstimated ? '참석자 구분 추정 진행률' : '참석자 구분 진행률'}
+                    label="참석자 구분 단계 진행률"
                 />
                 <div className="writer-analysis-control">
-                    {!isDiarizationStopConfirmOpen && !diarizationStopRequested && (
+                    {diarizationCanStop && !isDiarizationStopConfirmOpen && !diarizationStopRequested && (
                         <Button
                             variant="ghost"
                             className="writer-analysis-stop-button"
@@ -4056,7 +3765,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     )}
                 </div>
             </div>
-            {isDiarizationStopConfirmOpen && (
+            {diarizationCanStop && isDiarizationStopConfirmOpen && (
                 <div className="diarization-stop-panel" role="group" aria-label="참석자 구분 중지 또는 취소 방식 선택">
                     <div className="min-w-0 flex-1">
                         <div className="text-sm font-semibold text-foreground">참석자 구분을 어떻게 처리할까요?</div>
@@ -4085,7 +3794,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                         </Button>
                         <Button
                             variant="primary"
-                            onClick={() => { diarizationFocusIntentRef.current = 'stop'; setIsDiarizationStopConfirmOpen(false); }}
+                            onClick={() => { diarizationFocusIntentRef.current = 'stop'; setDiarizationStopConfirmation(null); }}
                             disabled={isStoppingDiarization}
                         >
                             계속

@@ -10,6 +10,7 @@ export interface ProgressBarProps {
     className?: string;
     label?: string;
     decorative?: boolean;
+    indeterminate?: boolean;
 }
 
 const toneClasses: Record<ProgressTone, string> = {
@@ -30,6 +31,7 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
     className = '',
     label = '진행률',
     decorative = false,
+    indeterminate = false,
 }) => {
     const progress = Math.min(100, Math.max(0, value || 0));
 
@@ -43,12 +45,12 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
                     'aria-label': label,
                     'aria-valuemin': 0,
                     'aria-valuemax': 100,
-                    'aria-valuenow': progress,
+                    'aria-valuenow': indeterminate ? undefined : progress,
                 })}
         >
             <div
-                className={`progress-fill ${sizeClasses[size]} ${toneClasses[tone]}`}
-                style={{ width: `${progress}%` }}
+                className={`progress-fill ${sizeClasses[size]} ${toneClasses[tone]}${indeterminate ? ' animate-pulse motion-reduce:animate-none' : ''}`}
+                style={{ width: indeterminate ? '40%' : `${progress}%` }}
             />
         </div>
     );

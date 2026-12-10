@@ -327,7 +327,7 @@ export const App: React.FC = () => {
 
     useEffect(() => {
         const handleMeetingsUpdated = async (event: Event) => {
-            const detail = (event as CustomEvent<{ id?: string; openHistory?: boolean; detailTab?: MeetingDetailTab }>).detail;
+            const detail = (event as CustomEvent<{ id?: string; openHistory?: boolean; detailTab?: MeetingDetailTab; focusHeading?: boolean }>).detail;
             if (!detail?.id || !detail.openHistory) return;
             const changesWorkSurface = activeTab !== 'history' || detail.id !== selectedMeetingId;
             if (changesWorkSurface) {
@@ -337,6 +337,7 @@ export const App: React.FC = () => {
             setMeetingDetailOpenRequest({
                 meetingId: detail.id,
                 detailTab: detail.detailTab ?? 'script',
+                focusHeading: detail.focusHeading,
             });
             setSelectedMeetingId(detail.id);
             setActiveTab('history');

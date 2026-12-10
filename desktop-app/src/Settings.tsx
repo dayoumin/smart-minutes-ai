@@ -153,10 +153,11 @@ interface SettingsProps {
 
 export type SettingsTab = 'general' | 'models';
 /** Where a writer shortcut lands inside 일반: 문제 해결 (재시작), 분석 장치, or 참석자 구분 실행. */
-export type SettingsSection = 'troubleshooting' | 'device' | 'diarization' | 'meeting-cleanup' | 'speech-model' | 'summary-model' | 'summary-model-download';
+export type SettingsSection = 'troubleshooting' | 'device' | 'diarization' | 'meeting-cleanup' | 'speech-model' | 'nano-model' | 'summary-model' | 'summary-model-download';
 
 const getUserModelLabel = (model: ModelStatus): string => {
     if (model.key === 'stt_faster_whisper') return '음성 인식 모델';
+    if (model.key === 'stt_cohere_nano') return 'Transcribe 2 Nano';
     if (model.key === 'diarization') return '참석자 구분 모델';
     if (model.key === 'llm') return '회의 요약';
     return model.label;
@@ -471,14 +472,16 @@ export const Settings: React.FC<SettingsProps> = ({
         if (!initialSection || initialSection === 'meeting-cleanup' || initialSectionHandledRef.current) return undefined;
         // Analysis controls only exist once settings have loaded; 재시작 is there from the start.
         if (initialSection !== 'troubleshooting' && (!settings || isRestartingBackend)) return undefined;
+        if (initialSection === 'nano-model' && !models && !modelStatusErrorMessage) return undefined;
         let focusFrame = 0;
         const frame = window.requestAnimationFrame(() => {
             // Mark done only once it runs: StrictMode's mount-unmount-mount cancels the first frame.
             const opensSummaryModels = initialSection === 'summary-model' || initialSection === 'summary-model-download';
+            const opensSpeechModels = initialSection === 'speech-model' || initialSection === 'nano-model';
             const sectionId = initialSection === 'device'
                 ? 'settings-analysis-device'
                 : initialSection === 'diarization' ? 'settings-analysis-diarization'
-                    : initialSection === 'speech-model' ? 'settings-analysis-models'
+                    : opensSpeechModels ? 'settings-analysis-models'
                         : opensSummaryModels ? 'settings-summary-models' : 'settings-troubleshooting';
             const section = document.getElementById(sectionId);
             section?.scrollIntoView({ block: 'center' });
@@ -487,7 +490,9 @@ export const Settings: React.FC<SettingsProps> = ({
                 const target = initialSection === 'device'
                     ? deviceSelectRef.current
                     : initialSection === 'diarization' ? diarizationToggleRef.current
-                        : initialSection === 'speech-model' || opensSummaryModels ? section
+                        : initialSection === 'nano-model'
+                            ? section?.querySelector<HTMLButtonElement>('[data-model-download-action="stt_cohere_nano"]:not(:disabled)') ?? section
+                        : opensSpeechModels || opensSummaryModels ? section
                             : isTauriRuntime() ? restartButtonRef.current : connectionHelpRef.current;
                 if (target && !target.matches(':disabled')) {
                     target.focus({ preventScroll: true });
@@ -500,7 +505,7 @@ export const Settings: React.FC<SettingsProps> = ({
             window.cancelAnimationFrame(frame);
             window.cancelAnimationFrame(focusFrame);
         };
-    }, [highlightSetting, initialSection, isRestartingBackend, settings]);
+    }, [highlightSetting, initialSection, isRestartingBackend, models, modelStatusErrorMessage, settings]);
 
     useEffect(() => {
         const previouslyFocusedElement = previouslyFocusedElementRef.current;
@@ -529,7 +534,7 @@ export const Settings: React.FC<SettingsProps> = ({
 
     const analysisModels = useMemo(
         () => (models?.models || []).filter(
-            model => model.key === 'stt_faster_whisper',
+            model => model.key === 'stt_faster_whisper' || model.key === 'stt_cohere_nano',
         ),
         [models],
     );
@@ -778,9 +783,9 @@ export const Settings: React.FC<SettingsProps> = ({
     }, [apiBase, loadModelsStatus]);
 
     const updateModelDownloadStatus = useCallback((status: ModelDownloadStatus) => {
-        if (status.key === 'stt_faster_whisper' && status.status === 'completed') {
+        if ((status.key === 'stt_faster_whisper' || status.key === 'stt_cohere_nano') && status.status === 'completed') {
             const focused = document.activeElement;
-            if (focused instanceof HTMLButtonElement && focused.hasAttribute('data-model-download-action')) {
+            if (focused instanceof HTMLButtonElement && focused.dataset.modelDownloadAction === status.key) {
                 focused.closest<HTMLElement>('#settings-analysis-models')?.focus({ preventScroll: true });
             }
         }
@@ -1360,7 +1365,7 @@ export const Settings: React.FC<SettingsProps> = ({
                 const status = await response.json() as ModelDownloadStatus;
                 if (!mountedRef.current || modelDownloadRequestIdsRef.current[model.key] !== observedRequestId) return;
                 if (!status.active) {
-                    if (status.status === 'failed' || (status.status === 'cancelled' && status.can_resume)) {
+                    if (status.status === 'failed' || status.status === 'cancelled') {
                         setModelDownloads(previous => (previous[model.key] ? previous : { ...previous, [model.key]: status }));
                     }
                     return;
@@ -2105,13 +2110,15 @@ export const Settings: React.FC<SettingsProps> = ({
         const status = modelDownloads[model.key];
         const active = Boolean(status?.active);
         const stopping = status?.status === 'cancelling';
+        const downloadLabel = status?.can_resume ? '이어받기'
+            : status?.status === 'cancelled' || status?.status === 'failed' ? '다시 받기' : '받기';
         if (model.downloadable || active) return (
-            <Button variant="outline" className="h-8 shrink-0 px-3 text-xs" data-model-download-action
-                aria-label={`${getUserModelLabel(model)} ${active ? '중지' : status?.can_resume ? '이어받기' : '받기'}`}
+            <Button variant="outline" className="h-8 shrink-0 px-3 text-xs" data-model-download-action={model.key}
+                aria-label={`${getUserModelLabel(model)} ${active ? '중지' : downloadLabel}`}
                 disabled={stopping}
                 onClick={() => { if (active) void handleStopModelDownload(model.key); else void handleDownloadModel(model); }}>
                 {active ? <>{stopping ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <X size={13} aria-hidden="true" />}{stopping ? '중지 중' : '중지'}</>
-                    : status?.can_resume ? '이어받기' : '받기'}
+                    : downloadLabel}
             </Button>
         );
         const url = model.install_url || model.license_url;
@@ -2433,7 +2440,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                 <div className="settings-inline-models settings-analysis-model-cell" id="settings-analysis-models" tabIndex={-1} data-settings-highlighted={highlightedSetting === 'settings-analysis-models'}>
                                     <div className="settings-analysis-model-status">
                                         <div className="settings-row-title">음성 인식 모델</div>
-                                        {analysisModels[0] && (!analysisModels[0].installed || modelDownloads[analysisModels[0].key]?.active)
+                                        {analysisModels.length === 1 && (!analysisModels[0].installed || modelDownloads[analysisModels[0].key]?.active)
                                             ? renderAnalysisModelAction(analysisModels[0])
                                             : (engineSettingsPending && !models) || isCheckingModels ? (
                                             <span role="status" className="settings-analysis-readiness text-muted-foreground">
@@ -2494,7 +2501,10 @@ export const Settings: React.FC<SettingsProps> = ({
                                                     <div key={model.key}>
                                                         <div className="flex items-center justify-between gap-3">
                                                             <div className="min-w-0">
-                                                                {analysisModels.length > 1 && <div className="text-sm font-semibold text-foreground">{getUserModelLabel(model)}</div>}
+                                                                {analysisModels.length > 1 && <div className="text-sm font-semibold text-foreground">{model.key === 'stt_faster_whisper' ? 'Whisper large-v3' : getUserModelLabel(model)}</div>}
+                                                                {model.key === 'stt_cohere_nano' && model.installed && (
+                                                                    <span className="mt-1 block text-xs text-muted-foreground">새 회의록에서 Nano를 선택할 수 있습니다.</span>
+                                                                )}
                                                                 {!model.installed && !showProgress && (
                                                                     <span className="mt-1 block text-xs text-muted-foreground">
                                                                         {getModelDownloadStatusMessage(modelDownloadStatus) || (model.downloadable
@@ -2503,6 +2513,9 @@ export const Settings: React.FC<SettingsProps> = ({
                                                                     </span>
                                                                 )}
                                                             </div>
+                                                            {analysisModels.length > 1 && (model.installed && !modelDownloadActive
+                                                                ? <span className="text-xs text-muted-foreground">받음</span>
+                                                                : renderAnalysisModelAction(model))}
                                                         </div>
                                                         {showProgress && (
                                                             <div className="settings-analysis-progress">

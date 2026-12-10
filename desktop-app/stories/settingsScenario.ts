@@ -1,4 +1,4 @@
-export type SettingsScenario = 'ready' | 'missing' | 'downloading' | 'paused' | 'failed' | 'runtime-missing' | 'loading' | 'many-models';
+export type SettingsScenario = 'ready' | 'missing' | 'downloading' | 'paused' | 'failed' | 'runtime-missing' | 'loading' | 'many-models' | 'nano';
 
 type ApiHandler = (url: URL, init: RequestInit) => Promise<Response>;
 let activeHandler: ApiHandler | undefined;
@@ -83,7 +83,7 @@ export const configureSettingsScenario = (scenario?: SettingsScenario) => {
         },
     };
     if (scenario === 'many-models') settings.summary.user_models = ['example:one', 'example:two', 'example:three'].map(model => ({ model, source: 'user' }));
-    let sttInstalled = scenario === 'ready' || scenario === 'runtime-missing' || scenario === 'many-models';
+    let sttInstalled = scenario === 'ready' || scenario === 'runtime-missing' || scenario === 'many-models' || scenario === 'nano';
     const installed = new Set(scenario === 'ready' || scenario === 'many-models' ? ['gemma4:e2b'] : []);
     let runtimeAvailable = scenario !== 'runtime-missing';
     const initialStatus = scenario === 'downloading' ? 'running'
@@ -94,10 +94,11 @@ export const configureSettingsScenario = (scenario?: SettingsScenario) => {
         completed: state === 'idle' ? 0 : 9_000_000, total: 3_000_000_000,
         expected_bytes: 3_000_000_000, progress_percent: state === 'idle' ? 0 : 0.3,
         eta_seconds: state === 'running' ? 3600 : null,
-        can_resume: state === 'cancelled' || state === 'failed',
+        can_resume: key !== 'stt_cohere_nano' && (state === 'cancelled' || state === 'failed'),
         error: state === 'failed' ? 'network connection interrupted' : '',
     });
     let stt = status('stt_faster_whisper');
+    let nano = status('stt_cohere_nano');
     const pulls = new Map(['gemma4:e2b', 'gemma4:e4b'].map(model => [model, status(model)]));
     const cancellationReadyAt = new Map<string, number>();
     const observedJobs = new Set<string>();
@@ -142,14 +143,24 @@ export const configureSettingsScenario = (scenario?: SettingsScenario) => {
             ollama_runtime_status: runtime(),
             models: [
                 { key: 'stt_faster_whisper', label: 'STT', installed: sttInstalled, required: true, downloadable: true },
+                ...(scenario === 'nano' ? [{ key: 'stt_cohere_nano', label: 'Transcribe 2 Nano', installed: nano.status === 'completed', downloadable: true }] : []),
                 { key: 'diarization', label: 'Diarization', installed: true, required: true },
                 { key: 'llm', installed: installed.size > 0, configured_model: settings.summary.model, installed_model: [...installed][0], installed_models: [...installed], inventory_checked: runtimeAvailable, ollama_available: runtimeAvailable, install_options: settings.summary.model_options },
             ],
             stt_device_status: { gpu_detected: false, gpu_usable: false },
         });
-        if (path === '/api/models/download-status') return json(scenario === 'paused' ? stt : observe('stt_faster_whisper', stt));
-        if (path === '/api/models/download') { stt = status('stt_faster_whisper', 'running'); return json(stt); }
-        if (path === '/api/models/download/stop') { stt = status('stt_faster_whisper', 'cancelled'); return json(stt); }
+        if (path === '/api/models/download-status') {
+            if (url.searchParams.get('key') === 'stt_cohere_nano') return json(nano);
+            return json(scenario === 'paused' ? stt : observe('stt_faster_whisper', stt));
+        }
+        if (path === '/api/models/download') {
+            if (body.key === 'stt_cohere_nano') { nano = status('stt_cohere_nano', 'running'); return json(nano); }
+            stt = status('stt_faster_whisper', 'running'); return json(stt);
+        }
+        if (path === '/api/models/download/stop') {
+            if (body.key === 'stt_cohere_nano') { nano = status('stt_cohere_nano', 'cancelled'); return json(nano); }
+            stt = status('stt_faster_whisper', 'cancelled'); return json(stt);
+        }
         if (path === '/api/models/ollama/pull-status') {
             const model = url.searchParams.get('model') ?? '';
             if (pulls.get(model)?.status === 'cancelling' && Date.now() >= (cancellationReadyAt.get(model) ?? Infinity)) {

@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from contextvars import copy_context
 from pathlib import Path
 from typing import AsyncIterator, Iterator
+from uuid import UUID, uuid4
 from xml.etree import ElementTree
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -29,7 +30,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse, JSONResponse
 from starlette.types import Receive, Scope, Send
 
-from analysis_jobs import AnalysisCancelledError, AnalysisJobRegistry, AnalysisSourceActiveError, AnalysisSourceKey
+from analysis_jobs import (
+    AnalysisCancelledError, AnalysisJobRegistry, AnalysisSourceActiveError, AnalysisSourceKey,
+    SpeechExecutionGate, SpeechWorkerFinishingError,
+)
 from update_activity import UpdateActivityMiddleware, UpdateRequestActivity
 from resumable_download import download_pinned_file, partial_size
 from windows_process_job import start_owned_process
@@ -73,6 +77,7 @@ from job_checkpoints import (
     load_json_checkpoint,
 )
 from model_manager import (
+    NANO_STT_KEY, NANO_STT_MODEL, NANO_STT_REVISION,
     get_model_status,
     model_exists,
     get_model_spec,
@@ -87,6 +92,7 @@ from ollama_catalog import (
     CatalogSelectionError, CatalogUnavailableError, search_summary_models, verify_summary_catalog_model,
 )
 from media_limits import MediaDurationError, enforce_media_duration, validate_media_duration
+from pipeline.diarize import DiarizationStepProgress
 from web_local_engine_download_sizes import (
     DOWNLOAD_FREE_SPACE_BUFFER_BYTES,
     STT_MODEL_BYTES,
@@ -169,6 +175,7 @@ OLLAMA_RUNTIME_DOWNLOAD_STATUS: dict[str, dict] = {}
 MODEL_DOWNLOAD_STATUS: dict[str, dict] = {}
 MODEL_DOWNLOAD_EXPECTED_BYTES = {
     "stt_faster_whisper": STT_MODEL_BYTES,
+    NANO_STT_KEY: 920_000_000,
 }
 MODEL_DOWNLOAD_FREE_SPACE_BUFFER_BYTES = DOWNLOAD_FREE_SPACE_BUFFER_BYTES
 OLLAMA_RUNTIME_DOWNLOAD_KEY = "ollama_runtime"
@@ -369,6 +376,8 @@ def _analysis_prepared_legacy_config(config: dict) -> dict:
 
 
 def _analysis_compatible_config_fingerprints(config: dict) -> set[str]:
+    if config.get("stt", {}).get("selected_model") == NANO_STT_MODEL:
+        return {_analysis_config_fingerprint(config)}
     prepared_legacy = _analysis_prepared_legacy_config(config)
     previous_auto = copy.deepcopy(config)
     previous_auto.setdefault("diarization", {})["generate_during_analysis"] = True
@@ -823,6 +832,8 @@ def _record_analysis_heartbeat(job_id: str, progress_payload: dict) -> None:
                 if isinstance(eta_seconds, (int, float)) and eta_seconds >= 0
                 else None
             )
+        if "diarization_step_progress" in progress_payload:
+            last_progress["diarization_step_progress"] = progress_payload["diarization_step_progress"]
         _write_job_state(paths, {
             "last_heartbeat_at": datetime.now().isoformat(),
             "last_progress": last_progress,
@@ -1073,21 +1084,24 @@ async def models_status() -> dict:
             asyncio.to_thread(_ollama_connection_status),
         )
         summary_readiness = _summary_model_readiness_from_status(config, status, ollama_connection)
-        selected_stt = "faster-whisper-large-v3"
+        installed_keys = {model.get("key") for model in status.get("models", []) if model.get("installed")}
         selected_device = config.get("stt", {}).get("device", "cpu")
         diarization_enabled = bool(config.get("diarization", {}).get("enabled", False))
         diarization_during_analysis = _should_generate_diarization_during_analysis(config)
         memory_gb = _system_memory_gb()
-        required_stt_keys = {"stt_faster_whisper"}
         for model in status.get("models", []):
             key = model.get("key")
-            if key == "stt_faster_whisper":
-                model["required"] = key in required_stt_keys
+            if key in {"stt_faster_whisper", NANO_STT_KEY}:
+                # The unqualified analysis contract used by older clients defaults to Whisper.
+                model["required"] = key == "stt_faster_whisper"
             elif key == "diarization":
                 model["required"] = diarization_during_analysis and not DESKTOP_ACTION_TOKEN
         required_models = [model for model in status.get("models", []) if model.get("required")]
         status["ready"] = all(model.get("installed") for model in required_models)
-        status["selected_stt_model"] = selected_stt
+        status["nano_stt_ready"] = NANO_STT_KEY in installed_keys and all(
+            model.get("installed") for model in required_models if model.get("key") != "stt_faster_whisper"
+        )
+        status["selected_stt_model"] = "faster-whisper-large-v3"
         status["selected_stt_device"] = selected_device
         status["stt_hotwords_supported"] = True
         # The web app checks key terms against the token budget before uploading a file (N3-WR-1).
@@ -1243,7 +1257,8 @@ def _validate_local_summary_model_name(model_name: str) -> str:
     return model_name
 
 
-DOWNLOADABLE_MODEL_KEYS = {"stt_faster_whisper"}
+DOWNLOADABLE_MODEL_KEYS = {"stt_faster_whisper", NANO_STT_KEY}
+STT_EXECUTION = SpeechExecutionGate()
 
 
 def _validate_downloadable_model_key(model_key: str) -> str:
@@ -1321,7 +1336,8 @@ def _model_download_snapshot(model_key: str) -> dict:
             bool(status.get("active")),
             int(status.get("initial_bytes") or 0),
         ))
-        status["can_resume"] = not status.get("active") and (status.get("status") == "cancelled" or (status.get("status") == "failed" and status["downloaded_bytes"] > 0))
+        # The pinned HF client reuses completed files. It restarts a partial file.
+        status["can_resume"] = False
         return status
     return {
         "key": model_key,
@@ -1385,11 +1401,14 @@ def _request_model_download_stop(model_key: str) -> dict:
     return _model_download_snapshot(model_key)
 
 
-def _download_huggingface_snapshot(repo_id: str, target_dir: str) -> None:
-    # The HF client can block inside a network read. A separate, owned worker
-    # makes Stop prompt while leaving its incomplete files available for resume.
+def _download_huggingface_snapshot(repo_id: str, target_dir: str, model_key: str = "stt_faster_whisper") -> None:
+    # The HF client can block inside a network read. An owned worker makes Stop prompt.
     command = ([sys.executable, "--download-model"] if getattr(sys, "frozen", False)
                else [sys.executable, "-B", str(Path(__file__).with_name("model_download_worker.py"))])
+    if model_key == NANO_STT_KEY:
+        command += ["--revision", NANO_STT_REVISION]
+        for pattern in get_model_spec(model_key).marker_files:
+            command += ["--allow", pattern]
     with tempfile.TemporaryDirectory(prefix="lmo-model-download-") as worker_dir, tempfile.TemporaryFile(mode="w+b") as output:
         error_file = Path(worker_dir) / "error.log"
         process, job = start_owned_process(
@@ -1398,7 +1417,7 @@ def _download_huggingface_snapshot(repo_id: str, target_dir: str) -> None:
         )
         try:
             while process.poll() is None:
-                if _model_download_cancel_requested("stt_faster_whisper"):
+                if _model_download_cancel_requested(model_key):
                     if job:
                         job.terminate_and_wait()
                     else:
@@ -1419,6 +1438,18 @@ def _download_huggingface_snapshot(repo_id: str, target_dir: str) -> None:
         finally:
             if job:
                 job.close()
+            if process.poll() is not None:
+                _discard_abandoned_model_downloads(model_key, target_dir)
+
+
+def _discard_abandoned_model_downloads(model_key: str, target_dir: str) -> None:
+    from model_download_worker import discard_abandoned_snapshot_transfers
+
+    try:
+        spec = get_model_spec(model_key)
+        discard_abandoned_snapshot_transfers(target_dir, spec.marker_files)
+    except OSError:
+        logging.warning("Could not clean up an unfinished model transfer", exc_info=True)
 
 
 def _support_contact_email(now: datetime | None = None) -> str:
@@ -1495,7 +1526,10 @@ def _run_model_download(model_key: str) -> None:
         if _model_download_cancel_requested(model_key):
             _mark_model_download_cancelled(model_key, target_path)
             return
-        _download_huggingface_snapshot(str(spec.repo_id), target_path)
+        if model_key == NANO_STT_KEY:
+            _download_huggingface_snapshot(str(spec.repo_id), target_path, model_key)
+        else:
+            _download_huggingface_snapshot(str(spec.repo_id), target_path)
         if _model_download_cancel_requested(model_key):
             _mark_model_download_cancelled(model_key, target_path)
             return
@@ -1536,36 +1570,16 @@ def _start_model_download(model_key: str) -> dict:
         if current.get("active"):
             return _model_download_snapshot(model_key)
 
-    if model_exists(BASE_DIR, spec):
-        _set_model_download_status(
-            model_key,
-            active=False,
-            status="completed",
-            message="준비됨",
-            target_path=target_path,
-            started_at=datetime.now().isoformat(),
-            error="",
-            cancel_requested=False,
-        )
-        return _model_download_snapshot(model_key)
-
-    preflight_error = _model_download_preflight(model_key, target_path)
-    if preflight_error:
-        _set_model_download_status(
-            model_key,
-            active=False,
-            status="failed",
-            message=preflight_error,
-            target_path=target_path,
-            started_at=datetime.now().isoformat(),
-            error=preflight_error,
-            cancel_requested=False,
-        )
-        return _model_download_snapshot(model_key)
-
-    with MODEL_DOWNLOAD_STATUS_LOCK:
-        current = dict(MODEL_DOWNLOAD_STATUS.get(model_key) or {})
-        if current.get("active"):
+        _discard_abandoned_model_downloads(model_key, target_path)
+        installed = model_exists(BASE_DIR, spec)
+        preflight_error = "" if installed else _model_download_preflight(model_key, target_path)
+        if installed or preflight_error:
+            _set_model_download_status(
+                model_key, active=False, status="completed" if installed else "failed",
+                message="준비됨" if installed else preflight_error,
+                target_path=target_path, started_at=datetime.now().isoformat(),
+                error=preflight_error, cancel_requested=False,
+            )
             return _model_download_snapshot(model_key)
         MODEL_DOWNLOAD_STATUS[model_key] = {
             "key": model_key,
@@ -3094,35 +3108,43 @@ async def stop_output_generation(job_id: str, kind: str, payload: dict | None = 
     stop_state_saved = False
     with GENERATION_STATUS_LOCK:
         progress = GENERATION_PROGRESS.get(generation_key) or {}
-        running = generation_key in ACTIVE_GENERATIONS
+        attempt_id = progress.get("attempt_id")
+        running = generation_key in ACTIVE_GENERATIONS and bool(progress.get("active"))
+        if running and (payload or {}).get("attempt_id") not in (None, attempt_id):
+            raise HTTPException(status_code=409, detail="diarization_attempt_changed")
         if not running:
             return {
                 "job_id": job_id,
                 "kind": kind,
                 "action": action,
-                "status": "idle",
+                "status": progress.get("status") if attempt_id and (payload or {}).get("attempt_id") == attempt_id else "idle",
                 "message": "진행 중인 참석자 구분이 없습니다.",
                 "active": False,
                 "running": False,
                 "accepted": False,
             }
-        GENERATION_STOP_REQUESTS[generation_key] = {
-            "action": action,
-            "final_status": final_status,
-            "requested_at": datetime.now().isoformat(),
-        }
-        try:
-            stop_state_saved = _apply_diarization_stop_to_result(job_id, {}, action)
-        except Exception:
-            logging.exception("Failed to persist diarization stop state")
-            raise HTTPException(status_code=500, detail="diarization_stop_persist_failed")
-        _set_generation_progress(
-            generation_key,
-            int(progress.get("progress") or 0),
-            final_message,
-            status="stopping",
-            active=True,
-        )
+        pending_stop = GENERATION_STOP_REQUESTS.get(generation_key)
+        if pending_stop:
+            action = pending_stop["action"]
+            final_message = progress["message"]
+        else:
+            try:
+                stop_state_saved = _apply_diarization_stop_to_result(job_id, {}, action)
+            except Exception:
+                logging.exception("Failed to persist diarization stop state")
+                raise HTTPException(status_code=500, detail="diarization_stop_persist_failed")
+            GENERATION_STOP_REQUESTS[generation_key] = {
+                "action": action,
+                "final_status": final_status,
+                "requested_at": datetime.now().isoformat(),
+            }
+            _set_generation_progress(
+                generation_key,
+                int(progress.get("progress") or 0),
+                final_message,
+                status="stopping",
+                active=True,
+            )
 
     if stop_state_saved:
         try:
@@ -3139,6 +3161,7 @@ async def stop_output_generation(job_id: str, kind: str, payload: dict | None = 
         "active": True,
         "running": running,
         "accepted": True,
+        "attempt_id": attempt_id,
     }
 
 
@@ -3802,13 +3825,13 @@ def _prune_generation_progress_locked(now: float | None = None) -> None:
         GENERATION_PROGRESS.pop(key, None)
 
 
-def _begin_generation(job_id: str, kind: str) -> tuple[str, str]:
+def _begin_generation(job_id: str, kind: str, *, attempt_id: str | None = None) -> tuple[str, str]:
     with OLLAMA_MAINTENANCE_LOCK:
         _raise_if_runtime_updating()
-        return _admit_generation(job_id, kind)
+        return _admit_generation(job_id, kind, attempt_id=attempt_id)
 
 
-def _admit_generation(job_id: str, kind: str) -> tuple[str, str]:
+def _admit_generation(job_id: str, kind: str, *, attempt_id: str | None = None) -> tuple[str, str]:
     generation_key = (job_id, kind)
     _prune_generation_progress_locked()
     if generation_key in ACTIVE_GENERATIONS:
@@ -3816,6 +3839,7 @@ def _admit_generation(job_id: str, kind: str) -> tuple[str, str]:
     ACTIVE_GENERATIONS.add(generation_key)
     GENERATION_STOP_REQUESTS.pop(generation_key, None)
     if kind == "diarization":
+        GENERATION_PROGRESS[generation_key] = {"attempt_id": attempt_id or str(uuid4())}
         _set_generation_progress(generation_key, 0, "준비 중")
     return generation_key
 
@@ -3841,6 +3865,7 @@ def _set_generation_progress(
     status: str = "processing",
     active: bool = True,
     eta_seconds: int | float | None = None,
+    diarization_step_progress: DiarizationStepProgress | None = None,
 ) -> None:
     if not generation_key:
         return
@@ -3857,6 +3882,7 @@ def _set_generation_progress(
         "status": status,
         "active": active,
         "eta_seconds": normalized_eta,
+        "diarization_step_progress": diarization_step_progress,
         "started_at": current.get("started_at") or now,
         "updated_at": now,
         "updated_at_epoch": now_epoch,
@@ -3986,6 +4012,12 @@ def _initial_diarization_eta_seconds(total_audio_seconds: float) -> int | None:
     if total_audio_seconds <= 0:
         return None
     return max(60, int(total_audio_seconds * 1.5))
+
+
+def _remaining_diarization_eta_seconds(initial_eta_seconds: int | None, started_at: float) -> int | None:
+    if initial_eta_seconds is None:
+        return None
+    return max(0, math.ceil(initial_eta_seconds - (time.monotonic() - started_at)))
 
 
 def _generation_stop_request(generation_key: tuple[str, str] | None) -> dict | None:
@@ -4463,6 +4495,13 @@ async def generate_output_diarization(job_id: str, payload: dict | None = Body(N
     from pipeline.transcript_display import build_display_segments
 
     job_id = _validate_job_id(job_id)
+    supplied_attempt = (payload or {}).get("attempt_id")
+    try:
+        attempt_id = str(UUID(supplied_attempt)) if isinstance(supplied_attempt, str) else None
+    except ValueError:
+        raise HTTPException(status_code=400, detail="invalid_diarization_attempt_id") from None
+    if supplied_attempt is not None and attempt_id is None:
+        raise HTTPException(status_code=400, detail="invalid_diarization_attempt_id")
     diarization_started_at = time.monotonic()
     generation_key = None
     config = None
@@ -4484,7 +4523,7 @@ async def generate_output_diarization(job_id: str, payload: dict | None = Body(N
             result_settings = result_data.setdefault("settings", {})
             if result_settings.get("diarization"):
                 raise HTTPException(status_code=409, detail="diarization_already_completed")
-            generation_key = _begin_generation(job_id, "diarization")
+            generation_key = _begin_generation(job_id, "diarization", attempt_id=attempt_id)
             result_settings["diarization_generation_status"] = "generating"
             if had_saved_result:
                 _save_job_result(job_id, result_data)
@@ -4524,6 +4563,20 @@ async def generate_output_diarization(job_id: str, payload: dict | None = Body(N
 
         min_spk = config.get("diarization", {}).get("min_speakers")
         max_spk = config.get("diarization", {}).get("max_speakers")
+        model_started_at = time.monotonic()
+        reporting_steps = True
+
+        def report_diarization_step(message: str, step_progress: DiarizationStepProgress | None) -> None:
+            with GENERATION_STATUS_LOCK:
+                if not reporting_steps:
+                    return
+                _raise_if_generation_stopped(generation_key)
+                _set_generation_progress(
+                    generation_key, 30, message,
+                    eta_seconds=_remaining_diarization_eta_seconds(diarization_eta_seconds, model_started_at),
+                    diarization_step_progress=step_progress,
+                )
+
         _record_generation_progress(
             generation_key,
             30,
@@ -4531,9 +4584,15 @@ async def generate_output_diarization(job_id: str, payload: dict | None = Body(N
             eta_seconds=diarization_eta_seconds,
         )
         _raise_if_generation_stopped(generation_key)
-        speaker_segments = await asyncio.to_thread(
-            lambda: diarize_audio(source_audio_path, diarize_model_path, min_spk, max_spk)
-        )
+        try:
+            speaker_segments = await asyncio.to_thread(
+                diarize_audio, source_audio_path, diarize_model_path, min_spk, max_spk,
+                progress_callback=report_diarization_step,
+            )
+        finally:
+            # A cancelled request can stop waiting before the model thread exits.
+            with GENERATION_STATUS_LOCK:
+                reporting_steps = False
         _raise_if_generation_stopped(generation_key)
         _record_generation_progress(generation_key, 78, "참석자 구간을 대화록 시간과 맞추는 중", eta_seconds=5)
         aligned_segments = align_segments_with_speakers(copy.deepcopy(raw_segments), speaker_segments)
@@ -6508,6 +6567,7 @@ async def analyze_meeting(
     selected_term_glossary_ids: str = Form(""),
     term_glossaries: str = Form(""),
     stt_hotwords: str = Form(""),
+    stt_model: str = Form("faster-whisper-large-v3"),
 ) -> StreamingResponse:
     if not isinstance(meeting_purpose, str):
         meeting_purpose = ""
@@ -6518,6 +6578,9 @@ async def analyze_meeting(
     selected_term_glossary_ids_payload = _parse_json_form_field(selected_term_glossary_ids, [])
     term_glossaries_payload = _parse_json_form_field(term_glossaries, [])
     hotwords = _parse_analysis_hotwords(stt_hotwords, from_form=True)
+    stt_model = _validate_analysis_stt_model(stt_model)
+    if stt_model == NANO_STT_MODEL and hotwords:
+        raise HTTPException(422, detail="Nano는 음성 인식 용어 힌트를 지원하지 않습니다.")
     if mode not in {"mock", "real"}:
         raise HTTPException(status_code=400, detail="mode must be 'mock' or 'real'")
 
@@ -6541,6 +6604,10 @@ async def analyze_meeting(
         upload_started = False
         try:
             config = load_config()
+            if stt_model == NANO_STT_MODEL:
+                _prepare_nano_analysis_config(config, require_installed=True)
+            elif not model_exists(BASE_DIR, get_model_spec("stt_faster_whisper")):
+                raise HTTPException(409, detail="설정의 모델에서 Whisper를 먼저 받아 주세요.")
             _check_analysis_hotword_ownership(config, analysis_job_id, hotwords_fingerprint)
             if hotwords:
                 await _validate_analysis_hotword_budget(hotwords, cancel_event)
@@ -6609,6 +6676,7 @@ async def analyze_meeting(
                 selected_term_glossary_ids=selected_term_glossary_ids_payload,
                 term_glossaries=term_glossaries_payload,
                 stt_hotwords=hotwords,
+                stt_model=stt_model,
                 diarization_during_analysis=diarization_during_analysis,
                 prepared_upload_path=upload_path,
                 source_filename=file.filename,
@@ -6727,6 +6795,24 @@ async def analyze_stt_hotwords_check(payload: dict = Body(...)) -> dict:
     return {"ok": True, "stt_hotwords": hotwords}
 
 
+def _validate_analysis_stt_model(value: object) -> str:
+    if not isinstance(value, str):
+        return "faster-whisper-large-v3"
+    if value not in {"faster-whisper-large-v3", NANO_STT_MODEL}:
+        raise HTTPException(422, detail="사용할 수 없는 음성 인식 모델입니다.")
+    return value
+
+
+def _prepare_nano_analysis_config(config: dict, *, require_installed: bool = False) -> None:
+    spec = get_model_spec(NANO_STT_KEY)
+    if require_installed and not model_exists(BASE_DIR, spec):
+        raise HTTPException(409, detail="설정의 모델에서 Transcribe 2 Nano를 먼저 받아 주세요.")
+    config.setdefault("stt", {})["selected_model"] = NANO_STT_MODEL
+    # The shipped Whisper CUDA runtime does not imply a CUDA-enabled PyTorch build.
+    config["stt"]["device"] = "cpu"
+    config["paths"]["stt_model"] = resolve_model_path(BASE_DIR, spec)
+
+
 @app.post("/api/analyze/resume-candidates")
 async def analyze_resume_candidates(payload: dict = Body(...)) -> dict:
     source_filename = str(payload.get("source_filename") or "")
@@ -6734,6 +6820,8 @@ async def analyze_resume_candidates(payload: dict = Body(...)) -> dict:
         raise HTTPException(status_code=400, detail="source_filename is required")
 
     config = load_config()
+    if _validate_analysis_stt_model(payload.get("stt_model")) == NANO_STT_MODEL:
+        _prepare_nano_analysis_config(config)
     has_hotwords = "stt_hotwords" in payload
     hotwords = _parse_analysis_hotwords(payload.get("stt_hotwords", []))
     candidates = _find_resume_candidates(
@@ -6761,6 +6849,11 @@ async def analyze_draft_statuses(payload: dict = Body(...)) -> dict:
     config = load_config()
     temp_dir = resolve_config_path(config["paths"]["temp_dir"])
     drafts: list[dict] = []
+    nano_fingerprint = None
+    if payload.get("check_nano_resume") is True and model_exists(BASE_DIR, get_model_spec(NANO_STT_KEY)):
+        nano_config = copy.deepcopy(config)
+        _prepare_nano_analysis_config(nano_config)
+        nano_fingerprint = _analysis_config_fingerprint(nano_config)
 
     for raw_job_id in job_ids:
         if not isinstance(raw_job_id, str):
@@ -6774,7 +6867,10 @@ async def analyze_draft_statuses(payload: dict = Body(...)) -> dict:
         if not state and not ANALYSIS_JOBS.has(job_id):
             drafts.append({"job_id": job_id, "status": "missing"})
             continue
-        drafts.append(_build_analysis_draft_status(job_id, state))
+        status = _build_analysis_draft_status(job_id, state)
+        if nano_fingerprint:
+            status["nano_resume_compatible"] = state.get("config_fingerprint") == nano_fingerprint
+        drafts.append(status)
 
     return {"drafts": drafts}
 
@@ -6972,6 +7068,7 @@ async def stream_real_analysis(
     selected_term_glossary_ids: list | None = None,
     term_glossaries: list | None = None,
     stt_hotwords: list[str] | None = None,
+    stt_model: str = "faster-whisper-large-v3",
     diarization_during_analysis: bool = True,
     prepared_upload_path: str | None = None,
     source_filename: str | None = None,
@@ -7053,8 +7150,10 @@ async def stream_real_analysis(
         _apply_analysis_request_diarization_mode(config, diarization_during_analysis)
 
         report_progress("음성 인식 모델 확인 중", 6)
-        config.setdefault("stt", {})["selected_model"] = "faster-whisper-large-v3"
-        stt_spec = get_model_spec("stt_faster_whisper")
+        if stt_model == NANO_STT_MODEL:
+            _prepare_nano_analysis_config(config)
+        config.setdefault("stt", {})["selected_model"] = stt_model
+        stt_spec = get_model_spec(NANO_STT_KEY if stt_model == NANO_STT_MODEL else "stt_faster_whisper")
         if not model_exists(BASE_DIR, stt_spec):
             raise RuntimeError(
                 f"선택한 음성 인식 모델이 없습니다: {stt_spec.label}. "
@@ -7278,7 +7377,7 @@ async def stream_real_analysis(
                         break
                 else:
                     payload = None
-            if not task.done():
+            if not task.done() and last_progress.get("stage") != "stt_waiting":
                 expired = (
                     time.monotonic() >= diarization_deadline_at
                     if diarization_deadline_at is not None
@@ -7423,7 +7522,7 @@ def process_audio_pipeline(
     from pipeline.export_txt import export_txt, save_result_json
     from pipeline.summarize import summarize_meeting
     from pipeline.transcript_display import build_display_segments, get_transcript_segments
-    from pipeline.transcribe import transcribe_audio
+    from pipeline.transcribe import _clear_faster_whisper_model_cache, transcribe_audio
 
     if config is None:
         config = load_config()
@@ -7640,12 +7739,13 @@ def process_audio_pipeline(
     _set_stage("stt_preparing")
     _report_progress("Preparing audio chunks...", 25)
     stt_model_path = config["paths"]["stt_model"]
+    use_nano = config["stt"].get("selected_model") == NANO_STT_MODEL
     if stt_model_path.startswith((".", "..")):
         stt_model_path = resolve_config_path(stt_model_path)
 
     fallback_stt_model_path = None
     fallback_stt_spec = get_model_spec("stt_faster_whisper")
-    if model_exists(BASE_DIR, fallback_stt_spec):
+    if not use_nano and model_exists(BASE_DIR, fallback_stt_spec):
         fallback_stt_model_path = resolve_model_path(BASE_DIR, fallback_stt_spec)
     if (
         fallback_stt_model_path
@@ -7657,6 +7757,9 @@ def process_audio_pipeline(
     processing_config = config.get("processing", {})
     enable_chunking = processing_config.get("enable_long_audio_chunking", True)
     long_chunk_seconds = int(processing_config.get("long_audio_chunk_seconds", DEFAULT_LONG_AUDIO_CHUNK_SECONDS))
+    if use_nano:
+        enable_chunking = True
+        long_chunk_seconds = min(long_chunk_seconds, 35)
     chunk_dir = checkpoint_paths.chunks_dir
 
     def _chunk_path_allowed(path: str) -> bool:
@@ -7772,6 +7875,7 @@ def process_audio_pipeline(
 
     def _transcribe_chunks(chunks_to_process, model_path, allow_internal_fallback):
         nonlocal reused_chunk_count
+        transcribe_nano = None
         collected_segments = []
         total = len(chunks_to_process)
         source_duration_fallback = max(float(source_wav_duration or 0.0), 0.0)
@@ -7868,7 +7972,11 @@ def process_audio_pipeline(
                 continue
             try:
                 chunk_started_at = time.monotonic()
-                chunk_segments = transcribe_audio(
+                if use_nano and transcribe_nano is None:
+                    from pipeline.transcribe_nano import nano_transcriber
+                    _clear_faster_whisper_model_cache()
+                    transcribe_nano = nano_transcriber(model_path, stt_language)
+                chunk_segments = transcribe_nano(chunk["path"]) if transcribe_nano else transcribe_audio(
                     chunk["path"],
                     model_path,
                     language=stt_language,
@@ -7900,13 +8008,16 @@ def process_audio_pipeline(
         _record_stt_eta_baseline(config, stt_device, measured_audio_seconds, measured_real_seconds, execution_fingerprint)
         return collected_segments
 
+    def _run_stt_chunks(chunks_to_process, model_path, allow_internal_fallback):
+        with STT_EXECUTION.claim(
+            cancel_event,
+            lambda: _report_progress("다른 회의의 대화록 생성이 끝나면 시작합니다.", 25, stage="stt_waiting"),
+        ):
+            return _transcribe_chunks(chunks_to_process, model_path, allow_internal_fallback)
+
     try:
-        segments = _transcribe_chunks(
-            chunks,
-            stt_model_path,
-            allow_internal_fallback=True,
-        )
-    except (AnalysisCancelledError, ChunkTimestampError):
+        segments = _run_stt_chunks(chunks, stt_model_path, allow_internal_fallback=True)
+    except (AnalysisCancelledError, ChunkTimestampError, SpeechWorkerFinishingError):
         raise
     except Exception:
         if not fallback_stt_model_path:
@@ -7930,11 +8041,7 @@ def process_audio_pipeline(
             if enable_chunking
             else [{"path": temp_wav_path, "offset": 0.0, "duration": None, "index": 0}]
         )
-        segments = _transcribe_chunks(
-            fallback_chunks,
-            fallback_stt_model_path,
-            allow_internal_fallback=False,
-        )
+        segments = _run_stt_chunks(fallback_chunks, fallback_stt_model_path, allow_internal_fallback=False)
     if resume_requested and reused_chunk_count > 0:
         resume_mode = "reused_stt"
         resume_message = "이전 음성 인식 진행분을 재사용했습니다."
@@ -8082,10 +8189,11 @@ def process_audio_pipeline(
                     stage_elapsed_ms["diarization"] = aligned_checkpoint["diarization_elapsed_ms"]
             else:
                 diarization_started_at = time.monotonic()
+                diarization_eta_seconds = _initial_diarization_eta_seconds(source_wav_duration)
                 _report_progress(
                     "Speaker Diarization & Alignment...",
                     70,
-                    eta_seconds=_initial_diarization_eta_seconds(source_wav_duration),
+                    eta_seconds=diarization_eta_seconds,
                     total_audio_seconds=source_wav_duration,
                 )
                 _raise_if_cancelled()
@@ -8095,7 +8203,16 @@ def process_audio_pipeline(
                 min_spk = config["diarization"].get("min_speakers")
                 max_spk = config["diarization"].get("max_speakers")
 
-                spk_segments = diarize_audio(temp_wav_path, diarize_model_path, min_spk, max_spk)
+                def report_diarization_step(message: str, step_progress: DiarizationStepProgress | None) -> None:
+                    _report_progress(
+                        message, 70,
+                        eta_seconds=_remaining_diarization_eta_seconds(diarization_eta_seconds, diarization_started_at),
+                        diarization_step_progress=step_progress,
+                    )
+
+                spk_segments = diarize_audio(
+                    temp_wav_path, diarize_model_path, min_spk, max_spk, progress_callback=report_diarization_step,
+                )
                 atomic_write_json(checkpoint_paths.diarization_segments_path, {
                     "speaker_segments": spk_segments,
                     "input_fingerprint": input_fingerprint,

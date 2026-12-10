@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -632,7 +632,7 @@ const runScenario = async (
     }
 
     if (action === 'stop') {
-      await page.getByText('분석을 중지했습니다. 같은 파일을 선택하면 이어서 진행할 수 있습니다.').waitFor({ timeout: 10000 });
+      await page.getByText('분석을 중지했습니다. 지금까지 만든 대화록은 저장했습니다.').waitFor({ timeout: 10000 });
       const drafts = await readLocalStorageJson(page, 'analysisResumeDrafts');
       assert.equal(drafts.length, 1);
       assert.equal(drafts[0].status, 'stopped');
@@ -673,8 +673,21 @@ const runScenario = async (
       assert.equal(meetings.length, 1, 'stopping after transcript readiness should retain one meeting');
       assert.equal(meetings[0].jobId, analyzeJobId);
       assert.equal(meetings[0].analysisStatus, 'diarization_stopped');
-      appDialogs.once(dialog => dialog.accept());
-      await page.getByRole('button', { name: `${action} 분석 중지 테스트`, exact: true }).click();
+      const openTranscript = page.getByRole('button', { name: '대화록 보기', exact: true });
+      await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '대화록 보기');
+      const originalTitle = await titleInput.inputValue();
+      await titleInput.fill('중지 이후 새로 쓴 제목');
+      const guardMessage = new Promise(resolve => appDialogs.once(async dialog => {
+        resolve(dialog.message());
+        await dialog.dismiss();
+      }));
+      await openTranscript.click();
+      assert.match(await guardMessage, /작성 중인 회의록/);
+      await page.locator('.app-dialog-backdrop').waitFor({ state: 'hidden' });
+      assert.equal(await titleInput.inputValue(), '중지 이후 새로 쓴 제목');
+      await page.locator('.selected-file-card').getByText(fixture.name, { exact: true }).waitFor();
+      await titleInput.fill(originalTitle);
+      await openTranscript.click();
       await page.getByText('중지 전 저장된 대화록', { exact: true }).waitFor({ timeout: 10000 });
       await page.getByText('중지됨', { exact: true }).first().waitFor({ timeout: 10000 });
     } else {
@@ -1463,14 +1476,26 @@ const runDetailContinuityScenario = async (browser, fixture, background = false,
   console.log(`ok - analysis detail continuity (${background ? 'background completion' : 'preparation, running, completed, reopened result'}, ${viewportWidth}px)`);
 };
 
-const runDiarizationContinuityScenario = async (browser, width) => {
+const runDiarizationContinuityScenario = async (browser, width, stopAction = null) => {
   const context = await browser.newContext({ viewport: { width, height: 720 } });
   const page = await context.newPage();
   let finish;
   const ready = new Promise(resolve => { finish = resolve; });
+  let approveStop;
+  const stopApproval = new Promise(resolve => { approveStop = resolve; });
+  let stopApproved = false;
+  let otherActive = false;
+  let otherStopped = false;
   let processing = false;
+  let stepProgress = null;
+  let progressMessage = '참석자 음성 구간 분석 중';
+  let failNextProgressPoll = false;
   const id = `speaker-continuity-${width}`;
+  const otherId = `${id}-other`;
+  const partialId = `${id}-partial`;
   const title = '참석자 구분도 같은 화면';
+  const otherTitle = '참석자 구분 실행이 없는 다른 회의';
+  const partialTitle = '자동 분석의 부분 대화록';
   const segments = [{ start: '00:00:00', end: '00:00:03', speaker: '참석자', text: '첫 번째 발화입니다.' }, { start: '00:00:03', end: '00:00:06', speaker: '참석자', text: '두 번째 발화입니다.' }];
   const audio = Buffer.alloc(16044);
   audio.write('RIFF'); audio.writeUInt32LE(audio.length - 8, 4); audio.write('WAVEfmt ', 8);
@@ -1487,31 +1512,162 @@ const runDiarizationContinuityScenario = async (browser, width) => {
   try {
     await installBaseRoutes(page);
     await page.route('**/api/outputs/*/audio', route => route.fulfill({ status: 200, contentType: 'audio/wav', body: audio }));
-    await page.route('**/api/outputs/*/generation-progress/diarization', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: processing, progress: processing ? 30 : 0, status: processing ? 'processing' : 'not_started', message: processing ? '참석자 음성 구간 분석 중' : '' }) }));
+    await page.route('**/api/outputs/*/generation-progress/diarization', async route => {
+      if (route.request().url().includes(`/outputs/${otherId}/`)) {
+        await route.fulfill({ json: otherActive ? {
+          active: true, progress: 30, status: 'processing', message: '다른 회의의 참석자 음성 구간 찾는 중',
+          diarization_step_progress: { completed: 37, total: 100 },
+        } : { active: false, progress: 0, status: otherStopped ? 'cancelled' : 'idle' } });
+        return;
+      }
+      if (route.request().url().includes(`/outputs/${partialId}/`)) {
+        await route.fulfill({ json: { active: false, progress: 0, status: 'idle' } });
+        return;
+      }
+      if (failNextProgressPoll) {
+        failNextProgressPoll = false;
+        await route.fulfill({ status: 503 });
+        return;
+      }
+      await route.fulfill({ json: {
+        active: processing, progress: processing ? 30 : 0,
+        status: stopApproved ? (stopAction === 'defer' ? 'deferred' : 'cancelled') : processing ? 'processing' : 'not_started',
+        message: processing ? progressMessage : '', ...(stepProgress === null ? {} : { diarization_step_progress: stepProgress }),
+      } });
+    });
     await page.route('**/api/outputs/*/generate-diarization', async route => {
       processing = true;
       await ready;
+      if (stopAction) {
+        const detail = stopAction === 'defer' ? 'diarization_deferred' : 'diarization_cancelled';
+        await route.fulfill({ status: 409, json: { detail } });
+        return;
+      }
       processing = false;
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ segments: segments.map((s, i) => ({ ...s, speaker: `SPEAKER_0${i}` })), diarizationApplied: true, diarizationDeferred: false, diarizationRequested: true }) });
     });
+    if (stopAction) {
+      await page.route('**/api/outputs/*/generation-stop/diarization', async route => {
+        assert.deepEqual(route.request().postDataJSON(), { action: stopAction });
+        finish();
+        await stopApproval;
+        stopApproved = true;
+        processing = false;
+        await route.fulfill({ json: {
+          accepted: true, active: true, action: stopAction, status: 'stopping',
+          message: stopAction === 'defer' ? '참석자 구분을 중지했습니다.' : '참석자 구분을 취소했습니다.',
+        } });
+      });
+    } else {
+      await page.route(`**/api/outputs/${otherId}/generation-stop/diarization`, route => {
+        assert.deepEqual(route.request().postDataJSON(), { action: 'cancel' });
+        otherActive = false;
+        otherStopped = true;
+        return route.fulfill({ json: { accepted: true, active: true, action: 'cancel', status: 'stopping' } });
+      });
+    }
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
     await assertProjectPage(page);
-    await page.evaluate(async ({ id, title, segments }) => {
+    await page.evaluate(async ({ id, title, otherId, otherTitle, partialId, partialTitle, segments }) => {
       const { addMeeting } = await import('/src/meetingRepository.ts');
       await addMeeting({ id, jobId: id, title, date: '2026-10-21', participants: '', meetingPurpose: '실행 전후 위치와 결과 보존', summary: '', segments, sourceFile: 'sample.wav', outputFiles: { job_id: id, audio: `/api/outputs/${id}/audio` }, sourceFileMetadata: { kind: 'audio', sizeBytes: 1000, durationSeconds: 6 }, analysisStatus: 'completed', analysisElapsedMs: 12000, diarizationDeferred: true, diarizationRequested: true });
+      if (otherId) {
+        await addMeeting({ id: otherId, jobId: otherId, title: otherTitle, date: '2026-10-20', participants: '', summary: '', segments, analysisStatus: 'completed' });
+        await addMeeting({ id: partialId, jobId: partialId, title: partialTitle, date: '2026-10-19', participants: '', summary: '', segments, analysisStatus: 'diarization_in_progress' });
+      }
       window.dispatchEvent(new CustomEvent('meetings:updated'));
-    }, { id, title, segments });
+    }, { id, title, otherId: width === 1280 && !stopAction ? otherId : null, otherTitle, partialId, partialTitle, segments });
     const open = async () => { await selectSidebarMeeting(page, title); await page.getByRole('heading', { name: title, exact: true }).waitFor(); };
     await open();
     const before = await anchors();
     await page.getByRole('button', { name: '참석자 구분 실행', exact: true }).click();
     const stop = page.getByRole('button', { name: '참석자 구분 중지/취소', exact: true });
     await stop.waitFor();
-    assert.ok(await stop.evaluate(el => document.activeElement === el), 'execution focus moves to the stop control');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '참석자 구분 중지/취소', undefined, { timeout: 5000 });
     assert.equal(await stop.count(), 1, 'one stop control');
     assert.equal((await stop.innerText()).trim(), '', 'the stop control is an animated symbol');
     same(before, await anchors(), 'running');
     assert.equal(await page.locator('.meeting-analysis-status').getByRole('progressbar').count(), 1, 'progress stays inside the reserved status property');
+    const progress = page.getByRole('progressbar', { name: '참석자 구분 단계 진행률' });
+    assert.equal(await progress.getAttribute('aria-valuenow'), null);
+    progressMessage = '참석자 음성 구간 찾는 중';
+    stepProgress = { completed: 36, total: 120 };
+    await page.getByText('단계 30%', { exact: true }).waitFor();
+    assert.equal(await progress.getAttribute('aria-valuenow'), '30');
+    if (stopAction) {
+      await stop.click();
+      await page.evaluate(() => {
+        window.__showedDiarizationFailure = false;
+        new MutationObserver(() => {
+          if (document.body.innerText.includes('참석자 구분을 마치지 못했습니다.')) window.__showedDiarizationFailure = true;
+        }).observe(document.body, { childList: true, subtree: true, characterData: true });
+      });
+      const generationResponse = page.waitForResponse(response => response.url().endsWith('/generate-diarization') && response.status() === 409);
+      await page.locator('.diarization-stop-panel').getByRole('button', { name: stopAction === 'defer' ? '중지' : '취소', exact: true }).click();
+      await (await generationResponse).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      approveStop();
+      await stop.waitFor({ state: 'detached' });
+      await page.waitForFunction(async ({ id, defer }) => {
+        const record = await (await import('/src/meetingRepository.ts')).getMeetingById(id);
+        return record?.diarizationRequested && record.diarizationApplied === false && record.diarizationDeferred === defer;
+      }, { id, defer: stopAction === 'defer' });
+      assert.equal(await page.evaluate(() => window.__showedDiarizationFailure), false, 'an early stop outcome must not cause a failure toast');
+      assert.equal(await page.getByText('참석자 구분을 실행하지 못했습니다.', { exact: true }).count(), 0);
+      console.log(`ok - on-demand ${stopAction} succeeds when the generation response arrives first`);
+      return;
+    }
+    if (width === 1280) {
+      const otherResponse = page.waitForResponse(response => response.url().includes(`/outputs/${otherId}/generation-progress/diarization`));
+      await selectSidebarMeeting(page, otherTitle);
+      await page.getByRole('heading', { name: otherTitle, exact: true }).waitFor();
+      await (await otherResponse).finished();
+      assert.equal(await progress.count(), 0, 'the other meeting does not show the running meeting’s progress');
+      const runningResponse = page.waitForResponse(async response => {
+        if (!response.url().includes(`/outputs/${id}/generation-progress/diarization`) || !response.ok()) return false;
+        const payload = await response.json();
+        return payload.diarization_step_progress?.completed === 60;
+      }, { timeout: 7000 });
+      stepProgress = { completed: 60, total: 120 };
+      await runningResponse;
+      const partialResponse = page.waitForResponse(response => response.url().includes(`/outputs/${partialId}/generation-progress/diarization`));
+      await selectSidebarMeeting(page, partialTitle);
+      await page.getByRole('heading', { name: partialTitle, exact: true }).waitFor();
+      await (await partialResponse).finished();
+      assert.equal(await page.getByText('단계 50%', { exact: true }).count(), 0, 'the partial record cannot display another job’s progress');
+      assert.equal(await stop.count(), 0, 'the partial record cannot stop another job');
+      otherActive = true;
+      await selectSidebarMeeting(page, otherTitle);
+      await page.getByText('단계 37%', { exact: true }).waitFor();
+      assert.equal(await progress.getAttribute('aria-valuenow'), '37');
+      const otherStop = page.waitForResponse(response => response.url().includes(`/outputs/${otherId}/generation-stop/diarization`));
+      await stop.click();
+      await page.locator('.diarization-stop-panel').getByRole('button', { name: '취소', exact: true }).click();
+      await (await otherStop).finished();
+      await stop.waitFor({ state: 'detached' });
+      await open();
+      await page.getByText('단계 50%', { exact: true }).waitFor();
+      assert.equal(await progress.getAttribute('aria-valuenow'), '50');
+    }
+    const failedPoll = page.waitForResponse(response => response.url().includes('/generation-progress/diarization') && response.status() === 503);
+    failNextProgressPoll = true;
+    await failedPoll;
+    assert.equal(await progress.getAttribute('aria-valuenow'), width === 1280 ? '50' : '30', 'a temporary polling failure keeps the last known value');
+    stepProgress = { completed: 102, total: 120 };
+    await page.getByText('단계 85%', { exact: true }).waitFor();
+    assert.equal(await progress.getAttribute('aria-valuenow'), '85');
+    progressMessage = '참석자별 음성 특징 계산 중';
+    stepProgress = { completed: 9, total: 150 };
+    await page.getByText('단계 6%', { exact: true }).waitFor();
+    assert.equal(await progress.getAttribute('aria-valuenow'), '6');
+    stepProgress = { completed: 150, total: 150 };
+    await page.getByText('단계 100%', { exact: true }).waitFor();
+    assert.equal(await progress.getAttribute('aria-valuenow'), '100');
+    assert.equal(await stop.isVisible(), true, 'a complete substep keeps the overall stop action available');
+    progressMessage = '같은 참석자의 음성 구간 묶는 중';
+    stepProgress = null;
+    await page.getByText(progressMessage, { exact: true }).waitFor();
+    assert.equal(await progress.getAttribute('aria-valuenow'), null);
     assert.ok(await page.locator('.meeting-analysis-status').evaluate(el => el.scrollHeight <= el.clientHeight));
     await stop.click();
     assert.ok(await page.locator('.diarization-stop-panel').getByRole('button', { name: '중지', exact: true }).evaluate(el => document.activeElement === el), 'stop choice receives focus');
@@ -1554,6 +1710,8 @@ const runDiarizationContinuityScenario = async (browser, width) => {
     throw error;
   } finally {
     finish();
+    approveStop();
+    finish();
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await context.close();
   }
@@ -1584,11 +1742,290 @@ const assertStopPanelLayout = async (page, selector) => {
   assert.ok(layout.buttonsFit, 'all stop choices stay inside their panel');
 };
 
+const runNanoModelInventory = async (browser, fixture) => {
+  const context = await browser.newContext({ viewport: { width: 760, height: 720 } });
+  try {
+    const page = await context.newPage();
+    let installed = false;
+    const modelKey = 'stt_cohere_nano';
+    await installBaseRoutes(page);
+    await page.route('**/api/models/status', route => route.fulfill({ json: {
+      ready: false, nano_stt_ready: installed,
+      selected_stt_device: 'cuda', stt_device_status: { gpu_usable: false },
+      models: [
+        { key: 'stt_faster_whisper', label: 'Whisper large-v3', installed: true, required: true },
+        { key: modelKey, label: 'Transcribe 2 Nano', installed, required: false, downloadable: true },
+      ],
+    } }));
+    await page.route('**/api/models/download-status?*', route => route.fulfill({ json: {
+      key: modelKey, status: installed ? 'completed' : 'cancelled', active: false, can_resume: false,
+    } }));
+    await page.route('**/api/models/download', route => {
+      assert.equal(route.request().postDataJSON().key, modelKey);
+      installed = true;
+      return route.fulfill({ json: { key: modelKey, status: 'completed', active: false } });
+    });
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await assertProjectPage(page);
+    await page.setInputFiles('#meeting-file-input', fixture.path);
+    await page.locator('.writer-model-picker').getByText('Whisper large-v3', { exact: true }).waitFor();
+    const models = page.getByRole('combobox', { name: '음성 인식 모델', exact: true });
+    assert.equal(await models.count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Nano 받기', exact: true }).count(), 0);
+    const settings = page.getByRole('button', { name: '설정', exact: true });
+    await settings.click();
+    const retry = page.getByRole('button', { name: 'Transcribe 2 Nano 다시 받기', exact: true });
+    await retry.waitFor();
+    await retry.click();
+    await page.getByText('새 회의록에서 Nano를 선택할 수 있습니다.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: '설정 닫기', exact: true }).click();
+    await settings.and(page.locator(':focus')).waitFor();
+    await models.selectOption('cohere-transcribe-2.0-nano');
+    await page.getByText(fixture.name, { exact: true }).waitFor();
+    console.log('ok - the writer offers a model choice after downloading in Settings, with file and focus preserved');
+  } finally {
+    await context.close();
+  }
+};
+
+const runNanoDiarizationStage = async (browser, fixture) => {
+  const context = await browser.newContext({ viewport: { width: 760, height: 720 } });
+  try {
+    const page = await context.newPage();
+    page.setDefaultNavigationTimeout(60000);
+    await installBaseRoutes(page);
+    await page.route('**/api/models/status', route => route.fulfill({ json: {
+      ready: false, nano_stt_ready: true, stt_hotwords_supported: true,
+      selected_stt_device: 'cuda', stt_device_status: { gpu_usable: false },
+      models: [
+        { key: 'stt_faster_whisper', installed: true, required: true },
+        { key: 'stt_cohere_nano', installed: true, required: false },
+      ],
+    } }));
+    await page.route('**/partial-result', route => route.fulfill({ json: {
+      transcript_ready: true, segments: [{ start: '00:00', end: '00:01', speaker: 'SPEAKER_00', text: '저장된 대화록입니다.' }],
+    } }));
+    await page.addInitScript(() => {
+      const original = window.fetch.bind(window);
+      window.fetch = (input, options) => {
+        const url = new URL(input instanceof Request ? input.url : input, location.href);
+        if (url.pathname !== '/api/analyze') return original(input, options);
+        window.__selectedSttModel = options.body.get('stt_model');
+        window.__sentSttHotwords = options.body.has('stt_hotwords');
+        const stream = new ReadableStream({ start(controller) {
+          window.__publishAnalysis = (stage, transcriptReady, message, stepProgress, heartbeat = false) => controller.enqueue(new TextEncoder().encode(
+            `event: progress\ndata: ${JSON.stringify({ type: 'progress', stage, progress: 70, status: 'processing', message, transcript_ready: transcriptReady, diarization_step_progress: stepProgress, heartbeat })}\n\n`,
+          ));
+        } });
+        return Promise.resolve(new Response(stream, { headers: { 'content-type': 'text/event-stream' } }));
+      };
+    });
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    await assertProjectPage(page);
+    await page.getByRole('heading', { name: '영상·음성 파일', exact: true, level: 3 }).waitFor();
+    await page.getByLabel('회의 목적', { exact: true }).fill('Nano와 참석자 구분 진행 확인');
+    await page.setInputFiles('#meeting-file-input', fixture.path);
+    const models = page.getByLabel('음성 인식 모델', { exact: true });
+    assert.equal(await models.inputValue(), 'faster-whisper-large-v3');
+    await models.selectOption('cohere-transcribe-2.0-nano');
+    await page.getByRole('button', { name: '분석 시작', exact: true }).click();
+    await page.waitForFunction(() => Boolean(window.__publishAnalysis));
+    assert.equal(await page.evaluate(() => window.__selectedSttModel), 'cohere-transcribe-2.0-nano');
+    assert.equal(await page.evaluate(() => window.__sentSttHotwords), false);
+    await page.evaluate(() => window.__publishAnalysis('stt_waiting', false, '다른 회의의 대화록 생성이 끝나면 시작합니다.'));
+    await page.getByText('다른 회의의 대화록 생성이 끝나면 시작합니다.', { exact: true }).first().waitFor();
+    assert.equal(await page.getByRole('progressbar', { name: '대화록 생성률' }).count(), 0);
+    await page.evaluate(() => window.__publishAnalysis('transcribing', false, 'Transcribing chunk 1/2...'));
+    await page.getByRole('progressbar', { name: '대화록 생성률' }).waitFor();
+    await page.evaluate(() => window.__publishAnalysis('diarization', true, 'Speaker Diarization & Alignment...'));
+    const progress = page.getByRole('progressbar', { name: '참석자 구분 단계 진행률' });
+    await progress.waitFor();
+    assert.equal(await progress.getAttribute('aria-valuenow'), null);
+    await page.evaluate(() => window.__publishAnalysis('diarization', true, '참석자 음성 구간 찾는 중', { completed: 24, total: 120 }));
+    await page.getByText('단계 20%', { exact: true }).waitFor();
+    assert.equal(await progress.getAttribute('aria-valuenow'), '20');
+    await page.evaluate(() => window.__publishAnalysis('diarization', true, '참석자 음성 구간 찾는 중', { completed: 24, total: 120 }, true));
+    assert.equal(await progress.getAttribute('aria-valuenow'), '20');
+    await page.evaluate(() => window.__publishAnalysis('diarization', true, '참석자 음성 구간 찾는 중', { completed: 90, total: 120 }));
+    await page.getByText('단계 75%', { exact: true }).waitFor();
+    assert.equal(await progress.getAttribute('aria-valuenow'), '75');
+    await page.evaluate(() => window.__publishAnalysis('diarization', true, '참석자별 음성 특징 계산 중', { completed: 15, total: 150 }));
+    await page.getByText('단계 10%', { exact: true }).waitFor();
+    assert.equal(await progress.getAttribute('aria-valuenow'), '10');
+    await page.evaluate(() => window.__publishAnalysis('diarization', true, '참석자별 음성 특징 다시 확인 중', { completed: 15, total: 0 }));
+    await page.getByText('참석자별 음성 특징 다시 확인 중', { exact: true }).waitFor();
+    assert.equal(await progress.getAttribute('aria-valuenow'), null);
+    await page.evaluate(() => window.__publishAnalysis('diarization', true, '같은 참석자의 음성 구간 묶는 중'));
+    await page.getByText('같은 참석자의 음성 구간 묶는 중', { exact: true }).waitFor();
+    assert.equal(await progress.getAttribute('aria-valuenow'), null);
+    await page.getByRole('button', { name: '중지/취소', exact: true }).waitFor();
+    console.log('ok - automatic diarization tracks model step progress and returns to indeterminate without counts');
+  } finally {
+    await context.close();
+  }
+};
+
+const runDiarizationAttemptScenario = async (browser, fixture, scenario) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const page = await context.newPage();
+  const jobId = `attempt-${scenario}`;
+  const title = '참석자 구분 실행 소유권 확인';
+  const otherTitle = '다른 회의록';
+  const original = [{ start: '00:00:00', end: '00:00:01', speaker: '', text: '참석자 구분 확인용 대화록' }];
+  const remoteAttempt = '04a40627-0f39-42ea-8eec-0c9f1aca10e1';
+  const nextRemoteAttempt = '65d6286a-0b4e-43e7-be95-e554448cd472';
+  const serverStart = new Date(Date.now() - 30_000).toISOString();
+  let snapshot = { status: 'idle', active: false };
+  let releasedFirst;
+  const firstStopped = new Promise(resolve => { releasedFirst = resolve; });
+  let releasedSecond;
+  const secondFinished = new Promise(resolve => { releasedSecond = resolve; });
+  const attemptIds = [];
+  const stopBodies = [];
+  const active = (attemptId, completed, time = new Date().toISOString()) => ({
+    attempt_id: attemptId, active: true, progress: 30, status: 'processing', started_at: serverStart, updated_at: time,
+    message: '참석자 음성 구간 찾는 중', diarization_step_progress: { completed, total: 100 },
+  });
+  const waitForSnapshot = (match) => page.waitForResponse(async response => (
+    response.url().includes(`/outputs/${jobId}/generation-progress/diarization`) && response.ok() && match(await response.json())
+  ));
+
+  try {
+    await installBaseRoutes(page);
+    const audio = await readFile(fixture.path);
+    await page.route(`**/api/outputs/${jobId}/audio`, route => route.fulfill({ contentType: 'audio/wav', body: audio }));
+    await page.route(`**/api/outputs/${jobId}/generation-progress/diarization`, route => route.fulfill({ json: snapshot }));
+    await page.route(`**/api/outputs/${jobId}/generate-diarization`, async route => {
+      const { attempt_id: attemptId } = route.request().postDataJSON();
+      assert.match(attemptId, /^[0-9a-f-]{36}$/);
+      attemptIds.push(attemptId);
+      if (scenario === 'reattach') {
+        snapshot = active(remoteAttempt, 37);
+        await route.fulfill({ status: 409, json: { detail: 'diarization generation is already running' } });
+      } else if (attemptIds.length === 1) {
+        snapshot = active(attemptId, 22);
+        await firstStopped;
+        await route.fulfill({ status: 409, json: { detail: 'diarization_deferred' } });
+      } else {
+        await secondFinished;
+        snapshot = { ...snapshot, active: false, status: 'completed', progress: 100 };
+        await route.fulfill({ json: { diarization_applied: true, segments: original.map(segment => ({ ...segment, speaker: 'SPEAKER_00' })) } });
+      }
+    });
+    await page.route(`**/api/outputs/${jobId}/generation-stop/diarization`, async route => {
+      const body = route.request().postDataJSON();
+      stopBodies.push(body);
+      const expected = scenario === 'reattach' ? nextRemoteAttempt : attemptIds[0];
+      assert.deepEqual(body, { action: 'cancel', attempt_id: expected });
+      const stoppedStatus = scenario === 'reattach' ? 'cancelled' : 'deferred';
+      snapshot = { ...snapshot, active: false, status: stoppedStatus, diarization_step_progress: null };
+      releasedFirst();
+      await route.fulfill({ json: { accepted: true, active: true, status: 'stopping', action: stoppedStatus === 'deferred' ? 'defer' : 'cancel', attempt_id: expected } });
+    });
+    if (scenario === 'legacy-restart') {
+      snapshot = { ...active(undefined, 30, new Date(Date.now() - 15_000).toISOString()), active: false, status: 'deferred' };
+    }
+
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    await assertProjectPage(page);
+    await page.evaluate(async ({ jobId, title, otherTitle, original }) => {
+      const { addMeeting } = await import('/src/meetingRepository.ts');
+      await addMeeting({ id: jobId, jobId, title, date: '2026-10-21', participants: '', summary: '', segments: original,
+        sourceFile: 'sample.wav', outputFiles: { job_id: jobId, audio: `/api/outputs/${jobId}/audio` }, analysisStatus: 'completed' });
+      if (otherTitle) await addMeeting({ id: `${jobId}-other`, title: otherTitle, date: '2026-10-20', participants: '', summary: '', segments: [] });
+      window.dispatchEvent(new CustomEvent('meetings:updated'));
+    }, { jobId, title, otherTitle: scenario === 'legacy-restart' ? otherTitle : null, original });
+    const start = page.getByRole('button', { name: '참석자 구분 실행', exact: true });
+    const stop = page.getByRole('button', { name: '참석자 구분 중지/취소', exact: true });
+    const confirm = page.locator('.diarization-stop-panel');
+    const cancel = confirm.getByRole('button', { name: '취소', exact: true });
+    const value = percent => page.getByText(`단계 ${percent}%`, { exact: true }).waitFor();
+    const stored = () => page.evaluate(async id => (await (await import('/src/meetingRepository.ts')).getMeetingById(id)), jobId);
+    const initial = waitForSnapshot(payload => !payload.active);
+    await selectSidebarMeeting(page, title);
+    await initial;
+    if (scenario === 'legacy-restart') {
+      await selectSidebarMeeting(page, otherTitle);
+      snapshot = active(undefined, 48);
+      await selectSidebarMeeting(page, title);
+      await value(48);
+      await stop.waitFor();
+      console.log('ok - legacy retry with the same started_at reattaches to its new progress');
+      return;
+    }
+
+    await start.click();
+    if (scenario === 'reattach') {
+      await value(37);
+      await stop.click();
+      await cancel.waitFor();
+      snapshot = active(nextRemoteAttempt, 52);
+      await value(52);
+      await confirm.waitFor({ state: 'hidden' });
+      assert.deepEqual(stopBodies, [], 'the old confirmation cannot send a stop for the new attempt');
+      await stop.click();
+      await cancel.click();
+      await stop.waitFor({ state: 'hidden' });
+      assert.equal(stopBodies.length, 1);
+      console.log('ok - duplicate start reattaches and a new attempt invalidates the old stop confirmation');
+      return;
+    }
+
+    await value(22);
+    await stop.click();
+    await cancel.click();
+    await page.waitForFunction(async id => (await (await import('/src/meetingRepository.ts')).getMeetingById(id))?.diarizationDeferred === true, jobId);
+    await start.waitFor();
+    const oldAttempt = attemptIds[0];
+    const staleTerminal = waitForSnapshot(payload => payload.attempt_id === oldAttempt && !payload.active);
+    const retryRequest = page.waitForRequest(request => request.url().endsWith('/generate-diarization'));
+    await start.click();
+    const retryId = (await retryRequest).postDataJSON().attempt_id;
+    await staleTerminal;
+    await page.getByText('참석자 구분 준비 중', { exact: true }).waitFor();
+    assert.notEqual(retryId, oldAttempt);
+    snapshot = active(retryId, 55);
+    await value(55);
+    const staleActive = waitForSnapshot(payload => payload.attempt_id === oldAttempt && payload.active);
+    snapshot = active(oldAttempt, 90);
+    await (await staleActive).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.getByRole('progressbar', { name: '참석자 구분 단계 진행률' }).getAttribute('aria-valuenow'), '55');
+    snapshot = active(retryId, 60);
+    await value(60);
+    releasedSecond();
+    await page.waitForFunction(async id => (await (await import('/src/meetingRepository.ts')).getMeetingById(id))?.diarizationApplied === true, jobId);
+    const complete = await stored();
+    assert.equal(complete.diarizationDeferred, false);
+    assert.equal(complete.segments[0].text, original[0].text);
+    console.log('ok - retry rejects stale terminal and active responses and stores only its own outcome');
+  } finally {
+    releasedFirst();
+    releasedSecond();
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await context.close();
+  }
+};
+
 const server = await startServer();
 const fixture = await createFixtureFile();
 const browser = await chromium.launch();
 try {
-  if (process.argv.includes('diarization-continuity')) {
+  if (process.argv.includes('diarization-progress')) {
+    await runNanoDiarizationStage(browser, fixture);
+    await runDiarizationContinuityScenario(browser, 1280);
+    await runDiarizationContinuityScenario(browser, 760);
+  } else if (process.argv.includes('diarization-ordering')) {
+    await runDiarizationContinuityScenario(browser, 1280, 'defer');
+    await runDiarizationContinuityScenario(browser, 760, 'cancel');
+  } else if (process.argv.includes('diarization-attempts')) {
+    await runDiarizationAttemptScenario(browser, fixture, 'retry');
+    await runDiarizationAttemptScenario(browser, fixture, 'reattach');
+    await runDiarizationAttemptScenario(browser, fixture, 'legacy-restart');
+  } else if (process.argv.includes('nano-diarization')) {
+    await runNanoModelInventory(browser, fixture);
+    await runNanoDiarizationStage(browser, fixture);
+  } else if (process.argv.includes('diarization-continuity')) {
     await runDiarizationContinuityScenario(browser, 1280);
     await runDiarizationContinuityScenario(browser, 760);
   } else if (process.argv.includes('detail-continuity')) {

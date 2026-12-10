@@ -33,6 +33,10 @@
 
 ## 2026-12-10 회의록 백업과 운영 주소 검증
 
+**선택형 Nano 실제 설치 후보 확인 대기 · 2026-12-10.** Windows 소스에서 공식 모델과 한국어 전사·타임스탬프를 확인했다. 후보 EXE가 사용하는 `huggingface_hub` 버전과 모델 식별자를 기록한다. 후보 EXE와 HTTPS 웹에서 모델을 받다가 중지·다시 받기, 필수 파일 누락 시 복구, 중지된 임시 파일과 완료 파일의 크기, 두 모델의 이어하기와 구형 웹·새 엔진 조합을 확인한다. 긴 한국어 회의의 자동 참석자 구분과 중지 후 저장 결과 열기, Nano CPU 첫 실행·반복 실행의 최대 RAM·처리 시간·메모리 회수, Whisper GPU 회귀를 같은 후보에서 확인한 뒤 판정한다. [소스 측정 기록](audio-performance-improvement-log.md#2026-12-10-선택형-nano-실행과-windows-cpu-확인)
+
+**참석자 구분 진행률과 중지의 실제 조합 확인 대기 · 2026-12-10.** 30분 반복 음성에서는 두 실행 경로의 단계별 진행 갱신을 확인했고, 짧은 실제 모델 실행과 모의 브라우저에서는 완료·저장·재시도·두 탭의 중지 계약을 확인했다. 설치 후보의 SHA·버전과 실제 회의 길이를 기록하고, 후보 HTTPS에서 자동 분석·별도 실행의 갱신·완료·재열기 및 신형 엔진의 실행 시도별 중지를 확인한다. 구형 엔진은 진행 상태의 재연결과 기존 중지 흐름으로 판정하며, 실행 시도 ID를 검증하는 엔진에서만 다른 시도의 중지 방지가 적용된다. [소스 검증 기록](audio-performance-improvement-log.md#2026-12-10-회의-기록의-참석자-구분-실행-상태-분리)
+
 2026-12-09 현재 `8595ece`의 운영 주소용 웹 ZIP, Windows 연결용 엔진 `0.1.20-beta-20261209`의 서명 없는 설치 EXE, 데스크톱 신규 설치 ZIP을 로컬에서 빌드했다. 엔진은 격리 실행에서 응답·저장 위치 이동 후 자료 보존·FFmpeg 변환을 확인했다. 포터블 원본은 합성 음성의 전사·화자 구분·결과 저장을 통과했다. 데스크톱 ZIP 추출본은 별도 WebView 프로필에서 앱 창 표시, 추출본 백엔드 응답과 정상 종료를 확인했다. 근거는 릴리스용 Windows 작업 트리의 `.tmp/release-8595ece`에 있다. 원격 `main`에 대상 커밋이 없어 Actions의 실제 설치·공개 이전 버전에서의 업데이트, 후보 HTTPS 연결과 다운로드는 대기 상태다.
 
 주소 이전은 **격리 시험 통과, 운영 전환 대기 · 2026-12-09 확인**이다. 운영 웹 빌드 `8595ece`를 격리 HTTPS 서버에서 두 운영 주소와 같은 이름으로 열었다. 시험 스크립트가 기존 주소의 회의록 1건과 폴더 1개를 JSON으로 복사해 새 주소에 저장했다. 원본과 새 주소에 미리 둔 회의록이 보존됐고, 중복 가져오기는 전체 저장을 취소했다. 새 주소의 실제 화면에서 대화록·화자·보고서를 열고, 로컬 엔진이 반환한 기존 시험 WAV를 브라우저 재시작 전후에 재생했다.
@@ -876,7 +880,7 @@ portable 앱은 프로그램과 사용자 자료가 같은 `lmo_audio` 폴더 �
 
 | 위치 | 주인 | 배포 동기화(`Sync-PortableToDeploy`)·업데이트 패키지(`update_lmo_audio.ps1`) | 신규 설치 패키지 |
 | --- | --- | --- | --- |
-| `lmo_audio.exe`, `START_HERE.txt`, `release-manifest.json` | 패키지 | 덮어쓴다. manifest는 검증된 빌드의 것을 그대로 복사한다(업데이트 패키지는 적용 기록을 덧붙인다) | 포함. manifest의 파일 목록은 빌드 것을 유지하고 새로 쓴 `START_HERE.txt` 항목만 고친다 |
+| `lmo_audio.exe`, `사용안내.txt`, `release-manifest.json` | 패키지 | 새 안내를 복사한다. 같은 이름의 사용자 파일이 있으면 덮어쓰기 전에 중단한다. 이전 manifest에서 확인한 원본 `START_HERE.txt`만 정리한다. 업데이트 패키지는 적용 기록을 덧붙인다. | 포함. 신규 설치 안내를 생성한 뒤 manifest에서 해당 파일의 이름과 해시를 갱신한다. |
 | `binaries\` | 패키지 | 통째로 맞춘다(`/MIR`) | 빌드 목록대로, 빌드 해시와 대조해 담는다 |
 | `backend\` 코드 | 패키지 | 새 코드를 복사하고, 이전 목록에 있던 파일 중 바뀌지 않았고 새 빌드에 없는 것만 지운다. 이전 manifest에 목록이 없으면 지우지 않고 경고한다 | 빌드 목록대로, 빌드 해시와 대조해 담는다. 다르거나 없으면 만들지 않는다 |
 | `backend\` 안에 사용자가 둔 파일(예: `outputs - 복사본`, 별칭 모델 위치 `backend\models\stt`·`diarization`), 설치 뒤 사용자가 고친 패키지 파일 | 사용자 | 목록에 없거나 바뀌었으므로 지우지 않는다. 고친 패키지 파일을 새 빌드가 다시 담고 있으면 새 것으로 덮어쓴다 | 제외 |
@@ -1157,7 +1161,7 @@ corepack pnpm package:handoff
 - zip 안에 `lmo_audio\runtime\ollama\ollama.exe`는 없어야 한다.
 - zip 안에 `lmo_audio\models\faster-whisper-large-v3\model.bin`은 없어야 한다.
 - zip 안에 `lmo_audio\models\ollama` 모델 데이터는 없어야 한다.
-- `START_HERE.txt`와 `models\README.txt`가 Whisper 모델을 넣을 위치를 안내해야 한다.
+- `사용안내.txt`와 `models\README.txt`가 대화록 작성 모델 준비 방법을 안내해야 한다.
 - 회사 PC에서 Whisper 모델을 넣기 전에는 대화록 작성이 준비 필요 상태로 보일 수 있다.
 
 슬림 zip을 빈 폴더에 풀어 구조와 sidecar 실행을 검증할 때는 `-Handoff` 모드를 사용한다. 이 명령은 읽기 전용 검사가 아니며 health/settings/models 조회, 설정 시험 후 원래 바이트 복원, 4형식 export smoke를 실행한다. 사용자 기록이 없는 새 추출본에서 UI 첫 실행 전에 한 번 실행하고 종료·시험 산출물 정리를 확인한다. Tauri EXE 창의 첫 실행은 별도로 확인한다.
@@ -1243,12 +1247,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release_portable.ps1
 
 ## 8. 2026-05-12 빌드 시행착오 기록
 
-- 최상단 안내 파일명은 ASCII로 둔다: `START_HERE.txt`.
+- 최상단에 UTF-8 `사용안내.txt`를 생성한다. 문구는 `scripts/portable_usage_guide.txt`에서 관리한다. 신규 설치 ZIP은 모델 준비 안내를 추가하고, 연락처는 원본 빌드 시각의 한국 날짜를 기준으로 2027-07-01부터 전환한다.
   - `START_HERE_먼저읽기.txt`처럼 한글 파일명을 PowerShell 스크립트 안에 직접 쓰면 Windows PowerShell 실행 인코딩에 따라 깨질 수 있다.
   - 안내 파일 내용은 `[System.IO.File]::WriteAllText(..., [System.Text.UTF8Encoding]::new($false))`로 저장한다.
 - 안내 파일만 실패한 경우에는 sidecar/Tauri를 다시 빌드할 필요가 없다.
   - 이미 `Created sidecar`와 `Built application at`이 끝난 뒤라면 `release_portable.ps1 -SkipSidecarBuild -SkipTauriBuild`로 패키징/검증만 다시 한다.
-  - `START_HERE.txt`는 manifest 해시 대상이다. 손으로 복사하지 말고 `build_user_release.ps1 -SkipSidecarBuild -SkipTauriBuild`로 manifest와 검증을 함께 갱신한다.
+  - `사용안내.txt`는 manifest 해시 대상이다. 안내 템플릿을 바꾼 뒤 빌드에서 파일과 manifest를 함께 갱신한다. 모델 구성이나 앱 사용 순서가 바뀌면 같은 변경에 안내 템플릿과 필요한 `models\README.txt` 생성 문구를 반영한다.
 - `verify_portable.ps1`의 `/api/models/status` 호출은 첫 실행에서 모델/라이브러리 초기화 때문에 5초를 넘을 수 있다.
   - health/settings가 PASS인데 runtime smoke가 timeout이면 모델 상태 요청 timeout을 먼저 의심한다.
   - 현재 검증 스크립트는 모델 상태 요청에 최소 60초 timeout을 사용한다.

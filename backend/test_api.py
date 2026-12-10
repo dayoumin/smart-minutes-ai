@@ -642,7 +642,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 self.assertEqual(self.client.post(url, headers=headers, json=payload).json(), {"available": False})
                 main._write_job_state(paths, {"input_fingerprint": main.hash_file_contents(str(original))})
                 self.assertEqual(self.client.post(url, headers=headers, json=payload).json(), {"available": True})
-                self.assertEqual(main._resolve_recoverable_source_path(config, job_id, payload, {}), str(original))
+                self.assertEqual(main._resolve_recoverable_source_path(config, job_id, payload, {}), str(original.resolve()))
 
                 # Re-resolve when starting generation, even if the source was available during the probe.
                 original.write_bytes(b"source changed since the probe")
@@ -738,6 +738,7 @@ class AnalyzeApiTest(unittest.TestCase):
             known_root.mkdir()
             source_path = known_root / "unit sample source.mp4"
             source_path.write_bytes(_pcm_wav_fixture())
+            expected_source_path = str(source_path.resolve())
             with patch.object(main, "_known_source_roots", return_value=[str(known_root)]):
                 job_id = "unit_restore_known_source"
                 config = {
@@ -749,7 +750,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 main._write_job_state(paths, {"input_fingerprint": main.hash_file_contents(str(source_path))})
 
                 def fake_convert(input_path, output_path, ffmpeg_path, preprocessing):
-                    self.assertEqual(input_path, str(source_path))
+                    self.assertEqual(input_path, expected_source_path)
                     self.assertEqual(ffmpeg_path, os.path.join(BACKEND_DIR, "ffmpeg.exe"))
                     self.assertTrue(preprocessing["enabled"])
                     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
@@ -762,7 +763,7 @@ class AnalyzeApiTest(unittest.TestCase):
                     {"sourceFile": "unit_sample_source.mp4"},
                     {},
                 )
-                self.assertEqual(recoverable_source, str(source_path))
+                self.assertEqual(recoverable_source, expected_source_path)
 
                 with patch("pipeline.audio_preprocess.convert_to_wav", side_effect=fake_convert):
                     restored_path = main._restore_job_audio_path_for_diarization(

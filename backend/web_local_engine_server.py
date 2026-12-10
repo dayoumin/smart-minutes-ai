@@ -7,7 +7,8 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
-from typing import Mapping
+from queue import Empty, Queue
+from typing import Callable, Mapping
 
 import engine_startup_log
 
@@ -88,11 +89,44 @@ def _configure_logging(log_path: Path) -> None:
     )
 
 
-def _configure_browser_approvals(approvals: BrowserApprovalCoordinator, path: Path, origin: str) -> bool:
+def _run_startup_prompt(prompt: Callable[[], bool], cancelled: threading.Event | None) -> bool:
+    if cancelled is None:
+        return prompt()
+    if cancelled.is_set():
+        return False
+    reply: Queue[bool | Exception] = Queue(maxsize=1)
+
+    def ask() -> None:
+        try:
+            reply.put(prompt())
+        except Exception as error:
+            reply.put(error)
+
+    # Only the dialog runs off the startup thread. Approval file writes stay on it.
+    threading.Thread(target=ask, name="barorok-startup-prompt", daemon=True).start()
+    while not cancelled.is_set():
+        try:
+            result = reply.get(timeout=0.05)
+        except Empty:
+            continue
+        if cancelled.is_set():
+            return False
+        if isinstance(result, Exception):
+            raise result
+        return result
+    return False
+
+
+def _configure_browser_approvals(
+    approvals: BrowserApprovalCoordinator, path: Path, origin: str, *, cancelled: threading.Event | None = None,
+) -> bool:
+    recovery_prompt = confirm_browser_approval_recovery if cancelled is None else (
+        lambda pending_origin: _run_startup_prompt(lambda: confirm_browser_approval_recovery(pending_origin), cancelled)
+    )
     try:
         approvals.configure(
             path, origin, approve_browser_connection,
-            recovery_prompt=confirm_browser_approval_recovery,
+            recovery_prompt=recovery_prompt,
         )
         return True
     except BrowserApprovalDataError:
@@ -101,12 +135,12 @@ def _configure_browser_approvals(approvals: BrowserApprovalCoordinator, path: Pa
     except (OSError, ValueError):
         logging.error("Saved browser approvals could not be loaded or recovered")
         try:
-            show_windows_message(
+            _run_startup_prompt(lambda: show_windows_message(
                 f"{BRAND_NAME} 연결 정보 확인 필요",
                 "브라우저 연결 정보를 읽거나 복구하지 못했습니다. 연결은 차단된 상태로 유지됩니다.\n\n"
                 "회의록·설정·모델과 기존 연결 정보 파일은 삭제하지 않았습니다.\n"
                 "연결 프로그램을 다시 실행해 주세요. 문제가 계속되면 사용 지원에 문의해 주세요.",
-            )
+            ), cancelled)
         except (OSError, RuntimeError):
             logging.error("Browser approval recovery error could not be displayed")
     return False
@@ -267,19 +301,47 @@ def main(argv: list[str] | None = None) -> int:
     stop_watcher: threading.Thread | None = None
     installer_stop_watcher: threading.Thread | None = None
     shutdown = threading.Event()
+    startup_stop = threading.Event()
+    startup_lock = threading.Lock()
+    stop_serving: Callable[[], bool] | None = None
+
+    def wait_for_installer_stop() -> None:
+        while installer_stop_event.wait() and not shutdown.is_set():
+            try:
+                with startup_lock:
+                    if stop_serving is None:
+                        if signal_windows_named_event(installer_stop_event_name(layout, "Accepted")):
+                            startup_stop.set()
+                            logging.info("Installer cancelled startup before the engine began serving")
+                            return
+                    elif stop_serving():
+                        logging.info("Installer requested shutdown while the engine was idle")
+                        return
+            except (OSError, RuntimeError):
+                logging.exception("Installer shutdown request could not be acknowledged")
+
     try:
         stop_event.create()
+        installer_stop_event.create()
+        installer_stop_watcher = threading.Thread(
+            target=wait_for_installer_stop, name="barorok-installer-stop", daemon=True,
+        )
+        installer_stop_watcher.start()
         from main import (
             LOCAL_ENGINE_PAIRING, LOCAL_ENGINE_BROWSER_APPROVAL, UPDATE_REQUEST_ACTIVITY, app,
             has_background_update_activity,
         )
 
-        if stop_event.wait(timeout_seconds=0):
+        if startup_stop.is_set() or stop_event.wait(timeout_seconds=0):
             return 0
 
-        if not _configure_browser_approvals(
+        approvals_configured = _configure_browser_approvals(
             LOCAL_ENGINE_BROWSER_APPROVAL, layout.config_dir / "browser-approvals.json", origin,
-        ):
+            cancelled=startup_stop,
+        )
+        if startup_stop.is_set():
+            return 0
+        if not approvals_configured:
             # Release the single-instance mutex through finally: launching the
             # normal shortcut again must offer recovery after a declined repair.
             return 2
@@ -305,22 +367,17 @@ def main(argv: list[str] | None = None) -> int:
             daemon=True,
         )
         stop_watcher.start()
-        installer_stop_event.create()
 
-        def wait_for_installer_stop() -> None:
-            while installer_stop_event.wait() and not shutdown.is_set():
-                try:
-                    if _accept_installer_stop(layout, UPDATE_REQUEST_ACTIVITY, has_background_update_activity):
-                        logging.info("Installer requested shutdown while the engine was idle")
-                        server.should_exit = True
-                        return
-                except (OSError, RuntimeError):
-                    logging.exception("Installer shutdown request could not be acknowledged")
+        def stop_idle_server() -> bool:
+            if not _accept_installer_stop(layout, UPDATE_REQUEST_ACTIVITY, has_background_update_activity):
+                return False
+            server.should_exit = True
+            return True
 
-        installer_stop_watcher = threading.Thread(
-            target=wait_for_installer_stop, name="barorok-installer-stop", daemon=True,
-        )
-        installer_stop_watcher.start()
+        with startup_lock:
+            if startup_stop.is_set():
+                return 0
+            stop_serving = stop_idle_server
         logging.info("Starting Barorok local engine on loopback port %s", LOCAL_ENGINE_PORT)
         server.run()
         logging.info("Local-engine server shutdown completed")

@@ -7,7 +7,7 @@ import types
 import unittest
 from argparse import Namespace
 from pathlib import Path
-from unittest.mock import Mock, call, patch
+from unittest.mock import ANY, Mock, call, patch
 
 from brand import BRAND_NAME
 from update_activity import UpdateRequestActivity
@@ -532,7 +532,7 @@ class WebLocalEngineRuntimeTest(unittest.TestCase):
             configure_logging.assert_called_once_with(resolved.logs_dir / "engine.log")
             backend.LOCAL_ENGINE_BROWSER_APPROVAL.configure.assert_called_once_with(
                 resolved.config_dir / 'browser-approvals.json', 'https://minutes.example',
-                approve_browser_connection, recovery_prompt=confirm_browser_approval_recovery,
+                approve_browser_connection, recovery_prompt=ANY,
             )
             mutex.assert_called_once_with(pairing_mutex_name(resolved))
             self.assertEqual(stop_event.call_args_list, [
@@ -547,6 +547,61 @@ class WebLocalEngineRuntimeTest(unittest.TestCase):
             self.assertEqual(stop_event.return_value.close.call_count, 2)
             mutex.return_value.release.assert_called_once_with()
             self.assertEqual(cleanup_order, ["server", "ollama", "event", "event", "mutex"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows installer shutdown contract")
+    def test_installer_stop_cancels_startup_during_browser_approval_without_serving(self) -> None:
+        from local_engine_browser_approval import BrowserApprovalCoordinator
+        from local_engine_security import LocalEngineSessionStore
+        from web_local_engine_server import main
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            layout = self._layout(Path(temp_dir))
+            layout.config_dir.mkdir(parents=True)
+            approvals_path = layout.config_dir / "browser-approvals.json"
+            original = b"invalid approval fixture"
+            approvals_path.write_bytes(original)
+
+            backend = types.ModuleType("main")
+            backend.LOCAL_ENGINE_PAIRING = types.SimpleNamespace()
+            backend.LOCAL_ENGINE_BROWSER_APPROVAL = BrowserApprovalCoordinator(LocalEngineSessionStore())
+            backend.UPDATE_REQUEST_ACTIVITY = UpdateRequestActivity()
+            backend.has_background_update_activity = lambda: False
+            backend.app = object()
+            recovery_open = threading.Event()
+            dismiss_recovery = threading.Event()
+            stops = []
+
+            def show_recovery(_origin):
+                recovery_open.set()
+                return dismiss_recovery.wait(timeout=4)
+
+            def stop_during_recovery():
+                if recovery_open.wait(timeout=4):
+                    stops.append(request_installer_stop(layout, timeout_seconds=2))
+
+            installer = threading.Thread(target=stop_during_recovery, daemon=True)
+            with (
+                patch("web_local_engine_server._resolve_startup_layout", return_value=layout),
+                patch("web_local_engine_server._resolve_startup_settings", return_value=("https://minutes.example", "1.2.3")),
+                patch("web_local_engine_server.prepare_web_local_engine_data"),
+                patch("web_local_engine_server.apply_web_local_engine_environment"),
+                patch("web_local_engine_server._configure_logging"),
+                patch("web_local_engine_server.stop_embedded_ollama_server"),
+                patch("web_local_engine_server.confirm_browser_approval_recovery", side_effect=show_recovery),
+                patch("web_local_engine_server._create_server") as create_server,
+                patch.dict(sys.modules, {"main": backend}),
+            ):
+                installer.start()
+                try:
+                    self.assertEqual(main([]), 0)
+                finally:
+                    dismiss_recovery.set()
+                    installer.join(timeout=4)
+                create_server.assert_not_called()
+
+            self.assertEqual(stops, [True])
+            self.assertEqual(approvals_path.read_bytes(), original)
+            self.assertFalse(windows_named_mutex_exists(pairing_mutex_name(layout)))
 
     @unittest.skipUnless(os.name == "nt", "Windows named mutex contract")
     def test_named_mutex_allows_only_one_server_instance_per_user_data_root(self) -> None:

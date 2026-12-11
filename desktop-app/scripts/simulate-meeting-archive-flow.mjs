@@ -216,8 +216,13 @@ const runArchiveFlow = async browser => {
     try {
       const restoredPage = await restoredContext.newPage();
       await installBaseRoutes(restoredPage);
+      const deletedOutputs = [];
       await restoredPage.route('**/api/outputs/**', route => {
         const path = new URL(route.request().url()).pathname;
+        if (route.request().method() === 'DELETE') {
+          deletedOutputs.push(path);
+          return route.fulfill({ status: 204 });
+        }
         if (path.endsWith('/generation-progress/diarization')) return route.fulfill({ json: { active: false, status: 'idle' } });
         if (path.endsWith('/generation-diarization-source')) return route.fulfill({ json: { available: true } });
         return route.fulfill({ status: 404 });
@@ -241,6 +246,69 @@ const runArchiveFlow = async browser => {
       await restoredPage.getByText('이전 음성 인식 진행분 2개 구간을 재사용했습니다.', { exact: true }).waitFor();
       assert.equal(await restoredPage.getByText('결과 화면에서 필요할 때 저장할 수 있습니다.', { exact: false }).count(), 0);
       assert.equal(await restoredPage.getByRole('button', { name: '음성 파일을 다운로드 폴더에 저장' }).count(), 0);
+
+      const result = await restoredPage.evaluate(async () => {
+        const { getAllMeetings } = await import('/src/meetingRepository.ts');
+        const { deleteMeetingWithAnalysis } = await import('/src/meetingDeletion.ts');
+        const { upsertMeetingRecord } = await import('/src/analysisMeetingPersistence.ts');
+        const originals = await getAllMeetings();
+        const first = originals.find(record => record.id === 'archive-recent-meeting');
+        const second = originals.find(record => record.id === 'archive-old-meeting');
+        const removeFirst = await deleteMeetingWithAnalysis(first);
+        const live = { id: second.jobId, jobId: second.jobId, date: second.date, title: 'Live analysis',
+          participants: '', summary: 'New transcript', analysisStatus: 'completed' };
+        const savedId = await upsertMeetingRecord(live);
+        const storedId = await upsertMeetingRecord({ ...live, summary: 'Final transcript' });
+        const saved = await getAllMeetings();
+        const removeLive = await deleteMeetingWithAnalysis(live);
+        const remaining = await getAllMeetings();
+        const removeLast = await deleteMeetingWithAnalysis(second);
+        return { savedId, storedId, saved, second, removeFirst, removeLive, remaining, removeLast,
+          final: await getAllMeetings() };
+      });
+      assert.equal(result.savedId, 'legacy-shared-analysis');
+      assert.equal(result.storedId, result.savedId);
+      assert.equal(result.saved.find(record => record.id === result.savedId)?.summary, 'Final transcript');
+      assert.deepEqual(result.saved.find(record => record.id === result.second.id), result.second);
+      assert.deepEqual(result.remaining, [result.second]);
+      assert.deepEqual([result.removeFirst, result.removeLive, result.removeLast], ['deleted', 'deleted', 'deleted']);
+      assert.deepEqual(result.final, []);
+      assert.deepEqual(deletedOutputs, ['/api/outputs/legacy-shared-analysis']);
+
+      const legacy = await restoredPage.evaluate(async () => {
+        const { addMeeting, appendMeetingLibrary, getAllMeetings } = await import('/src/meetingRepository.ts');
+        const { getAnalysisResumeDraft, upsertAnalysisResumeDraft } = await import('/src/analysisResumeDrafts.ts');
+        const { deleteMeetingWithAnalysis } = await import('/src/meetingDeletion.ts');
+        const { upsertMeetingRecord } = await import('/src/analysisMeetingPersistence.ts');
+        const jobId = 'legacy-owner-analysis';
+        const live = { id: jobId, jobId, date: '2026-12-10', title: 'Live analysis', participants: '',
+          summary: 'New transcript', analysisStatus: 'completed' };
+        const owner = { ...live, id: 'legacy-owner', summary: 'Previous transcript' };
+        const backup = { ...live, summary: 'Backup transcript' };
+        const sibling = { ...backup, id: 'restored-sibling' };
+        await addMeeting(owner);
+        await appendMeetingLibrary({ meetings: [backup, sibling], folders: [] }, () => []);
+        const savedId = await upsertMeetingRecord(live);
+        const saved = await getAllMeetings();
+        const now = new Date().toISOString();
+        upsertAnalysisResumeDraft({ jobId, status: 'stopped', date: owner.date, title: owner.title,
+          sourceFilename: 'stopped.wav', transcriptReady: true, createdAt: now, updatedAt: now });
+        const deletedBackup = await deleteMeetingWithAnalysis(backup);
+        const draftAfterBackup = getAnalysisResumeDraft(jobId)?.status;
+        const deletedOwner = await deleteMeetingWithAnalysis(owner);
+        const remaining = await getAllMeetings();
+        return { savedId, saved, deletedBackup, draftAfterBackup, deletedOwner,
+          hasDraftAfterOwner: Boolean(getAnalysisResumeDraft(jobId)), remaining };
+      });
+      assert.equal(legacy.savedId, 'legacy-owner');
+      assert.equal(legacy.saved.find(record => record.id === 'legacy-owner')?.summary, 'New transcript');
+      assert.equal(legacy.saved.find(record => record.id === 'legacy-owner-analysis')?.summary, 'Backup transcript');
+      assert.equal(legacy.deletedBackup, 'deleted');
+      assert.equal(legacy.draftAfterBackup, 'stopped');
+      assert.equal(legacy.deletedOwner, 'deleted');
+      assert.equal(legacy.hasDraftAfterOwner, false);
+      assert.deepEqual(legacy.remaining.map(record => record.id), ['restored-sibling']);
+      assert.deepEqual(deletedOutputs, ['/api/outputs/legacy-shared-analysis']);
     } finally {
       await restoredContext.close();
     }

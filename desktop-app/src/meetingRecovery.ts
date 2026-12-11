@@ -101,7 +101,8 @@ const restoreOne = async (entry: StoredAnalysis): Promise<RecoveryOutcome> => {
             ));
             if (saved?.partial !== false || saved.job_id !== jobId || !hasTranscript) return 'failed';
             const record = asRecoveryRecord(saved, metadata ?? {}, entry);
-            const restoredId = await mergeStoredAnalysisMeeting(record, matches => matches.length ? undefined : record);
+            const restoredId = await mergeStoredAnalysisMeeting(record, (_current, hasMatchingRecord) =>
+                hasMatchingRecord ? undefined : record);
             return restoredId ? 'restored' : 'existing';
         },
     ).catch(() => 'failed'));

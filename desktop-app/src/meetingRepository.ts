@@ -76,6 +76,7 @@ export interface MeetingTermGlossary {
 
 export interface MeetingRecord {
     id: string;
+    restoredFromBackup?: boolean;
     date: string;
     title: string;
     folderId?: string;
@@ -363,7 +364,7 @@ export const appendMeetingLibrary = async (
                         result.meetingsSkipped++;
                         continue;
                     }
-                    meetingStore.add({ ...meeting, folderId: meeting.folderId ? folderMap.get(meeting.folderId) : undefined });
+                    meetingStore.add({ ...meeting, restoredFromBackup: true, folderId: meeting.folderId ? folderMap.get(meeting.folderId) : undefined });
                     ids.add(meeting.id);
                     result.meetingsAdded++;
                 }
@@ -470,10 +471,20 @@ export const updateMeeting = async (meeting: MeetingRecord): Promise<void> => {
     await modifyMeeting(meeting.id, () => meeting);
 };
 
+export const getAnalysisMeetingOwner = <T extends Pick<StoredMeetingRecord, 'id' | 'jobId' | 'restoredFromBackup'>>(
+    records: T[], record: Pick<MeetingRecord, 'id' | 'jobId'>,
+): T | undefined => {
+    const exact = records.find(item => item.id === record.id);
+    if (exact && !exact.restoredFromBackup) return exact;
+    const localOwners = records.filter(item => record.jobId && item.jobId === record.jobId && !item.restoredFromBackup);
+    // A sole local legacy record may use a different ID. Otherwise honor the exact identity, if present.
+    return localOwners.length === 1 ? localOwners[0] : exact;
+};
+
 // Recovery, cancellation and edits from another window must see each other's committed writes.
 const changeStoredAnalysisMeetings = async (
     record: Pick<MeetingRecord, 'id' | 'jobId'>,
-    change: (matches: MeetingRecord[]) => { updates?: MeetingRecord[]; deletions?: string[] },
+    change: (current: MeetingRecord | undefined, hasMatchingRecord: boolean) => { update?: MeetingRecord; deleteId?: string },
 ): Promise<string | undefined> => {
     const db = await initDB();
     return new Promise((resolve, reject) => {
@@ -487,21 +498,23 @@ const changeStoredAnalysisMeetings = async (
         records.onsuccess = () => {
             try {
                 const folderIds = new Set(folders.result);
-                const matches = (records.result as StoredMeetingRecord[])
-                    .filter(item => item.id === record.id || Boolean(record.jobId && item.jobId === record.jobId))
-                    .map(normalizeMeetingRecord)
-                    .map(item => item.folderId && !folderIds.has(item.folderId) ? { ...item, folderId: undefined } : item);
-                const { updates = [], deletions = [] } = change(matches);
+                const stored = records.result as StoredMeetingRecord[];
+                const exact = stored.find(item => item.id === record.id);
+                const owner = getAnalysisMeetingOwner(stored, record);
+                const current = owner ? normalizeMeetingRecord(owner) : undefined;
+                if (current?.folderId && !folderIds.has(current.folderId)) current.folderId = undefined;
+                const hasMatchingRecord = Boolean(exact || stored.some(item => record.jobId && item.jobId === record.jobId));
+                const { update, deleteId } = change(current, hasMatchingRecord);
                 const now = new Date().toISOString();
-                for (const next of updates) {
+                if (update) {
                     store.put({
-                        ...next,
-                        createdAt: next.createdAt ?? now,
-                        updatedAt: matches.length > 0 ? now : next.updatedAt ?? now,
+                        ...update,
+                        createdAt: update.createdAt ?? now,
+                        updatedAt: current ? now : update.updatedAt ?? now,
                     });
+                    savedId = update.id;
                 }
-                for (const id of deletions) store.delete(id);
-                savedId = updates[0]?.id;
+                if (deleteId) store.delete(deleteId);
             } catch (error) {
                 changeError = error;
                 transaction.abort();
@@ -520,30 +533,21 @@ const changeStoredAnalysisMeetings = async (
 
 export const mergeStoredAnalysisMeeting = (
     record: Pick<MeetingRecord, 'id' | 'jobId'>,
-    merge: (matches: MeetingRecord[]) => MeetingRecord | undefined,
-): Promise<string | undefined> => changeStoredAnalysisMeetings(record, matches => {
-    const next = merge(matches);
-    if (!next) return {};
-    return {
-        updates: [next],
-        deletions: matches.filter(match => match.id !== next.id).map(match => match.id),
-    };
-});
+    merge: (current: MeetingRecord | undefined, hasMatchingRecord: boolean) => MeetingRecord | undefined,
+): Promise<string | undefined> => changeStoredAnalysisMeetings(record, (current, hasMatchingRecord) => ({
+    update: merge(current, hasMatchingRecord),
+}));
 
 export const cancelStoredAnalysisMeetings = async (
     jobId: string,
     keep: (meeting: MeetingRecord) => boolean,
 ): Promise<void> => {
-    await changeStoredAnalysisMeetings({ id: jobId, jobId }, matches => {
-        const updates: MeetingRecord[] = [];
-        const deletions: string[] = [];
-        for (const meeting of matches) {
-            if (!keep(meeting)) deletions.push(meeting.id);
-            else if (meeting.analysisStatus === 'diarization_in_progress') {
-                updates.push({ ...meeting, analysisStatus: 'diarization_stopped' });
-            }
-        }
-        return { updates, deletions };
+    await changeStoredAnalysisMeetings({ id: jobId, jobId }, meeting => {
+        if (!meeting || meeting.restoredFromBackup) return {};
+        if (!keep(meeting)) return { deleteId: meeting.id };
+        return meeting.analysisStatus === 'diarization_in_progress'
+            ? { update: { ...meeting, analysisStatus: 'diarization_stopped' } }
+            : {};
     });
 };
 

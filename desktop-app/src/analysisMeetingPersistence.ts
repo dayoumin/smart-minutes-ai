@@ -177,44 +177,13 @@ const preferKeptList = <T,>(
     preserve && hasItems(kept) ? kept : incoming
 );
 
-const mergeRecoveredMeeting = (record: MeetingRecord, matches: MeetingRecord[]): MeetingRecord => {
-    const byMostRecentlyUpdated = (latest: MeetingRecord | undefined, meeting: MeetingRecord): MeetingRecord => {
-        if (!latest) return meeting;
-        const latestUpdatedAt = Date.parse(latest.updatedAt || latest.createdAt || latest.date) || 0;
-        const meetingUpdatedAt = Date.parse(meeting.updatedAt || meeting.createdAt || meeting.date) || 0;
-        return meetingUpdatedAt > latestUpdatedAt ? meeting : latest;
-    };
-    const latestExisting = matches.reduce<MeetingRecord | undefined>(byMostRecentlyUpdated, undefined);
-    if (latestExisting) {
-        const completedExisting = matches
-            .filter(meeting => meeting.analysisStatus === 'completed' || isLegacySavedMeeting(meeting))
-            .reduce<MeetingRecord | undefined>(byMostRecentlyUpdated, undefined);
+const mergeRecoveredMeeting = (record: MeetingRecord, existing: MeetingRecord | undefined): MeetingRecord => {
+    if (existing) {
+        const completedExisting = existing.analysisStatus === 'completed' || isLegacySavedMeeting(existing);
         const incomingRecord = completedExisting && record.analysisStatus !== 'completed'
-            ? completedExisting
+            ? existing
             : record;
-        const userEditedMatches = matches.filter(meeting => (
-            meeting.id !== meeting.jobId
-            || Boolean(meeting.folderId)
-            || meeting.pinned !== undefined
-            || Boolean(meeting.editedDisplaySegments?.length)
-            || Boolean(meeting.transcriptEditMeta?.edited)
-            || Boolean(meeting.transcriptEditMeta?.editedAt)
-            || Boolean(meeting.confirmedMinutes)
-            || Boolean(meeting.meetingReport)
-            || Boolean(Object.keys(meeting.speakerLabels || {}).length)
-        ));
-        const userEdited = userEditedMatches.reduce<MeetingRecord | undefined>(byMostRecentlyUpdated, undefined)
-            || latestExisting;
-        const existing = userEdited || latestExisting;
-        const settledExisting = matches
-            .filter(isSettledAnalysisMeeting)
-            .reduce<MeetingRecord | undefined>(byMostRecentlyUpdated, undefined);
-        const userResultExisting = matches
-            .filter(meetingHasUserResult)
-            .reduce<MeetingRecord | undefined>(byMostRecentlyUpdated, undefined);
-        const contentSource = [settledExisting, userResultExisting]
-            .filter((meeting): meeting is MeetingRecord => Boolean(meeting))
-            .reduce<MeetingRecord | undefined>(byMostRecentlyUpdated, undefined);
+        const contentSource = isSettledAnalysisMeeting(existing) || meetingHasUserResult(existing) ? existing : undefined;
         const preserveSettledContent = Boolean(
             contentSource && incomingRecord.analysisStatus !== 'completed',
         );
@@ -265,9 +234,7 @@ const mergeRecoveredMeeting = (record: MeetingRecord, matches: MeetingRecord[]):
         const keptDecisions = preferKeptList(preserveSettledContent, contentSource?.decisions, incomingRecord.decisions);
         const keptNeedsCheck = preferKeptList(preserveSettledContent, contentSource?.needsCheck, incomingRecord.needsCheck);
         const keptTopics = preferKeptList(preserveSettledContent, contentSource?.topics, incomingRecord.topics);
-        const keptEditedSegments = userEdited.editedDisplaySegments?.length
-            ? userEdited.editedDisplaySegments
-            : existing.editedDisplaySegments;
+        const keptEditedSegments = existing.editedDisplaySegments;
         const transcriptChanged = Boolean(
             preserveSettledContent
             && contentSource
@@ -277,9 +244,7 @@ const mergeRecoveredMeeting = (record: MeetingRecord, matches: MeetingRecord[]):
                 segments: incomingRecord.segments,
             }),
         );
-        const baseTranscriptEditMeta = Object.keys(userEdited.transcriptEditMeta || {}).length > 0
-            ? userEdited.transcriptEditMeta
-            : existing.transcriptEditMeta;
+        const baseTranscriptEditMeta = existing.transcriptEditMeta;
         const completedReplacesShownTranscript = incomingRecord.analysisStatus === 'completed' && !hasItems(keptEditedSegments);
         const transcriptEditMeta = transcriptChanged
             ? {
@@ -308,33 +273,32 @@ const mergeRecoveredMeeting = (record: MeetingRecord, matches: MeetingRecord[]):
             topics: keptTopics,
             generationStatus,
             id: existing.id,
-            date: userEdited.date || existing.date || incomingRecord.date,
-            title: userEdited.title || existing.title || incomingRecord.title,
-            meetingPurpose: userEdited.meetingPurpose ?? existing.meetingPurpose ?? incomingRecord.meetingPurpose,
+            restoredFromBackup: existing.restoredFromBackup,
+            date: existing.date || incomingRecord.date,
+            title: existing.title || incomingRecord.title,
+            meetingPurpose: existing.meetingPurpose ?? incomingRecord.meetingPurpose,
             createdAt: existing.createdAt,
-            folderId: userEdited.folderId ?? existing.folderId,
-            pinned: userEdited.pinned ?? existing.pinned,
-            sourceFile: userEdited.sourceFile || existing.sourceFile || incomingRecord.sourceFile,
+            folderId: existing.folderId,
+            pinned: existing.pinned,
+            sourceFile: existing.sourceFile || incomingRecord.sourceFile,
             sourceFileMetadata: incomingRecord.sourceFileMetadata ?? existing.sourceFileMetadata,
             analysisElapsedMs: incomingRecord.analysisElapsedMs ?? existing.analysisElapsedMs,
             analysisStageElapsedMs: incomingRecord.analysisStageElapsedMs && existing.analysisStageElapsedMs
                 ? { ...existing.analysisStageElapsedMs, ...incomingRecord.analysisStageElapsedMs }
                 : incomingRecord.analysisStageElapsedMs ?? existing.analysisStageElapsedMs,
             analysisNotes: incomingRecord.analysisNotes ?? existing.analysisNotes,
-            speakerLabels: Object.keys(userEdited.speakerLabels || {}).length > 0
-                ? userEdited.speakerLabels
-                : existing.speakerLabels ?? incomingRecord.speakerLabels,
+            speakerLabels: existing.speakerLabels ?? incomingRecord.speakerLabels,
             editedDisplaySegments: keptEditedSegments,
             transcriptEditMeta,
-            confirmedMinutes: userEdited.confirmedMinutes ?? existing.confirmedMinutes,
-            meetingReport: userEdited.meetingReport ?? existing.meetingReport,
+            confirmedMinutes: existing.confirmedMinutes,
+            meetingReport: existing.meetingReport,
         };
     }
     return record;
 };
 
 export const upsertMeetingRecord = async (record: MeetingRecord): Promise<string> => {
-    const savedId = await mergeStoredAnalysisMeeting(record, matches => mergeRecoveredMeeting(record, matches));
+    const savedId = await mergeStoredAnalysisMeeting(record, current => mergeRecoveredMeeting(record, current));
     return savedId ?? record.id;
 };
 
@@ -346,10 +310,8 @@ export const updateMeetingAnalysisStatus = async (
     jobId: string,
     analysisStatus: NonNullable<MeetingRecord['analysisStatus']>,
 ): Promise<void> => {
-    const meetingId = await mergeStoredAnalysisMeeting({ id: jobId, jobId }, matches => {
-        const meeting = matches[0];
-        return meeting ? mergeRecoveredMeeting({ ...meeting, analysisStatus }, matches) : undefined;
-    });
+    const meetingId = await mergeStoredAnalysisMeeting({ id: jobId, jobId }, current =>
+        current ? mergeRecoveredMeeting({ ...current, analysisStatus }, current) : undefined);
     if (!meetingId) return;
     window.dispatchEvent(new CustomEvent('meetings:updated', {
         detail: { id: meetingId, openHistory: false },

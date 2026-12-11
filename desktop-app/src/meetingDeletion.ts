@@ -11,7 +11,7 @@ import {
 } from './meetingDeletionIntents';
 import { decideMeetingDeletionAfterResponse, type MeetingDeletionAttempt } from './meetingDeletionPolicy';
 import { withMeetingOutputLock } from './meetingOutputMutation';
-import { deleteMeeting, getAllMeetings, type MeetingRecord } from './meetingRepository';
+import { deleteMeeting, getAllMeetings, getAnalysisMeetingOwner, type MeetingRecord } from './meetingRepository';
 
 // Engine copies of deleted meetings that still have to be deleted. A record deleted while the engine did not
 // answer leaves its analysis on this PC; the recovery sync retries these until the engine confirms each one.
@@ -57,7 +57,7 @@ export const removePendingMeetingOutputCleanup = (jobId: string): boolean => {
 };
 
 export type MeetingDeletionResult =
-    /** The record and its copy on this PC are gone. */
+    /** The record is gone. Shared analysis files stay available to other records. */
     | 'deleted'
     /** The record is gone; its copy on this PC is deleted the next time the engine answers. */
     | 'deleted-engine-later'
@@ -85,6 +85,18 @@ const continueMeetingDeletion = async (
     const original = records.find(record => record.id === recordId);
     const anotherRecord = records.some(record => record.id !== recordId && (record.id === jobId || record.jobId === jobId));
     const draft = getAnalysisResumeDraft(jobId);
+    if (anotherRecord && original?.jobId === jobId && phase !== 'output-only') {
+        const owner = getAnalysisMeetingOwner(records, { id: jobId, jobId });
+        // Retire the owner's recovery draft so it cannot recreate the record. Other records still use the files.
+        if (owner?.id === recordId && !removeAnalysisResumeDraft(jobId)) return 'record-cleanup-pending';
+        try {
+            await deleteMeeting(recordId, jobId);
+        } catch {
+            return 'record-cleanup-pending';
+        }
+        clearMeetingDeletionIntent(jobId);
+        return 'deleted';
+    }
     if (anotherRecord || (original && (original.jobId !== jobId || phase === 'output-only'))
         || (phase === 'output-only' && draft && draft.status !== 'completed' && draft.status !== 'unavailable')) {
         clearMeetingDeletionIntent(jobId);
@@ -126,7 +138,7 @@ const continueMeetingDeletion = async (
     return 'deleted-engine-later';
 };
 
-/** Deletes a meeting record and its analysis on this PC, so the record never outlives a copy nobody can find. */
+/** Deletes a meeting record and cleans up its analysis once the last record is removed. */
 export const deleteMeetingWithAnalysis = async (
     record: Pick<MeetingRecord, 'id' | 'jobId'>,
     /** The engine already failed to answer in this batch; queue the copy instead of asking again. */

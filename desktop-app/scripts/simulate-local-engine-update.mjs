@@ -260,7 +260,7 @@ try {
         assert.deepEqual(await installerClicks(), []);
       }
       if (modelSetup) {
-        await row.getByRole('button', { name: '설치', exact: true }).click();
+        await row.getByRole('button', { name: '연결 프로그램 설치', exact: true }).click();
         const connect = guide.getByRole('button', { name: '연결 확인', exact: true });
         await connect.waitFor();
         engineOff = false;
@@ -411,23 +411,34 @@ try {
         console.log('ok - ' + scenario + ' downloads and completes in the guide');
       }
       if (scenario === 'engine-off') {
-        const install = row.getByRole('button', { name: '설치', exact: true });
-        const verify = row.getByRole('button', { name: '설치 완료', exact: true });
+        const install = row.getByRole('button', { name: '연결 프로그램 설치', exact: true });
+        const verify = row.getByRole('button', { name: '연결 확인', exact: true });
         assert.doesNotMatch(await row.innerText(), /Windows 보안 경고/, 'the file warning belongs with the download action');
         await install.click();
         await guide.getByRole('list', { name: '처음 준비 단계' }).waitFor();
-        await installerWarning.waitFor();
+        const firstStep = guide.getByRole('region', { name: '설치 파일을 받아 실행해 주세요' });
+        await firstStep.getByRole('button', { name: '설치 파일 받기', exact: true }).waitFor();
+        await firstStep.getByText('서명되지 않은 시험용 설치 파일입니다. Windows 보안 경고가 나올 수 있습니다.', { exact: true }).waitFor();
         await page.screenshot({ path: join(outputDir, 'first-install-guide-1280.png') });
         await page.keyboard.press('Escape');
         await guide.waitFor({ state: 'hidden' });
         assert.deepEqual(await installerClicks(), []);
         assert.equal(await page.locator('#meeting-file-drop').isVisible(), true, 'the upload area remains present while setup is pending');
         const probesBeforeClick = engineProbes;
+        await verify.click();
+        await waitState('unreachable');
+        await row.getByRole('button', { name: '설치 안내', exact: true }).click();
+        await firstStep.getByRole('button', { name: '설치 파일 받기', exact: true }).waitFor();
+        assert.equal(await page.getByRole('dialog', { name: '설정', exact: true }).count(), 0,
+          'the first failed check can open installation help on the writer');
+        assert.deepEqual(await installerClicks(), [], 'opening help never downloads a file');
+        await page.keyboard.press('Escape');
+        await guide.waitFor({ state: 'hidden' });
         engineOff = false;
         engineVersion = latestVersion;
-        await verify.click();
+        await row.getByRole('button', { name: '다시 확인', exact: true }).click();
         await waitState('ready');
-        assert.ok(engineProbes > probesBeforeClick, '설치 완료 checks the engine before reporting readiness');
+        assert.ok(engineProbes > probesBeforeClick, '연결 확인 checks the engine before reporting readiness');
         assert.equal(await verify.count(), 0);
         assert.equal(await page.getByLabel('회의 제목', { exact: true }).inputValue(), '주간 업무 회의');
       }

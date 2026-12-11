@@ -112,7 +112,8 @@ const isAriaDisabled = async locator => (await locator.getAttribute('aria-disabl
 const whisperSetupAction = page => page.getByRole('button', { name: '음성 인식 모델 받기', exact: true });
 const assertWebWriterFirstScreen = async page => {
   const header = page.locator('.writer-header');
-  await header.getByText('* 필수 입력', { exact: true }).waitFor();
+  await header.getByRole('button', { name: '도움말', exact: true }).waitFor();
+  await page.locator('#meeting-purpose + p').getByText('* 필수 입력', { exact: true }).waitFor();
   assert.equal(await header.getByRole('button', { name: '데스크톱 앱 받기', exact: true }).count(), 0);
   assert.equal(await header.getByRole('link', { name: '데스크톱 앱 받기', exact: true }).count(), 0);
   assert.deepEqual(await page.locator('.writer-panel sup.writer-required-mark').allTextContents(), ['*', '*', '*', '*']);
@@ -750,8 +751,7 @@ const verifyBrowserBlockedConnection = async browser => {
     assert.equal(await settings.getByText('이미 설치했다면', { exact: true }).count(), 0, 'run instructions are not repeated in a second row');
     await settings.getByRole('button', { name: '설정 닫기', exact: true }).click();
     assert.equal(await rowState(page), 'unreachable');
-    const recovery = rail.getByRole('button', { name: '문제해결', exact: true });
-    await recovery.click();
+    await rail.getByRole('button', { name: '연결 문제 해결', exact: true }).click();
     engineAnswersOpaque = true;
     await settings.locator('#settings-troubleshooting').getByRole('button', { name: '다시 확인', exact: true }).click();
     await settings.getByText(/다시 설치해 주세요/).waitFor();
@@ -759,7 +759,7 @@ const verifyBrowserBlockedConnection = async browser => {
     await settings.getByRole('button', { name: '설정 닫기', exact: true }).click();
     assert.equal(await status.locator('.writer-status-message').count(), 0, 'extension details are shown in the recovery destination');
     assert.doesNotMatch(await rail.innerText(), /기기에 있는 앱|실행한 뒤/);
-    assert.equal(await recovery.evaluate(el => el === document.activeElement), true);
+    assert.equal(await rail.getByRole('button', { name: '문제해결', exact: true }).evaluate(el => el === document.activeElement), true);
     console.log('ok - browser permission and extension blocks open cause-specific recovery');
   } finally { await page.close(); }
 };
@@ -790,6 +790,11 @@ const verifyPermissionPromptWaitsForUser = async browser => {
       const url = String(input instanceof Request ? input.url : input);
       if (url.startsWith('http://127.0.0.1') && window.__loopbackPermission === 'prompt') {
         window.__promptsShown += 1;
+        if (!window.__allowWhenAsked && window.__promptsShown === 1) {
+          return new Promise((_, reject) => {
+            window.__dismissPermissionPrompt = () => reject(new TypeError('Failed to fetch'));
+          });
+        }
         if (!window.__allowWhenAsked) return Promise.reject(new TypeError('Failed to fetch'));
         window.__loopbackPermission = 'granted';
       }
@@ -838,8 +843,10 @@ const verifyPermissionPromptWaitsForUser = async browser => {
     await rail.getByRole('button', { name: '연결 확인', exact: true }).click();
     await status.getByText('Chrome이 ‘기기에 있는 앱’을 물으면 ‘허용’을 눌러 주세요.', { exact: true }).waitFor();
     assert.equal(await rowState(page), 'checking');
+    await page.waitForFunction(() => typeof window.__dismissPermissionPrompt === 'function');
+    await page.evaluate(() => window.__dismissPermissionPrompt());
     await page.waitForFunction(() => document.querySelector('.writer-action-row')?.dataset.state === 'unreachable');
-    assert.equal(await status.locator('.writer-status-message').count(), 0, 'an unanswered permission attempt exposes only its issue title');
+    await status.getByText(/Chrome이 물으면 ‘허용’/).waitFor();
     assert.equal(await page.evaluate(() => window.__promptsShown), 1);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await sleep(1500);
@@ -848,10 +855,8 @@ const verifyPermissionPromptWaitsForUser = async browser => {
 
     // The user clicks again and allows this time.
     await page.evaluate(() => { window.__allowWhenAsked = true; });
-    await rail.getByRole('button', { name: '문제해결', exact: true }).click();
-    const settings = page.getByRole('dialog', { name: '설정', exact: true });
-    await settings.locator('#settings-troubleshooting').getByRole('button', { name: '다시 확인', exact: true }).click();
-    await settings.getByRole('button', { name: '작성 화면으로 돌아가기', exact: true }).click();
+    await rail.getByRole('button', { name: '다시 확인', exact: true }).click();
+    assert.equal(await page.getByRole('dialog', { name: '설정', exact: true }).count(), 0);
     await expectQuietReady(page);
     assert.equal(await page.evaluate(() => window.__promptsShown), 2);
     assert.equal(engineRequests[0], '/api/probe', 'the first request to this PC is the user\'s own check');
@@ -1262,7 +1267,7 @@ const verifyIntroDismissals = async browser => {
     await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '시작하기');
     assert.equal(await seen(), null);
     await intro.locator('#local-processing-details').waitFor({ state: 'visible' });
-    assert.deepEqual(await intro.locator('dt').allTextContents(), ['처리', '인터넷', '보관', '삭제']);
+    assert.deepEqual(await intro.locator('dt').allTextContents(), ['처리', '인터넷', '보관']);
     assert.equal(await intro.getByRole('button', { name: /자세히|간단히/ }).count(), 0, 'the notice has one complete version');
     await intro.getByText(`‘${LOCAL_ENGINE_NAME}’ 설치와 분석에 필요한 파일 받기는 다음 화면에서 진행합니다.`, { exact: true }).waitFor();
     for (const key of ['Tab', 'Shift+Tab']) {
@@ -1323,7 +1328,11 @@ const verifyIntroDismissals = async browser => {
     assert.equal(await seen(), '1', 'a backdrop click counts as having read the notice');
     await page.reload({ waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
     assert.equal(await intro.count(), 0, 'the first-visit notice does not repeat after reload');
-    assert.equal(await page.getByRole('button', { name: '처리·보관 방식 자세히', exact: true }).count(), 0, 'the notice is first-visit only, with no persistent re-open action');
+    await page.getByRole('button', { name: '도움말', exact: true }).click();
+    await page.getByRole('button', { name: '처리·보관 방식', exact: true }).click();
+    const privacy = page.getByRole('dialog', { name: '처리·보관 방식' });
+    await privacy.getByRole('button', { name: '닫기' }).click();
+    assert.equal(await seen(), '1', 'consulting help preserves the first-visit preference');
     await page.evaluate(() => window.localStorage.removeItem('localProcessingIntroSeen'));
     await page.reload({ waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
     await intro.getByRole('button', { name: '시작하기', exact: true }).click();
@@ -1514,7 +1523,7 @@ const run = async () => {
     await blurActive();
     await page.keyboard.press('Shift+Tab');
     assert.equal(await activeText(), '시작하기', 'Shift+Tab from outside the notice returns to its last button');
-    await intro.locator('dd').getByText(`웹사이트 접속과 ${LOCAL_ENGINE_NAME}·모델 받기에만 씁니다.`, { exact: true }).waitFor();
+    await intro.locator('dd').getByText('웹사이트 접속, 업데이트 확인, 연결 프로그램과 모델 다운로드에 사용합니다.', { exact: true }).waitFor();
     // The dialog's height is capped to the window, so its box always fits; content that does not fit scrolls inside it.
     await page.setViewportSize({ width: 1280, height: 720 });
     const introOverflow = await intro.evaluate(element => element.scrollHeight - element.clientHeight);
@@ -1539,7 +1548,7 @@ const run = async () => {
     assert.equal(await page.locator('.writer-action-row [aria-live], .writer-action-bar').count(), 0, 'no live region over the whole row');
     assert.equal(await rail.getByRole('button', { name: '문제 해결 도움말' }).count(), 0, 'the first visit has no ?');
     // The writer states local processing once, under the title, instead of repeating it in the status row.
-    assert.equal(await page.getByRole('heading', { name: '보안 걱정 NO, 외부 AI 전송 없음', exact: true }).count(), 1);
+    assert.equal(await page.getByText('회의 파일은 이 PC에서 분석하며 외부 AI 서버로 보내지 않습니다.', { exact: true }).count(), 1);
     assert.equal(await rail.getByText('이 PC 밖으로', { exact: false }).count(), 0);
     assert.equal(await rail.getByRole('button', { name: '로컬 분석 안내' }).count(), 0);
 
@@ -1551,37 +1560,37 @@ const run = async () => {
       buffer: Buffer.from('connection ui fixture'),
     });
     await page.getByText('연결 확인.mp3').waitFor({ state: 'visible' });
-    const actionArea = rail.locator('.writer-action-buttons');
-    const actionBoxAtIntro = await actionArea.boundingBox();
+    const connectionButtonRight = button => button.evaluate(el => Math.round(el.getBoundingClientRect().right));
+    const connectionRight = await connectionButtonRight(rail.getByRole('button', { name: '연결 확인', exact: true }));
     assert.equal(await analyzeButton.count(), 0, 'choosing a file cannot bypass connection setup');
 
     await rail.getByRole('button', { name: '연결 확인', exact: true }).click();
     await page.waitForFunction(() => document.activeElement?.id === 'writer-local-engine-requirement');
-    await status.getByText('연결하지 못했습니다').waitFor({ state: 'visible' });
+    await status.getByText('이 PC의 연결 프로그램이 응답하지 않습니다').waitFor({ state: 'visible' });
     assert.equal(await rowState(page), 'unreachable');
     assert.equal(await rail.getByRole('button', { name: '설치 파일 준비 중', exact: true }).count(), 0);
-    assert.equal(await rail.getByRole('button', { name: '문제해결', exact: true }).count(), 1);
-    assert.deepEqual(await actionArea.boundingBox(), actionBoxAtIntro, 'the action area does not move when the status changes');
+    await rail.getByRole('button', { name: '연결 문제 해결', exact: true }).waitFor();
+    await rail.getByRole('button', { name: '다시 확인', exact: true }).waitFor();
+    assert.equal(await connectionButtonRight(rail.getByRole('button', { name: '다시 확인', exact: true })), connectionRight);
     assert.equal(await analyzeButton.count(), 0, 'connection errors expose their recovery action without start');
 
-    // At a narrow work surface the buttons drop below the status line, right-aligned and not stretched.
+    // The status and its recovery controls fit inside the file panel at a narrow viewport.
     await page.setViewportSize({ width: 760, height: 900 });
     const narrow = await page.evaluate(() => {
       const box = selector => document.querySelector(selector).getBoundingClientRect();
       const line = box('.writer-status-line');
-      const buttons = box('.writer-action-buttons');
+      const buttons = box('.writer-status-actions');
       const row = box('.writer-action-row');
       const recovery = box('.writer-hint-action');
-      return { below: buttons.top >= line.bottom, rightGap: Math.round(row.right - buttons.right), recoveryWidth: recovery.width, areaWidth: buttons.width, actionHeight: buttons.height };
+      return { separated: buttons.top >= line.bottom || buttons.left >= line.right, fits: buttons.right <= row.right && buttons.left >= row.left, recoveryWidth: recovery.width, areaWidth: row.width, actionHeight: buttons.height };
     });
-    assert.equal(narrow.below, true, 'buttons sit under the status line');
-    assert.equal(narrow.rightGap, 0, 'buttons are right-aligned');
+    assert.ok(narrow.separated && narrow.fits, 'recovery controls fit without covering the status');
     assert.ok(narrow.recoveryWidth < narrow.areaWidth, 'the recovery action is not stretched');
     assert.ok(narrow.actionHeight >= 40, 'the action area retains its reserved button height');
     await page.setViewportSize({ width: 1280, height: 900 });
 
     probeMode = 'reachable';
-    await rail.getByRole('button', { name: '문제해결', exact: true }).click();
+    await rail.getByRole('button', { name: '연결 문제 해결', exact: true }).click();
     const recoverySettings = page.getByRole('dialog', { name: '설정', exact: true });
     await recoverySettings.locator('#settings-troubleshooting').getByRole('button', { name: '다시 확인', exact: true }).click();
     await recoverySettings.getByRole('button', { name: '연결 시작', exact: true }).waitFor();
@@ -1608,7 +1617,7 @@ const run = async () => {
     await analyzeButton.waitFor({ state: 'visible' });
     assert.equal(await analyzeButton.isEnabled(), true, 'a verified connection must unlock analysis');
     assert.equal(await analyzeButton.getAttribute('aria-disabled'), null);
-    assert.deepEqual(await actionArea.boundingBox(), actionBoxAtIntro, 'the action area stays put when start replaces the recovery action');
+    assert.equal(await rail.locator('.writer-status-actions button').count(), 0, 'connection recovery controls clear once ready');
 
     for (const width of [760, 1100, 1536]) {
       await page.setViewportSize({ width, height: 900 });

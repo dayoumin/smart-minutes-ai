@@ -2,7 +2,8 @@ import { useRef } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fn, userEvent, within } from 'storybook/test';
 import { WriterActionRow } from '../src/WriterActionRow';
-import { type LocalEngineConnectionViewModel } from '../src/localEngineConnectionView';
+import { createInitialLocalEngineConnection } from '../src/localEngineConnection';
+import { getLocalEngineConnectionView, type LocalEngineConnectionViewModel } from '../src/localEngineConnectionView';
 import { selectWriterStatusRow, type WriterStatusAction } from '../src/writerStatusRow';
 import type { ModelDownloadStatus } from '../src/modelDownload';
 
@@ -25,17 +26,17 @@ function WriterActionPreview({ speechModelInstalled, missingRequired, onAction, 
         missingModels: speechModelInstalled ? [] : [{ key: 'stt_faster_whisper', label: '음성 인식', downloadable: true }],
         canOpenModelSettings: true,
         canOpenAnalysisSettings: true,
-        canOpenTroubleshooting: false,
+        canOpenTroubleshooting: true,
         desktopApp: false,
         diarizationDuringAnalysis: false,
         gpuUnavailable: false,
         installerAvailable: Boolean(installerUrl),
         input: { missingRequired },
     });
-    return <div className="writer-upload-main max-w-xl">
+    return <div className="writer-upload-main max-w-xl"><div className={row.stage === 'connection' ? 'writer-file-panel' : undefined}>
         <WriterActionRow row={row} statusRef={statusRef} onAction={onAction} installerUrl={installerUrl} updateUrl={updateUrl}
             speechDownload={speechStatus ? { status: speechStatus, error: '', pending: false } : undefined}>{null}</WriterActionRow>
-    </div>;
+    </div></div>;
 }
 
 const meta = {
@@ -113,21 +114,39 @@ export const RequiredFields: Story = {
     },
 };
 
+const offlineEngine = { ...createInitialLocalEngineConnection('web-local-engine'), transport: 'unreachable' as const };
+
 export const Install: Story = {
-    name: '연결 프로그램 설치',
+    name: '첫 접속 · 연결 확인과 연결 프로그램 설치',
     args: {
         speechModelInstalled: true,
         installerUrl: 'https://example.test/setup.exe',
-        connection: {
-            scene: 'intro', tone: 'info', title: '연결 프로그램 설치', message: '설치한 뒤 이 화면으로 돌아오세요.',
-            help: null, primaryAction: 'probe', primaryLabel: '연결 확인', primaryDisabled: false,
-            secondaryAction: 'download', secondaryLabel: '설치 파일', busy: false, analysisReady: false,
-        },
+        connection: getLocalEngineConnectionView({
+            snapshot: offlineEngine, connectionStarted: false, pairingPhase: 'idle', installerAvailable: true,
+        }),
     },
     play: async ({ args, canvasElement }) => {
         const canvas = within(canvasElement);
-        await expect(canvas.getByRole('button', { name: /^설치$/ })).toBeVisible();
-        await userEvent.click(canvas.getByRole('button', { name: '설치 완료' }));
+        await expect(canvas.getByRole('button', { name: '연결 프로그램 설치' })).toBeVisible();
+        await userEvent.click(canvas.getByRole('button', { name: '연결 확인' }));
+        await expect(args.onAction).toHaveBeenCalledWith(expect.objectContaining({ kind: 'probe' }));
+    },
+};
+
+export const RetryConnection: Story = {
+    name: '연결 실패 · 작성 화면에서 다시 확인',
+    args: {
+        speechModelInstalled: true,
+        installerUrl: 'https://example.test/setup.exe',
+        connection: getLocalEngineConnectionView({
+            snapshot: offlineEngine, connectionStarted: true, pairingPhase: 'idle', installerAvailable: true,
+        }),
+    },
+    play: async ({ args, canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('button', { name: '연결 문제 해결' })).toBeVisible();
+        await expect(canvas.getByRole('button', { name: '설치 안내' })).toBeVisible();
+        await userEvent.click(canvas.getByRole('button', { name: '다시 확인' }));
         await expect(args.onAction).toHaveBeenCalledWith(expect.objectContaining({ kind: 'probe' }));
     },
 };

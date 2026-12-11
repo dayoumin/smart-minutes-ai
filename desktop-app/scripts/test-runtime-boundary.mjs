@@ -26,6 +26,22 @@ import { LocalEngineConnectionCoordinator } from '../src/localEngineConnectionCo
 import { getLocalEngineConnectionView } from '../src/localEngineConnectionView.ts';
 import { selectWriterStatusRow, getWriterVisibleActions } from '../src/writerStatusRow.ts';
 import { BRAND_NAME, LOCAL_ENGINE_NAME, withJosa } from '../src/brand.ts';
+import { getMeetingStorageNotice } from '../src/meetingStorageNotice.ts';
+
+assert.match(getMeetingStorageNotice(), /아직 확인되지/);
+assert.equal(getMeetingStorageNotice({}), getMeetingStorageNotice());
+assert.match(getMeetingStorageNotice({ preserve_extracted_audio: false }), /분석이 끝나면.*자동으로 정리/);
+const legacyRetention = getMeetingStorageNotice({
+  preserve_extracted_audio: false, auto_delete_temp_audio: false, auto_save_audio_copy: true,
+  save_original_audio_copy: true, auto_save_hwpx_copy: true,
+});
+assert.match(legacyRetention, /임시 음성 파일이 남습니다/);
+assert.match(legacyRetention, /원본 파일의 사본/);
+assert.match(legacyRetention, /다운로드 폴더에 회의 요약 HWPX 사본/);
+assert.match(getMeetingStorageNotice({
+  preserve_extracted_audio: true, auto_save_audio_copy: true, auto_save_hwpx_copy: true,
+}), /다운로드 폴더에 음성 및 회의 요약 HWPX 사본/);
+assert.doesNotMatch(getMeetingStorageNotice({ preserve_extracted_audio: true }), /다운로드 폴더/);
 
 const web = detectRuntimeEnvironment({
   hostname: 'meetings.example.test',
@@ -142,8 +158,8 @@ const introWithInstaller = getLocalEngineConnectionView({
   installerAvailable: true,
 });
 assert.equal(introWithInstaller.primaryLabel, '연결 확인');
-assert.equal(introWithInstaller.title, '연결 프로그램 설치');
-assert.equal(introWithInstaller.message, '설치한 뒤 이 화면으로 돌아오세요.');
+assert.equal(introWithInstaller.title, '이 PC의 연결을 확인해 주세요');
+assert.equal(introWithInstaller.message, '프로그램을 이미 설치했다면 바로 연결할 수 있습니다.');
 assert.equal(introWithInstaller.secondaryAction, 'download', 'a configured installer is offered before the first connection attempt');
 assert.equal(introWithInstaller.secondaryLabel, '설치 파일');
 const unreachableWithInstaller = getLocalEngineConnectionView({
@@ -156,9 +172,9 @@ assert.equal(unreachableWithInstaller.primaryAction, 'probe', 'no response does 
 assert.equal(unreachableWithInstaller.primaryLabel, '다시 확인');
 assert.equal(unreachableWithInstaller.secondaryAction, 'download', 'the installer stays a button, not only help text');
 assert.equal(unreachableWithInstaller.secondaryLabel, '설치 파일');
-assert.equal(unreachableWithInstaller.title, '연결하지 못했습니다');
+assert.equal(unreachableWithInstaller.title, '이 PC의 연결 프로그램이 응답하지 않습니다');
 assert.equal(unreachableWithInstaller.tone, 'warning');
-assert.equal(unreachableWithInstaller.message, `${withJosa(LOCAL_ENGINE_NAME, '을/를')} 실행한 뒤 다시 확인해 주세요.`);
+assert.equal(unreachableWithInstaller.message, `Windows 시작 메뉴에서 ‘${LOCAL_ENGINE_NAME}’을 실행해 주세요.`);
 assert.ok(unreachableWithInstaller.help.startsWith(`Windows 시작 메뉴에서 ${withJosa(LOCAL_ENGINE_NAME, '을/를')} 실행하세요.`));
 const pairingRequiredView = getLocalEngineConnectionView({
   snapshot: { ...viewSnapshot, transport: 'reachable', authorization: 'unpaired' },
@@ -255,13 +271,37 @@ const sttMissing = { key: 'stt_faster_whisper', label: 'faster-whisper', downloa
 for (const overrides of [
   { readinessState: 'error' },
   { readinessState: 'server-waiting', readinessNoResponse: true },
-  { connection: unreachableWithInstaller },
 ]) {
   const recovery = selectWriterStatusRow(rowInput({ ...overrides, canOpenTroubleshooting: true }));
   assert.deepEqual(recovery.actions, [{ kind: 'troubleshoot', label: '연결 문제 해결' }]);
   assert.equal(recovery.help, null);
   assert.equal(recovery.blocksStart, true);
 }
+const knownEngineOffline = getLocalEngineConnectionView({
+  snapshot: { ...viewSnapshot, transport: 'unreachable', engineVersion: '0.1.20' },
+  pairingPhase: 'idle', connectionStarted: false, installerAvailable: true,
+});
+assert.equal(knownEngineOffline.scene, 'unreachable', 'an automatically connected engine stays known after it stops responding');
+for (const connection of [knownEngineOffline, unreachableWithInstaller]) {
+  const recovery = selectWriterStatusRow(rowInput({ connection, canOpenTroubleshooting: true }));
+  assert.equal(recovery.offerFirstInstallHelp, connection === unreachableWithInstaller);
+  assert.deepEqual(getWriterVisibleActions(recovery), [
+    { kind: 'probe', label: '다시 확인', disabled: false },
+    { kind: 'troubleshoot', label: '연결 문제 해결' },
+  ]);
+  assert.ok(recovery.message);
+  assert.equal(recovery.blocksStart, true);
+}
+for (const connection of [unreachableView, ...['browser-permission', 'response-blocked'].map(blockedBy =>
+  getLocalEngineConnectionView({
+    snapshot: { ...viewSnapshot, transport: 'unreachable', blockedBy }, pairingPhase: 'idle',
+    connectionStarted: true, installerAvailable: true,
+  }))]) {
+  assert.equal(Boolean(selectWriterStatusRow(rowInput({ connection, canOpenTroubleshooting: true })).offerFirstInstallHelp), false);
+}
+assert.equal(Boolean(selectWriterStatusRow(rowInput({
+  connection: unreachableWithInstaller, canOpenTroubleshooting: true, updateInstalling: true,
+})).offerFirstInstallHelp), false);
 assert.deepEqual(selectWriterStatusRow(rowInput({
   readinessState: 'missing-models', missingModels: [sttMissing], canOpenTroubleshooting: true,
 })).actions, [{ kind: 'speech-model', label: '음성 인식 모델 받기' }], 'confirmed missing speech model goes directly to model preparation');

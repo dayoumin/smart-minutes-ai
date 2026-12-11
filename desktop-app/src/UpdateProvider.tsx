@@ -124,9 +124,10 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
     const [updateInstall, setUpdateInstall] = useState<{ from: string; at: number } | null>(null);
     const [toast, setToast] = useState<AppToastMessage | null>(null);
     const [lastUpdate, setLastUpdate] = useState<{ from: string; to: string } | null>(null);
-    const [confirmInstallation, setConfirmInstallation] = useState(false);
     const [message, setMessage] = useState('');
-    const [downloadStarted, setDownloadStarted] = useState(false);
+    const [guideDownloadStarted, setGuideDownloadStarted] = useState(false);
+    // The browser can confirm only a request for this file, never that Windows installed it.
+    const [firstInstallRequest, setFirstInstallRequest] = useState<{ url: string; version?: string } | null>(null);
     const [activity, setActivity] = useState<BackendUpdateActivity>({ busy: false, verified: false });
     const [activityChecking, setActivityChecking] = useState(false);
     const [manuallyChecked, setManuallyChecked] = useState(false);
@@ -184,7 +185,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
         ? Boolean(release && installed && isNewerDesktopRelease(release, installed))
         : Boolean(engineUpdateRequired || (latestRelease && snapshot.engineVersion
             && isNewerEngineVersion(latestRelease.version, snapshot.engineVersion)));
-    const openGuide = useCallback<UpdateControls['openGuide']>((nextPurpose = 'update', options) => {
+    const openGuide = useCallback<UpdateControls['openGuide']>((nextPurpose = 'update') => {
         if (!dialogRef.current?.contains(document.activeElement)) {
             openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
             openerScopeRef.current = openerRef.current?.closest('[data-settings-focus-scope]') ?? null;
@@ -194,8 +195,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
         setFirstEngineInstall(firstInstall);
         // Opening the first-install guide is the evidence that this PC is being set up here.
         if (firstInstall) setupPendingRef.current = true;
-        setConfirmInstallation(Boolean(options?.confirmInstallation));
-        setDownloadStarted(false);
+        setGuideDownloadStarted(false);
         guideEpochRef.current += 1;
         manualCheckRef.current = false;
         setManuallyChecked(false);
@@ -319,6 +319,10 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
         ?? getDistributionUrl(import.meta.env.VITE_LOCAL_ENGINE_UPDATE_URL);
     const downloadUrl = !showFileDownload ? undefined : desktop ? (available ? release?.downloadUrl : undefined)
         : purpose === 'install' ? installerUrl : available ? engineUpdateUrl : undefined;
+    const installerVersion = latestRelease?.version;
+    const downloadStarted = firstEngineInstall
+        ? firstInstallRequest !== null && firstInstallRequest.url === installerUrl && firstInstallRequest.version === installerVersion
+        : guideDownloadStarted;
 
     useLayoutEffect(() => {
         if (!open) return;
@@ -347,7 +351,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
         void check();
         const timer = window.setInterval(() => void check(), 15_000);
         return () => { controller.abort(); window.clearInterval(timer); };
-    }, [desktop, downloadUrl, open, snapshot.authorization]);
+    }, [desktop, downloadUrl, installerVersion, open, snapshot.authorization]);
 
     useEffect(() => {
         if (busy) { manualCheckRef.current = false; setManuallyChecked(false); }
@@ -401,7 +405,8 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
                 link.remove();
             }
             if (epoch !== guideEpochRef.current) return;
-            setDownloadStarted(true);
+            if (firstEngineInstall) setFirstInstallRequest({ url: downloadUrl, version: installerVersion });
+            else setGuideDownloadStarted(true);
             // Installing replaces the running engine: until it reports a new version, a lost connection is expected.
             // A repair reinstalls the same version, so only an update guide expects a new one.
             if (!desktop && purpose === 'update' && snapshot.engineVersion) {
@@ -409,7 +414,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
             }
             setMessage(desktop
                 ? '다운로드를 요청했습니다. 아래 순서로 적용해 주세요.'
-                : firstEngineInstall ? '다운로드를 요청했습니다.'
+                : firstEngineInstall ? ''
                     : '다운로드를 요청했습니다. 받은 설치 파일을 실행해 주세요.');
         } catch {
             if (epoch === guideEpochRef.current) setMessage('다운로드를 열지 못했습니다. 잠시 후 다시 눌러 주세요.');
@@ -483,11 +488,17 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
         if (setupCompleteButtonRef.current && (focusOutside || document.activeElement === dialog)) {
             setupCompleteButtonRef.current.focus();
         } else if (focusOutside) dialog.focus();
-    }, [open, setup, setupDone, showFileDownload, speechVerifying, speechRetryAfterVerification, summaryModel]);
+    }, [open, setup, setupDone, downloadDone, showFileDownload, speechVerifying, speechRetryAfterVerification, summaryModel]);
 
     const controls = useMemo(() => ({ available, openGuide, guideOpen: open, setupGuideOpen: guideShowsSetup, updateInstalling: Boolean(updateInstall), reportSetup }),
         [available, guideShowsSetup, open, openGuide, reportSetup, updateInstall]);
-    const title = desktop ? '데스크톱 앱 업데이트' : purpose === 'install' ? `${LOCAL_ENGINE_NAME} 설치` : `${LOCAL_ENGINE_NAME} 업데이트`;
+    const title = desktop ? '데스크톱 앱 업데이트' : purpose === 'install' ? '연결 프로그램 설치' : `${LOCAL_ENGINE_NAME} 업데이트`;
+    const downloadButton = showFileDownload && <Button variant={downloadStarted ? 'outline' : 'primary'} disabled={blocked || !downloadUrl || checking || activityChecking || requestingDownload
+        || (!firstEngineInstall && !activity.verified && !manuallyChecked)} onClick={() => void download()}>
+        <Download size={15} />{requestingDownload ? '확인 중' : downloadStarted ? '다시 받기' : desktop ? '업데이트 받기' : '설치 파일 받기'}
+    </Button>;
+    const downloadInFirstStep = firstEngineInstall && !downloadDone;
+    const downloadNotice = installerNotice && <p className="text-muted-foreground">{installerNotice}</p>;
     return <UpdateContext.Provider value={controls}>
         {toast && !settingsOpen && createPortal(<AppToast message={toast.message} tone={toast.tone} closeLabel="알림 닫기" onClose={() => setToast(null)} />, getAppToastHost())}
         <div className="contents" inert={open || undefined}>{children}</div>
@@ -504,25 +515,33 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
                     {!firstEngineInstall && <p id="update-guide-description">{desktop ? '받은 업데이트 패키지는 직접 적용해 주세요.'
                         : '기존 회의록·설정·모델은 유지됩니다.'}</p>}
                     {firstEngineInstall && <>
-                        {setupConnected ? <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" aria-label="처음 준비 단계">
+                        {downloadInFirstStep ? <>
+                            <ol className="flex flex-wrap items-center gap-2 border-b border-border pb-3 text-muted-foreground" aria-label="처음 준비 단계">
+                                <li aria-current="step" className="font-semibold text-foreground">파일 받기</li>
+                                <li className="flex items-center gap-2"><ChevronRight size={14} aria-hidden="true" />설치 및 연결</li>
+                                <li className="flex items-center gap-2"><ChevronRight size={14} aria-hidden="true" />분석 준비</li>
+                            </ol>
+                            <section aria-labelledby="setup-download-heading" className="space-y-3">
+                                <div>
+                                    <h4 id="setup-download-heading" className="font-semibold">설치 파일을 받아 실행해 주세요</h4>
+                                    <p className="text-muted-foreground">설치가 끝나면 이 화면으로 돌아와 연결을 확인하세요.</p>
+                                </div>
+                                {downloadButton}
+                                {installerNotice && <p className="rounded-md bg-[var(--status-warning-bg)] px-3 py-2 text-[var(--status-warning-fg)]">{installerNotice}</p>}
+                            </section>
+                            {setup && <div className="border-t border-border pt-3">
+                                {setup.state === 'intro' ? <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-muted-foreground">이미 설치하셨나요?</span>
+                                    <Button variant="ghost" className="underline underline-offset-4" onClick={() => runSetupAction({ kind: 'probe', label: '연결 확인' })}>연결 확인</Button>
+                                </div> : <SetupStepDetail line={setupLine} actions={setupActions} allowPrimary={false} onAction={runSetupAction} />}
+                            </div>}
+                        </> : setupConnected ? <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" aria-label="처음 준비 단계">
                             <li className="flex items-center gap-1.5"><CheckCircle2 size={15} className="text-[var(--status-success-fg)]" aria-hidden="true" />설치 파일 받기<span className="sr-only"> 완료</span></li>
                             <li className="flex items-center gap-1.5"><ChevronRight size={14} aria-hidden="true" /><CheckCircle2 size={15} className="text-[var(--status-success-fg)]" aria-hidden="true" />설치하고 연결하기<span className="sr-only"> 완료</span></li>
                         </ol> : <ol className="space-y-3" aria-label="처음 준비 단계">
-                            <SetupStep status={downloadDone ? 'done' : 'current'} title="설치 파일 받기">
-                                {/* Someone who installed earlier can connect from here instead of downloading again. */}
-                                {setup && <>
-                                    <p className="text-muted-foreground">{setup.state === 'intro' ? '이미 설치했다면 ‘연결 확인’을 눌러 주세요.' : '이미 설치했다면 여기서 연결을 다시 확인할 수 있습니다.'}</p>
-                                    {setup.state === 'intro'
-                                        ? <div className="mt-2"><Button variant="outline" onClick={() => runSetupAction({ kind: 'probe', label: '연결 확인' })}>연결 확인</Button></div>
-                                        : <SetupStepDetail line={setupLine} actions={setupActions} allowPrimary={false} onAction={runSetupAction} />}
-                                </>}
-                            </SetupStep>
-                            <SetupStep status={downloadDone ? 'current' : 'pending'} title="설치하고 연결하기">
-                                <ol className="list-decimal space-y-1 pl-5">
-                                    <li>받은 설치 파일을 실행해 주세요.</li>
-                                    <li>설치가 끝나면 이 창에서 <strong>연결 확인</strong>을 눌러 주세요.</li>
-                                </ol>
-                                {confirmInstallation && <p>이 창을 닫았다면 작성 화면에서 <strong>설치 완료</strong>를 눌러 주세요.</p>}
+                            <SetupStep status="done" title={firstInstallDetected ? '설치 파일 받기' : '설치 파일 요청'} />
+                            <SetupStep status="current" title="설치하고 연결하기">
+                                <p>받은 파일을 실행해 주세요. 설치가 끝나면 이 창에서 연결을 확인해 주세요.</p>
                                 <p>Chrome에서 연결 권한을 요청하면 <strong>허용</strong>을 눌러 주세요.</p>
                                 <details>
                                     <summary>Windows 보안 경고</summary>
@@ -612,18 +631,15 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
                     {/* In the checklist the ticked first step says the same once the engine is connected. */}
                     {message && !(firstEngineInstall && setupConnected) && !updateFinished && <p role="status">{message}</p>}
                     {!showModelSetup && !downloadUrl && !checking && <p>받을 파일이 확인되면 다운로드 버튼이 활성화됩니다.</p>}
-                    {!showModelSetup && installerNotice && <p>{installerNotice}</p>}
+                    {!showModelSetup && !downloadInFirstStep && downloadNotice}
                 </div>
-                {!showModelSetup && <div className="local-engine-pairing-actions flex-wrap">
+                {!showModelSetup && !downloadInFirstStep && <div className="local-engine-pairing-actions flex-wrap">
                     {desktop && <Button variant="ghost" disabled={checking} onClick={() => void checkDesktop(true)}><RefreshCw size={15} />다시 확인</Button>}
                     {/* The downloaded file is the next step outside the first-install checklist. */}
                     <Button variant={!firstEngineInstall && downloadStarted ? 'primary' : 'outline'} onClick={close}>
                         {(firstEngineInstall ? downloadDone : downloadStarted) ? '닫기' : '나중에'}
                     </Button>
-                    {showFileDownload && <Button variant={downloadStarted ? 'outline' : 'primary'} disabled={blocked || !downloadUrl || checking || activityChecking || requestingDownload
-                        || (!firstEngineInstall && !activity.verified && !manuallyChecked)} onClick={() => void download()}>
-                        <Download size={15} />{requestingDownload ? '확인 중' : downloadStarted ? '다시 받기' : desktop ? '업데이트 받기' : '설치 파일 받기'}
-                    </Button>}
+                    {downloadButton}
                 </div>}
             </div>
         </div>, document.body)}

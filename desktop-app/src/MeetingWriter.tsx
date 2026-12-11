@@ -36,7 +36,7 @@ import {
 } from './analysisResumeDrafts';
 import type { LeaveGuard } from './appView';
 import { Button, IconButton, Input, ProgressBar, StatusBanner, AppToast, AppToastMessage, AppToastTone, getAppToastHost, useAppDialog } from './components/common';
-import { DesktopInstallDownload } from './DesktopInstallDownload';
+import { WriterHelpMenu } from './DesktopInstallDownload';
 import type { MeetingRecord } from './meetingRepository';
 import { getApiBase, isTauriRuntime, openSavedFileLocation, writeFrontendLog } from './apiBase';
 import { BRAND_NAME, LOCAL_ENGINE_NAME, withJosa } from './brand';
@@ -81,11 +81,11 @@ import { useLocalEngineConnectionControls } from './useLocalEngineConnectionCont
 import { WriterActionRow } from './WriterActionRow';
 import { useWriterSpeechModelDownload } from './useWriterSpeechModelDownload';
 import { isOllamaSummaryModel } from './modelDownload';
-import { LocalProcessingFlow } from './LocalProcessingFlow';
 import { selectWriterStatusRow, type WriterStatusAction } from './writerStatusRow';
 import { useUpdateControls } from './UpdateContext';
 import { LocalProcessingNotice } from './LocalProcessingNotice';
 import { hasSeenLocalProcessingIntro } from './localProcessingIntro';
+import { getMeetingStorageNotice, type MeetingStorageSettings } from './meetingStorageNotice';
 import { getRuntimeEnvironment } from './runtimeEnvironment';
 
 const ANALYSIS_MODE = import.meta.env.VITE_ANALYSIS_MODE ?? 'real';
@@ -221,10 +221,7 @@ interface AnalysisSettingsResponse {
     diarization?: {
         generate_during_analysis?: boolean;
     };
-    privacy?: {
-        preserve_extracted_audio?: boolean;
-        auto_save_audio_copy?: boolean;
-    };
+    privacy?: MeetingStorageSettings;
 }
 
 interface ReadinessCheck {
@@ -273,6 +270,9 @@ const formatFileSize = (bytes: number): string => {
 
 const AUDIO_FILE_EXTENSIONS = new Set(['.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg', '.wma']);
 const VIDEO_FILE_EXTENSIONS = new Set(['.mp4', '.mov', '.mkv', '.avi', '.webm']);
+const formatNames = (extensions: Set<string>) => Array.from(extensions, ext => ext.slice(1).toUpperCase()).join(', ');
+const AUDIO_FORMAT_LABEL = formatNames(AUDIO_FILE_EXTENSIONS);
+const VIDEO_FORMAT_LABEL = formatNames(VIDEO_FILE_EXTENSIONS);
 const ACCEPTED_MEETING_MEDIA = [
     'audio/*',
     'video/*',
@@ -616,8 +616,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const [fileDurationSeconds, setFileDurationSeconds] = useState<number | null>(null);
     const fileDurationLimitError = getAnalysisDurationLimitError(fileDurationSeconds);
     const errorMessage = (!isAnalyzing && fileDurationLimitError) || storedErrorMessage;
-    const [preserveExtractedAudio, setPreserveExtractedAudio] = useState<boolean | null>(null);
-    const [autoSaveAudioCopy, setAutoSaveAudioCopy] = useState<boolean | null>(null);
+    const [storageSettings, setStorageSettings] = useState<MeetingStorageSettings>();
     // Without a real engine (mock analysis) there is nothing to check, so the form starts ready.
     const [readinessState, setReadinessState] = useState<ReadinessState>(ANALYSIS_MODE === 'real' ? 'checking' : 'ready');
     const [readinessMessage, setReadinessMessage] = useState('');
@@ -765,14 +764,12 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             if (analysisSettingsRequestRef.current !== requestId) return;
             analysisSettingsLoadedRef.current = true;
             setDiarizationDuringAnalysis(data.diarization?.generate_during_analysis ?? true);
-            setPreserveExtractedAudio(data.privacy?.preserve_extracted_audio ?? true);
-            setAutoSaveAudioCopy(data.privacy?.auto_save_audio_copy ?? false);
+            setStorageSettings(data.privacy);
         } catch (error) {
             await writeFrontendLog(`analysis settings load error ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
             if (analysisSettingsRequestRef.current !== requestId) return;
             analysisSettingsLoadedRef.current = false;
-            setPreserveExtractedAudio(null);
-            setAutoSaveAudioCopy(null);
+            setStorageSettings(undefined);
         }
     }, []);
 
@@ -1164,6 +1161,13 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         return () => window.clearTimeout(timer);
     }, [readinessRound, watchReadinessResponse]);
     const writerStatusRef = useRef<HTMLDivElement | null>(null);
+    const restoreMovedStatusFocus = useRef(false);
+    const attachWriterStatus = useCallback((element: HTMLDivElement | null) => {
+        if (!element && writerStatusRef.current?.closest('.writer-action-row')?.contains(document.activeElement)) {
+            restoreMovedStatusFocus.current = true;
+        }
+        writerStatusRef.current = element;
+    }, []);
     const diarizationModelMissing = modelsPayload?.models?.some(model => model.key === 'diarization' && model.installed === false);
     const nanoReady = selectedSttModel === 'cohere-transcribe-2.0-nano' && modelsPayload?.nano_stt_ready === true;
     const selectedReadinessState = nanoReady && readinessState === 'missing-models' ? 'ready' : readinessState;
@@ -1245,6 +1249,15 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
 
     const canGuideSpeechDownload = speechModelSetup && !isAnalyzing && !isExtractingAudio;
     const showStartAction = Boolean(file) && (!writerStatusRow.blocksStart || speechModelSetup);
+    useLayoutEffect(() => {
+        const focusedStatusFinished = !writerStatusRow.blocksStart && document.activeElement === writerStatusRef.current;
+        if (!restoreMovedStatusFocus.current && !focusedStatusFinished) return;
+        restoreMovedStatusFocus.current = false;
+        if (!focusedStatusFinished && document.activeElement !== document.body) return;
+        const next = speechModelSetup ? '[data-speech-model-action]' : writerStatusRow.blocksStart
+            ? '#writer-local-engine-requirement' : file ? '.writer-start-button' : '#meeting-file-drop';
+        uploadSectionRef.current?.querySelector<HTMLElement>(next)?.focus({ preventScroll: true });
+    }, [writerStatusRow.stage, writerStatusRow.blocksStart, speechModelSetup, file]);
     useLayoutEffect(() => {
         const previous = lastUploadFocus.current;
         if (!previous || previous.isConnected || document.activeElement !== document.body) return;
@@ -1868,8 +1881,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             if (analysisSettingsRequestRef.current === startSettingsRequestId) {
                 analysisSettingsLoadedRef.current = true;
                 setDiarizationDuringAnalysis(latestDiarizationDuringAnalysis);
-                setPreserveExtractedAudio(latestSettings.privacy?.preserve_extracted_audio ?? true);
-                setAutoSaveAudioCopy(latestSettings.privacy?.auto_save_audio_copy ?? false);
+                setStorageSettings(latestSettings.privacy);
             }
             const usesNano = selectedSttModel === 'cohere-transcribe-2.0-nano';
             const modelsReady = await ensureModelsReady(usesNano);
@@ -3013,14 +3025,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const selectedFileGuidance = file
         ? getSelectedFileProcessingGuidance(fileDurationSeconds, diarizationDuringAnalysis)
         : null;
-    const filePrivacyMessage = preserveExtractedAudio === true && autoSaveAudioCopy === true
-        ? '회의록과 분석용 음성을 이 PC에 보관하고, 다운로드 폴더에도 음성 사본을 저장합니다.'
-        : preserveExtractedAudio === false
-        ? '회의록은 이 PC에만 보관하고, 분석용 임시 음성은 완료 후 삭제합니다.'
-        : preserveExtractedAudio === true
-            ? '회의록과 분석용 음성을 이 PC에만 보관합니다.'
-            // Before (or without) an engine answer the local-only promise still holds; the exact wording follows the setting.
-            : '회의록은 이 PC에만 보관합니다.';
+    const filePrivacyMessage = getMeetingStorageNotice(storageSettings);
 
     const currentStatusMessage = statusMessage || getFallbackAnalysisMessage(analysisPhase, progressPercent);
     const waitingForSpeechSlot = analysisPhase === 'analyzing' && analysisStage === 'stt_waiting';
@@ -3063,10 +3068,11 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         />
     );
 
+    const showConnectionAboveFile = writerStatusRow.stage === 'connection';
     const writerActions = (
         <WriterActionRow
             row={writerStatusRow}
-            statusRef={writerStatusRef}
+            statusRef={attachWriterStatus}
             onAction={handleStatusRowAction}
             installerUrl={connectionControls.installerUrl}
             updateUrl={connectionControls.updateUrl}
@@ -3104,7 +3110,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             )}
             <div className="writer-header">
                 <h2 className="page-title" tabIndex={-1}>{writerHeading}</h2>
-                {showInputForm && !desktopApp && <DesktopInstallDownload />}
+                {showInputForm && !desktopApp && <WriterHelpMenu storageMessage={filePrivacyMessage} />}
             </div>
 
             <div className="writer-panel">
@@ -3208,6 +3214,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                         tabIndex={-1}
                         hidden
                     />)}
+                    <div className="writer-file-panel" data-connection={showConnectionAboveFile || undefined}>
+                    {showConnectionAboveFile && writerActions}
                     {!file ? (
                         <div
                             id="meeting-file-drop"
@@ -3215,7 +3223,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                             tabIndex={isAnalyzing || isExtractingAudio ? -1 : 0}
                             aria-controls="meeting-file-input"
                             aria-invalid={hasAttemptedStart && !file}
-                            aria-describedby={requiredFieldsDescribed && !file ? 'writer-form-error' : undefined}
+                            aria-describedby={`${requiredFieldsDescribed ? 'writer-form-error ' : ''}writer-file-formats writer-file-limit writer-file-privacy`}
                             aria-disabled={isAnalyzing || isExtractingAudio}
                             aria-label="필수: 영상 또는 음성 파일 선택"
                             data-settings-focus-fallback
@@ -3245,12 +3253,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                                     </div>
                                 </div>
                                 <span className="file-drop-zone-action" aria-hidden="true">파일 선택</span>
-                                <div className="file-drop-format-list" aria-label="지원 형식">
-                                    {['MP4', 'MOV', 'WAV', 'MP3', 'M4A'].map(format => (
-                                        <span key={format}>{format}</span>
-                                    ))}
-                                    <span className="file-duration-limit">최대 {MAX_ANALYSIS_DURATION_SECONDS / 3600}시간</span>
-                                </div>
                             </div>
                         </div>
                     ) : (
@@ -3286,6 +3288,21 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                             </div>
                         </div>
                     )}
+                    <div className="writer-file-meta">
+                        {!file && <div className="file-drop-format-list">
+                            <dl id="writer-file-formats">
+                                <dt>음성</dt><dd>{AUDIO_FORMAT_LABEL}</dd>
+                                <dt>영상</dt><dd>{VIDEO_FORMAT_LABEL}</dd>
+                            </dl>
+                            <span className="file-duration-limit" id="writer-file-limit">최대 {MAX_ANALYSIS_DURATION_SECONDS / 3600}시간</span>
+                        </div>}
+                        <div className="writer-privacy" role="note" aria-label="처리·보관 안내">
+                            <p className="writer-local-promise" id="writer-file-privacy"><ShieldCheck size={15} aria-hidden="true" />
+                                <span>회의 파일은 이 PC에서 분석하며 외부 AI 서버로 보내지 않습니다.</span>
+                            </p>
+                        </div>
+                    </div>
+                    </div>
                     <div className="writer-file-support">
                     {nanoModelStatus && (whisperInstalled || nanoModelStatus.installed || selectedResumeDraft) && (
                         <WriterSpeechModelPicker
@@ -3363,19 +3380,12 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                             분석을 중지했습니다. 지금까지 만든 대화록은 저장했습니다.
                         </StatusBanner>
                     )}
-                    {writerActions}
+                    {!showConnectionAboveFile && writerActions}
                 </section>
                     {localEngineConnectionRequired && connectionControls.codeDialogOpen && (
                         <LocalEngineCodeDialog onClose={connectionControls.closeCodeDialog} />
                     )}
                     </div>
-                    <section className="writer-privacy" aria-label="처리·보관 안내">
-                        <h3 className="writer-local-promise">
-                            <ShieldCheck size={18} aria-hidden="true" />
-                            <span>보안 걱정 NO, 외부 AI 전송 없음</span>
-                        </h3>
-                        <LocalProcessingFlow />
-                    </section>
                     </div>
                     {formBannerMessage && <StatusBanner tone="error">{formBannerMessage}</StatusBanner>}
                     {!resumeSelectionActive && !isAnalyzing && idleCompanion}

@@ -54,15 +54,16 @@ export const Harness = () => {
     const [required, setRequired] = useState(false);
     const [authorization, setAuthorization] = useState<LocalEngineAuthorizationState>('authenticated');
     const [engineVersion, setEngineVersion] = useState<string | undefined>('0.1.8-beta-20261018');
+    const [engineRelease, setEngineRelease] = useState({ version: '0.1.12-beta-20261026', downloadUrl: `${location.origin}/downloads/engine-test.exe` });
     Object.assign(window, { setUpdateBusy: setBusy, setUpdateRequired: setRequired, setUpdateAuthorization: setAuthorization,
-        setUpdateEngineVersion: setEngineVersion });
+        setUpdateEngineVersion: setEngineVersion, setTestEngineRelease: setEngineRelease });
     const context = {
         snapshot: {
             ...createInitialLocalEngineConnection(getRuntimeEnvironment().kind),
             transport: 'reachable', authorization, engineVersion,
             capabilities: new Set(['analysis']), updateRequired: required,
         },
-        latestRelease: { version: '0.1.12-beta-20261026', downloadUrl: `${location.origin}/downloads/engine-test.exe` },
+        latestRelease: engineRelease,
     } as LocalEngineConnectionContextValue;
     return <LocalEngineConnectionContext.Provider value={context}>
         <UpdateProvider busy={busy} isBusy={() => busy} onOpenSummaryModelSettings={startDownload => setSummarySettingsSection(startDownload ? 'summary-model-download' : 'summary-model')}>

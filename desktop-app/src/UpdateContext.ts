@@ -15,7 +15,7 @@ export interface SetupProgress {
 
 export interface UpdateControls {
     available: boolean;
-    openGuide: (purpose?: 'install' | 'update', options?: { confirmInstallation?: boolean }) => void;
+    openGuide: (purpose?: 'install' | 'update') => void;
     /** The installation or update guide is open (it reports setup completion itself). */
     guideOpen: boolean;
     setupGuideOpen: boolean;

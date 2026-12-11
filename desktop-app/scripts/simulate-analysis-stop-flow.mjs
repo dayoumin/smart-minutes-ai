@@ -14,8 +14,7 @@ import { completedAnalysis } from './meetingDetailUi.mjs';
 
 let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173/?view=minutes';
 
-// Since 2026-10-24 (docs/design.md) the writer shows only this promise; storage wording lives in the web first-visit notice.
-const LOCAL_PROMISE = '보안 걱정 NO, 외부 AI 전송 없음';
+const LOCAL_PROMISE = '회의 파일은 이 PC에서 분석하며 외부 AI 서버로 보내지 않습니다.';
 const shouldStartServer = !process.env.APP_URL;
 
 const waitForApp = async (url, timeoutMs = 30000) => {
@@ -403,7 +402,7 @@ const runScenario = async (
     // Meeting information is a labelled region without a visible heading since a1307b8.
     await page.getByRole('heading', { name: '영상·음성 파일', exact: true, level: 3 }).waitFor();
     await page.getByRole('region', { name: '회의 정보' }).waitFor({ timeout: 10000 });
-    await page.locator('.writer-local-promise').getByText(LOCAL_PROMISE, { exact: true }).waitFor({ timeout: 10000 });
+    await page.locator('.writer-privacy').getByText(LOCAL_PROMISE, { exact: true }).waitFor({ timeout: 10000 });
     const titleInput = page.getByLabel('회의 제목', { exact: true });
     await page.getByLabel('회의 목적', { exact: true }).fill('분석 중 중지와 취소 동작 확인');
     // Participants and key terms are edited after analysis in the meeting detail (2026-12-07).
@@ -525,7 +524,7 @@ const runScenario = async (
     // The shared detail owns the meeting identity; the old progress file row stays hidden.
     const localNote = analysisPanel.locator('.writer-analysis-local-note');
     assert.equal(await localNote.isVisible(), false, 'the shared detail does not add a second footer');
-    assert.equal(await page.locator('.writer-local-promise').count(), 0, 'the title promise belongs to the input screen');
+    assert.equal(await page.locator('.writer-local-promise').count(), 0, 'the file processing note belongs to the input screen');
     const progressLayout = await page.evaluate(() => {
       const panel = document.querySelector('.writer-analysis-panel');
       // Since f58aabe the panel sits in the scrollable meeting information column; a saved-transcript note may

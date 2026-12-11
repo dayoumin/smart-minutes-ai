@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef } from 'react';
-import { Globe, HardDrive, Laptop, ShieldCheck, Trash2 } from 'lucide-react';
+import { Globe, HardDrive, Laptop, ShieldCheck } from 'lucide-react';
 import { LOCAL_ENGINE_NAME } from './brand';
 import { Button } from './components/common';
 import { markLocalProcessingIntroSeen } from './localProcessingIntro';
 import type { RuntimeKind } from './runtimeEnvironment';
 
 interface LocalProcessingNoticeProps {
+    mode?: 'intro' | 'help';
     runtime: RuntimeKind;
     /** Setting-aware storage sentence; do not promise a retention the engine does not apply. */
     storageMessage: string;
@@ -13,6 +14,7 @@ interface LocalProcessingNoticeProps {
 }
 
 export const LocalProcessingNotice: React.FC<LocalProcessingNoticeProps> = ({
+    mode = 'intro',
     runtime,
     storageMessage,
     onClose,
@@ -21,9 +23,9 @@ export const LocalProcessingNotice: React.FC<LocalProcessingNoticeProps> = ({
     const primaryRef = useRef<HTMLButtonElement>(null);
     // Any way of closing the intro (button, Escape, backdrop) counts as having read it.
     const close = useCallback(() => {
-        markLocalProcessingIntroSeen();
+        if (mode === 'intro') markLocalProcessingIntroSeen();
         onClose();
-    }, [onClose]);
+    }, [onClose, mode]);
     const closeRef = useRef(close);
     useEffect(() => {
         closeRef.current = close;
@@ -93,12 +95,12 @@ export const LocalProcessingNotice: React.FC<LocalProcessingNoticeProps> = ({
                         <span className="icon-badge" aria-hidden="true">
                             <ShieldCheck size={20} />
                         </span>
-                        <h2 id="local-processing-title">회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다</h2>
+                        <h2 id="local-processing-title">{mode === 'intro' ? '회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다' : '처리·보관 방식'}</h2>
                     </div>
                     <p id="local-processing-summary" className="local-processing-summary">
                         외부 AI 서버 없이 이 PC에서 분석하고 요약합니다.
                     </p>
-                    {isWeb && (
+                    {isWeb && mode === 'intro' && (
                         <section className="local-processing-setup" aria-labelledby="local-processing-setup-title">
                             <h3 id="local-processing-setup-title">처음 한 번 준비해 주세요</h3>
                             <p>‘{LOCAL_ENGINE_NAME}’ 설치와 분석에 필요한 파일 받기는 다음 화면에서 진행합니다.</p>
@@ -113,23 +115,19 @@ export const LocalProcessingNotice: React.FC<LocalProcessingNoticeProps> = ({
                             <dt><Globe size={15} aria-hidden="true" />인터넷</dt>
                             <dd>
                                 {isWeb
-                                    ? `웹사이트 접속과 ${LOCAL_ENGINE_NAME}·모델 받기에만 씁니다.`
-                                    : '프로그램·모델 받기에만 씁니다.'}
+                                    ? '웹사이트 접속, 업데이트 확인, 연결 프로그램과 모델 다운로드에 사용합니다.'
+                                    : '업데이트를 확인하거나 프로그램과 모델을 받을 때 사용합니다.'}
                             </dd>
                         </div>
                         <div>
                             <dt><HardDrive size={15} aria-hidden="true" />보관</dt>
                             <dd>{storageMessage}</dd>
                         </div>
-                        <div>
-                            <dt><Trash2 size={15} aria-hidden="true" />삭제</dt>
-                            <dd>회의록을 지우면 분석 결과도 지웁니다. 연결이 꺼져 있으면 다음 연결 때 지웁니다. 따로 저장한 파일은 직접 지워 주세요.</dd>
-                        </div>
                     </dl>
                 </div>
                 <div className="local-processing-actions">
                     <Button ref={primaryRef} onClick={close}>
-                        시작하기
+                        {mode === 'intro' ? '시작하기' : '닫기'}
                     </Button>
                 </div>
             </div>

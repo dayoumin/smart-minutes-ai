@@ -1,10 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { DesktopInstallDownload } from '../src/DesktopInstallDownload';
+import { expect, userEvent, within } from 'storybook/test';
+import { WriterHelpMenu } from '../src/DesktopInstallDownload';
+import { getMeetingStorageNotice } from '../src/meetingStorageNotice';
 
 const meta = {
-    title: 'Screens/데스크톱 앱 받기',
-    component: DesktopInstallDownload,
-} satisfies Meta<typeof DesktopInstallDownload>;
+    title: 'Writer/도움말',
+    component: WriterHelpMenu,
+    args: { storageMessage: getMeetingStorageNotice({ preserve_extracted_audio: true, auto_save_hwpx_copy: true }) },
+} satisfies Meta<typeof WriterHelpMenu>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -20,6 +23,18 @@ export const Available: Story = {
                 bytes: 463106588, sha256: 'b'.repeat(64),
             },
         }),
+    },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        const trigger = canvas.getByRole('button', { name: '도움말' });
+        await userEvent.click(trigger);
+        await userEvent.click(canvas.getByRole('button', { name: '처리·보관 방식' }));
+        const dialog = within(document.body).getByRole('dialog', { name: '처리·보관 방식' });
+        await expect(within(dialog).getByText(/다운로드 폴더에 회의 요약 HWPX 사본/)).toBeVisible();
+        await expect(within(dialog).queryByText('삭제', { exact: true })).not.toBeInTheDocument();
+        await userEvent.click(within(dialog).getByRole('button', { name: '닫기' }));
+        await userEvent.click(trigger);
+        await expect(canvas.getByRole('button', { name: '데스크톱 앱 받기' })).toBeVisible();
     },
 };
 

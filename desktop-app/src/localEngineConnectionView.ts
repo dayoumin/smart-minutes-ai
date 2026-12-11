@@ -43,6 +43,8 @@ export interface LocalEngineConnectionViewModel {
     secondaryLabel: string | null;
     busy: boolean;
     analysisReady: boolean;
+    /** The first manual check received no engine response and a verified installer is available. */
+    offerFirstInstallHelp?: boolean;
 }
 
 export interface GetLocalEngineConnectionViewInput {
@@ -157,7 +159,7 @@ export const getLocalEngineConnectionView = ({
     // so their brief 'checking' must not flash a spinner over the unreachable guidance.
     const heldBackgroundCheck = snapshot.transport === 'checking' && snapshot.blockedBy === 'permission-prompt';
 
-    if (connectionStarted && snapshot.transport === 'checking' && !heldBackgroundCheck
+    if ((connectionStarted || snapshot.engineVersion) && snapshot.transport === 'checking' && !heldBackgroundCheck
         && pairingPhase !== 'starting' && pairingPhase !== 'completing') {
         return view({
             scene: 'checking',
@@ -264,16 +266,16 @@ export const getLocalEngineConnectionView = ({
         });
     }
 
-    if (!connectionStarted) {
+    if (!connectionStarted && !snapshot.engineVersion) {
         // Before any check the page cannot know whether the engine is installed, so it never
         // promises an automatic connection; an undecided permission says what the prompt is for.
         return view({
             scene: 'intro',
             tone: 'info',
-            title: installerAvailable ? '연결 프로그램 설치' : `${withJosa(LOCAL_ENGINE_NAME, '이/가')} 필요합니다`,
-            message: installerAvailable ? '설치한 뒤 이 화면으로 돌아오세요.' : snapshot.blockedBy === 'permission-prompt'
+            title: installerAvailable ? '이 PC의 연결을 확인해 주세요' : `${withJosa(LOCAL_ENGINE_NAME, '이/가')} 필요합니다`,
+            message: snapshot.blockedBy === 'permission-prompt'
                 ? '연결 확인 후 Chrome이 물으면 ‘허용’을 눌러 주세요.'
-                : '설치했다면 연결 확인을 눌러 주세요.',
+                : installerAvailable ? '프로그램을 이미 설치했다면 바로 연결할 수 있습니다.' : '설치했다면 연결 확인을 눌러 주세요.',
             primaryAction: 'probe',
             primaryLabel: '연결 확인',
             ...installer,
@@ -283,13 +285,14 @@ export const getLocalEngineConnectionView = ({
     if (snapshot.transport === 'unreachable' || heldBackgroundCheck) {
         return view({
             scene: 'unreachable',
+            offerFirstInstallHelp: !snapshot.engineVersion && installerAvailable,
             tone: 'warning',
-            title: '연결하지 못했습니다',
+            title: '이 PC의 연결 프로그램이 응답하지 않습니다',
             // Undecided permission after a check: the prompt was closed, or nothing answered so
             // Chrome never asked. The page cannot tell which, so it names both fixes.
             message: snapshot.blockedBy === 'permission-prompt'
                 ? `${withJosa(LOCAL_ENGINE_NAME, '을/를')} 실행하고, Chrome이 물으면 ‘허용’을 눌러 주세요.`
-                : `${withJosa(LOCAL_ENGINE_NAME, '을/를')} 실행한 뒤 다시 확인해 주세요.`,
+                : `Windows 시작 메뉴에서 ‘${LOCAL_ENGINE_NAME}’을 실행해 주세요.`,
             help: NOT_RUNNING_HELP,
             primaryAction: 'probe',
             primaryLabel: '다시 확인',

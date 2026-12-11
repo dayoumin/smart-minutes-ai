@@ -287,7 +287,7 @@ const runWriterLayoutScenario = async (browser) => {
     await page.getByRole('button', { name: /필수: 영상 또는 음성 파일 선택/ }).waitFor({ timeout: 10000 });
     const requiredFileButton = page.getByRole('button', { name: /필수: 영상 또는 음성 파일 선택/ });
     assert.equal(await requiredFileButton.getAttribute('aria-invalid'), 'true');
-    assert.equal(await requiredFileButton.getAttribute('aria-describedby'), 'writer-form-error');
+    assert.equal(await requiredFileButton.getAttribute('aria-describedby'), 'writer-form-error writer-file-formats writer-file-limit writer-file-privacy');
     assert.equal(await page.locator('#writer-form-error').count(), 1, 'invalid controls should reference a real error description');
     if (WRITER_CAPTURE_DIR) {
       await page.screenshot({ path: join(WRITER_CAPTURE_DIR, 'new-record-error-1280.png'), fullPage: true });

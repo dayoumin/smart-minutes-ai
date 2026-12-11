@@ -35,9 +35,12 @@ export interface WriterStatusAction {
 }
 
 export const isWriterSetupRow = (row: WriterStatusRow): boolean =>
-    row.state === 'intro' || row.state === 'checking' || row.state === 'pairing' || row.stage === 'ready';
+    row.state === 'intro' || row.state === 'unreachable' || row.state === 'checking' || row.state === 'pairing' || row.stage === 'ready';
 
 export const getWriterVisibleActions = (row: WriterStatusRow): WriterStatusAction[] => {
+    if (row.state === 'intro' || row.state === 'unreachable') {
+        return [...row.actions].sort((a, b) => Number(b.kind === 'probe') - Number(a.kind === 'probe'));
+    }
     if (isWriterSetupRow(row)) return row.actions;
     const speechSetup = row.actions.find(candidate => candidate.kind === 'speech-model');
     if (speechSetup) return [speechSetup];
@@ -57,6 +60,7 @@ export interface WriterStatusRow {
     message: string | null;
     /** Set when form fields point at the message with aria-describedby. */
     messageId?: string;
+    offerFirstInstallHelp?: boolean;
     help: string | null;
     /** In visual order; the last one sits right beside 분석 시작. */
     actions: WriterStatusAction[];
@@ -444,7 +448,11 @@ export const selectWriterStatusRow = (input: SelectWriterStatusRowInput): Writer
                     ? '연결과 모델 준비 상태를 확인해 주세요.'
                     : row.message,
             help: null,
-            actions: [{ kind: 'troubleshoot', label: '연결 문제 해결' }],
+            actions: [
+                { kind: 'troubleshoot', label: '연결 문제 해결' },
+                ...(row.state === 'unreachable' ? row.actions.filter(action => action.kind === 'probe') : []),
+            ],
+            offerFirstInstallHelp: row.state === 'unreachable' && input.connection?.offerFirstInstallHelp,
         };
     }
     return row;

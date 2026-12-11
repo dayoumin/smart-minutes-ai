@@ -173,12 +173,12 @@ const introWithHint = getLocalEngineConnectionView({
 });
 assert.equal(introWithHint.scene, 'intro', 'not a failure before the user has done anything');
 assert.equal(introWithHint.tone, 'info');
-assert.equal(introWithHint.title, '연결 프로그램 설치');
-assert.equal(introWithHint.message, '설치한 뒤 이 화면으로 돌아오세요.');
+assert.equal(introWithHint.title, '이 PC의 연결을 확인해 주세요');
+assert.equal(introWithHint.message, '연결 확인 후 Chrome이 물으면 ‘허용’을 눌러 주세요.');
 assert.equal(introWithHint.primaryAction, 'probe');
 assert.equal(introWithHint.secondaryAction, 'download');
 const plainIntro = getLocalEngineConnectionView({ snapshot: initial, pairingPhase: 'idle', connectionStarted: false, installerAvailable: true });
-assert.equal(plainIntro.message, '설치한 뒤 이 화면으로 돌아오세요.');
+assert.equal(plainIntro.message, '프로그램을 이미 설치했다면 바로 연결할 수 있습니다.');
 const checkingWithPrompt = getLocalEngineConnectionView({
   snapshot: { ...awaitingPermission, transport: 'checking', blockedBy: undefined },
   pairingPhase: 'idle', connectionStarted: true, permissionPromptPending: true,
@@ -206,7 +206,7 @@ assert.equal(heldBackground.scene, 'unreachable', 'a held background re-check do
 assert.equal(heldBackground.busy, false);
 assert.equal(getLocalEngineConnectionView({
   snapshot: { ...initial, transport: 'unreachable' }, pairingPhase: 'idle', connectionStarted: true,
-}).message, `${withJosa(LOCAL_ENGINE_NAME, '을/를')} 실행한 뒤 다시 확인해 주세요.`, 'a decided permission keeps the plain message');
+}).message, `Windows 시작 메뉴에서 ‘${LOCAL_ENGINE_NAME}’을 실행해 주세요.`, 'a decided permission keeps the plain message');
 
 // Coordinator: a failed probe asks the browser, then whether the engine answered at all.
 const credentials = { current: () => null, replace: () => true, clear: () => {}, requestHeaders: () => ({}) };

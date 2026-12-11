@@ -1,7 +1,6 @@
 import React from 'react';
 import {
     AlertTriangle,
-    Check,
     CheckCircle2,
     Download,
     Info,
@@ -20,7 +19,7 @@ import { getWriterVisibleActions, isWriterSetupRow, type WriterStatusAction, typ
 
 interface WriterActionRowProps {
     row: WriterStatusRow;
-    statusRef: React.RefObject<HTMLDivElement | null>;
+    statusRef: React.Ref<HTMLDivElement>;
     onAction: (action: WriterStatusAction) => void;
     installerUrl?: string;
     updateUrl?: string;
@@ -110,6 +109,12 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                     )}
                     {message && !optionalUpdate && (!problem || speechSetup || row.messageId) && <span id={row.messageId} className="writer-status-message">{message}</span>}
                 </div>
+                {row.offerFirstInstallHelp && installerUrl && (
+                    <div className="col-start-2 row-start-3 flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
+                        <span>아직 설치하지 않았나요?</span>
+                        <Button variant="ghost" className="writer-hint-action" onClick={() => openGuide('install')}>설치 안내</Button>
+                    </div>
+                )}
             </div>
             <div className="writer-status-actions">
                 {!optionalUpdate && getWriterVisibleActions(row).map(action => {
@@ -118,12 +123,12 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                         return (
                             <Button
                                 key={action.kind}
-                                variant={firstInstall ? 'primary' : 'outline'}
+                                variant="outline"
                                 className="writer-hint-action"
-                                onClick={() => openGuide(action.kind === 'download' ? 'install' : 'update', { confirmInstallation: firstInstall })}
+                                onClick={() => openGuide(action.kind === 'download' ? 'install' : 'update')}
                             >
                                 {actionIcon(action, false, problem)}
-                                {action.kind === 'download' ? (firstInstall ? '설치' : '설치 안내') : '업데이트 안내'}
+                                {action.kind === 'download' ? (firstInstall ? '연결 프로그램 설치' : '설치 안내') : '업데이트 안내'}
                             </Button>
                         );
                     }
@@ -131,12 +136,12 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                     const rechecking = action.kind === 'recheck-readiness' && recheckingReadiness;
                     // A repeated 상태 확인 only queues one more check, so it spins without losing focus.
                     const spinning = rechecking || (action.kind === 'refresh-analysis-status' && refreshingAnalysisStatus);
-                    const checkInstalled = firstInstall && action.kind === 'probe';
+                    const checkConnection = action.kind === 'probe' && (row.state === 'intro' || row.state === 'unreachable');
                     return (
                         <Button
                             key={action.kind}
-                            variant={speechSetup ? 'primary' : 'outline'}
-                            className={speechSetup ? undefined : 'writer-hint-action'}
+                            variant={speechSetup || checkConnection ? 'primary' : 'outline'}
+                            className={speechSetup || checkConnection ? undefined : 'writer-hint-action'}
                             data-speech-model-action={speechSetup ? '' : undefined}
                             data-speech-model-attention={speechSetup && !speechDownloadActive && !speechDownloadPending && !speechDownloadFailed ? '' : undefined}
                             aria-label={speechSetup ? `음성 인식 모델 ${speechActionLabel === '모델 받기' ? '받기' : speechActionLabel}` : undefined}
@@ -144,9 +149,9 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                             disabled={action.disabled || rechecking}
                             aria-disabled={speechSetup && speechDownloadPending || undefined}
                         >
-                            {checkInstalled ? <Check size={15} aria-hidden="true" /> : speechDownloadActive ? <X size={15} aria-hidden="true" />
+                            {speechDownloadActive ? <X size={15} aria-hidden="true" />
                                 : actionIcon(action, spinning, problem && !speechSetup)}
-                            {checkInstalled ? '설치 완료' : speechSetup ? speechActionLabel : action.label}
+                            {speechSetup ? speechActionLabel : action.label}
                         </Button>
                     );
                 })}

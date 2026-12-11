@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, MonitorDown, X } from 'lucide-react';
+import { Download, MonitorDown, ShieldCheck, X } from 'lucide-react';
 import { Button, IconButton, StatusBanner } from './components/common';
 import { fetchDesktopInstallRelease, type DesktopInstallLookup } from './desktopRelease';
+import { LocalProcessingNotice } from './LocalProcessingNotice';
 
 type LoadRelease = typeof fetchDesktopInstallRelease;
 
@@ -67,17 +68,56 @@ function DesktopInstallGuide({ loadRelease, onClose }: { loadRelease: LoadReleas
     );
 }
 
-export function DesktopInstallDownload({ loadRelease = fetchDesktopInstallRelease }: { loadRelease?: LoadRelease }) {
-    const [open, setOpen] = useState(false);
+export function WriterHelpMenu({ storageMessage, loadRelease = fetchDesktopInstallRelease }: { storageMessage: string; loadRelease?: LoadRelease }) {
+    const [expanded, setExpanded] = useState(false);
+    const [dialog, setDialog] = useState<'privacy' | 'download' | null>(null);
     const triggerRef = useRef<HTMLButtonElement>(null);
+    const wrapperRef = useRef<HTMLDivElement>(null);
 
-    return <>
-        <Button ref={triggerRef} variant="outline" className="shrink-0" onClick={() => setOpen(true)} aria-haspopup="dialog">
-            <MonitorDown size={16} aria-hidden="true" />데스크톱 앱 받기
+    useEffect(() => {
+        if (!expanded) return;
+        const outside = (event: PointerEvent) => {
+            if (event.target instanceof Node && !wrapperRef.current?.contains(event.target)) setExpanded(false);
+        };
+        document.addEventListener('pointerdown', outside);
+        return () => document.removeEventListener('pointerdown', outside);
+    }, [expanded]);
+
+    const openDialog = (next: 'privacy' | 'download') => {
+        triggerRef.current?.focus();
+        setExpanded(false);
+        setDialog(next);
+    };
+    const closeDialog = () => {
+        setDialog(null);
+        requestAnimationFrame(() => triggerRef.current?.focus());
+    };
+
+    return <><div className="relative shrink-0" ref={wrapperRef}
+        onBlur={event => {
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
+        }}
+        onKeyDown={event => {
+            if (event.key !== 'Escape' || !expanded) return;
+            event.stopPropagation();
+            setExpanded(false);
+            triggerRef.current?.focus();
+        }}>
+        <Button ref={triggerRef} variant="outline" aria-expanded={expanded} aria-controls={expanded ? 'writer-help-options' : undefined}
+            onClick={() => setExpanded(current => !current)}>
+            도움말
         </Button>
-        {open && <DesktopInstallGuide loadRelease={loadRelease} onClose={() => {
-            setOpen(false);
-            window.requestAnimationFrame(() => triggerRef.current?.focus());
-        }} />}
+        {expanded && <div className="menu-panel absolute right-0 top-full z-20 mt-1 w-48" id="writer-help-options">
+            <button type="button" className="menu-item" aria-haspopup="dialog" onClick={() => openDialog('privacy')}>
+                <ShieldCheck size={16} aria-hidden="true" />처리·보관 방식
+            </button>
+            <button type="button" className="menu-item" aria-haspopup="dialog" onClick={() => openDialog('download')}>
+                <MonitorDown size={16} aria-hidden="true" />데스크톱 앱 받기
+            </button>
+        </div>}
+    </div>
+        {dialog === 'download' && <DesktopInstallGuide loadRelease={loadRelease} onClose={closeDialog} />}
+        {dialog === 'privacy' && createPortal(<LocalProcessingNotice runtime="web-local-engine" mode="help"
+            storageMessage={storageMessage} onClose={closeDialog} />, document.body)}
     </>;
 }

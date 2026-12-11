@@ -10,8 +10,7 @@ let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173/?view=minutes';
 const shouldStartServer = !process.env.APP_URL;
 const PAGE_GOTO_TIMEOUT_MS = 60000;
 
-// Since 2026-10-24 (docs/design.md) the writer shows only this promise; storage wording lives in the web first-visit notice.
-const LOCAL_PROMISE = '보안 걱정 NO, 외부 AI 전송 없음';
+const LOCAL_PROMISE = '회의 파일은 이 PC에서 분석하며 외부 AI 서버로 보내지 않습니다.';
 const savedAudioPath = 'C:\\Users\\User\\Downloads\\meeting-demo.wav';
 
 const waitForApp = async (url, timeoutMs = 30000) => {
@@ -187,7 +186,7 @@ const run = async () => {
     // Meeting information is a labelled region without a visible heading since a1307b8.
     await page.locator('.writer-section-heading').first().getByRole('heading', { name: '영상·음성 파일', exact: true }).waitFor();
     await page.getByRole('region', { name: '회의 정보' }).waitFor({ timeout: 10000 });
-    await page.locator('.writer-local-promise').getByText(LOCAL_PROMISE, { exact: true }).waitFor({ timeout: 10000 });
+    await page.locator('.writer-privacy').getByText(LOCAL_PROMISE, { exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('button', { name: '처리 방식', exact: true }).count(), 0, 'the writer has no persistent processing-help button');
     const desktopLayout = await page.evaluate(() => {
       const dropZone = document.querySelector('.file-drop-zone')?.getBoundingClientRect();
@@ -200,7 +199,7 @@ const run = async () => {
         horizontalOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       };
     });
-    // Before a file is chosen nothing sits under the upload area (the local promise is under the title), so the slot collapses.
+    // The contextual file guidance stays collapsed until a file is selected.
     assert.equal(desktopLayout.supportShown, false, 'the file guidance slot stays collapsed until there is guidance to show');
     assert.ok(desktopLayout.dropZoneLeft > 0, 'the upload control must be laid out on desktop');
     assert.ok(desktopLayout.horizontalOverflow <= 2, 'desktop writer should not overflow horizontally');

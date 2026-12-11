@@ -1,6 +1,6 @@
 import React from 'react';
-import { Loader2 } from 'lucide-react';
-import { Button } from './components/common';
+import { Loader2, Search } from 'lucide-react';
+import { TooltipIconButton } from './components/common';
 
 interface OllamaModelSearchProps {
     value: string;
@@ -16,9 +16,8 @@ export const OllamaModelSearch: React.FC<OllamaModelSearchProps> = ({ value, inp
         <input ref={inputRef} aria-label="요약 모델 검색" value={value}
             onChange={event => onChange(event.target.value)} placeholder="요약 모델 검색"
             maxLength={128} className="input-field" />
-        <Button type="submit" variant="outline" className="h-9 min-w-16 shrink-0 px-3 text-xs"
-            disabled={!value.trim() || searching} aria-label="검색">
-            {searching ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : '검색'}
-        </Button>
+        <TooltipIconButton type="submit" variant="outline" className="h-9 w-9"
+            disabled={!value.trim() || searching} aria-label="검색" tooltip="요약 모델 검색"
+            icon={searching ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <Search size={16} aria-hidden="true" />} />
     </form>
 );

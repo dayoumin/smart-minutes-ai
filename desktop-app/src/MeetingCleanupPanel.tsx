@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { listAnalysisResumeDrafts } from './analysisResumeDrafts';
 import { isTauriRuntime } from './apiBase';
 import { LOCAL_ENGINE_NAME, withJosa } from './brand';
-import { AppToast, getAppToastHost, useAppDialog, type AppToastMessage } from './components/common';
+import { AppToast, TooltipIconButton, getAppToastHost, useAppDialog, type AppToastMessage } from './components/common';
 import {
     deleteMeetingsWithAnalysis,
     deleteStoredAnalyses,
@@ -340,11 +340,11 @@ export const MeetingCleanupPanel: React.FC<MeetingCleanupPanelProps> = ({ onBack
     return (
         <section className="settings-page meeting-cleanup" aria-labelledby="meeting-cleanup-title">
             <div className="meeting-cleanup-heading">
-                <button type="button" className="meeting-cleanup-back" disabled={busy} onClick={onBack}>
-                    <ChevronLeft size={16} aria-hidden="true" />
-                    일반 설정
-                </button>
-                <h3 id="meeting-cleanup-title" ref={headingRef} tabIndex={-1}>회의록 정리</h3>
+                <div className="flex items-center gap-2">
+                    <TooltipIconButton variant="ghost" className="h-9 w-9" aria-label="일반 설정으로 돌아가기" tooltip="일반 설정으로 돌아가기"
+                        allowEscapeThrough disabled={busy} onClick={onBack} icon={<ArrowLeft size={18} aria-hidden="true" />} />
+                    <h3 id="meeting-cleanup-title" ref={headingRef} tabIndex={-1}>회의록 정리</h3>
+                </div>
                 <p>회의록을 골라 한 번에 지웁니다. 지운 회의록의 분석 결과는 이 PC에서도 함께 지웁니다.</p>
             </div>
 

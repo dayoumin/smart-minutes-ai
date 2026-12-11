@@ -206,7 +206,7 @@ const run = async (browser, { width, deniedStorage = false }) => {
       });
       await page.waitForFunction(() => {
         const button = document.querySelector('.sidebar-rail-expand');
-        return document.getElementById(button?.getAttribute('aria-describedby'))?.textContent === '이어서 할 분석 있음';
+        return button?.getAttribute('aria-describedby')?.split(/\s+/).some(id => document.getElementById(id)?.textContent === '이어서 할 분석 있음');
       });
       await page.evaluate(async () => (await import('/src/analysisResumeDrafts.ts')).removeAnalysisResumeDraft('sidebar-resume'));
       const columns = await page.evaluate(() => ({
@@ -216,9 +216,12 @@ const run = async (browser, { width, deniedStorage = false }) => {
       assert.ok(columns.infoRight <= columns.tabsLeft, '1024px keeps meeting information beside the tabs');
       const before = await page.locator('main').evaluate(e => ({ left: e.getBoundingClientRect().left, width: e.clientWidth, top: e.scrollTop }));
       await capture(page, 'narrow-rail');
+      const open = sidebar(page).getByRole('button', { name: '메뉴', exact: true });
+      assert.equal((await open.innerText()).trim(), '', 'narrow navigation uses an icon for opening the menu');
       await click(page, '메뉴'); await mode(page, 'overlay');
       assert.equal(Math.round((await sidebar(page).boundingBox()).width), 240);
-      assert.equal(await sidebar(page).getByRole('button', { name: '메뉴 닫기', exact: true }).count(), 1);
+      const close = sidebar(page).getByRole('button', { name: '메뉴 닫기', exact: true });
+      assert.equal((await close.innerText()).trim(), '', 'the overlay header uses an icon for closing the menu');
       assert.deepEqual(await page.locator('main').evaluate(e => ({ left: e.getBoundingClientRect().left, width: e.clientWidth, top: e.scrollTop })), before, 'overlay does not push or scroll the document');
       assert.equal(await page.locator('main').getAttribute('inert'), '');
       const buttons = sidebar(page).getByRole('button');
@@ -227,6 +230,8 @@ const run = async (browser, { width, deniedStorage = false }) => {
       await page.keyboard.press('Shift+Tab');
       assert.ok(await buttons.last().evaluate(e => e === document.activeElement), 'Shift+Tab wraps inside the overlay');
       await capture(page, 'narrow-overlay');
+      await close.focus();
+      await page.getByRole('tooltip', { name: '메뉴 닫기', exact: true }).waitFor();
       await page.keyboard.press('Escape'); await mode(page, 'rail');
       await page.waitForFunction(() => document.activeElement?.classList.contains('sidebar-rail-expand'));
       assert.ok(await page.evaluate(() => window.__sidebarMain === document.querySelector('main') && window.__sidebarAudio === document.querySelector('audio')), 'menu transitions preserve main and audio DOM nodes');

@@ -2393,7 +2393,8 @@ export const Settings: React.FC<SettingsProps> = ({
                         </div>
                     </section> : searchView ? <section className="settings-page settings-search-results" aria-label="요약 모델 검색 결과">
                         <div className="flex items-center gap-3">
-                            <button type="button" className="btn btn-ghost h-8 px-2 text-xs" aria-label="설정으로 돌아가기" onClick={returnFromSearch}><ArrowLeft size={16} aria-hidden="true" />설정으로</button>
+                            <TooltipIconButton variant="ghost" className="h-9 w-9" aria-label="설정으로 돌아가기" tooltip="설정으로 돌아가기"
+                                allowEscapeThrough onClick={returnFromSearch} icon={<ArrowLeft size={18} aria-hidden="true" />} />
                             <h3 className="text-sm font-semibold">요약 모델 검색</h3>
                             <SettingsHint label="검색 결과" text="Ollama 공식 라이브러리의 로컬 요약 모델을 검색합니다. 목록에 추가한 뒤 설정에서 받기를 눌러야 다운로드됩니다." />
                         </div>
@@ -2553,6 +2554,8 @@ export const Settings: React.FC<SettingsProps> = ({
                                                 if (speechInventoryUnconfirmed && !modelDownloadActive) return null;
                                                 if (headerSpeechModel && (model.installed || showProgress)) return null;
                                                 const manualNote = model.manual_note || '관리자가 준비한 모델 파일을 실행 폴더의 models 폴더에 넣어 주세요.';
+                                                const downloadNote = getModelDownloadStatusMessage(modelDownloadStatus) || (!model.downloadable ? manualNote : '');
+                                                if (headerSpeechModel && !downloadNote) return null;
                                                 return (
                                                     <div key={model.key}>
                                                         {!headerSpeechModel && <div className="settings-analysis-model-detail">
@@ -2565,11 +2568,9 @@ export const Settings: React.FC<SettingsProps> = ({
                                                         {model.key === 'stt_cohere_nano' && model.installed && (
                                                             <span className="mt-1 block text-xs text-muted-foreground">새 회의록에서 Nano를 선택할 수 있습니다.</span>
                                                         )}
-                                                        {!model.installed && !showProgress && (
+                                                        {!model.installed && !showProgress && downloadNote && (
                                                             <span className="mt-1 block text-xs text-muted-foreground">
-                                                                {getModelDownloadStatusMessage(modelDownloadStatus) || (model.downloadable
-                                                                    ? '처음 한 번만 받으면 됩니다.'
-                                                                    : manualNote)}
+                                                                {downloadNote}
                                                             </span>
                                                         )}
                                                     </div>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, MonitorDown, ShieldCheck, X } from 'lucide-react';
-import { Button, IconButton, StatusBanner } from './components/common';
+import { Button, StatusBanner, TooltipIconButton } from './components/common';
 import { fetchDesktopInstallRelease, type DesktopInstallLookup } from './desktopRelease';
 import { LocalProcessingNotice } from './LocalProcessingNotice';
 
@@ -9,12 +9,14 @@ type LoadRelease = typeof fetchDesktopInstallRelease;
 
 function DesktopInstallGuide({ loadRelease, onClose }: { loadRelease: LoadRelease; onClose: () => void }) {
     const dialogRef = useRef<HTMLDialogElement>(null);
+    const titleRef = useRef<HTMLHeadingElement>(null);
     const [lookup, setLookup] = useState<DesktopInstallLookup | null>(null);
     const [attempt, setAttempt] = useState(0);
 
     useEffect(() => {
         const dialog = dialogRef.current;
         dialog?.showModal();
+        titleRef.current?.focus();
         return () => dialog?.close();
     }, []);
 
@@ -34,8 +36,9 @@ function DesktopInstallGuide({ loadRelease, onClose }: { loadRelease: LoadReleas
                 if (event.key === 'Tab' || event.key === 'Escape') event.stopPropagation();
             }}>
             <div className="local-engine-pairing-header">
-                <h3 id="desktop-install-title">데스크톱 앱 받기</h3>
-                <IconButton aria-label="데스크톱 앱 안내 닫기" variant="ghost" icon={<X size={18} />} onClick={onClose} />
+                <h3 id="desktop-install-title" ref={titleRef} tabIndex={-1} className="outline-none">데스크톱 앱 받기</h3>
+                <TooltipIconButton aria-label="데스크톱 앱 안내 닫기" tooltip="닫기" variant="ghost" className="h-9 w-9"
+                    icon={<X size={18} aria-hidden="true" />} allowEscapeThrough onClick={onClose} />
             </div>
             <div className="mt-4 space-y-4 text-sm leading-6">
                 <p id="desktop-install-description">Windows에서 웹 연결용 프로그램을 설치하지 않고 데스크톱 앱을 실행할 수 있습니다.</p>
@@ -54,7 +57,6 @@ function DesktopInstallGuide({ loadRelease, onClose }: { loadRelease: LoadReleas
                 </p>
             </div>
             <div className="local-engine-pairing-actions flex-wrap">
-                <Button variant="outline" onClick={onClose}>닫기</Button>
                 {lookup?.status === 'available' && <a className="btn btn-primary" href={lookup.release.downloadUrl}
                     download target="_blank" rel="noopener noreferrer">
                     <Download size={16} aria-hidden="true" />Windows용 ZIP 받기

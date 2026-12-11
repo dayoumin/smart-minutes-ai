@@ -717,15 +717,6 @@
     @apply text-xs text-muted-foreground;
   }
 
-  .meeting-cleanup-back {
-    @apply -ml-1 inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 text-[13px] font-medium;
-    color: var(--brand-primary);
-  }
-
-  .meeting-cleanup-back:hover {
-    color: var(--brand-primary-hover);
-  }
-
   .meeting-cleanup-toolbar {
     @apply flex items-center gap-3 border-b border-border/70 px-4 py-3;
   }
@@ -1356,8 +1347,6 @@
     outline-offset: 2px;
   }
   .sidebar-rail .sidebar-brand { margin:0 auto 0 0.5rem; padding:0;gap:0.5rem;width:auto; }
-  .sidebar-rail .sidebar-rail-expand { width:auto;min-width:3.75rem;border:1px solid var(--border-default);font-size:14px; }
-  .sidebar-menu-close { border:0;background:transparent;color:var(--text-muted);padding:0.5rem;font-size:13px;white-space:nowrap; }
   .sidebar-create-button-active { background:var(--brand-primary-soft);color:var(--brand-primary); }
   .sidebar-rail-analysis { color: var(--brand-primary); }
   .sidebar-rail-dot {
@@ -2769,7 +2758,7 @@
   }
 
   .local-processing-dialog {
-    @apply flex w-full max-w-xl flex-col overflow-hidden border bg-background text-foreground;
+    @apply relative flex w-full max-w-xl flex-col overflow-hidden border bg-background text-foreground;
     max-height: calc(100dvh - 2rem);
     word-break: keep-all;
     border-radius: var(--radius-dialog);
@@ -2792,6 +2781,10 @@
     @apply flex items-start gap-3;
   }
 
+  .local-processing-close {
+    @apply absolute right-3 top-3;
+  }
+
   .local-processing-header .icon-badge {
     @apply shrink-0;
   }
@@ -2799,11 +2792,6 @@
   .local-processing-header h2 {
     @apply text-xl font-semibold leading-snug;
     text-wrap: balance;
-  }
-
-  .local-processing-summary {
-    @apply mt-3 text-sm leading-relaxed;
-    color: var(--text-default);
   }
 
   .local-processing-setup {

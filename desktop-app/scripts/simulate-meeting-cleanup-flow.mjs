@@ -291,13 +291,13 @@ const runCleanupScene = async browser => {
 
     // An older engine without the listing asks for an update instead of failing silently.
     engine.mode = 'outdated';
-    await settings.getByRole('button', { name: '일반 설정' }).click();
+    await settings.getByRole('button', { name: '일반 설정으로 돌아가기', exact: true }).click();
     await openCleanup.and(settings.locator('button:focus')).waitFor();
     await openCleanup.click();
     await settings.getByText(`${withJosa(LOCAL_ENGINE_NAME, '을/를')} 업데이트하면 확인할 수 있습니다.`, { exact: true }).waitFor({ timeout: 10000 });
 
     engine.mode = 'up';
-    await settings.getByRole('button', { name: '일반 설정' }).click();
+    await settings.getByRole('button', { name: '일반 설정으로 돌아가기', exact: true }).click();
     await openCleanup.click();
     await settings.getByText('연결되지 않은 분석 결과 2개 · 5 MB', { exact: true }).waitFor({ timeout: 10000 });
     await settings.getByText('삭제할 분석 파일 선택', { exact: true }).click();
@@ -322,7 +322,7 @@ const runCleanupScene = async browser => {
     await page.evaluate(() => {
       IDBObjectStore.prototype.getAll = function blockedGetAll() { throw new DOMException('blocked', 'InvalidStateError'); };
     });
-    await settings.getByRole('button', { name: '일반 설정' }).click();
+    await settings.getByRole('button', { name: '일반 설정으로 돌아가기', exact: true }).click();
     await openCleanup.click();
     await settings.getByText('회의록을 불러오지 못했습니다. 설정을 닫았다가 다시 열어 주세요.', { exact: true }).waitFor({ timeout: 10000 });
     await settings.getByText('이 PC에 남은 분석 파일을 확인하지 못했습니다. 잠시 후 다시 열어 주세요.', { exact: true }).waitFor({ timeout: 10000 });
@@ -359,7 +359,8 @@ const runUnresponsiveDeleteScenes = async browser => {
       await settings.getByRole('button', { name: '회의록 정리', exact: true }).click();
       await settings.getByText('연결되지 않은 분석 결과 1개 · 1 KB', { exact: true }).waitFor({ timeout: 10000 });
       engine.silentDeletes = true;
-      const back = settings.getByRole('button', { name: '일반 설정', exact: true });
+      const back = settings.getByRole('button', { name: '일반 설정으로 돌아가기', exact: true });
+      assert.equal((await back.innerText()).trim(), '', 'the cleanup screen uses the common back icon');
       const close = settings.getByRole('button', { name: '설정 닫기', exact: true });
       const jobId = target === 'record' ? 'cleanup-timeout-job' : 'cleanup-timeout-orphan';
       const requestStarted = page.waitForRequest(request => request.method() === 'DELETE'
@@ -426,7 +427,7 @@ const runCleanupEntryScene = async browser => {
     const trigger = settings.getByRole('button', { name: '회의록 정리', exact: true });
     await trigger.press('Enter');
     await settings.getByRole('heading', { name: '회의록 정리' }).waitFor();
-    await settings.getByRole('button', { name: '일반 설정' }).click();
+    await settings.getByRole('button', { name: '일반 설정으로 돌아가기', exact: true }).click();
     await trigger.and(settings.locator('button:focus')).waitFor();
     console.log('ok - Settings opens meeting management and restores focus on Back');
   } finally {

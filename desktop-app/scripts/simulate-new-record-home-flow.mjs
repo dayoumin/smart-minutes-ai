@@ -229,8 +229,15 @@ const runEmptyHomeScene = async browser => {
     await header.getByRole('button', { name: '처리·보관 방식', exact: true }).click();
     const privacy = page.getByRole('dialog', { name: '처리·보관 방식' });
     await privacy.getByText('음성 인식, 참석자 구분, 요약까지 모두 이 PC에서 합니다.').waitFor();
-    await privacy.getByRole('button', { name: '닫기' }).click();
-    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '도움말');
+    const privacyClose = privacy.getByRole('button', { name: '처리·보관 방식 닫기', exact: true });
+    assert.equal((await privacyClose.innerText()).trim(), '');
+    await privacy.getByRole('region', { name: '처리 방식 안내 내용', exact: true }).and(page.locator(':focus')).waitFor();
+    await page.keyboard.press('Tab');
+    await privacyClose.and(page.locator(':focus')).waitFor();
+    await page.getByRole('tooltip', { name: '닫기', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await privacy.waitFor({ state: 'hidden' });
+    await help.and(page.locator(':focus')).waitFor();
     await help.click();
     const desktopDownload = header.getByRole('button', { name: '데스크톱 앱 받기', exact: true });
     assert.equal(desktopMetadataRequests, 0, 'opening the writer does not fetch desktop release metadata');
@@ -238,6 +245,9 @@ const runEmptyHomeScene = async browser => {
     const desktopGuide = page.getByRole('dialog', { name: '데스크톱 앱 받기' });
     const zipLink = desktopGuide.getByRole('link', { name: 'Windows용 ZIP 받기' });
     await zipLink.waitFor();
+    const guideClose = desktopGuide.getByRole('button', { name: '데스크톱 앱 안내 닫기', exact: true });
+    assert.equal((await guideClose.innerText()).trim(), '');
+    assert.equal(await desktopGuide.getByRole('button', { name: '닫기', exact: true }).count(), 0, 'the guide has one close action');
     assert.ok(desktopMetadataRequests > 0, 'opening the guide fetches desktop release metadata');
     assert.equal(desktopArchiveRequests, 0, 'opening the guide does not download the archive');
     const [download] = await Promise.all([page.waitForEvent('download'), zipLink.click()]);
@@ -245,7 +255,7 @@ const runEmptyHomeScene = async browser => {
     assert.equal(desktopArchiveRequests, 1);
     await page.keyboard.press('Escape');
     await desktopGuide.waitFor({ state: 'hidden' });
-    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '도움말');
+    await help.and(page.locator(':focus')).waitFor();
     // Saved records are listed only in the sidebar, even when the work area is empty.
     assert.equal(await page.getByRole('region', { name: '최근 회의록' }).count(), 0);
     assert.equal(await page.locator('.recent-meeting-row, .writer-recovery').count(), 0);

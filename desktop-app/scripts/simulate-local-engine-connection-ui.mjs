@@ -1331,7 +1331,7 @@ const verifyIntroDismissals = async browser => {
     await page.getByRole('button', { name: '도움말', exact: true }).click();
     await page.getByRole('button', { name: '처리·보관 방식', exact: true }).click();
     const privacy = page.getByRole('dialog', { name: '처리·보관 방식' });
-    await privacy.getByRole('button', { name: '닫기' }).click();
+    await privacy.getByRole('button', { name: '처리·보관 방식 닫기', exact: true }).click();
     assert.equal(await seen(), '1', 'consulting help preserves the first-visit preference');
     await page.evaluate(() => window.localStorage.removeItem('localProcessingIntroSeen'));
     await page.reload({ waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });

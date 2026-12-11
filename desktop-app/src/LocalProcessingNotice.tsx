@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef } from 'react';
-import { Globe, HardDrive, Laptop, ShieldCheck } from 'lucide-react';
+import { Globe, HardDrive, Laptop, ShieldCheck, X } from 'lucide-react';
 import { LOCAL_ENGINE_NAME } from './brand';
-import { Button } from './components/common';
+import { Button, TooltipIconButton } from './components/common';
 import { markLocalProcessingIntroSeen } from './localProcessingIntro';
 import type { RuntimeKind } from './runtimeEnvironment';
 
@@ -21,6 +21,7 @@ export const LocalProcessingNotice: React.FC<LocalProcessingNoticeProps> = ({
 }) => {
     const dialogRef = useRef<HTMLDivElement>(null);
     const primaryRef = useRef<HTMLButtonElement>(null);
+    const contentRef = useRef<HTMLDivElement>(null);
     // Any way of closing the intro (button, Escape, backdrop) counts as having read it.
     const close = useCallback(() => {
         if (mode === 'intro') markLocalProcessingIntroSeen();
@@ -34,7 +35,7 @@ export const LocalProcessingNotice: React.FC<LocalProcessingNoticeProps> = ({
 
     useEffect(() => {
         const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        const focusTimer = window.setTimeout(() => primaryRef.current?.focus(), 0);
+        const focusTimer = window.setTimeout(() => (primaryRef.current ?? contentRef.current)?.focus(), 0);
         const handleKeyDown = (event: KeyboardEvent) => {
             const dialog = dialogRef.current;
             // A dialog opened above this one (the pairing code dialog) owns Escape and Tab while it has focus.
@@ -90,16 +91,17 @@ export const LocalProcessingNotice: React.FC<LocalProcessingNoticeProps> = ({
                 aria-describedby="local-processing-summary"
                 className="local-processing-dialog"
             >
-                <div className="local-processing-content" role="region" aria-label="처리 방식 안내 내용" tabIndex={0}>
-                    <div className="local-processing-header">
+                {mode === 'help' && <div className="local-processing-close">
+                    <TooltipIconButton variant="ghost" className="h-9 w-9" onClick={close}
+                        aria-label="처리·보관 방식 닫기" tooltip="닫기" allowEscapeThrough icon={<X size={18} aria-hidden="true" />} />
+                </div>}
+                <div ref={contentRef} className="local-processing-content" role="region" aria-label="처리 방식 안내 내용" tabIndex={0}>
+                    <div className={`local-processing-header${mode === 'help' ? ' pr-9' : ''}`}>
                         <span className="icon-badge" aria-hidden="true">
                             <ShieldCheck size={20} />
                         </span>
                         <h2 id="local-processing-title">{mode === 'intro' ? '회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다' : '처리·보관 방식'}</h2>
                     </div>
-                    <p id="local-processing-summary" className="local-processing-summary">
-                        외부 AI 서버 없이 이 PC에서 분석하고 요약합니다.
-                    </p>
                     {isWeb && mode === 'intro' && (
                         <section className="local-processing-setup" aria-labelledby="local-processing-setup-title">
                             <h3 id="local-processing-setup-title">처음 한 번 준비해 주세요</h3>
@@ -109,7 +111,7 @@ export const LocalProcessingNotice: React.FC<LocalProcessingNoticeProps> = ({
                     <dl id="local-processing-details" className="local-processing-details">
                         <div>
                             <dt><Laptop size={15} aria-hidden="true" />처리</dt>
-                            <dd>음성 인식, 참석자 구분, 요약까지 모두 이 PC에서 합니다.</dd>
+                            <dd id="local-processing-summary">음성 인식, 참석자 구분, 요약까지 모두 이 PC에서 합니다.</dd>
                         </div>
                         <div>
                             <dt><Globe size={15} aria-hidden="true" />인터넷</dt>
@@ -125,11 +127,9 @@ export const LocalProcessingNotice: React.FC<LocalProcessingNoticeProps> = ({
                         </div>
                     </dl>
                 </div>
-                <div className="local-processing-actions">
-                    <Button ref={primaryRef} onClick={close}>
-                        {mode === 'intro' ? '시작하기' : '닫기'}
-                    </Button>
-                </div>
+                {mode === 'intro' && <div className="local-processing-actions">
+                    <Button ref={primaryRef} onClick={close}>시작하기</Button>
+                </div>}
             </div>
         </div>
     );

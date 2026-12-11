@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, AudioLines, BarChart3, ChevronDown, ChevronRight, ChevronUp, Clock3, Folder, FolderPlus, Loader2, MoreVertical, Pencil, Pin, PinOff, Plus, Search, Settings, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, AudioLines, BarChart3, ChevronDown, ChevronRight, ChevronUp, Clock3, Folder, FolderPlus, Loader2, Menu, MoreVertical, Pencil, Pin, PinOff, Plus, Search, Settings, Trash2, X } from 'lucide-react';
 import { AnalysisResumeDraft } from './analysisResumeDrafts';
 import type { AppView } from './appView';
 import { selectVisibleRecoveryDrafts, useAnalysisResumeSnapshot } from './analysisResumeState';
@@ -23,7 +23,7 @@ import { DELETION_PENDING_NEXT_STEP, useDeletionPendingRecordIds } from './useDe
 import { isTauriRuntime } from './apiBase';
 import { toUserFacingError } from './apiError';
 import { BRAND_NAME, LOCAL_ENGINE_NAME, withJosa } from './brand';
-import { AppToast, ProgressBar, getAppToastHost, useAppDialog, type AppToastMessage } from './components/common';
+import { AppToast, ProgressBar, TooltipIconButton, getAppToastHost, useAppDialog, type AppToastMessage } from './components/common';
 import { SidebarRecordMoveMenu } from './SidebarRecordMoveMenu';
 import { formatAnalysisDuration, formatTranscriptReadyEstimate, getTranscriptReadyProgressPercent } from './analysisTimeEstimate';
 import type { SidebarMode } from './useSidebarCollapse';
@@ -1003,7 +1003,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
             }}
             className="barorok-navigation flex max-h-none shrink-0 flex-col border-r">
             {mode === 'rail' ? <div className="sidebar-rail">
-                <button type="button" className="sidebar-rail-button sidebar-rail-expand" aria-label="메뉴" aria-expanded={false} aria-describedby={resumeDrafts.length > 0 ? 'sidebar-rail-resume-note' : undefined} onClick={onExpand}>메뉴{resumeDrafts.length > 0 && <><span className="sidebar-rail-dot" aria-hidden="true" /><span id="sidebar-rail-resume-note" className="sr-only">이어서 할 분석 있음</span></>}</button>
+                <TooltipIconButton variant="ghost" className="sidebar-rail-expand relative h-9 w-9" aria-label="메뉴" tooltip="메뉴 열기"
+                    aria-expanded={false} aria-haspopup="dialog" aria-describedby={resumeDrafts.length > 0 ? 'sidebar-rail-resume-note' : undefined}
+                    onClick={onExpand} icon={<>
+                        <Menu size={18} aria-hidden="true" />
+                        {resumeDrafts.length > 0 && <span className="sidebar-rail-dot" aria-hidden="true" />}
+                    </>} />
+                {resumeDrafts.length > 0 && <span id="sidebar-rail-resume-note" className="sr-only">이어서 할 분석 있음</span>}
                 <button type="button" className="sidebar-brand sidebar-rail-button" aria-label={`${BRAND_NAME} 첫 화면`} title={`${BRAND_NAME} 첫 화면`} onClick={onOpenStart}>
                     <span className="app-brand-mark" aria-hidden="true"><AudioLines size={15} /></span>
                     <strong>{BRAND_NAME}</strong>
@@ -1019,7 +1025,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                         <strong>{BRAND_NAME}</strong>
                     </span>
                 </button>
-                {mode === 'overlay' && <button type="button" className="sidebar-collapse-button sidebar-menu-close" onClick={onCollapse}>메뉴 닫기</button>}
+                {mode === 'overlay' && <TooltipIconButton variant="ghost" className="sidebar-collapse-button h-9 w-9"
+                    aria-label="메뉴 닫기" tooltip="메뉴 닫기" allowEscapeThrough onClick={onCollapse} icon={<X size={18} aria-hidden="true" />} />}
                 </div>
                 <button
                     ref={createMeetingButtonRef}

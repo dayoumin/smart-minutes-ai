@@ -887,11 +887,16 @@ const run = async () => {
     const searchResults = () => settingsDialog.getByRole('region', { name: '요약 모델 검색 결과', exact: true });
     const search = async query => {
       await searchInput().fill(query);
+      const submit = settingsDialog.getByRole('button', { name: '검색', exact: true });
+      assert.equal((await submit.innerText()).trim(), '', 'model search uses a named icon button');
+      assert.equal(await submit.getAttribute('type'), 'submit');
       await searchInput().press('Enter');
       await searchResults().waitFor();
     };
     const backToSettings = async () => {
-      await settingsDialog.getByRole('button', { name: '설정으로 돌아가기', exact: true }).click();
+      const back = settingsDialog.getByRole('button', { name: '설정으로 돌아가기', exact: true });
+      assert.equal((await back.innerText()).trim(), '', 'model search results use the common back icon');
+      await back.click();
       await summaryPanel.waitFor();
     };
     const captureSettings = async name => {
@@ -982,12 +987,13 @@ const run = async () => {
       return row;
     };
 
-    if (process.env.SETTINGS_MODEL_SCENARIO === 'model-search' || process.env.SETTINGS_MODEL_SCENARIO === 'icon-actions') {
+    if (process.env.SETTINGS_MODEL_SCENARIO === 'icon-actions') {
       await page.setViewportSize({ width: 860, height: 720 });
       await settingsButton.click();
       const submit = settingsDialog.getByRole('button', { name: '검색', exact: true });
       await submit.waitFor();
       assert.equal(await submit.isDisabled(), true);
+      assert.equal((await submit.innerText()).trim(), '');
       assert.equal(await submit.getAttribute('type'), 'submit');
       state.searchFailure = true;
       await searchInput().fill('sample-catalog');

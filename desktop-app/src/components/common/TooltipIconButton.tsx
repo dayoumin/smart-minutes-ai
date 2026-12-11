@@ -5,11 +5,13 @@ import { IconButton, type IconButtonProps } from './IconButton';
 export interface TooltipIconButtonProps extends IconButtonProps {
     'aria-label': string;
     tooltip: string;
+    /** Let Escape also close the surrounding menu or dialog. */
+    allowEscapeThrough?: boolean;
 }
 
 /** An icon action with the same explanation on hover and keyboard focus. */
 export const TooltipIconButton = React.forwardRef<HTMLButtonElement, TooltipIconButtonProps>(({
-    tooltip, onClick, 'aria-describedby': describedBy, ...props
+    tooltip, allowEscapeThrough = false, onClick, 'aria-describedby': describedBy, ...props
 }, ref) => {
     const id = useId();
     const trigger = useRef<HTMLSpanElement>(null);
@@ -43,7 +45,12 @@ export const TooltipIconButton = React.forwardRef<HTMLButtonElement, TooltipIcon
         const hide = () => { setOpen(false); setPosition(null); };
         const escape = (event: KeyboardEvent) => {
             if (event.key !== 'Escape') return;
-            event.preventDefault(); event.stopPropagation(); hide();
+            const focusedActionAllowsEscape = event.target instanceof Element && event.target.closest('[data-tooltip-allow-escape]');
+            if (!allowEscapeThrough && !focusedActionAllowsEscape) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+            hide();
         };
         window.addEventListener('scroll', hide, true);
         window.addEventListener('resize', hide);
@@ -53,17 +60,18 @@ export const TooltipIconButton = React.forwardRef<HTMLButtonElement, TooltipIcon
             window.removeEventListener('resize', hide);
             window.removeEventListener('keydown', escape, true);
         };
-    }, [open]);
+    }, [open, allowEscapeThrough]);
 
     return <span ref={trigger} className="action-tooltip-trigger"
         onMouseEnter={show} onMouseLeave={leave}
         onFocus={show} onBlur={close}>
         <IconButton {...props} ref={ref}
+            data-tooltip-allow-escape={allowEscapeThrough || undefined}
             aria-describedby={[describedBy, open ? id : ''].filter(Boolean).join(' ') || undefined}
             onClick={event => { close(); onClick?.(event); }} />
         {open && createPortal(<span ref={bubble} id={id} role="tooltip" className="action-tooltip"
             onMouseEnter={show} onMouseLeave={leave}
-            style={position ?? { visibility: 'hidden' }}>{tooltip}</span>, document.body)}
+            style={position ?? { visibility: 'hidden' }}>{tooltip}</span>, trigger.current?.closest('dialog[open]') ?? document.body)}
     </span>;
 });
 TooltipIconButton.displayName = 'TooltipIconButton';

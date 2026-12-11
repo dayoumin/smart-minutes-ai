@@ -994,6 +994,12 @@ const run = async () => {
         if (route.request().method() !== 'PATCH') return route.fallback();
         writes++;
         if (writes === 3) return route.fulfill({ status: 503, body: 'save unavailable' });
+        if (writes === 4 || writes === 6) {
+          const body = route.request().postDataJSON();
+          assert.equal(body.privacy.auto_save_audio_copy, true);
+          state.settingsState.privacy.auto_save_audio_copy = true;
+          return route.abort('connectionreset');
+        }
         if (writes > 1) return route.fallback();
         await failureGate;
         return route.fulfill({ status: 503, body: 'save unavailable' });
@@ -1048,6 +1054,27 @@ const run = async () => {
       await sleep(800);
       assert.equal(writes, 3);
       assert.equal(state.settingsState.preprocessing.enabled, false);
+      await page.keyboard.press('Escape');
+      await settingsDialog.waitFor({ state: 'hidden' });
+      state.settingsState.privacy.auto_save_audio_copy = false;
+      await settingsButton.click();
+      const audioCopy = modelsPanel.getByRole('checkbox', { name: '음성 파일 자동 저장', exact: true });
+      for (const closeImmediately of [false, true]) {
+        await audioCopy.waitFor();
+        assert.equal(await audioCopy.isChecked(), false);
+        await audioCopy.check();
+        await retry.waitFor();
+        assert.equal(state.settingsState.privacy.auto_save_audio_copy, true, 'the engine applied the edit before the response was lost');
+        await audioCopy.uncheck();
+        if (closeImmediately) {
+          await page.keyboard.press('Escape');
+          await settingsDialog.waitFor({ state: 'hidden' });
+        } else {
+          await retry.waitFor({ state: 'hidden' });
+        }
+        await waitForSaved(page, () => !state.settingsState.privacy.auto_save_audio_copy, 'reverting an uncertain edit writes the previous value');
+      }
+      assert.equal(writes, 7);
       console.log('ok - close-time save failure is recovered and retried explicitly, preserving fresh engine settings (mocked APIs)');
       return;
     }

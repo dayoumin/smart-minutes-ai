@@ -354,6 +354,10 @@ const installRoutes = async (page) => {
           ]),
         ),
       };
+      if (routeState.dropNextSettingsPatchReply) {
+        routeState.dropNextSettingsPatchReply = false;
+        return route.abort('connectionreset');
+      }
       const delayMs = routeState.delayNextSettingsPatchMs;
       routeState.delayNextSettingsPatchMs = 0;
       if (delayMs > 0) {
@@ -534,7 +538,8 @@ const run = async () => {
     if (routeState.settingsPatches.length === 0) throw new Error('settings patch was not sent');
     const firstPatch = routeState.settingsPatches[0];
     assert.equal('processing' in firstPatch, false, 'general save should preserve hidden processing settings');
-    assert.deepEqual(firstPatch.diarization, { generate_during_analysis: false }, 'general save should not rewrite diarization.enabled');
+    assert.deepEqual(firstPatch.privacy, { auto_save_hwpx_copy: true });
+    assert.equal('diarization' in firstPatch, false, 'an unrelated save should leave diarization settings alone');
     assert.equal('preprocessing' in firstPatch, false, 'general save should leave the untouched 음량 자동 보정 switch alone');
 
     routeState.settingsPatches.length = 0;
@@ -556,6 +561,22 @@ const run = async () => {
       'latest audio auto-save value should win over the earlier delayed response',
     );
     assert.equal(await autoSaveAudioCheckbox.isChecked(), false, 'delayed save response should not re-check the audio auto-save box');
+
+    routeState.dropNextSettingsPatchReply = true;
+    await autoSaveAudioCheckbox.check();
+    await settingsDialog.getByRole('button', { name: '다시 저장', exact: true }).waitFor();
+    await expectDisabled(restartButton, false, 'restart is available after the failed response');
+    routeState.delayNextSettingsPatchMs = 1500;
+    const writesBeforeRestart = routeState.settingsPatches.length;
+    await autoSaveAudioCheckbox.uncheck();
+    await restartButton.click();
+    await autoSaveAudioCheckbox.waitFor({ state: 'hidden', timeout: 1000 });
+    assert.equal(await page.evaluate(() => window.__restartCalls), restartCalls, 'restart waits while controls are locked and settings are reconciled');
+    await page.getByText(/분석 기능을 다시 시작/).waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await page.evaluate(() => window.__restartCalls), restartCalls + 1);
+    assert.equal(routeState.settingsPatches.length, writesBeforeRestart + 1);
+    assert.equal(routeState.settingsPatches.at(-1)?.privacy?.auto_save_audio_copy, false);
+    assert.equal(await autoSaveAudioCheckbox.isChecked(), false);
 
     // Closing right after a change, inside the save delay, must still send it.
     routeState.settingsPatches.length = 0;

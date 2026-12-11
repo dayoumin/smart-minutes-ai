@@ -1898,22 +1898,15 @@ export const Settings: React.FC<SettingsProps> = ({
             autoSaveAudioCopy: preserveExtractedAudio ? autoSaveAudioCopy : false,
         });
         currentGeneralKeyRef.current = nextKey;
-        // Moving off the failed values forgets them, so coming back to them later saves again.
-        if (failedGeneralKeyRef.current && nextKey !== failedGeneralKeyRef.current) {
-            failedGeneralKeyRef.current = '';
-            if (nextKey === generalSettingsKey(savedGeneralRef.current)) {
-                failedGeneralChanges.delete(apiBase);
-                setFailedChanges(null);
-            }
-        }
         if (!settings || isLoading || isSaving || isRestartingBackend) return;
-        if (nextKey === generalSettingsKey(savedGeneralRef.current) || nextKey === failedGeneralKeyRef.current) return;
+        if (nextKey === failedGeneralKeyRef.current) return;
+        // Returning to the last confirmed values still needs a write if the failed reply hid a committed edit.
+        if (!failedGeneralKeyRef.current && nextKey === generalSettingsKey(savedGeneralRef.current)) return;
         const timeoutId = window.setTimeout(() => {
             void saveGeneralSettings();
         }, 600);
         return () => window.clearTimeout(timeoutId);
     }, [
-        apiBase,
         autoSaveAudioCopy,
         autoSaveHwpxCopy,
         diarizationDuringAnalysis,
@@ -1941,7 +1934,7 @@ export const Settings: React.FC<SettingsProps> = ({
     useEffect(() => () => {
         if (generalSettingsLoadedRef.current && currentGeneralKeyRef.current !== failedGeneralKeyRef.current && (pendingGeneralKeyRef.current
             ? currentGeneralKeyRef.current !== pendingGeneralKeyRef.current
-            : currentGeneralKeyRef.current !== generalSettingsKey(savedGeneralRef.current))) {
+            : failedGeneralKeyRef.current || currentGeneralKeyRef.current !== generalSettingsKey(savedGeneralRef.current))) {
             void saveGeneralSettingsRef.current();
         }
     }, [generalSettingsKey]);
@@ -1965,20 +1958,20 @@ export const Settings: React.FC<SettingsProps> = ({
         }
 
         restartFocusPendingRef.current = document.activeElement === restartButtonRef.current;
-        // A change still inside the save delay would be overwritten by the reload after the restart.
-        if (settings && currentGeneralKeyRef.current !== generalSettingsKey(savedGeneralRef.current)) {
-            await saveGeneralSettings();
-        }
         const finishUpdateActivity = beginSettingsUpdateActivity();
         setIsRestartingBackend(true);
-        settingsLoadSeqRef.current += 1;
-        modelStatusRequestIdRef.current += 1;
-        setModelStatusErrorMessage('');
-        setErrorMessage('');
-        setMessage('');
-        setOllamaInstallPrompted(false);
-        setOllamaInstallNoticeMessage('');
         try {
+            // Lock the controls while flushing edits so a restart cannot overwrite a newer change.
+            if (settings && (failedGeneralKeyRef.current || currentGeneralKeyRef.current !== generalSettingsKey(savedGeneralRef.current))) {
+                await saveGeneralSettings();
+            }
+            settingsLoadSeqRef.current += 1;
+            modelStatusRequestIdRef.current += 1;
+            setModelStatusErrorMessage('');
+            setErrorMessage('');
+            setMessage('');
+            setOllamaInstallPrompted(false);
+            setOllamaInstallNoticeMessage('');
             const base = await restartDesktopBackend();
             setApiBase(base);
             onEngineRestarted();

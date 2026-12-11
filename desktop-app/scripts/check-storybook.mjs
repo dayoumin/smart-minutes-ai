@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir, stat, writeFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertPlainModelSearchStatus } from './modelSearchUi.mjs';
 
 // Use this project's browser cache before importing Playwright.
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= fileURLToPath(new URL('../../.cache/ms-playwright', import.meta.url));
@@ -10,6 +11,7 @@ const { chromium } = await import('playwright');
 const root = fileURLToPath(new URL('../storybook-static', import.meta.url));
 const output = process.env.QA_OUTPUT_DIR ?? fileURLToPath(new URL('../../.tmp/storybook-check', import.meta.url));
 const downloadActionsOnly = process.env.STORYBOOK_CHECK_SCOPE === 'download-actions';
+const iconActionsOnly = process.env.STORYBOOK_CHECK_SCOPE === 'icon-actions';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png' };
 await stat(resolve(root, 'index.json')); // Run storybook:build first; never reuse another session's server.
 await mkdir(output, { recursive: true });
@@ -30,6 +32,8 @@ try {
     const origin = `http://127.0.0.1:${server.address().port}`;
     const index = await (await fetch(`${origin}/index.json`)).json();
     const required = ['common-button--primary', 'common-feedback--recovery', 'common-progress--beginning', 'common-icon-action--download-action',
+        'settings-screen--model-search-empty', 'settings-screen--model-search-unavailable',
+        'settings-screen--model-search-needs-update',
         'common-feedback--transient', 'common-feedback--failed-action', 'common-feedback--repeated-failure',
         'meeting-archive--full-archive', 'meeting-archive--read-failure',
         ...['ready', 'missing', 'downloading', 'paused', 'failed', 'runtime-missing', 'loading', 'normalization-off', 'paginated', 'meeting-management'].map(name => `settings-screen--${name}`)];
@@ -52,6 +56,25 @@ try {
         await page.goto(`${origin}/iframe.html?id=${id}&viewMode=story`, { waitUntil: 'domcontentloaded', timeout: 60000 });
         await page.locator('#storybook-root').waitFor();
     };
+    if (!downloadActionsOnly) {
+        await page.setViewportSize({ width: 860, height: 720 });
+        const resultsRegion = page.getByRole('region', { name: '요약 모델 검색 결과', exact: true });
+        for (const [story, message] of [
+            ['model-search-empty', '검색 결과가 없습니다.'],
+            ['model-search-unavailable', '모델 검색을 불러오지 못했습니다.'],
+            ['model-search-needs-update', '모델 검색을 사용하려면 LMO 회의록 연결 프로그램을 업데이트해 주세요.'],
+        ]) {
+            await visit(`settings-screen--${story}`);
+            try {
+                await assertPlainModelSearchStatus(resultsRegion, message);
+            } catch (error) {
+                await page.screenshot({ path: resolve(output, `${story}-failure.png`) });
+                throw error;
+            }
+        }
+        results.push({ story: 'model-search-status', passed: true });
+    }
+    if (!iconActionsOnly) {
     const measure = () => page.evaluate(async () => {
         await document.fonts.ready;
         await new Promise(resolve => requestAnimationFrame(resolve));
@@ -428,6 +451,7 @@ try {
     await page.locator('iframe[id="iframe--settings-screen--paused"]').scrollIntoViewIfNeeded();
     await pausedFrame.getByRole('button', { name: '음성 인식 모델 이어받기', exact: true }).waitFor();
     results.push({ story: 'settings-docs-isolation', passed: true });
+    }
     }
     assert.deepEqual(escaped, [], 'all engine requests stayed in fixtures');
     assert.deepEqual(errors, [], 'stories rendered without browser exceptions');

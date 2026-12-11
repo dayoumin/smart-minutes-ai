@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
+import { assertPlainModelSearchStatus } from './modelSearchUi.mjs';
 
 let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173';
 const shouldStartServer = !process.env.APP_URL;
@@ -734,6 +735,7 @@ const installRoutes = async (page, state) => {
       hold.notifyArrived();
       await hold.gate;
     }
+    if (query === 'unsupported-catalog') return route.fulfill({ status: 404, json: { detail: 'Not found' } });
     if (state.searchFailure) return route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ detail: '모델을 검색하지 못했습니다. 다시 시도해 주세요.' }) });
     const names = query === 'empty-results' ? [] : query === 'many-results' ? Array.from({ length: 6 }, (_, index) => 'search-result-' + index + ':1b') : [query.includes(':') ? query : query + ':1b'];
     const models = names.map(model => ({ model, label: model, description: '검색 결과 모델', size: '1.3 GB' }));
@@ -979,6 +981,77 @@ const run = async () => {
       }
       return row;
     };
+
+    if (process.env.SETTINGS_MODEL_SCENARIO === 'model-search' || process.env.SETTINGS_MODEL_SCENARIO === 'icon-actions') {
+      await page.setViewportSize({ width: 860, height: 720 });
+      await settingsButton.click();
+      const submit = settingsDialog.getByRole('button', { name: '검색', exact: true });
+      await submit.waitFor();
+      assert.equal(await submit.isDisabled(), true);
+      assert.equal(await submit.getAttribute('type'), 'submit');
+      state.searchFailure = true;
+      await searchInput().fill('sample-catalog');
+      await submit.click();
+      await assertPlainModelSearchStatus(searchResults(), '모델 검색을 불러오지 못했습니다.');
+      assert.deepEqual(state.searchRequests, ['sample-catalog']);
+      state.searchFailure = false;
+      await search('unsupported-catalog');
+      await assertPlainModelSearchStatus(searchResults(), '모델 검색을 사용하려면 LMO 회의록 연결 프로그램을 업데이트해 주세요.');
+      await search('empty-results');
+      await assertPlainModelSearchStatus(searchResults(), '검색 결과가 없습니다.');
+      await search('sample-catalog');
+      await searchResults().getByText('sample-catalog:1b', { exact: true }).first().waitFor();
+      assert.deepEqual(state.searchRequests, ['sample-catalog', 'unsupported-catalog', 'empty-results', 'sample-catalog']);
+      let rejectAddition;
+      const additionPending = new Promise(resolve => { rejectAddition = resolve; });
+      await page.route('**/api/models/ollama/model', async route => {
+        if (route.request().method() !== 'POST') return route.fallback();
+        await additionPending;
+        return route.fulfill({ status: 500, json: { detail: '모델 추가 실패' } });
+      });
+      try {
+        const sentAddition = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/models/ollama/model');
+        await searchResults().getByRole('button', { name: 'sample-catalog:1b 목록에 추가', exact: true }).click();
+        await sentAddition;
+        state.searchFailure = true;
+        await search('catalog-offline');
+        await searchResults().getByRole('status').getByText('모델 검색을 불러오지 못했습니다.', { exact: true }).waitFor();
+        rejectAddition();
+        await searchResults().getByRole('alert').waitFor();
+        assert.ok(await searchResults().getByRole('status').getByText('모델 검색을 불러오지 못했습니다.', { exact: true }).isVisible());
+        assert.equal(await searchResults().getByText('검색 결과가 없습니다.', { exact: true }).count(), 0);
+      } finally {
+        rejectAddition();
+      }
+
+      state.searchFailure = false;
+      let releaseSearch;
+      let notifySearchArrived;
+      const pendingSearchArrived = new Promise(resolve => { notifySearchArrived = resolve; });
+      state.searchHold = { query: 'held-model', gate: new Promise(resolve => { releaseSearch = resolve; }), notifyArrived: notifySearchArrived };
+      try {
+        await search('held-model');
+        await waitForHeldRequest(pendingSearchArrived, 'held search request did not arrive');
+        await searchResults().getByRole('status').getByText('검색 중', { exact: true }).waitFor();
+        await searchInput().fill('edited-model');
+        assert.equal(await searchResults().getByRole('status').count(), 0, 'editing a pending query does not announce an empty result');
+        const heldResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/models/ollama/search' && new URL(response.url()).searchParams.get('q') === 'held-model');
+        releaseSearch();
+        await (await heldResponse).finished();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(await searchResults().getByRole('status').count(), 0, 'the abandoned response does not change the status');
+        assert.equal(await searchResults().getByRole('button', { name: 'held-model:1b 목록에 추가', exact: true }).count(), 0);
+        assert.equal(state.searchRequests.at(-1), 'held-model', 'editing does not submit the new query');
+        await searchInput().press('Enter');
+        await searchResults().getByRole('button', { name: 'edited-model:1b 목록에 추가', exact: true }).waitFor();
+      } finally {
+        releaseSearch();
+      }
+      await backToSettings();
+      await searchInput().and(page.locator(':focus')).waitFor();
+      console.log('ok - quiet search states, obsolete response, retry, and Back focus');
+      return;
+    }
 
     if (process.env.SETTINGS_MODEL_SCENARIO === 'general-save-recovery') {
       await page.setViewportSize({ width: 1100, height: 720 });
@@ -1808,11 +1881,14 @@ const run = async () => {
     const pullsBeforeSearch = state.pullRequests.length;
     const externalBeforeSearch = await page.evaluate(() => window.__openedUrls.length);
     await search('blocked-search:1b');
-    await searchResults().getByText('모델 검색을 불러오지 못했습니다. 인터넷 연결을 확인하고 다시 검색해 주세요.', { exact: true }).waitFor();
+    await assertPlainModelSearchStatus(searchResults(), '모델 검색을 불러오지 못했습니다.');
     assert.equal(state.pullRequests.length, pullsBeforeSearch);
     await backToSettings();
     state.searchFailure = false;
+    await search('unsupported-catalog');
+    await assertPlainModelSearchStatus(searchResults(), '모델 검색을 사용하려면 LMO 회의록 연결 프로그램을 업데이트해 주세요.');
     await search('empty-results');
+    await assertPlainModelSearchStatus(searchResults(), '검색 결과가 없습니다.');
     assert.equal(await searchResults().getByRole('button', { name: / 목록에 추가$/ }).count(), 0, 'empty results cannot add a fabricated model');
     await backToSettings();
     await search('many-results');

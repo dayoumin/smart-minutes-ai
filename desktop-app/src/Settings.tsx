@@ -369,10 +369,12 @@ export const Settings: React.FC<SettingsProps> = ({
     const [modelRevealRequest, setModelRevealRequest] = useState(initialTab === 'models' ? 1 : 0);
     const [summaryModelInput, setSummaryModelInput] = useState('');
     const [customSummaryModelInput, setCustomSummaryModelInput] = useState('');
-    const [customSummarySearching, setCustomSummarySearching] = useState(false);
+    const [modelSearchPhase, setModelSearchPhase] = useState<'idle' | 'searching' | 'finished'>('idle');
+    const customSummarySearching = modelSearchPhase === 'searching';
     const [searchView, setSearchView] = useState(false);
     const [searchResults, setSearchResults] = useState<SummaryModelOption[]>([]);
-    const [searchError, setSearchError] = useState('');
+    const [searchNotice, setSearchNotice] = useState('');
+    const [addModelError, setAddModelError] = useState('');
     const [searchHasMore, setSearchHasMore] = useState(false);
     const [searchPage, setSearchPage] = useState(0);
     const [addingModel, setAddingModel] = useState('');
@@ -1710,7 +1712,7 @@ export const Settings: React.FC<SettingsProps> = ({
             }
             if (searchView) {
                 customSearchRequestRef.current += 1;
-                setCustomSummarySearching(false);
+                setModelSearchPhase('idle');
                 setSearchView(false);
                 return;
             }
@@ -2176,7 +2178,7 @@ export const Settings: React.FC<SettingsProps> = ({
     );
     const returnFromSearch = () => {
         customSearchRequestRef.current += 1;
-        setCustomSummarySearching(false);
+        setModelSearchPhase('idle');
         setSearchView(false);
     };
     const searchSummaryModels = async () => {
@@ -2184,32 +2186,41 @@ export const Settings: React.FC<SettingsProps> = ({
         if (!query) return;
         const requestId = ++customSearchRequestRef.current;
         setSearchView(true);
-        setCustomSummarySearching(true);
+        setModelSearchPhase('searching');
         setSearchResults([]);
         setSearchPage(0);
-        setSearchError('');
+        setSearchNotice('');
+        setAddModelError('');
         setSearchHasMore(false);
         setOpenSummaryModelMenu('');
+        const showSearchFailure = (message = '모델 검색을 불러오지 못했습니다.') => {
+            if (mountedRef.current && customSearchRequestRef.current === requestId) setSearchNotice(message);
+        };
         try {
             const base = apiBase || await getApiBase();
             const response = await fetchWithTimeout(`${base}/api/models/ollama/search?q=${encodeURIComponent(query)}`);
-            if (response.status === 404) throw new Error('모델 검색을 사용하려면 LMO 회의록 연결 프로그램을 업데이트해 주세요.');
-            if (!response.ok) throw new Error(await readApiErrorMessage(response, '모델 검색을 불러오지 못했습니다. 인터넷 연결을 확인하고 다시 검색해 주세요.'));
+            if (!response.ok) {
+                showSearchFailure(response.status === 404 ? '모델 검색을 사용하려면 LMO 회의록 연결 프로그램을 업데이트해 주세요.' : undefined);
+                return;
+            }
             const result = await response.json() as { models: SummaryModelOption[]; has_more?: boolean };
-            if (!Array.isArray(result.models)) throw new Error('검색 결과를 읽지 못했습니다. 다시 검색해 주세요.');
+            if (!Array.isArray(result.models)) {
+                showSearchFailure();
+                return;
+            }
             if (!mountedRef.current || customSearchRequestRef.current !== requestId) return;
             setSearchResults(result.models);
             setSearchHasMore(Boolean(result.has_more));
-        } catch (error) {
-            if (mountedRef.current && customSearchRequestRef.current === requestId) setSearchError(error instanceof Error ? error.message : '모델 검색에 실패했습니다. 다시 검색해 주세요.');
+        } catch {
+            showSearchFailure();
         } finally {
-            if (mountedRef.current && customSearchRequestRef.current === requestId) setCustomSummarySearching(false);
+            if (mountedRef.current && customSearchRequestRef.current === requestId) setModelSearchPhase('finished');
         }
     };
     const addSummaryModel = async (model: string) => {
         if (addingModel) return;
         setAddingModel(model);
-        setSearchError('');
+        setAddModelError('');
         try {
             const base = apiBase || await getApiBase();
             const response = await fetchWithTimeout(`${base}/api/models/ollama/model`, {
@@ -2228,14 +2239,18 @@ export const Settings: React.FC<SettingsProps> = ({
             setSettings(current => current ? { ...current, summary: { ...current.summary,
                 user_models: [...(current.summary?.user_models || []).filter(option => normalizeSummaryModelName(option.model) !== normalizeSummaryModelName(model)), registered] } } : current);
         } catch (error) {
-            if (mountedRef.current) setSearchError(error instanceof Error ? error.message : '모델 추가에 실패했습니다.');
+            if (mountedRef.current) setAddModelError(error instanceof Error ? error.message : '모델 추가에 실패했습니다.');
         } finally {
             if (mountedRef.current) setAddingModel('');
         }
     };
     const modelSearch = <OllamaModelSearch value={customSummaryModelInput} inputRef={summaryModelSearchRef}
         searching={customSummarySearching} onSearch={() => void searchSummaryModels()}
-        onChange={value => { customSearchRequestRef.current += 1; setCustomSummaryModelInput(value); setCustomSummarySearching(false); }} />;
+        onChange={value => {
+            customSearchRequestRef.current += 1;
+            setCustomSummaryModelInput(value);
+            setModelSearchPhase(current => current === 'searching' ? 'idle' : current);
+        }} />;
     return (
         <div className="settings-backdrop fixed inset-0 z-50 flex justify-center overflow-hidden bg-[var(--bg-overlay)]">
             <div
@@ -2383,7 +2398,7 @@ export const Settings: React.FC<SettingsProps> = ({
                             <SettingsHint label="검색 결과" text="Ollama 공식 라이브러리의 로컬 요약 모델을 검색합니다. 목록에 추가한 뒤 설정에서 받기를 눌러야 다운로드됩니다." />
                         </div>
                         {modelSearch}
-                        {searchError && <StatusBanner tone="error">{searchError}</StatusBanner>}
+                        {addModelError && <StatusBanner tone="error">{addModelError}</StatusBanner>}
                         <div className="settings-catalog-list" aria-busy={customSummarySearching}>
                             {customSummarySearching ? <p role="status" className="settings-model-note"><Loader2 size={16} className="animate-spin" />검색 중</p>
                                 : searchResults.length ? searchResults.slice(searchPage * 4, searchPage * 4 + 4).map(result => {
@@ -2399,7 +2414,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                             returnFromSearch();
                                         }}>목록에서 보기</Button> : <Button variant="outline" className="h-8 w-28 shrink-0 px-3 text-xs" aria-label={`${name} 목록에 추가`} disabled={Boolean(addingModel)} onClick={() => void addSummaryModel(name)}>{addingModel === name ? '추가 중' : '목록에 추가'}</Button>}
                                     </div>;
-                                }) : !searchError && <p role="status" className="settings-model-note">검색 결과가 없습니다. 다른 모델명으로 검색해 주세요.</p>}
+                                }) : modelSearchPhase === 'finished' && <p role="status" className="settings-model-note">{searchNotice || '검색 결과가 없습니다.'}</p>}
                         </div>
                         {searchResults.length > 4 && <div className="settings-model-pagination">
                             <button type="button" className="icon-button h-6 w-6" aria-label="이전 검색 결과" disabled={searchPage === 0} onClick={() => setSearchPage(page => page - 1)}><ChevronLeft size={14} /></button>

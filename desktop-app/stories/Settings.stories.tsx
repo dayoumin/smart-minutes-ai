@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { expect, userEvent, waitFor, within } from 'storybook/test';
+import { expect, fireEvent, userEvent, waitFor, within } from 'storybook/test';
 import { Settings, type SettingsSection } from '../src/Settings';
 import { AppDialogProvider, Button } from '../src/components/common';
 
@@ -36,6 +36,37 @@ export const Ready: Story = {
         await expect(canvas.queryByText('음량을 보정하지 않고 분석합니다.')).not.toBeInTheDocument();
     },
 };
+const showModelSearch = (query: string, message: string): NonNullable<Story['play']> => async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const normalization = await canvas.findByRole('checkbox', { name: '음량 자동 보정' });
+    await waitFor(() => expect(normalization).toBeEnabled());
+    const input = await canvas.findByRole('textbox', { name: '요약 모델 검색' });
+    await fireEvent.change(input, { target: { value: query } });
+    await expect(input).toHaveValue(query);
+    const submit = canvas.getByRole('button', { name: '검색' });
+    await expect(submit).toBeEnabled();
+    await userEvent.click(submit);
+    const results = within(await canvas.findByRole('region', { name: '요약 모델 검색 결과' }));
+    await expect(await results.findByText(message, { exact: true })).toBeVisible();
+    await expect(results.getByRole('status')).toHaveTextContent(message);
+    await expect(results.queryByRole('alert')).not.toBeInTheDocument();
+};
+
+export const ModelSearchEmpty: Story = {
+    name: '요약 모델 검색 · 결과 없음',
+    play: showModelSearch('missing-model', '검색 결과가 없습니다.'),
+};
+
+export const ModelSearchUnavailable: Story = {
+    name: '요약 모델 검색 · 조회 실패',
+    play: showModelSearch('unavailable-catalog', '모델 검색을 불러오지 못했습니다.'),
+};
+
+export const ModelSearchNeedsUpdate: Story = {
+    name: '요약 모델 검색 · 연결 프로그램 업데이트 필요',
+    play: showModelSearch('unsupported-catalog', '모델 검색을 사용하려면 LMO 회의록 연결 프로그램을 업데이트해 주세요.'),
+};
+
 export const Missing: Story = { name: '처음 받기', parameters: { settingsScenario: 'missing' } };
 export const StaleInventory: Story = {
     name: '화면 복귀 · 음성 모델 상태 확인 실패',

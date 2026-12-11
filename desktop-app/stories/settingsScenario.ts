@@ -184,7 +184,12 @@ export const configureSettingsScenario = (scenario?: SettingsScenario) => {
         if (path === '/api/models/ollama/runtime-status') return json(runtime());
         if (path === '/api/models/ollama/runtime/download') { runtimeAvailable = true; return json(runtime()); }
         if (path === '/api/models/ollama/connect') return json({ connected: runtimeAvailable, status: 'managed_ready' });
-        if (path === '/api/models/ollama/search') return json({ results: [], has_more: false });
+        if (path === '/api/models/ollama/search') {
+            const query = url.searchParams.get('q');
+            if (query === 'unavailable-catalog') return json({ detail: 'Catalog unavailable' }, 503);
+            if (query === 'unsupported-catalog') return json({ detail: 'Not found' }, 404);
+            return json({ models: [], has_more: false });
+        }
         if (path === '/api/models/ollama/model' && method === 'DELETE') {
             installed.delete(url.searchParams.get('model') ?? '');
             return json({ success: true });

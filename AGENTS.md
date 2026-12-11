@@ -26,7 +26,8 @@
 ## 이 저장소의 릴리스와 검증
 
 - 배포·롤백의 첫 실행 명령 전에 `D:\Projects\playbook\stack\release-flow.md`의 **공용 릴리스 지침 차이 점검**을 따른다. 요청과 대화에서 배포 대상을 특정할 수 없으면 실행 전에 확인한다.
-- Windows에서는 `core.hooksPath=.githooks`를 확인하고 변경에 필요한 전용 검증을 한 뒤 실제 `git push`에서 `pre-push`를 실행한다. 평소에는 실제 푸시의 훅 실행으로 검증을 마친다. 훅 자체의 변경을 검증하거나 실패 원인을 조사할 때 수동으로 실행한다. 범위 판정과 필수 검사는 [릴리스 체크리스트](docs/release-checklist.md) 6절을 따른다. PowerShell이 없는 클라우드 세션에서는 커밋까지만 진행한다.
+- Windows에서는 `core.hooksPath=.githooks`를 확인하고 변경에 필요한 전용 검증을 한다. 일반 푸시는 실제 `git push`에서 `pre-push`를 한 번 실행한다. PowerShell이 없는 클라우드 세션에서는 커밋까지만 진행한다.
+- 공통 규칙 2번의 별도 확인 대상은 [승인 전 검사 절차](docs/release-checklist.md#approval-before-push)를 따른다. 작업본의 집중 검사와 필요한 독립 리뷰를 마치고, 커밋이 승인되면 전송할 커밋에서 필수 훅 검사를 원격 전송 없이 실행한다. 대상 커밋·위험·검사 결과를 공유해 사용자 확인을 받은 뒤에만 실제 푸시를 진행한다.
 - 웹 Worker `barorok`의 기존 배포 경로는 `corepack pnpm --dir deploy/cloudflare run deploy`다. [웹·로컬 엔진 배포 문서](docs/web-local-engine-followup-plan.md)를 따른다. 웹 연결용 설치 엔진의 릴리스 태그에는 설치 파일의 `engineVersion`을 쓴다. 포터블 데스크톱은 `release-manifest.json`의 커밋으로 식별한다.
 - 포터블 제작·검증은 릴리스 체크리스트 7절과 [릴리스 빌드 스킬](.agents/skills/lmo-audio-release-build/SKILL.md)을 따른다. 패키징·업데이트·설치 엔진·웹 배포·저장 위치나 형식·웹/엔진 계약 버전 변경 전에는 체크리스트 6-1절의 데이터 안전 기준을 확인한다.
 - 별도 웹 빌드 지정 없이 “빌드”를 요청받으면 루트에서 `corepack pnpm build`를 실행한다. 공유나 다른 PC 실행 목적이면 깨끗한 포터블 빌드 후 `corepack pnpm package:handoff`로 신규 설치 패키지(ZIP)를 만든다. 기존 설치에 적용하는 것은 업데이트 패키지라고 부른다. 패키지별 모델 포함 범위는 체크리스트 7절을 따른다.

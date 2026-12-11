@@ -826,7 +826,15 @@ Windows의 push 전 자동 검사는 각 체크아웃에서 `git config core.hoo
 
 수정 중에는 바뀐 동작의 집중 검사를 하고, 필요한 에이전트 리뷰와 시뮬레이션은 [프로젝트 작업 지침의 재사용 기준](../AGENTS.md#agent-coordination)을 따른다. 푸시할 때는 Git이 `pre-push`에 실제 전송 ref 목록을 전달하고, 훅이 해당 범위의 자동 검사를 한 번 실행한다. 필수 검사가 실패하면 원인을 수정하고 영향받은 경로를 다시 확인한다. 실제 설치·업데이트·자료 보존은 배포 후보에서 검증한다.
 
-훅 자체의 변경을 검증하거나 실패 원인을 조사할 때는 원격 전송 없이 `git hook run --to-stdin=<ref-목록-파일> pre-push`를 실행할 수 있다. 실제 푸시 범위나 문서 전용 생략을 재현할 때는 파일에 `local ref`, `local OID`, `remote ref`, `remote OID`를 한 줄에 넣는다. 빈 파일은 전송 범위를 알 수 없는 경우의 기본 검사 경로를 재현한다. 도구 환경에서 입력 종료를 기다리지 않도록 입력 파일을 지정한다. PowerShell이 없는 클라우드 세션은 이 훅을 우회해 푸시하지 않는다.
+<a name="approval-before-push"></a>
+
+**별도 사용자 확인이 필요한 푸시의 승인 전 검사**
+
+1. 작업본에서 바뀐 범위의 집중 검사와 필요한 독립 리뷰를 마친다. 커밋 요청이나 승인이 보류돼 있으면 이 단계까지 진행하고, 전송 대상 커밋 검사는 대기로 기록한다.
+2. 아직 커밋하지 않은 변경은 사용자 요청이나 승인을 받은 뒤 커밋한다. 푸시를 요청받으면 전송하려는 커밋이 체크아웃된 `HEAD`와 일치하고 미커밋·미추적 검사 대상 소스가 없는지 확인한다. `git fetch origin`으로 원격 기준을 확인한 다음, 아래 수동 훅 명령에 실제 전송할 ref와 커밋 SHA를 넣어 해당 범위의 필수 자동 검사를 실행한다.
+3. 전송할 커밋 SHA, 원격 기준, 변경 위험과 검사·리뷰 결과를 공유한다. 필수 검사가 실패했거나 미확인이면 푸시를 보류한다. 사용자 확인을 받은 뒤 실제 푸시 직전에 대상 커밋과 원격 기준을 다시 대조한다. 기준이 바뀌면 검사 범위를 다시 판정해 필요한 검사를 실행하고, 승인받은 전송 범위나 위험이 바뀌면 사용자 확인을 다시 받는다. 실제 `git push`에서도 훅이 실행된다.
+
+승인 전 검사, 훅 자체의 변경 검증, 훅 실패 조사에는 원격 전송 없이 `git hook run --to-stdin=<ref-목록-파일> pre-push`를 실행한다. 파일에는 전송 ref마다 `<local-ref> <local-oid> <remote-ref> <remote-oid>`를 한 줄씩 넣는다. 예를 들어 기존 `main`으로 푸시할 때 두 ref는 `refs/heads/main`이며 두 OID에는 각각 `HEAD`와 갱신한 `origin/main`의 전체 커밋 SHA를 넣는다. 빈 입력 파일은 전송 범위를 알 수 없는 경우의 기본 검사 경로를 재현할 때 사용한다. PowerShell이 없는 클라우드 세션은 이 훅을 우회해 푸시하지 않는다.
 
 ```powershell
 corepack pnpm check:quick
@@ -1070,7 +1078,7 @@ portable 앱은 프로그램과 사용자 자료가 같은 `lmo_audio` 폴더 �
    - `-ExistingInstallation` 없이 deploy 폴더에 smoke를 실행하면 기록·로그가 있는 설치본에서는 실행 전에 거부된다. 검사를 통과시키려고 기록·로그·설정을 지우지 않는다.
 9. `releases\lmo_audio\release-manifest.json`의 `commit`이 `git rev-parse HEAD`와 같고 `dirty=false`인지 확인한다.
 10. 공유/전달 목적이면 `corepack pnpm package:handoff`를 실행하고 zip 경로, 크기, 포함/제외 모델 검수 결과를 기록한다.
-11. `git fetch origin` 후 behind가 없을 때 `git push origin main`을 실행한다. push 조건은 `AGENTS.md` 「브랜치·배포 공통 규칙」 2를 따른다. Windows에서 `core.hooksPath=.githooks`와 실제 pre-push 실행을 확인하며, hook·AI 지침·인증·배포 등 확인 대상 변경은 검사 통과 뒤에도 사용자 확인 후 push한다. `--no-verify`·force-push는 쓰지 않는다.
+11. `git fetch origin` 후 behind가 없을 때 `git push origin main`을 실행한다. push 조건은 `AGENTS.md` 「브랜치·배포 공통 규칙」 2를 따른다. Windows에서 `core.hooksPath=.githooks`와 실제 pre-push 실행을 확인한다. 별도 확인 대상은 [승인 전 검사 절차](#approval-before-push)를 완료하고 사용자 확인을 받은 뒤 푸시한다. `--no-verify`·force-push는 쓰지 않는다.
 12. 포터블 데스크톱 전달물은 `release-manifest.json`의 commit과 handoff·update 파일 이름의 commit으로 식별하며 태그를 따로 만들지 않는다(`tauri.conf.json`의 `0.1.0`은 릴리스 버전이 아니다). 웹 연결용 설치 엔진을 새로 공개하면(`deploy/cloudflare/release.json`의 `engineVersion` 갱신) 그 설치 파일을 빌드한 커밋에 annotated 태그 `v<engineVersion>`(예: `v0.1.10-beta-20261021`)을 만들고 메시지에 설치 파일 SHA256·크기, 검증 결과를 적는다. 태그 push도 사용자 확인 뒤 한다. 웹 Worker 배포는 같은 블록의 규칙 4·5·7(`prod-YYYY-MM-DD.N`)을 따르고, 클라우드 세션에서는 실행하지 않는다.
 
 단순 문구/아이콘 변경처럼 배포가 필요 없는 경우에는 5~10번과 12번을 생략할 수 있다. 사용자가 "빌드" 또는 "전달"을 요청한 경우에는 5~10번을 생략하지 않는다.

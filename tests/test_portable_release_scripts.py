@@ -99,7 +99,7 @@ Write-PortableUsageGuide (Join-Path '{tmp}' 'handoff.txt') ([datetimeoffset]'202
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             portable = (Path(tmp) / "사용안내.txt").read_text(encoding="utf-8")
             handoff = (Path(tmp) / "handoff.txt").read_text(encoding="utf-8")
-            self.assertIn("문의 ecoamrine@korea.kr", portable)
+            self.assertIn("문의 ecomarine@korea.kr", portable)
             self.assertIn("문의 ecomarin@naver.com", handoff)
             self.assertNotIn("모델 준비", portable)
             self.assertIn("모델 준비", handoff)

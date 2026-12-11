@@ -8,7 +8,7 @@ function Get-PortableGuideFileName([string]$PortableRoot) {
 
 function Write-PortableUsageGuide([string]$Path, [datetimeoffset]$BuildTime, [switch]$Handoff) {
     $buildDate = $BuildTime.ToOffset([timespan]::FromHours(9)).Date
-    $contact = if ($buildDate -ge [datetime]::new(2027, 7, 1)) { 'ecomarin@naver.com' } else { 'ecoamrine@korea.kr' }
+    $contact = if ($buildDate -ge [datetime]::new(2027, 7, 1)) { 'ecomarin@naver.com' } else { 'ecomarine@korea.kr' }
     $template = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'portable_usage_guide.txt'), [System.Text.Encoding]::UTF8)
     $handoffText = if ($Handoff) { '$1' } else { '' }
     $text = ($template -replace '(?s)\{\{HANDOFF\}\}(.*?)\{\{/HANDOFF\}\}\r?\n', $handoffText).Replace('{{CONTACT}}', $contact)

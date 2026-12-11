@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import os
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 import re
 import secrets
@@ -82,6 +83,7 @@ class BrowserApprovalCoordinator:
     def configure(
         self, path: Path, origin: str, prompt: Callable[[str], bool], *,
         recovery_prompt: Callable[[str], bool] | None = None,
+        recovery_guard: AbstractContextManager[None] | None = None,
     ) -> None:
         origin = parse_exact_origins(origin, include_development_defaults=False)[0]
         identity = self._file_identity(path)
@@ -90,12 +92,13 @@ class BrowserApprovalCoordinator:
         except BrowserApprovalDataError:
             if recovery_prompt is None or not recovery_prompt(origin):
                 raise
-            # A native dialog may stay open while the file is replaced. Never
-            # move a different file or accept grants written during that time.
-            if self._file_identity(path) != identity:
-                raise ValueError("Browser approval file changed during recovery")
-            backup = path.with_name(f"{path.name}.damaged-{secrets.token_hex(16)}")
-            path.rename(backup)
+            with recovery_guard if recovery_guard is not None else nullcontext():
+                # A native dialog may stay open while the file is replaced. Never
+                # move a different file or accept grants written during that time.
+                if self._file_identity(path) != identity:
+                    raise ValueError("Browser approval file changed during recovery")
+                backup = path.with_name(f"{path.name}.damaged-{secrets.token_hex(16)}")
+                path.rename(backup)
             # Renaming preserves the entire original (including oversized data).
             # New grants are persisted only through the normal pairing flow.
             grants = {}

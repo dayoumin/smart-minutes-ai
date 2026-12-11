@@ -109,6 +109,32 @@ class WebLocalEngineRuntimeTest(unittest.TestCase):
             notice.assert_not_called()
             self.assertEqual(path.read_bytes(), data)
 
+    def test_installer_cancellation_after_recovery_consent_preserves_original_grants(self):
+        from local_engine_browser_approval import BrowserApprovalCoordinator
+        from local_engine_security import LocalEngineSessionStore
+        from web_local_engine_server import _configure_browser_approvals
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / 'browser-approvals.json'
+            previous = json.dumps({'format': 1, 'grants': {'a' * 64: 'https://previous.example'}}).encode()
+            path.write_bytes(previous)
+            coordinator = BrowserApprovalCoordinator(LocalEngineSessionStore())
+            cancelled = threading.Event()
+            startup_lock = threading.Lock()
+
+            def consent_then_cancel(_prompt, _cancelled):
+                with startup_lock:
+                    cancelled.set()
+                return True
+
+            with patch('web_local_engine_server._run_startup_prompt', side_effect=consent_then_cancel):
+                self.assertFalse(_configure_browser_approvals(
+                    coordinator, path, 'https://minutes.example', cancelled=cancelled, startup_lock=startup_lock,
+                ))
+            self.assertFalse(coordinator.available)
+            self.assertEqual(path.read_bytes(), previous)
+            self.assertEqual(list(path.parent.glob('*.damaged-*')), [])
+
     def test_declined_recovery_releases_single_instance_lock_for_shortcut_retry(self):
         from local_engine_browser_approval import BrowserApprovalCoordinator
         from local_engine_security import LocalEngineSessionStore
@@ -532,7 +558,7 @@ class WebLocalEngineRuntimeTest(unittest.TestCase):
             configure_logging.assert_called_once_with(resolved.logs_dir / "engine.log")
             backend.LOCAL_ENGINE_BROWSER_APPROVAL.configure.assert_called_once_with(
                 resolved.config_dir / 'browser-approvals.json', 'https://minutes.example',
-                approve_browser_connection, recovery_prompt=ANY,
+                approve_browser_connection, recovery_prompt=ANY, recovery_guard=ANY,
             )
             mutex.assert_called_once_with(pairing_mutex_name(resolved))
             self.assertEqual(stop_event.call_args_list, [

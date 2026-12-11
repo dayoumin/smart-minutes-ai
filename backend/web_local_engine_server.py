@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import threading
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from queue import Empty, Queue
 from typing import Callable, Mapping
@@ -119,14 +120,24 @@ def _run_startup_prompt(prompt: Callable[[], bool], cancelled: threading.Event |
 
 def _configure_browser_approvals(
     approvals: BrowserApprovalCoordinator, path: Path, origin: str, *, cancelled: threading.Event | None = None,
+    startup_lock: threading.Lock | None = None,
 ) -> bool:
     recovery_prompt = confirm_browser_approval_recovery if cancelled is None else (
         lambda pending_origin: _run_startup_prompt(lambda: confirm_browser_approval_recovery(pending_origin), cancelled)
     )
+
+    @contextmanager
+    def guard_recovery_write():
+        # Use the same lock as installer stop acknowledgement, after the dialog returns.
+        with startup_lock if startup_lock is not None else nullcontext():
+            if cancelled is not None and cancelled.is_set():
+                raise BrowserApprovalDataError("Browser approval recovery was cancelled during startup")
+            yield
+
     try:
         approvals.configure(
             path, origin, approve_browser_connection,
-            recovery_prompt=recovery_prompt,
+            recovery_prompt=recovery_prompt, recovery_guard=guard_recovery_write(),
         )
         return True
     except BrowserApprovalDataError:
@@ -337,7 +348,7 @@ def main(argv: list[str] | None = None) -> int:
 
         approvals_configured = _configure_browser_approvals(
             LOCAL_ENGINE_BROWSER_APPROVAL, layout.config_dir / "browser-approvals.json", origin,
-            cancelled=startup_stop,
+            cancelled=startup_stop, startup_lock=startup_lock,
         )
         if startup_stop.is_set():
             return 0

@@ -32,6 +32,7 @@ try {
     const origin = `http://127.0.0.1:${server.address().port}`;
     const index = await (await fetch(`${origin}/index.json`)).json();
     const required = ['common-button--primary', 'common-feedback--recovery', 'common-progress--beginning', 'common-icon-action--download-action',
+        'common-icon-action--search-submit', 'common-icon-action--navigation-and-copy', 'writer-help--close-actions', 'meeting-detail--transcript',
         'settings-screen--model-search-empty', 'settings-screen--model-search-unavailable',
         'settings-screen--model-search-needs-update',
         'common-feedback--transient', 'common-feedback--failed-action', 'common-feedback--repeated-failure',
@@ -57,6 +58,49 @@ try {
         await page.locator('#storybook-root').waitFor();
     };
     if (!downloadActionsOnly) {
+        const assertIconAction = async (action, name) => {
+            await action.waitFor();
+            assert.equal((await action.innerText()).trim(), '', `${name} is visually icon-only`);
+            assert.equal(await action.locator('svg[aria-hidden="true"]').count(), 1, `${name} has a decorative icon`);
+            const box = await action.boundingBox();
+            assert.ok(Math.abs(box.width - 36) <= 1 && Math.abs(box.height - 36) <= 1, `${name} expected 36×36px, got ${box.width}×${box.height}px`);
+        };
+        await visit('common-icon-action--navigation-and-copy');
+        for (const [name, tooltip] of [['메뉴', '메뉴 열기'], ['메뉴 닫기', '메뉴 닫기'], ['설정으로 돌아가기', '설정으로 돌아가기'], ['대화록 복사', '대화록 복사']]) {
+            const action = page.getByRole('button', { name, exact: true });
+            await assertIconAction(action, name);
+            await action.focus();
+            const explanation = page.getByRole('tooltip', { name: tooltip, exact: true });
+            await explanation.waitFor();
+            await page.keyboard.press('Escape');
+            await explanation.waitFor({ state: 'hidden' });
+            assert.ok(await action.evaluate(button => button === document.activeElement));
+        }
+        await page.getByRole('button', { name: '메뉴', exact: true }).hover();
+        await page.getByRole('tooltip', { name: '메뉴 열기', exact: true }).waitFor();
+        await page.getByRole('button', { name: '메뉴 닫기', exact: true }).focus();
+        await page.getByRole('tooltip', { name: '메뉴 닫기', exact: true }).waitFor();
+        await page.getByRole('tooltip', { name: '메뉴 열기', exact: true }).waitFor();
+        await page.evaluate(() => {
+            document.addEventListener('keydown', event => {
+                if (event.key === 'Escape' && !event.defaultPrevented) document.body.dataset.escapeReached = 'true';
+            }, { once: true });
+        });
+        await page.keyboard.press('Escape');
+        assert.equal(await page.locator('body').getAttribute('data-escape-reached'), 'true', 'a hovered tooltip does not trap Escape on a focused close action');
+        await page.getByRole('tooltip').first().waitFor({ state: 'hidden' });
+
+        await visit('common-icon-action--search-submit');
+        const input = page.getByRole('textbox', { name: '요약 모델 검색', exact: true });
+        const submit = page.getByRole('button', { name: '검색', exact: true });
+        await assertIconAction(submit, '검색');
+        assert.equal(await submit.isDisabled(), true, 'empty search is disabled');
+        await input.fill('sample-catalog');
+        await input.press('Enter');
+        await page.getByText('검색 실행 1회', { exact: true }).waitFor();
+        await submit.click();
+        await page.getByText('검색 실행 2회', { exact: true }).waitFor();
+
         await page.setViewportSize({ width: 860, height: 720 });
         const resultsRegion = page.getByRole('region', { name: '요약 모델 검색 결과', exact: true });
         for (const [story, message] of [
@@ -72,7 +116,39 @@ try {
                 throw error;
             }
         }
-        results.push({ story: 'model-search-status', passed: true });
+
+        await page.setViewportSize({ width: 760, height: 420 });
+        await visit('writer-help--close-actions');
+        const help = page.getByRole('button', { name: '도움말', exact: true });
+        for (const [entry, dialogName, closeName] of [['처리·보관 방식', '처리·보관 방식', '처리·보관 방식 닫기'], ['데스크톱 앱 받기', '데스크톱 앱 받기', '데스크톱 앱 안내 닫기']]) {
+            await help.click();
+            await page.getByRole('button', { name: entry, exact: true }).click();
+            const dialog = page.getByRole('dialog', { name: dialogName, exact: true });
+            const close = dialog.getByRole('button', { name: closeName, exact: true });
+            await assertIconAction(close, closeName);
+            assert.equal(await dialog.getByRole('button', { name: '닫기', exact: true }).count(), 0, 'no duplicate text close action');
+            const readingStart = entry === '처리·보관 방식' ? dialog.getByRole('region', {name: '처리 방식 안내 내용'}) : dialog.getByRole('heading', {name: dialogName, exact: true});
+            await readingStart.and(page.locator(':focus')).waitFor();
+            assert.equal(await page.getByRole('tooltip').count(), 0, 'opening help puts focus on the contents without showing a tooltip');
+            await close.focus();
+            await page.getByRole('tooltip', { name: '닫기', exact: true }).waitFor();
+            await page.keyboard.press('Escape');
+            await dialog.waitFor({ state: 'hidden' });
+            await help.and(page.locator(':focus')).waitFor();
+        }
+
+        await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+        await page.setViewportSize({ width: 1000, height: 720 });
+        await visit('meeting-detail--transcript');
+        const save = page.getByRole('button', { name: '대화록 TXT 저장', exact: true });
+        await assertIconAction(save, '대화록 TXT 저장');
+        assert.equal(await save.locator('svg.lucide-download').count(), 1, 'transcript export uses the download icon');
+        const copy = page.getByRole('button', { name: '대화록 복사', exact: true });
+        await assertIconAction(copy, '대화록 복사');
+        await copy.click();
+        await page.getByText('편집용 대화록을 복사했습니다.', { exact: true }).waitFor();
+        assert.ok((await page.evaluate(() => navigator.clipboard.readText())).trim().length > 0);
+        results.push({ story: 'icon-action-names-size-search-dismiss-and-copy', passed: true });
     }
     if (!iconActionsOnly) {
     const measure = () => page.evaluate(async () => {

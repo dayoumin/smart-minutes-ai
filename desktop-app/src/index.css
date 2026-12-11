@@ -1692,7 +1692,7 @@
     @apply h-9 w-full max-w-[26rem];
   }
 
-  .detail-download-button {
+  .detail-download-button:not(.icon-button) {
     @apply inline-flex h-10 items-center gap-2 whitespace-nowrap;
   }
 
@@ -3141,7 +3141,7 @@
   }
 
   .meeting-analysis-status .writer-analysis-timing {
-    @apply col-span-2 col-start-2;
+    grid-column: 1 / -1;
     grid-row: 2;
   }
 

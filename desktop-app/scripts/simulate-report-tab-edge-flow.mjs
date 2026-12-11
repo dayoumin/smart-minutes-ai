@@ -381,6 +381,8 @@ const run = async () => {
     const reportButton = page.getByRole('button', { name: /^회의록 보고서 (?:다시 )?생성$/ });
     await page.getByText('요약 모델이 준비되지 않아 대화록만 생성했습니다. 요약을 사용하려면 모델 상태를 확인해 주세요.', { exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await reportButton.isDisabled(), true);
+    await page.locator('#meeting-detail-panel-report .detail-report-status').getByRole('button', { name: '모델 준비' }).click();
+    await page.getByRole('dialog', { name: '설정' }).getByRole('heading', { name: '요약 모델', exact: true }).waitFor();
 
     summaryReady = true;
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -443,7 +445,7 @@ const run = async () => {
         && record?.generationStatus?.meetingReport === 'not_started'
         && record?.meetingReport?.templateId === 'standard-minutes';
     }, { meetingId }, { timeout: 10000 });
-    await page.getByText('현재 보고서는 이전 기록 정리 또는 보고 양식 기준으로 생성되었습니다. 아래 기존 보고서는 보관용으로 표시됩니다.', { exact: true }).waitFor({ timeout: 10000 });
+    await page.getByText('이전 정리 내용이나 양식으로 만든 보관용 보고서입니다.', { exact: true }).waitFor({ timeout: 10000 });
     await page.getByText('standard-minutes').waitFor({ timeout: 10000 });
     assert.match(await reportButton.innerText(), /다시 생성/);
 

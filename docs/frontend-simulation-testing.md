@@ -2,6 +2,12 @@
 
 > 경로 안내: 저장소 폴더 이름은 PC마다 다르다(예: `D:\Projects\audio`, `D:\Projects\LMO_audio`). 아래 실행 기록의 절대 경로는 당시 PC 기준이므로 그대로 복사하지 말고 저장소 기준 경로로 읽는다. Storybook 검사와 브라우저 시뮬레이션은 `desktop-app/scripts/playwrightBrowsers.mjs`로 저장소의 `.cache/ms-playwright`를 기본값으로 쓰므로 `PLAYWRIGHT_BROWSERS_PATH`를 따로 지정하지 않아도 된다. 다른 위치를 쓸 때만 지정한다.
 
+## 정리·보고서 생성 후 읽던 위치와 선행 작업 이동 — 2026-12-11
+
+- Windows Vite와 모의 엔진에서 `simulate-report-ui.mjs`로 1440px·1024px를 검사했다. 보고서 응답을 지연시킨 뒤 대화록으로 이동해 검색어와 스크롤을 바꿨다. 응답 후 선택한 탭, 검색어, 입력 초점과 스크롤 위치가 유지되고, `보고서 보기`를 눌러 저장된 결과를 열 수 있었다.
+- `simulate-organize-ui.mjs`로 1440px·1024px·760px에서 전체 요약 생성 중 참석자별 보기 유지, 정리를 건너뛴 기록의 첫 재시도 실패 후 저장 버튼 숨김, 분석 결과 연결이 없는 기록의 안내, 부분 결과 저장을 확인했다. 두 탭 사이의 선행 작업 바로가기와 모델 설정 진입은 보고서 검사와 `simulate-report-tab-edge-flow.mjs`에서도 확인했다.
+- `simulate-template-selection-flow.mjs`에서 회의별 기준·양식 저장 실패와 재선택을 검사했다. Storybook의 전체 요약·보고서 생성 결과·보관 보고서 예제에서 실제 패널의 상호작용과 접근성 검사를 통과했다.
+
 ## Nano 받기·대기·이어하기 회귀 검사 — 2026-12-10
 
 - 격리 Vite와 모의 엔진으로 `simulate-analysis-stop-flow.mjs`의 `nano-diarization`, `stop-actions`, `admission-preservation`, `failure-recovery`를 실행했다. 760px에서 Nano 다운로드 바로가기, 다시 받기, 창을 닫을 때 모델 선택으로 돌아오는 초점, Whisper GPU를 쓸 수 없을 때 Nano 선택을 확인했다. 전사 대기·자동 참석자 구분에는 백분율이 없고, 중지 후 대화록을 열 수 있다. 중지 뒤 제목을 바꾸고 이동을 취소하면 제목과 파일을 보존한다.

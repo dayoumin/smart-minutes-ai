@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Download, Loader2 } from 'lucide-react';
-import { Button, Input } from './components/common';
+import { Button, Input, TooltipIconButton } from './components/common';
 import { MeetingRecord, MeetingSegment } from './meetingRepository';
 import { getDisplayTopics } from './meetingGeneration';
 import {
@@ -30,7 +30,7 @@ const downloadFormatLabels: Record<DownloadFormat, string> = {
 interface MeetingDownloadControlProps {
     meeting: MeetingRecord;
     scope?: 'transcript' | 'organized' | 'report' | 'full';
-    presentation?: 'icon' | 'button';
+    presentation?: 'icon' | 'button' | 'icon-with-filename';
     label?: string;
     className?: string;
     onNotice?: (message: string) => void;
@@ -516,30 +516,39 @@ export const MeetingDownloadControl: React.FC<MeetingDownloadControlProps> = ({
         ? `${scopeLabel} 저장 중`
         : downloadState === 'saved'
             ? `${scopeLabel} 저장됨`
-            : `${fullScopeLabel} ${formatLabel} 파일을 다운로드 폴더에 저장`;
+            : scope === 'transcript' && presentation === 'icon-with-filename'
+                ? `${scopeLabel} ${formatLabel} 저장`
+                : `${fullScopeLabel} ${formatLabel} 파일을 다운로드 폴더에 저장`;
     const fileLabel = visibleLabel.startsWith(scopeLabel) ? formatLabel : `${fullScopeLabel} ${formatLabel}`;
     const accessibleName = title.includes(visibleLabel) ? title : `${visibleLabel} · ${fileLabel}`;
 
-    return presentation === 'button' ? (
+    const filenameTriggerProps = {
+        ref: triggerRef,
+        onClick: () => {
+            if (isFileNameEditorOpen) closeFileNameEditor(false);
+            else setIsFileNameEditorOpen(true);
+        },
+        disabled: isDownloading || disabled,
+        'aria-label': accessibleName,
+        'aria-expanded': isFileNameEditorOpen,
+        'aria-haspopup': 'dialog' as const,
+        'aria-controls': isFileNameEditorOpen ? fileNameEditorId : undefined,
+    };
+
+    return presentation !== 'icon' ? (
         <div ref={controlRef} className="detail-download-control">
-            <button
-                ref={triggerRef}
+            {presentation === 'icon-with-filename' ? (
+                <TooltipIconButton {...filenameTriggerProps} icon={icon} tooltip={accessibleName}
+                    className="detail-download-button" />
+            ) : <button
+                {...filenameTriggerProps}
                 type="button"
                 className={'btn btn-outline detail-download-button ' + className}
-                onClick={() => {
-                    if (isFileNameEditorOpen) closeFileNameEditor(false);
-                    else setIsFileNameEditorOpen(true);
-                }}
-                disabled={isDownloading || disabled}
                 title={title}
-                aria-label={accessibleName}
-                aria-expanded={isFileNameEditorOpen}
-                aria-haspopup="dialog"
-                aria-controls={isFileNameEditorOpen ? fileNameEditorId : undefined}
             >
                 {icon}
                 {visibleLabel}
-            </button>
+            </button>}
             {isFileNameEditorOpen && (
                 <div
                     ref={popoverRef}

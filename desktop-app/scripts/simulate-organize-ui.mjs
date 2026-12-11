@@ -101,6 +101,12 @@ const run = async (browser, width) => {
   const attempts = new Map();
   const exportBodies = [];
   const fresh = meeting('first-run');
+  const skipped = meeting('skipped', {
+    summary: '요약 AI가 준비되지 않아 대화록만 생성했습니다.', generationStatus: { summary: 'skipped' },
+  });
+  const disconnected = meeting('disconnected', { jobId: undefined });
+  let finishSummary;
+  const summaryResponse = new Promise(resolve => { finishSummary = resolve; });
   const existing = meeting('existing-result', { summary: '기존 전체 요약은 보존되어야 합니다.', generationStatus: { summary: 'completed' } });
   const refresh = meeting('ready-refresh');
   const failure = meeting('real-failure');
@@ -134,12 +140,15 @@ const run = async (browser, width) => {
       ollama_connection: { status: ready ? 'managed_running' : 'managed_stopped', can_auto_start: true, managed_runtime_available: true },
     }));
   });
-  await page.route('**/api/outputs/*/generate-summary', route => {
+  await page.route('**/api/outputs/*/generate-summary', async route => {
     const id = new URL(route.request().url()).pathname.split('/').at(-2);
     const count = (attempts.get(id) ?? 0) + 1;
     attempts.set(id, count);
     if (id === failure.id) return route.fulfill(json({ detail: { code: 'generation_internal_error', retryable: true, user_action: 'retry' } }, 500));
-    if (id === fresh.id && count > 1) return route.fulfill(json({ summary: '이번 주 조사 상황을 확인하고 금요일 자료 공유를 결정했습니다.', generationStatus: { summary: 'completed' } }));
+    if (id === fresh.id && count > 1) {
+      await summaryResponse;
+      return route.fulfill(json({ summary: '이번 주 조사 상황을 확인하고 금요일 자료 공유를 결정했습니다.', generationStatus: { summary: 'completed' } }));
+    }
     return route.fulfill(json({ detail: { code: 'runtime_preparing', retryable: true, user_action: 'retry', message: preparationMessage } }, 503));
   });
   for (const endpoint of ['generate-topic-sections', 'generate-topic-section', 'generate-speaker-context']) {
@@ -155,7 +164,21 @@ const run = async (browser, width) => {
   try {
     await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.locator('.barorok-navigation').waitFor();
-    await putMeetings(page, [fresh, existing, refresh, failure, topicOnly, legacySpeaker, topicNew, speakerNew, speakerExisting]);
+    await putMeetings(page, [fresh, existing, refresh, failure, topicOnly, legacySpeaker, topicNew, speakerNew, speakerExisting, skipped, disconnected]);
+    await openOrganize(page, skipped);
+    assert.equal(await page.getByRole('button', { name: /^정리 저장/ }).count(), 0);
+    await page.getByRole('tab', { name: '보고서', exact: true }).click();
+    await page.getByRole('button', { name: '전체 요약 열기' }).click();
+    await page.getByRole('button', { name: '정리 보기 · 전체 요약' }).waitFor();
+    assert.equal(await page.getByRole('tab', { selected: true }).innerText(), '기록 정리');
+    assert.equal(attempts.size, 0, 'following a prerequisite opens the view without starting generation');
+    await page.getByRole('button', { name: '전체 요약 정리', exact: true }).click();
+    await page.getByText(preparationMessage, { exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: /^정리 저장/ }).count(), 0, 'a retryable failure does not turn the skipped message into a result');
+    await openOrganize(page, disconnected);
+    await page.getByText('이 회의록은 분석 결과와 연결되어 있지 않아 새 정리를 만들 수 없습니다.').waitFor();
+    assert.equal(await page.getByRole('button', { name: '전체 요약 정리' }).isDisabled(), true);
+    assert.equal(await page.getByText('전체 요약이 없습니다. 정리를 실행해 주세요.').count(), 0);
     await openOrganize(page, fresh);
     const panel = page.locator('#meeting-detail-panel-summary');
     const status = panel.locator('.detail-report-status');
@@ -166,7 +189,7 @@ const run = async (browser, width) => {
     assert.equal(await page.getByRole('combobox', { name: '이번 정리 기준 선택' }).locator('option:checked').innerText(), '기본 정리');
     await organizeSettings.click();
     assert.equal(await panel.getByText(reviewMessage, { exact: true }).count(), 0, 'omit the generic review guidance');
-    assert.equal(await panel.locator('.detail-command-bar-organize .detail-download-control > button').count(), 0,
+    assert.equal(await panel.locator('.detail-command-bar-organize button.detail-download-button').count(), 0,
       'an untouched record without any organized results has no save action');
     const before = await anchors(page);
     await assertToolbarFits(page, width, 'initial');
@@ -181,6 +204,12 @@ const run = async (browser, width) => {
     assert.equal(await runButton.isEnabled(), true, 'manual retry remains available');
     await screenshot(page, width, 'preparing');
     await runButton.click();
+    await status.getByText('전체 요약을 정리하는 중입니다.').waitFor();
+    await selectOrganizeView(page, 'speakers');
+    finishSummary();
+    await page.getByText('전체 요약을 정리했습니다.', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: '정리 보기 · 참석자별 정리' }).isVisible(), true);
+    await selectOrganizeView(page, 'summary');
     await panel.getByText('이번 주 조사 상황을 확인하고 금요일 자료 공유를 결정했습니다.', { exact: true }).waitFor();
     assert.equal((await readMeeting(page, fresh.id)).generationStatus.summary, 'completed');
     assert.equal(await status.getByText(preparationMessage, { exact: true }).count(), 0);
@@ -243,17 +272,18 @@ const run = async (browser, width) => {
     for (const [record, view, field] of [[topicOnly, 'topics', 'topicSections'], [legacySpeaker, 'speakers', 'participantSummaries']]) {
       await openOrganize(page, record);
       await selectOrganizeView(page, view);
-      const save = panel.locator('.detail-command-bar-organize .detail-download-control > button');
+      const save = panel.locator('.detail-command-bar-organize button.detail-download-button');
       assert.equal(await save.isEnabled(), true, `${field} results can be saved without a whole summary`);
-      assert.equal((await save.innerText()).trim(), '정리 저장');
+      assert.equal((await save.innerText()).trim(), '');
       assert.match(await save.getAttribute('aria-label'), /^정리 저장 · 기록 정리 전체 /);
-      assert.match(await save.getAttribute('title'), /^기록 정리 전체 .*파일을 다운로드 폴더에 저장$/);
+      await save.focus();
+      await page.getByRole('tooltip').filter({ hasText: '정리 저장' }).waitFor();
       await assertToolbarFits(page, width, field);
       await screenshot(page, width, field);
       const callsBefore = exportBodies.length;
       await save.click();
       await page.getByRole('dialog', { name: '기록 정리 파일 이름 지정' }).getByRole('button', { name: '파일 저장', exact: true }).click();
-      await page.waitForFunction(() => document.querySelector('.detail-command-bar-organize .detail-download-control > button')?.textContent.includes('저장됨'));
+      await page.waitForFunction(() => document.querySelector('.detail-command-bar-organize button.detail-download-button')?.getAttribute('aria-label')?.includes('저장됨'));
       assert.equal(exportBodies.length, callsBefore + 1);
       const body = exportBodies.at(-1);
       assert.equal(body.exportScope, 'organized', 'shared file save retains the full organized record scope');
@@ -261,13 +291,14 @@ const run = async (browser, width) => {
     }
     console.log(`ok - organize UI at ${width}px (all organize preparation paths, retry, preserved results, ready refresh, failure, partial exports)`);
   } finally {
+    finishSummary();
     await context.close();
   }
 };
 
 const browser = await chromium.launch({ headless: true });
 try {
-  for (const width of [1440, 1024]) await run(browser, width);
+  for (const width of [1440, 1024, 760]) await run(browser, width);
 } finally {
   await browser.close();
 }

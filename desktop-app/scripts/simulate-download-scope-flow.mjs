@@ -270,6 +270,12 @@ const run = async () => {
 
     await page.getByText('다운로드 범위 회의록').first().click();
     await page.waitForFunction(() => document.body.innerText.includes('기록 정리 저장은 대화록과 분리해야 합니다.'), null, { timeout: 10000 });
+    if (process.env.TRANSCRIPT_SCREENSHOT) {
+      await page.getByRole('tab', { name: '대화록', exact: true }).click();
+      await page.mouse.move(0, 0);
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: process.env.TRANSCRIPT_SCREENSHOT, animations: 'disabled' });
+    }
 
     await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
     const organizedSaveButton = page.locator('.detail-command-bar-organize button.detail-download-button');
@@ -322,7 +328,11 @@ const run = async () => {
     await page.getByRole('tab', { name: '대화록', exact: true }).click();
     const transcriptSaveButton = page.locator('button.detail-download-button').first();
     await transcriptSaveButton.waitFor({ timeout: 10000 });
-    await transcriptSaveButton.click();
+    assert.equal(await transcriptSaveButton.innerText(), '');
+    assert.equal(await transcriptSaveButton.getAttribute('aria-label'), '대화록 TXT 저장');
+    await transcriptSaveButton.focus();
+    await page.getByRole('tooltip', { name: '대화록 TXT 저장' }).waitFor();
+    await transcriptSaveButton.press('Enter');
     await filenameInput.waitFor({ timeout: 10000 });
     const activeTab = page.locator('[role="tab"][aria-selected="true"]');
     await activeTab.click();

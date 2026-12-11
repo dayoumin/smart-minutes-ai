@@ -108,7 +108,7 @@ const assertTypography = async page => {
     while (background && ['rgba(0, 0, 0, 0)', 'transparent'].includes(getComputedStyle(background).backgroundColor)) background = background.parentElement;
     return {
       label: details('.meeting-meta-label'), value: details('.meeting-meta-value'),
-      button: details('#meeting-detail-panel-report .detail-download-control > button'),
+      button: details('#meeting-detail-panel-report button.detail-download-button'),
       template: details('#meeting-detail-panel-report .detail-choice-trigger'),
       body: details('.detail-report-result-section p, .detail-report-content'),
       background: background ? getComputedStyle(background).backgroundColor : 'rgb(255, 255, 255)',
@@ -143,7 +143,10 @@ const run = async (browser, width) => {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
-  const fresh = record('first-report');
+  const transcript = Array.from({ length: 40 }, (_, index) => ({
+    ...segments[index % segments.length], text: `조사 안건 ${index + 1}. ${segments[index % segments.length].text}`,
+  }));
+  const fresh = record('first-report', { segments: transcript, displaySegments: transcript });
   const existing = record('existing-report', { meetingReport: report, generationStatus: { summary: 'completed', meetingReport: 'completed' } });
   const archived = record('archived-report', { meetingReport: { ...report, content: '보관된 보고서 내용입니다.' }, generationStatus: { summary: 'completed', meetingReport: 'completed' }, transcriptEditMeta: { summaryOutdated: true } });
   const refresh = record('refresh-report');
@@ -182,6 +185,17 @@ const run = async (browser, width) => {
     // Below 1200px the navigation is a top bar without 새 회의록; 메뉴 opens the drawer.
     await page.locator('.barorok-navigation').getByRole('button', { name: /^(새 회의록|메뉴)$/ }).first().waitFor();
     await putRecords(page, [fresh, existing, archived, refresh, failure]);
+    if (!baseline) {
+      for (const [flag, target] of [['topicSectionsOutdated', '주제별 정리'], ['speakerContextOutdated', '참석자별 정리']]) {
+        const stale = record(flag, { transcriptEditMeta: { [flag]: true } });
+        await putRecords(page, [stale]);
+        await openReport(page, stale);
+        await page.getByRole('button', { name: `${target} 열기`, exact: true }).click();
+        await page.getByRole('button', { name: `정리 보기 · ${target}`, exact: true }).waitFor();
+        assert.equal(await page.getByRole('tab', { selected: true }).innerText(), '기록 정리');
+        assert.equal(generationBodies.length, 0);
+      }
+    }
     await openReport(page, fresh);
     await shot(page, width, 'initial');
     if (baseline) {
@@ -194,7 +208,7 @@ const run = async (browser, width) => {
     const panel = page.locator('#meeting-detail-panel-report');
     const status = panel.locator('.detail-report-status');
     const generate = panel.getByRole('button', { name: /^회의록 보고서 (?:다시 )?생성$/ });
-    const save = panel.locator('.detail-download-control > button');
+    const save = panel.locator('button.detail-download-button');
     const initialAnchors = await anchors(page);
     await assertFits(page, width);
     assert.equal(await save.count(), 0, 'an empty report has no save action');
@@ -204,15 +218,30 @@ const run = async (browser, width) => {
     assert.equal((await readRecord(page, fresh.id)).generationStatus.meetingReport, 'not_started');
     assert.deepEqual(await anchors(page), initialAnchors, 'preparation keeps navigation anchors');
     await shot(page, width, 'preparing');
+    const search = page.getByRole('textbox', { name: '현재 회의에서 검색' });
+    await search.fill('금요일');
     await generate.click();
     await page.waitForFunction(() => document.querySelector('#meeting-detail-panel-report .detail-report-status')?.textContent.includes('보고서를 생성 중'));
     assert.equal(await save.count(), 0, 'the save action appears after initial generation');
     assert.deepEqual(await anchors(page), initialAnchors, 'running keeps navigation anchors');
+    await page.getByRole('tab', { name: '대화록', exact: true }).click();
+    await search.fill('조사');
+    const workspace = page.locator('.barorok-workspace');
+    const readingPosition = await workspace.evaluate(el => { el.scrollTop = 450; return el.scrollTop; });
+    assert.ok(readingPosition > 0, 'the reader is partway through the transcript');
     releaseRetry();
+    const viewReport = page.getByRole('button', { name: '보고서 보기', exact: true });
+    await viewReport.waitFor();
+    assert.equal(await page.getByRole('tab', { selected: true }).innerText(), '대화록');
+    assert.equal(await workspace.evaluate(el => el.scrollTop), readingPosition);
+    assert.equal(await search.inputValue(), '조사');
+    assert.equal(await search.evaluate(el => el === document.activeElement), true);
+    await viewReport.click();
+    await search.fill('');
     await panel.getByText(report.sections[0].content, { exact: true }).waitFor();
     assert.equal((await readRecord(page, fresh.id)).generationStatus.meetingReport, 'completed');
     assert.equal(await save.isEnabled(), true);
-    assert.equal((await save.innerText()).trim(), '보고서 저장');
+    assert.equal((await save.innerText()).trim(), '');
     assert.deepEqual(await anchors(page), initialAnchors, 'completed keeps navigation anchors');
     assert.equal(generationBodies.at(-1).summary, fresh.summary);
     assert.deepEqual(generationBodies.at(-1).segments, fresh.segments, 'generation includes the canonical transcript');
@@ -221,7 +250,7 @@ const run = async (browser, width) => {
 
     await openReport(page, existing);
     await generate.click();
-    await page.waitForFunction(() => document.querySelector('#meeting-detail-panel-report .detail-report-status')?.textContent.includes('보고서를 생성 중'));
+    await status.getByText('다시 생성하는 동안 기존 보고서를 표시합니다.', { exact: true }).waitFor();
     assert.equal(await save.isDisabled(), true, 'existing report is protected from download during regeneration');
     releaseExisting();
     await status.getByText(preparing, { exact: true }).waitFor();
@@ -254,7 +283,7 @@ const run = async (browser, width) => {
       const stored = await readRecord(page, meeting.id);
       await save.click();
       await page.getByRole('dialog', { name: '보고서 파일 이름 지정' }).getByRole('button', { name: '파일 저장', exact: true }).click();
-      await page.waitForFunction(() => document.querySelector('#meeting-detail-panel-report .detail-download-control > button')?.textContent.includes('저장됨'));
+      await page.waitForFunction(() => document.querySelector('#meeting-detail-panel-report button.detail-download-button')?.getAttribute('aria-label')?.includes('저장됨'));
       assert.equal(exportBodies.at(-1).exportScope, 'report');
       assert.equal(exportBodies.at(-1).reportArchived, meeting.id === archived.id);
       assert.equal(exportBodies.at(-1).title.startsWith('[보관용] '), meeting.id === archived.id);

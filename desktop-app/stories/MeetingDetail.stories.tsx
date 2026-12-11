@@ -92,6 +92,10 @@ export const Transcript: Story = {
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
         const script = await canvas.findByRole('tab', { name: '대화록' });
+        const copy = canvas.getByRole('button', { name: '대화록 복사' });
+        await expect(copy).toBeEnabled();
+        await expect(copy).toHaveTextContent(/^$/);
+        await expect(canvas.getByRole('button', { name: '대화록 TXT 저장' })).toHaveTextContent(/^$/);
         await expect(canvas.getByText('소요 1:45')).toBeVisible();
         await expect(canvas.getByText('소요 1:14')).toBeVisible();
         await expect(canvas.getByText('소요 0:26')).toBeVisible();
@@ -122,7 +126,7 @@ export const Organized: Story = {
         await expect(await canvas.findByRole('heading', { name: '결정사항' })).toBeVisible();
         await expect(canvas.getByRole('button', { name: '전체 요약 다시 정리' })).toHaveTextContent('다시 정리');
         const save = canvas.getByRole('button', { name: '정리 저장 · 기록 정리 전체 HWPX' });
-        await expect(save).toHaveTextContent('정리 저장');
+        await expect(save).toHaveTextContent(/^$/);
         await userEvent.click(save);
         const filenameEditor = canvas.getByRole('dialog', { name: '기록 정리 파일 이름 지정' });
         await expect(filenameEditor).toBeVisible();
@@ -201,6 +205,7 @@ export const LegacyRecord: Story = {
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
         await expect(await canvas.findByRole('list', { name: '보고서 구성' })).toBeVisible();
+        await expect(canvas.queryByText(reportTemplate.purpose, { exact: true })).not.toBeInTheDocument();
         await expect(canvas.getAllByText(/^소요 /)).toHaveLength(1);
     },
 };
@@ -208,4 +213,14 @@ export const LegacyRecord: Story = {
 export const ArchivedReport: Story = {
     name: '보고서 · 이전 결과 보관',
     args: detailArgs('archive', 'report', { transcriptEditMeta: { summaryOutdated: true } }),
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(await canvas.findByRole('article', { name: '생성된 보고서' })).toBeVisible();
+        await userEvent.click(await canvas.findByRole('button', { name: '전체 요약 열기' }));
+        const view = await canvas.findByRole('button', { name: '정리 보기 · 전체 요약' });
+        await waitFor(() => expect(view).toHaveFocus());
+        await expect(canvas.getByRole('button', { name: '전체 요약 다시 정리' })).toBeEnabled();
+        await userEvent.click(canvas.getByRole('tab', { name: '보고서' }));
+        await expect(canvas.getByRole('article', { name: '생성된 보고서' })).toBeVisible();
+    },
 };

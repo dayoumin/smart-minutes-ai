@@ -1,8 +1,9 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AudioLines, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Copy, Edit3, FileAudio, ListChecks, Loader2, Pause, Play, Plus, Save, Search, Square, Tags, Target, Trash2, Users, X } from 'lucide-react';
+import { AudioLines, CalendarDays, CheckCircle2, Copy, Edit3, FileAudio, ListChecks, Loader2, Pause, Play, Save, Search, Square, Tags, Target, Trash2, Users, X } from 'lucide-react';
 import type { LeaveGuard } from './appView';
-import { Button, IconButton, Input, StatusBanner, ProgressBar, AppToast, AppToastMessage, AppToastTone, getAppToastHost, useAppDialog } from './components/common';
+import { getMeetingGenerationAvailability, organizeViewLabels, type GenerationBlock, type OrganizeView } from './meetingGenerationAvailability';
+import { Button, IconButton, Input, StatusBanner, ProgressBar, AppToast, AppToastMessage, AppToastTone, getAppToastHost, TooltipIconButton, useAppDialog } from './components/common';
 import { getAllMeetings, getMeetingById, MeetingRecord, MeetingSegment, MeetingSpeakerContextSummary, MeetingTopicSection, modifyMeeting } from './meetingRepository';
 import { isTauriRuntime, openSavedFileLocation } from './apiBase';
 import { localEngineClient } from './localEngineClient';
@@ -18,8 +19,11 @@ import {
     toUserFacingError,
 } from './apiError';
 import { MeetingDownloadControl } from './MeetingDownloadControl';
-import { MeetingDecisionList, type DecisionExcerpt } from './MeetingDecisionList';
-import { MeetingDetailMenu } from './MeetingDetailMenu';
+import { MeetingOrganizePanel } from './MeetingOrganizePanel';
+import { defaultParticipantLabel, escapeRegExp, toParticipantCopy } from './meetingDetailText';
+import { normalizeTopicKey, useOrganizeResults } from './useOrganizeResults';
+import { MeetingReportPanel } from './MeetingReportPanel';
+import { DetailStatusLine, InlineStateNote, type DetailStatus } from './MeetingDetailFeedback';
 import { formatSavedAnalysisNote } from './analysisMeetingPersistence';
 import { formatAnalysisDuration } from './analysisTimeEstimate';
 import { getDiarizationStepPercent } from './diarizationProgress';
@@ -32,7 +36,6 @@ import { DELETION_PENDING_NEXT_STEP, useDeletionPendingRecordIds } from './useDe
 import { getTranscriptReviewIssues, isUnassignedSpeaker, normalizeReviewIssues } from './transcriptReview';
 import {
     canGenerateSpeakerContext as canGenerateSpeakerContextFromState,
-    getDisplayTopics,
     getMeetingReportGenerationStatus,
     getSpeakerGenerationStatus,
     getSummaryGenerationStatus,
@@ -90,15 +93,6 @@ interface MeetingHistoryProps {
     onOpenSettings?: () => void;
 }
 
-type OrganizeTab = 'summary' | 'topics' | 'speakers';
-const organizeViewLabels: Record<OrganizeTab, string> = {
-    summary: '전체 요약',
-    topics: '주제별 정리',
-    speakers: '참석자별 정리',
-};
-const organizeViewChoices = (Object.keys(organizeViewLabels) as OrganizeTab[]).map(value => ({
-    value, label: organizeViewLabels[value],
-}));
 // Keep engine codes available when deciding which generation state to persist.
 class GenerationResponseError extends Error {
     readonly code?: string;
@@ -149,11 +143,6 @@ const sourceFileDescription = (meeting: MeetingRecord): string => {
 // own sentence and 모델 준비, so this one does not guess at models.
 const ORGANIZE_RETRY_STEP = '잠시 뒤 다시 정리해 주세요.';
 
-interface SpeakerContributionStats {
-    turnCount: number;
-    charCount: number;
-    sharePercent: number;
-}
 
 interface TopicGenerationRequestIntent {
     meetingId: string;
@@ -279,78 +268,7 @@ const isGenerationInputChanged = (error: unknown): boolean => {
     );
 };
 
-const isGuidanceNeedsCheckItem = (message: string): boolean => (
-    message.includes('정리는 회의 기록에서 별도로 실행')
-    || message.includes('필요한 정리를 선택해서 실행')
-);
 
-const defaultParticipantLabel = (value: string): string => {
-    const label = String(value || '').trim();
-    const speakerNumber = label.match(/^SPEAKER[_\s-]?(\d+)$/i);
-    if (speakerNumber) return `참석자${String(Number(speakerNumber[1]) + 1).padStart(2, '0')}`;
-    const legacyKoreanNumber = label.match(/^화자(\d+)$/);
-    if (legacyKoreanNumber) {
-        const [, digits] = legacyKoreanNumber;
-        const parsed = Number(digits);
-        const participantNumber = digits.length >= 2 ? parsed + 1 : Math.max(1, parsed);
-        return `참석자${String(participantNumber).padStart(2, '0')}`;
-    }
-    return label || '참석자';
-};
-
-const participantCopyRules = [
-    [/발화자 구분/g, '참석자 구분'], [/화자 분리/g, '참석자 구분'], [/화자 구분/g, '참석자 구분'],
-    [/화자별/g, '참석자별'], [/화자 라벨/g, '자동 참석자 라벨'], [/발화자/g, '참석자'], [/발언자/g, '참석자'],
-    [/화자\d+/g, defaultParticipantLabel], [/회의 기록에서/g, '기록 정리에서'],
-] as const;
-
-type ParticipantCopyEdit = { start: number; previousLength: number; nextLength: number };
-
-const normalizeParticipantCopy = (value: string, edits?: ParticipantCopyEdit[]): string =>
-    participantCopyRules.reduce((text, [pattern, replacement]) => {
-        let shift = 0;
-        return text.replace(pattern, (matched: string, offset: number) => {
-            const next = typeof replacement === 'string' ? replacement : replacement(matched);
-            if (edits && next !== matched) {
-                edits.push({ start: offset + shift, previousLength: matched.length, nextLength: next.length });
-                shift += next.length - matched.length;
-            }
-            return next;
-        });
-    }, value);
-
-const toParticipantCopy = (value: string): string => normalizeParticipantCopy(value);
-
-const decisionQuote = (source: string, index: number, match: string) => {
-    const edits: ParticipantCopyEdit[] = [];
-    normalizeParticipantCopy(source, edits);
-    let start = index;
-    let end = index + match.length;
-    // Map the displayed match back through the replacements. Keep surrounding transcript text verbatim.
-    for (const edit of edits.reverse()) {
-        const mappedEnd = edit.start + edit.nextLength;
-        const difference = edit.previousLength - edit.nextLength;
-        if (start >= mappedEnd) start += difference;
-        else if (start > edit.start) start = edit.start;
-        if (end >= mappedEnd) end += difference;
-        else if (end > edit.start) end = edit.start + edit.previousLength;
-    }
-    const original = source.slice(start, end);
-    const displayed = toParticipantCopy(original);
-    if (displayed !== match) {
-        // A match can begin within a replaced label. Quote a literal match only
-        // if it uniquely identifies the original text inside that span.
-        const exact = original.indexOf(match);
-        if (exact < 0 || original.indexOf(match, exact + 1) >= 0) return undefined;
-        return { before: source.slice(0, start + exact), match, after: source.slice(start + exact + match.length) };
-    }
-    return {
-        before: source.slice(0, start),
-        match,
-        after: source.slice(end),
-        original: original !== displayed ? original : undefined,
-    };
-};
 
 const formatDiarizationRemainingEstimate = (
     backendEtaSeconds?: number | null,
@@ -377,7 +295,6 @@ const formatDiarizationProgressMessage = (message: string): string => {
 
 const speakerToneCount = 6;
 
-const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const highlightSearchText = (text: string, query: string): React.ReactNode => {
     const trimmedQuery = query.trim();
@@ -392,30 +309,7 @@ const highlightSearchText = (text: string, query: string): React.ReactNode => {
     ));
 };
 
-interface InlineStateNoteProps {
-    children: React.ReactNode;
-    className?: string;
-}
 
-const InlineStateNote = ({ children, className = '' }: InlineStateNoteProps) => (
-    <div className={`detail-inline-note ${className}`}>{children}</div>
-);
-
-interface DetailHelpButtonProps {
-    title: string;
-    ariaLabel: string;
-}
-
-const DetailHelpButton = ({ title, ariaLabel }: DetailHelpButtonProps) => (
-    <span
-        className="detail-help-button"
-        title={title}
-        aria-label={`${ariaLabel}: ${title}`}
-        role="img"
-    >
-        <CircleHelp size={16} />
-    </span>
-);
 
 interface DetailTabButtonProps {
     active: boolean;
@@ -490,7 +384,7 @@ const handleKeyboardTabNavigation = <T extends string>(
                 : (currentIndex + 1) % enabledTabs.length;
     const nextTab = enabledTabs[nextIndex];
     nextTab.select();
-    window.setTimeout(() => document.getElementById(nextTab.id)?.focus(), 0);
+    document.getElementById(nextTab.id)?.focus();
 };
 
 interface OrganizeRunButtonProps {
@@ -539,22 +433,6 @@ interface DetailError {
     tone: 'error' | 'warning';
 }
 
-interface DetailStatus {
-    tone: 'neutral' | 'warning' | 'error';
-    text: string;
-    /** Start time of the work in progress; the elapsed time is shown but not announced. */
-    startedAt?: number | null;
-}
-
-/** Counts up on its own, so a running generation does not re-render the whole meeting detail every second. */
-const ElapsedSince = ({ startedAt }: { startedAt: number }) => {
-    const [now, setNow] = useState(getCurrentTimeMs);
-    useEffect(() => {
-        const timerId = window.setInterval(() => setNow(getCurrentTimeMs()), 1000);
-        return () => window.clearInterval(timerId);
-    }, []);
-    return <span aria-hidden="true">{` · ${formatAnalysisDuration(Math.max(0, now - startedAt))}`}</span>;
-};
 
 const MeetingProcessStage = ({ label, elapsedMs, children }: {
     label: string;
@@ -570,28 +448,6 @@ const MeetingProcessStage = ({ label, elapsedMs, children }: {
     </div>
 );
 
-/** One status line in a tab. With `reserve`, it keeps its height while empty so starting or finishing work never moves the body. */
-const DetailStatusLine = ({ status, action, reserve = true }: { status: DetailStatus | null; action?: React.ReactNode; reserve?: boolean }) => {
-    if (!status && !reserve) return null;
-    // A reserved line is mounted before its text arrives, so a polite live region is announced. A line that appears
-    // with its text needs a role that is announced on insertion.
-    const insertedRole = status?.tone === 'error' ? 'alert' : 'status';
-    return (
-        <div
-            className={`detail-report-status detail-report-status-${status?.tone ?? 'neutral'}`}
-            role={reserve ? undefined : insertedRole}
-            aria-live={reserve ? 'polite' : undefined}
-        >
-            {status && (
-                <>
-                    <span>{status.text}</span>
-                    {status.startedAt ? <ElapsedSince startedAt={status.startedAt} /> : null}
-                    {action}
-                </>
-            )}
-        </div>
-    );
-};
 
 interface SpeakerLabelPanelProps {
     panelRef: React.RefObject<HTMLDivElement | null>;
@@ -1058,7 +914,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const [detailError, setDetailError] = useState<DetailError | null>(null);
     const [loadErrorMessage, setLoadErrorMessage] = useState('');
     const [noticeMessage, setNoticeMessage] = useState('');
-    const [noticeToast, setNoticeToast] = useState<AppToastMessage | null>(null);
+    const [noticeToast, setNoticeToast] = useState<(AppToastMessage & { reportMeetingId?: string }) | null>(null);
     const [savedFileToast, setSavedFileToast] = useState<SavedFileToast | null>(null);
     const [operationToast, setOperationToast] = useState<AppToastMessage | null>(null);
     const [templateUndoToasts, setTemplateUndoToasts] = useState<TemplateUndoToast[]>([]);
@@ -1077,7 +933,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         if (analysisMeeting) setSelectedMeeting(analysisMeeting);
     }, [analysisMeeting]);
     const [detailTab, setDetailTab] = useState<MeetingDetailTab>('script');
-    const [organizeTab, setOrganizeTab] = useState<OrganizeTab>('summary');
+    const [organizeTab, setOrganizeTab] = useState<OrganizeView>('summary');
     const [isEditing, setIsEditing] = useState(false);
     const [editTitle, setEditTitle] = useState('');
     const [editDate, setEditDate] = useState('');
@@ -1102,7 +958,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         reviewAudioEndRef.current = null;
     }, [selectedMeeting?.id, audioSourceUrl]);
     const [generatingKind, setGeneratingKind] = useState<GenerationKind | null>(null);
-    const [generationStartedAt, setGenerationStartedAt] = useState<{ meetingId: string; kind: GenerationKind; at: number } | null>(null);
+    const [generationStartedAt, setGenerationStartedAt] = useState<{
+        meetingId: string; kind: GenerationKind; at: number; hadSummary?: boolean;
+    } | null>(null);
     const [topicGenerationIntent, setTopicGenerationIntent] = useState<TopicGenerationRequestIntent | null>(null);
     const [diarizationStopConfirmation, setDiarizationStopConfirmation] = useState<{ jobId: string; attempt: DiarizationAttempt } | null>(null);
     const diarizationProgressRegionRef = useRef<HTMLDivElement>(null);
@@ -1133,6 +991,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const [reportTemplatePurpose, setReportTemplatePurpose] = useState('');
     const [reportTemplateSections, setReportTemplateSections] = useState('');
     const [reportTemplateError, setReportTemplateError] = useState('');
+    const templateSelectionAttempts = useRef({ context: 0, report: 0 });
     const [pendingTemplateDelete, setPendingTemplateDelete] = useState<TemplateDeleteTarget>(null);
     const [templateDeleteError, setTemplateDeleteError] = useState('');
     const [isDeletingTemplate, setIsDeletingTemplate] = useState(false);
@@ -1166,15 +1025,12 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const hydratedMeetingIdRef = useRef<string | null>(null);
     const appDialog = useAppDialog();
     const topicSectionRefs = useRef<Record<string, HTMLElement | null>>({});
-    const topicSectionsSectionRef = useRef<HTMLDivElement | null>(null);
-    const speakerSummarySectionRef = useRef<HTMLDivElement | null>(null);
     const speakerLabelsPanelRef = useRef<HTMLDivElement | null>(null);
     const contextTemplateModalRef = useRef<HTMLElement | null>(null);
     const reportTemplateModalRef = useRef<HTMLElement | null>(null);
     const deleteTemplateModalRef = useRef<HTMLElement | null>(null);
     const modalReturnFocusIdRef = useRef<string | null>(null);
 
-    const normalizeTopicKey = React.useCallback((value: string) => value.trim().toLocaleLowerCase(), []);
 
     const showSavedFileToast = React.useCallback((path: string | null) => {
         setSavedFileToast({
@@ -1219,8 +1075,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const describeFailure = (error: unknown, failed: string): string => (
         toUserFacingError(error, failed, { desktopApp: isTauriRuntime() })
     );
-    const startGenerationClock = (meetingId: string, kind: GenerationKind) => {
-        setGenerationStartedAt({ meetingId, kind, at: getCurrentTimeMs() });
+    const startGenerationClock = (meetingId: string, kind: GenerationKind, hadSummary?: boolean) => {
+        setGenerationStartedAt({ meetingId, kind, at: getCurrentTimeMs(), hadSummary });
     };
 
     const showNoticeToast = React.useCallback((message: string) => {
@@ -1329,6 +1185,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
 
     useEffect(() => {
         currentSelectedMeetingIdRef.current = selectedMeeting?.id ?? null;
+        templateSelectionAttempts.current = { context: 0, report: 0 };
+        setContextTemplateError('');
+        setReportTemplateError('');
         setDetailTab('script');
         setOrganizeTab('summary');
         setIsEditing(false);
@@ -1394,11 +1253,15 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
 
     useEffect(() => {
         if (!noticeToast) return undefined;
+        if (noticeToast.reportMeetingId) {
+            if (noticeToast.reportMeetingId !== selectedMeeting?.id || detailTab === 'report') setNoticeToast(null);
+            return undefined;
+        }
         const timerId = window.setTimeout(() => {
             setNoticeToast(current => (current?.id === noticeToast.id ? null : current));
         }, 3500);
         return () => window.clearTimeout(timerId);
-    }, [noticeToast]);
+    }, [noticeToast, detailTab, selectedMeeting?.id]);
 
     useEffect(() => {
         // A failure the toast alone reports stays until closed (docs/design.md, 포커스와 표면 규칙). An echo of a
@@ -1489,6 +1352,22 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         }, meetingId);
     };
 
+    const applyTemplateSelection = async (kind: 'context' | 'report', save: () => Promise<unknown>) => {
+        const attempts = templateSelectionAttempts.current;
+        const attempt = ++attempts[kind];
+        const setError = kind === 'context' ? setContextTemplateError : setReportTemplateError;
+        setError('');
+        try {
+            await save();
+        } catch {
+            if (templateSelectionAttempts.current !== attempts || attempts[kind] !== attempt) return;
+            setError(kind === 'context'
+                ? '이 회의에 정리 기준을 적용하지 못했습니다. 기준을 다시 선택해 주세요.'
+                : '이 회의에 보고 양식을 적용하지 못했습니다. 양식을 다시 선택해 주세요.');
+        }
+    };
+    const applyContextTemplate = (id: string) => applyTemplateSelection('context', () => handleSelectContextTemplate(id));
+
     // Key terms only guide 기록 정리 (2026-12-07), so a change marks the existing results as made before it.
     const handleSaveKeyTerms = async (meetingId: string, terms: string[]) => {
         const unchanged = (glossaries?: MeetingRecord['termGlossaries']) => (
@@ -1578,7 +1457,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         const nextTemplates = listContextTemplates();
         setContextTemplates(nextTemplates);
         handleCloseContextTemplateModal();
-        await handleSelectContextTemplate(template.id);
+        await applyContextTemplate(template.id);
     };
 
     const handleDeleteContextTemplate = () => {
@@ -1597,9 +1476,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     };
 
     const handleSelectReportTemplate = async (templateId: string, templateOverride?: ReportTemplate) => {
-        setReportTemplateError('');
         const template = templateOverride ?? reportTemplates.find(item => item.id === templateId) ?? getReportTemplateById(templateId);
-        await updateSelectedMeeting(currentMeeting => {
+        await applyTemplateSelection('report', () => updateSelectedMeeting(currentMeeting => {
             const reportTemplateChanged = (currentMeeting.selectedReportTemplateId ?? DEFAULT_REPORT_TEMPLATE_ID) !== template.id
                 || reportTemplateFingerprint(currentMeeting.reportTemplate) !== reportTemplateFingerprint(template);
             return {
@@ -1610,7 +1488,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     ? normalizeGenerationStatus(currentMeeting.generationStatus, { meetingReport: 'not_started' })
                     : currentMeeting.generationStatus,
             };
-        });
+        }));
     };
 
     const handleOpenNewReportTemplate = () => {
@@ -2160,9 +2038,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 participantSummaries: [],
                 generationStatus: normalizeGenerationStatus(currentMeeting.generationStatus, { speakerContextSummaries: 'not_started' }),
             }), targetMeeting.id);
-            if (result.isCurrent() && currentSelectedMeetingIdRef.current === targetMeeting.id && result.message) {
-                showOperationToast(result.message, 'warning');
-            }
         } catch (error) {
             if (currentSelectedMeetingIdRef.current === targetMeeting.id) {
                 setNoticeMessage('');
@@ -2176,7 +2051,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         if (!ensureNoUnsavedDraftChanges('정리 실행', 'summary')) return;
         if (!canRunSummaryGeneration || !selectedMeeting?.jobId) {
             setNoticeMessage('');
-            showDetailError('summary', summaryModelUnavailable ? organizeModelGuidanceMessage : hasTranscriptData ? '분석 원본이 있어야 전체 요약을 정리할 수 있습니다.' : '대화록이 있어야 전체 요약을 정리할 수 있습니다.');
+            showDetailError('summary', availability.summary?.message ?? '기록 정리 상태를 확인해 주세요.');
             return;
         }
         if (summaryRegenerationWillResetDerived) {
@@ -2203,7 +2078,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             clearDetailError();
             setNoticeMessage('');
             setGeneratingKind('summary');
-            startGenerationClock(targetMeeting.id, 'summary');
+            startGenerationClock(targetMeeting.id, 'summary', hadCompletedSummaryBeforeRequest);
             setLocalGenerationStatus(targetMeeting.id, 'summary', 'generating');
             const response = await requestMeetingOutputMutation(targetMeeting.id, targetJobId, 'generate-summary', targetMeeting);
             if (!response.ok) throw await readGenerationResponseError(response, `${summaryFailedMessage} ${ORGANIZE_RETRY_STEP}`);
@@ -2244,14 +2119,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 showDetailError('summary', '회의 정보나 대화록이 바뀌어 이번 전체 요약은 저장하지 않았습니다. 다시 정리해 주세요.');
                 return;
             }
-            if (searchQuery.trim()) {
-                setSearchQuery('');
-            }
-            setOrganizeTab('summary');
-            window.requestAnimationFrame(() => {
-                if (currentSelectedMeetingIdRef.current !== targetMeeting.id) return;
-                document.querySelector('[data-summary-section="overview"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            });
             const nextSummaryStatus = data.generationStatus?.summary ?? data.generation_status?.summary;
             const nextNoticeMessage = nextSummaryStatus === 'skipped'
                 ? '요약 AI가 준비되지 않아 대화록만 유지했습니다.'
@@ -2313,8 +2180,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             .filter(Boolean),
     ).size;
     const transcriptLooksSingleSpeaker = hasTranscriptData && transcriptSpeakerCount === 1;
-    const summarySkippedForDeferredAnalysis = summaryGenerationStatus === 'skipped'
-        && Boolean(selectedMeeting?.summary?.includes('정리는 회의 기록에서 별도로 실행'));
     const selectedDiarizationProgress = diarization.progress;
     const isDiarizationStopConfirmOpen = Boolean(diarizationStopConfirmation
         && diarizationStopConfirmation.jobId === selectedMeeting?.jobId && diarizationStopConfirmation.attempt === diarization.attempt);
@@ -2324,7 +2189,11 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const diarizationIsRunning = selectedMeeting?.analysisStatus === 'diarization_in_progress' || diarizationCanStop;
     const diarizationStopRequested = Boolean(diarizationCanStop && selectedDiarizationProgress?.status === 'stopping');
     const diarizationStopAction = stoppingDiarizationAction ?? selectedDiarizationProgress?.action;
-    const diarizationStopLabel = diarizationStopAction === 'cancel' ? '취소 중' : '중지 중';
+    const diarizationStopMessage = selectedDiarizationProgress?.message;
+    const diarizationStopLabel = diarizationStopAction === 'cancel' || (!diarizationStopAction && diarizationStopMessage?.includes('취소하고'))
+        ? '취소 중'
+        : diarizationStopAction === 'defer' || (!diarizationStopAction && diarizationStopMessage?.includes('중지하고'))
+            ? '중지 중' : '종료 중';
     const diarizationApplied = selectedMeeting?.diarizationApplied;
     const diarizationCanRetryAfterSkip = selectedMeeting?.diarizationSkipReason === 'runtime_error'
         || selectedMeeting?.diarizationSkipReason === 'model_not_ready';
@@ -2406,8 +2275,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         }
         return undefined;
     })();
-    const canGenerateSummary = Boolean(selectedMeeting?.jobId && hasTranscriptData);
-    const canGenerateTopicSections = Boolean(selectedMeeting?.jobId && hasTranscriptData && summaryGenerationStatus !== 'skipped');
     const speakerGenerationStatus = getSpeakerGenerationStatus(
         selectedMeeting?.generationStatus,
         selectedMeeting?.speakerContextSummaries,
@@ -2416,7 +2283,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         selectedMeeting?.generationStatus,
         selectedMeeting?.topicSections,
     );
-    const canCreateSpeakerContext = baseCanCreateSpeakerContext && !topicSectionsOutdated;
     const summaryModelUnavailable = !initialModelStatusPending && !summaryRuntimeCanAutoStart && (
         summaryModelReady === false
         || (summaryModelReady !== true && summaryGenerationStatus === 'skipped')
@@ -2441,9 +2307,18 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             모델 준비
         </Button>
     ) : undefined);
-    const canRunSummaryGeneration = canGenerateSummary && !initialModelStatusPending && !summaryModelUnavailable;
-    const canRunTopicGeneration = canGenerateTopicSections && !initialModelStatusPending && !summaryModelUnavailable && !summaryOutdated;
-    const canRunSpeakerContextGeneration = canRunTopicGeneration && canCreateSpeakerContext;
+    const hasGeneratedSummary = summaryGenerationStatus === 'completed' && Boolean(selectedMeeting?.summary?.trim());
+    const availability = getMeetingGenerationAvailability({
+        hasJob: Boolean(selectedMeeting?.jobId), hasTranscript: hasTranscriptData,
+        modelPending: initialModelStatusPending, modelMessage: summaryModelUnavailable ? organizeModelGuidanceMessage : undefined,
+        hasSummary: hasGeneratedSummary, summarySkipped: summaryGenerationStatus === 'skipped',
+        summaryOutdated, topicsOutdated: topicSectionsOutdated, speakersOutdated: speakerContextOutdated,
+        hasTopicsForSpeakers: baseCanCreateSpeakerContext,
+    });
+    const canRunSummaryGeneration = !availability.summary;
+    const canRunTopicGeneration = !availability.topics;
+    const canRunSpeakerContextGeneration = !availability.speakers;
+    const canRunMeetingReportGeneration = !availability.report;
     const summaryRegenerationWillResetDerived = Boolean(
         selectedMeeting?.topicSections?.length
         || selectedMeeting?.speakerContextSummaries?.length
@@ -2461,7 +2336,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         if (!ensureNoUnsavedDraftChanges('정리 실행', 'summary')) return;
         if (!canRunTopicGeneration || !selectedMeeting?.jobId) {
             setNoticeMessage('');
-            showDetailError('summary', summaryModelUnavailable ? organizeModelGuidanceMessage : hasTranscriptData ? '분석 원본이 있어야 주제별 정리를 할 수 있습니다.' : '대화록이 있어야 주제별 정리를 할 수 있습니다.');
+            showDetailError('summary', availability.topics?.message ?? '기록 정리 상태를 확인해 주세요.');
             return;
         }
 
@@ -2511,18 +2386,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 showDetailError('summary', '회의 정보나 대화록이 바뀌어 이번 주제별 정리는 저장하지 않았습니다. 다시 정리해 주세요.');
                 return;
             }
-            if (searchQuery.trim()) {
-                setSearchQuery('');
-            }
-            const firstTopic = (data.topicSections ?? data.topic_sections ?? [])[0]?.topic;
-            if (firstTopic) {
-                setSelectedTopicKey(normalizeTopicKey(firstTopic));
-            }
-            setOrganizeTab('topics');
-            window.requestAnimationFrame(() => {
-                if (currentSelectedMeetingIdRef.current !== targetMeeting.id) return;
-                topicSectionsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            });
             setNoticeMessage('주제별 정리를 완료했습니다.');
             if (data.export_error && currentSelectedMeetingIdRef.current === targetMeeting.id) {
                 showDetailError('summary', data.export_error, 'warning');
@@ -2561,7 +2424,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         }
         if (!canRunTopicGeneration || !selectedMeeting?.jobId) {
             setNoticeMessage('');
-            showDetailError('summary', summaryModelUnavailable ? organizeModelGuidanceMessage : hasTranscriptData ? '분석 원본이 있어야 주제별 정리를 할 수 있습니다.' : '대화록이 있어야 주제별 정리를 할 수 있습니다.');
+            showDetailError('summary', availability.topics?.message ?? '기록 정리 상태를 확인해 주세요.');
             return;
         }
 
@@ -2614,12 +2477,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 showDetailError('summary', '회의 정보나 대화록이 바뀌어 이번 추가 주제 정리는 저장하지 않았습니다. 다시 정리해 주세요.');
                 return;
             }
-            if (searchQuery.trim()) {
-                setSearchQuery('');
-            }
             setCustomTopicTitle('');
-            setSelectedTopicKey(normalizeTopicKey(topicTitle));
-            setOrganizeTab('topics');
             setNoticeMessage(`"${topicTitle}" 주제를 추가로 정리했습니다.`);
             if (data.export_error && currentSelectedMeetingIdRef.current === targetMeeting.id) {
                 showDetailError('summary', data.export_error, 'warning');
@@ -2650,14 +2508,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const handleGenerateSpeakerContext = async () => {
         if (generatingKind !== null || speakerGenerationStatus === 'generating') return;
         if (!ensureNoUnsavedDraftChanges('정리 실행', 'summary')) return;
-        if (!canRunTopicGeneration || !selectedMeeting?.jobId) {
+        if (!canRunSpeakerContextGeneration || !selectedMeeting?.jobId) {
             setNoticeMessage('');
-            showDetailError('summary', summaryModelUnavailable ? organizeModelGuidanceMessage : hasTranscriptData ? '분석 원본이 있어야 참석자별 정리를 할 수 있습니다.' : '대화록이 있어야 참석자별 정리를 할 수 있습니다.');
-            return;
-        }
-        if (!canCreateSpeakerContext) {
-            setNoticeMessage('');
-            showDetailError('summary', '참석자별 정리 전에 주제별 정리를 먼저 해 주세요.');
+            showDetailError('summary', availability.speakers?.message ?? '기록 정리 상태를 확인해 주세요.');
             return;
         }
 
@@ -2703,14 +2556,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 showDetailError('summary', '회의 정보나 대화록이 바뀌어 이번 참석자별 정리는 저장하지 않았습니다. 다시 정리해 주세요.');
                 return;
             }
-            if (searchQuery.trim()) {
-                setSearchQuery('');
-            }
-            setOrganizeTab('speakers');
-            window.requestAnimationFrame(() => {
-                if (currentSelectedMeetingIdRef.current !== targetMeeting.id) return;
-                speakerSummarySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            });
             setNoticeMessage('참석자별 정리를 완료했습니다.');
             if (data.export_error && currentSelectedMeetingIdRef.current === targetMeeting.id) {
                 showDetailError('summary', data.export_error, 'warning');
@@ -2742,20 +2587,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         if (!ensureNoUnsavedDraftChanges('보고서 생성', 'report')) return;
         if (!canRunMeetingReportGeneration || !selectedMeeting?.jobId) {
             setNoticeMessage('');
-            const reportGenerationBlockedMessage = summaryModelUnavailable
-                ? organizeModelGuidanceMessage
-                : !selectedMeeting?.jobId
-                    ? '이 회의록은 분석 결과와 연결되어 있지 않아 보고서를 생성할 수 없습니다.'
-                    : summaryGenerationStatus !== 'completed' || !selectedMeeting?.summary?.trim() || summarySkippedForDeferredAnalysis
-                        ? '기록 정리 탭의 전체 요약을 먼저 완료한 뒤 보고서를 생성할 수 있습니다.'
-                        : summaryOutdated
-                            ? '전체 요약을 다시 정리한 뒤 보고서를 생성할 수 있습니다.'
-                            : topicSectionsOutdated
-                                ? '주제별 정리를 다시 한 뒤 보고서를 생성할 수 있습니다.'
-                                : speakerContextOutdated
-                                    ? '참석자별 정리를 다시 한 뒤 보고서를 생성할 수 있습니다.'
-                                    : '보고서를 생성할 수 없습니다. 기록 정리 상태를 확인해 주세요.';
-            showDetailError('report', reportGenerationBlockedMessage);
+            showDetailError('report', availability.report?.message ?? '기록 정리 상태를 확인해 주세요.');
             return;
         }
 
@@ -2795,11 +2627,10 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 showDetailError('report', '회의 정보나 정리 내용이 바뀌어 이번 보고서는 저장하지 않았습니다. 다시 생성해 주세요.');
                 return;
             }
-            if (searchQuery.trim()) {
-                setSearchQuery('');
-            }
-            setDetailTab('report');
-            setNoticeMessage('회의록 보고서를 생성했습니다.');
+            setNoticeToast({
+                id: getCurrentTimeMs(), tone: 'success', message: '회의록 보고서를 생성했습니다.',
+                reportMeetingId: detailTabRef.current === 'report' ? undefined : targetMeeting.id,
+            });
             if (data.export_error && currentSelectedMeetingIdRef.current === targetMeeting.id) {
                 showDetailError('report', data.export_error, 'warning');
             }
@@ -2829,37 +2660,26 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const renderSearchText = React.useCallback((text: string | null | undefined) => (
         highlightSearchText(String(text ?? ''), searchQuery)
     ), [searchQuery]);
-    const hasGeneratedSummary = summaryGenerationStatus === 'completed'
-        && Boolean(selectedMeeting?.summary?.trim())
-        && !summarySkippedForDeferredAnalysis;
-    const hasOrganizedContent = hasOrganizedMeetingContent(selectedMeeting, summarySkippedForDeferredAnalysis);
-    // The natural moment to mention the summary model: a transcript is ready and nothing could be organized yet.
-    // It goes away once the model is ready or the meeting has organized content.
-    // A skipped summary stores its reason as the summary text, which is not organized content.
-    const hasOrganizedResult = hasOrganizedMeetingContent(selectedMeeting,
-        summarySkippedForDeferredAnalysis || summaryGenerationStatus === 'skipped');
+    const retainingPreviousSummary = generatingKind === 'summary' && summaryGenerationStatus === 'generating'
+        && generationStartedAt?.kind === 'summary' && generationStartedAt.meetingId === selectedMeeting?.id
+        && generationStartedAt.hadSummary === true;
+    const hasDisplayableSummary = hasGeneratedSummary || retainingPreviousSummary;
+    const hasOrganizedContent = hasOrganizedMeetingContent(selectedMeeting, !hasDisplayableSummary);
     // Only when the engine itself reported no usable model: a page that cannot reach it does not blame the model.
     // The 기록 정리 tab has its own 모델 필요 banner, so the hint steps aside there.
     const showSummaryModelHint = Boolean(onOpenSettings) && hasTranscriptData && summaryModelUnavailable
-        && summaryModelReady === false && summaryGenerationStatus !== 'generating' && !hasOrganizedResult
-        && detailTab !== 'summary';
-    const hasGeneratedMeetingReport = Boolean(
-        selectedMeeting?.meetingReport?.content?.trim()
-        || selectedMeeting?.meetingReport?.sections?.length,
-    );
+        && summaryModelReady === false && summaryGenerationStatus !== 'generating' && !hasOrganizedContent
+        && detailTab === 'script';
+    const hasGeneratedMeetingReport = hasMeetingReportContent(selectedMeeting?.meetingReport);
     const meetingReportTemplateName = getMeetingReportTemplateName(selectedMeeting);
     const reportMatchesCurrentTemplate = !selectedMeeting?.meetingReport?.templateId
         || selectedMeeting.meetingReport.templateId === reportOutputTemplate.id;
-    const reportHasCurrentOrganizedRecord = hasGeneratedSummary
-        && !summaryOutdated
-        && !topicSectionsOutdated
-        && !speakerContextOutdated;
     const meetingReportIsGenerating = meetingReportGenerationStatus === 'generating';
     const meetingReportGenerationFailed = meetingReportGenerationStatus === 'failed';
     const meetingReportIsStoredButNotCurrent = hasGeneratedMeetingReport
         && (
             meetingReportGenerationStatus !== 'completed'
-            || !reportHasCurrentOrganizedRecord
+            || !availability.reportInputsCurrent
             || !reportMatchesCurrentTemplate
         );
     const organizeOutputIsGenerating = summaryGenerationStatus === 'generating'
@@ -2867,10 +2687,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         || speakerGenerationStatus === 'generating';
     const selectedMeetingKeyTerms = getMeetingKeyTerms(selectedMeeting?.termGlossaries);
     const canOpenReportTab = hasTranscriptData;
-    const canRunMeetingReportGeneration = reportHasCurrentOrganizedRecord
-        && !initialModelStatusPending
-        && !summaryModelUnavailable
-        && Boolean(selectedMeeting?.jobId);
     const reportTabDisabledMessage = canOpenReportTab ? '회의록 보고서' : '대화록이 있어야 보고서를 사용할 수 있습니다.';
     const detailKeyboardTabs: KeyboardTabTarget<MeetingDetailTab>[] = [
         { value: 'script', id: 'meeting-detail-tab-script', select: () => setDetailTab('script') },
@@ -2886,40 +2702,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         setDetailTab(canOpenOrganizeTab ? 'summary' : 'script');
     }, [canOpenOrganizeTab, canOpenReportTab, detailTab]);
 
-    const summaryMatches = hasGeneratedSummary
-        && (!contentQuery || Boolean(selectedMeeting?.summary.toLowerCase().includes(contentQuery)));
-    const allTopics = useMemo(
-        () => getDisplayTopics(selectedMeeting?.topics, selectedMeeting?.topicSections),
-        [selectedMeeting],
-    );
-    const visibleTopics = useMemo(
-        () => allTopics.filter(topic => !contentQuery || topic.toLowerCase().includes(contentQuery)),
-        [allTopics, contentQuery],
-    );
-    const topicSectionKeySet = useMemo(
-        () => new Set((selectedMeeting?.topicSections ?? []).map(section => normalizeTopicKey(section.topic ?? '')).filter(Boolean)),
-        [normalizeTopicKey, selectedMeeting?.topicSections],
-    );
-    const visibleTopicSections = useMemo(
-        () => selectedMeeting?.topicSections?.filter(section => !contentQuery || [
-            section.topic,
-            section.summary,
-            ...(section.evidence ?? []),
-        ].join(' ').toLowerCase().includes(contentQuery)) ?? [],
-        [contentQuery, selectedMeeting],
-    );
-    const visibleTopicSectionTopics = useMemo(
-        () => visibleTopicSections
-            .map(section => section.topic ?? '')
-            .filter(topic => Boolean(normalizeTopicKey(topic))),
-        [normalizeTopicKey, visibleTopicSections],
-    );
-    const displayedTopicSections = useMemo(
-        () => selectedTopicKey
-            ? visibleTopicSections.filter(section => normalizeTopicKey(section.topic ?? '') === selectedTopicKey)
-            : visibleTopicSections,
-        [normalizeTopicKey, selectedTopicKey, visibleTopicSections],
-    );
     const speakersInTranscript = useMemo(() => {
         const speakerSet = new Set<string>();
         [...(selectedMeeting?.segments ?? []), ...(selectedMeeting?.displaySegments ?? []), ...(selectedMeeting?.editedDisplaySegments ?? [])].forEach(segment => {
@@ -2947,239 +2729,18 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const resolveSpeakerName = React.useCallback((speaker: string, fallback?: string) => {
         return selectedMeeting?.speakerLabels?.[speaker] || defaultSpeakerName(speaker, fallback);
     }, [defaultSpeakerName, selectedMeeting?.speakerLabels]);
-    const replaceSpeakerLabelsInText = React.useCallback((text: string) => {
-        const labels = selectedMeeting?.speakerLabels;
-        if (!labels) return text;
-
-        return Object.entries(labels)
-            .filter(([, label]) => Boolean(label?.trim()))
-            .sort(([left], [right]) => right.length - left.length)
-            .reduce((currentText, [speaker, label]) => currentText.replaceAll(speaker, label.trim()), text);
-    }, [selectedMeeting?.speakerLabels]);
-    const actionSpeakerPrefixes = useMemo(() => {
-        const labels = selectedMeeting?.speakerLabels ?? {};
-        return Array.from(
-            new Set([
-                ...Object.keys(labels),
-                ...Object.values(labels)
-                    .map(label => label.trim())
-                    .filter(Boolean),
-            ]),
-        ).sort((left, right) => right.length - left.length);
-    }, [selectedMeeting?.speakerLabels]);
-    const normalizeActionText = React.useCallback((text: string) => {
-        const replaced = replaceSpeakerLabelsInText(text).trim();
-        const matchingPrefix = actionSpeakerPrefixes.find(prefix => (
-            new RegExp(`^${escapeRegExp(prefix)}\\s*:`).test(replaced)
-        ));
-        if (matchingPrefix) {
-            return replaced.replace(new RegExp(`^${escapeRegExp(matchingPrefix)}\\s*:\\s*`), '').trim();
-        }
-        return replaced.replace(/^화자\d+\s*:\s*/, '').trim();
-    }, [actionSpeakerPrefixes, replaceSpeakerLabelsInText]);
-    const speakerContributionLookup = useMemo(() => {
-        const statsBySpeaker = new Map<string, Omit<SpeakerContributionStats, 'sharePercent'>>();
-        const aliasToSpeakers = new Map<string, Set<string>>();
-        let totalChars = 0;
-
-        const addAlias = (alias: string | undefined, speakerKey: string) => {
-            const normalizedAlias = String(alias || '').trim();
-            if (!normalizedAlias) return;
-
-            const speakers = aliasToSpeakers.get(normalizedAlias) ?? new Set<string>();
-            speakers.add(speakerKey);
-            aliasToSpeakers.set(normalizedAlias, speakers);
-        };
-
-        for (const segment of effectiveStoredDisplaySegments) {
-            const text = String(segment.text || '').trim();
-            if (!text) continue;
-
-            const charCount = text.length;
-            const speaker = String(segment.speaker || '').trim();
-            const displaySpeaker = String(segment.displaySpeaker || '').trim();
-            const defaultName = defaultSpeakerName(speaker, displaySpeaker);
-            const resolvedSpeaker = resolveSpeakerName(speaker, displaySpeaker);
-            const speakerKey = speaker || displaySpeaker || resolvedSpeaker;
-            if (!speakerKey) continue;
-            const aliases = new Set<string | undefined>([
-                speaker,
-                displaySpeaker,
-                defaultName,
-                resolvedSpeaker,
-                selectedMeeting?.speakerLabels?.[speaker],
-                selectedMeeting?.speakerLabels?.[displaySpeaker],
-            ]);
-
-            totalChars += charCount;
-            const current = statsBySpeaker.get(speakerKey) ?? { turnCount: 0, charCount: 0 };
-            statsBySpeaker.set(speakerKey, {
-                turnCount: current.turnCount + 1,
-                charCount: current.charCount + charCount,
-            });
-            aliases.forEach(alias => addAlias(alias, speakerKey));
-        }
-
-        const statsWithShare = new Map<string, SpeakerContributionStats>();
-        statsBySpeaker.forEach((stats, speakerKey) => {
-            statsWithShare.set(speakerKey, {
-                ...stats,
-                sharePercent: totalChars > 0 ? Math.round((stats.charCount / totalChars) * 100) : 0,
-            });
-        });
-        const uniqueAliasToSpeaker = new Map<string, string>();
-        aliasToSpeakers.forEach((speakers, alias) => {
-            if (speakers.size === 1) {
-                const [speakerKey] = Array.from(speakers);
-                uniqueAliasToSpeaker.set(alias, speakerKey);
-            }
-        });
-
-        return { statsBySpeaker: statsWithShare, uniqueAliasToSpeaker };
-    }, [defaultSpeakerName, effectiveStoredDisplaySegments, resolveSpeakerName, selectedMeeting?.speakerLabels]);
-    const findSpeakerContribution = React.useCallback((aliases: Array<string | undefined>) => {
-        for (const alias of aliases) {
-            const normalizedAlias = String(alias || '').trim();
-            if (!normalizedAlias) continue;
-            const directStats = speakerContributionLookup.statsBySpeaker.get(normalizedAlias);
-            if (directStats) return directStats;
-            const speakerKey = speakerContributionLookup.uniqueAliasToSpeaker.get(normalizedAlias);
-            const stats = speakerKey ? speakerContributionLookup.statsBySpeaker.get(speakerKey) : undefined;
-            if (stats) return stats;
-        }
-        return undefined;
-    }, [speakerContributionLookup]);
-    const formatSpeakerContribution = React.useCallback((stats?: SpeakerContributionStats) => {
-        if (!stats || stats.turnCount <= 0) return '';
-        const shareLabel = stats.sharePercent <= 0 && stats.charCount > 0 ? '<1%' : `${stats.sharePercent}%`;
-        return `발언 ${stats.turnCount}회 · 텍스트 비중 ${shareLabel}`;
-    }, []);
-    const speakerSummariesForDisplay = useMemo(() => {
-        if (selectedMeeting?.speakerContextSummaries?.length) {
-            return selectedMeeting.speakerContextSummaries.map((item, index) => {
-                const resolvedName = resolveSpeakerName(item.speaker, item.display_name);
-                const contribution = findSpeakerContribution([
-                    item.speaker,
-                    item.display_name,
-                    resolvedName,
-                    selectedMeeting.speakerLabels?.[item.speaker],
-                    item.display_name ? selectedMeeting.speakerLabels?.[item.display_name] : undefined,
-                ]);
-                return {
-                    key: `${item.speaker}-${item.display_name ?? ''}`,
-                    name: toParticipantCopy(resolvedName),
-                    role: toParticipantCopy(item.role_in_meeting ?? ''),
-                    summary: toParticipantCopy(item.summary),
-                    keyPoints: (item.key_points ?? []).map(toParticipantCopy),
-                    actions: (item.actions ?? []).map(toParticipantCopy),
-                    needsCheck: (item.needs_check ?? []).map(toParticipantCopy),
-                    sourceSpeaker: item.speaker,
-                    contribution,
-                    contributionLabel: formatSpeakerContribution(contribution),
-                    originalIndex: index,
-                };
-            }).sort((left, right) => (
-                (right.contribution?.charCount ?? 0) - (left.contribution?.charCount ?? 0)
-                || left.originalIndex - right.originalIndex
-            ));
-        }
-
-        return selectedMeeting?.participantSummaries?.map((item, index) => {
-            const contribution = findSpeakerContribution([item.participant]);
-            const participantName = defaultSpeakerName(item.participant);
-            return {
-                key: `${item.participant}`,
-                name: toParticipantCopy(participantName),
-                role: '',
-                summary: toParticipantCopy(item.summary),
-                keyPoints: (item.key_points ?? []).map(toParticipantCopy),
-                actions: (item.actions ?? []).map(toParticipantCopy),
-                needsCheck: [],
-                sourceSpeaker: item.participant,
-                contribution,
-                contributionLabel: formatSpeakerContribution(contribution),
-                originalIndex: index,
-            };
-        }).sort((left, right) => (
-            (right.contribution?.charCount ?? 0) - (left.contribution?.charCount ?? 0)
-            || left.originalIndex - right.originalIndex
-        )) ?? [];
-    }, [defaultSpeakerName, findSpeakerContribution, formatSpeakerContribution, resolveSpeakerName, selectedMeeting]);
-    const filteredSpeakerSummaries = useMemo(
-        () => speakerSummariesForDisplay.filter(item => !contentQuery || [
-            item.name,
-            item.role,
-            item.contributionLabel,
-            item.summary,
-            ...item.keyPoints,
-            ...item.needsCheck,
-        ].join(' ').toLowerCase().includes(contentQuery)),
-        [contentQuery, speakerSummariesForDisplay],
-    );
-    const speakerSummaryNameCounts = useMemo(() => {
-        const counts = new Map<string, number>();
-        filteredSpeakerSummaries.forEach(item => {
-            counts.set(item.name, (counts.get(item.name) ?? 0) + 1);
-        });
-        return counts;
-    }, [filteredSpeakerSummaries]);
-    const getSpeakerSummaryChipLabel = React.useCallback((item: typeof filteredSpeakerSummaries[number]) => (
-        (speakerSummaryNameCounts.get(item.name) ?? 0) > 1 && item.sourceSpeaker && item.sourceSpeaker !== item.name
-            ? `${item.name} (${item.sourceSpeaker})`
-            : item.name
-    ), [speakerSummaryNameCounts]);
-    const displayActions = useMemo(
-        () => selectedMeeting?.actions?.map(action => normalizeActionText(action)) ?? [],
-        [normalizeActionText, selectedMeeting?.actions],
-    );
-    const visibleDecisions = useMemo(
-        () => selectedMeeting?.decisions?.filter(item => !contentQuery || item.toLowerCase().includes(contentQuery)) ?? [],
-        [contentQuery, selectedMeeting?.decisions],
-    );
-    const visibleActions = useMemo(
-        () => displayActions.filter(action => !contentQuery || action.toLowerCase().includes(contentQuery)),
-        [contentQuery, displayActions],
-    );
-    const visibleSpeakerSummaries = useMemo(
-        () => filteredSpeakerSummaries.filter(item => selectedSpeakerSummaryKey === 'all' || item.key === selectedSpeakerSummaryKey),
-        [filteredSpeakerSummaries, selectedSpeakerSummaryKey],
-    );
     const displaySegments = useMemo(() => {
         return effectiveStoredDisplaySegments.map(segment => ({
             ...segment,
             displaySpeaker: resolveSpeakerName(segment.speaker, segment.displaySpeaker),
         }));
     }, [effectiveStoredDisplaySegments, resolveSpeakerName]);
-    const decisionExcerpts = useMemo(() => {
-        const excerpts = new Map<string, DecisionExcerpt>();
-        if (detailTab !== 'summary' || organizeTab !== 'summary' || summaryOutdated) return excerpts;
-        const displayedTranscript = displaySegments.map(segment => ({
-            source: segment.text, text: toParticipantCopy(segment.text), time: segment.start, speaker: segment.displaySpeaker,
-        }));
-        for (const decision of new Set(visibleDecisions)) {
-            const phrase = toParticipantCopy(decision).trim();
-            if (!phrase) continue;
-            const wordCharacter = '[\\p{L}\\p{M}\\p{N}]';
-            const matchPhrase = new RegExp(`(?<!${wordCharacter})${escapeRegExp(phrase)}(?!${wordCharacter})`, 'gu');
-            let matchedSegment = false;
-            for (const segment of displayedTranscript) {
-                const matches = [...segment.text.matchAll(matchPhrase)];
-                if (!matches.length) continue;
-                if (matchedSegment) {
-                    excerpts.delete(decision);
-                    break;
-                }
-                matchedSegment = true;
-                for (const match of matches) {
-                    const quote = decisionQuote(segment.source, match.index, match[0]);
-                    if (!quote) continue;
-                    excerpts.set(decision, { ...quote, time: segment.time, speaker: segment.speaker });
-                    break;
-                }
-            }
-        }
-        return excerpts;
-    }, [detailTab, displaySegments, organizeTab, summaryOutdated, visibleDecisions]);
+    const organizeResults = useOrganizeResults({
+        selectedMeeting, contentQuery, hasGeneratedSummary: hasDisplayableSummary, summaryOutdated, selectedTopicKey, selectedSpeakerSummaryKey,
+        effectiveStoredDisplaySegments, displaySegments, defaultSpeakerName, resolveSpeakerName,
+        showDecisions: detailTab === 'summary' && organizeTab === 'summary', topicGenerationStatus, speakerGenerationStatus,
+    });
+    const { topicSectionKeySet, visibleTopicSections, filteredSpeakerSummaries } = organizeResults;
     // Use entered names until speaker separation can supply the transcript's actual participants.
     const participantNames = useMemo(() => {
         if (selectedMeeting?.diarizationApplied !== true && speakersInTranscript.length < 2) {
@@ -3202,17 +2763,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         ].join(' ').toLowerCase().includes(contentQuery)) ?? [],
         [contentQuery, displaySegments],
     );
-    const hasCompletedEmptyTopicSections = topicGenerationStatus === 'completed' && !visibleTopicSections.length && Boolean(selectedMeeting?.topicSections);
-    const hasCompletedEmptySpeakerContext = speakerGenerationStatus === 'completed' && !visibleSpeakerSummaries.length && Boolean(selectedMeeting?.speakerContextSummaries);
-    const hasResultHighlights = Boolean(visibleTopics.length || visibleDecisions.length || visibleActions.length);
-    const visibleNeedsCheck = useMemo(
-        () => (selectedMeeting?.needsCheck ?? []).filter(item => (
-            !isGuidanceNeedsCheckItem(item)
-            && (!contentQuery || item.toLowerCase().includes(contentQuery))
-        )),
-        [contentQuery, selectedMeeting?.needsCheck],
-    );
-    const hasNeedsCheckContent = Boolean(visibleNeedsCheck.length);
     const isFiltering = Boolean(contentQuery);
     const cleanedSpeakerLabels = useMemo(
         () => Object.fromEntries(
@@ -3514,37 +3064,29 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const summaryActionButtonTitle = summaryGenerationStatus === 'completed' && !summaryOutdated
         ? '현재 정리 맥락으로 전체 요약을 다시 정리'
         : '현재 정리 맥락으로 전체 요약 정리';
-    const shouldShowSpeakerAction = speakerGenerationStatus !== 'completed' || speakerContextOutdated || topicSectionsOutdated;
     const hasTopicSectionResults = Boolean(
         selectedMeeting?.topicSections?.some(section => section.topic?.trim() || section.summary?.trim()),
     );
     const canShowCompletedCustomTopicInput = topicGenerationStatus === 'completed' && !topicSectionsOutdated && hasTopicSectionResults;
-    const topicActionBlockedMessage = !initialModelStatusPending && !summaryModelUnavailable && !canRunTopicGeneration
-        ? summaryOutdated
-            ? '전체 요약을 다시 정리한 뒤 주제별 정리를 실행할 수 있습니다.'
-            : '전체 요약을 먼저 정리한 뒤 주제별 정리를 실행할 수 있습니다.'
-        : '';
-    const speakerActionBlockedMessage = !initialModelStatusPending && !summaryModelUnavailable && shouldShowSpeakerAction && !canRunSpeakerContextGeneration
-        ? summaryOutdated
-            ? '전체 요약을 다시 정리한 뒤 주제별 정리와 참석자별 정리를 실행할 수 있습니다.'
-            : topicSectionsOutdated
-                ? '주제별 정리를 다시 한 뒤 참석자별 정리를 실행할 수 있습니다.'
-                : '주제별 정리를 먼저 하면 참석자별 정리를 실행할 수 있습니다.'
-        : '';
-    const reportActionBlockedMessage = summaryModelUnavailable
-        ? summaryModelMessage || '요약 모델이 준비되면 보고서를 만들 수 있습니다.'
-        : !selectedMeeting?.jobId
-            ? '이 회의록은 분석 결과와 연결되어 있지 않아 보고서를 생성할 수 없습니다.'
-            : !hasGeneratedSummary
-                ? '기록 정리 탭의 전체 요약을 먼저 완료한 뒤 보고서를 생성할 수 있습니다.'
-                : summaryOutdated
-                    ? '전체 요약을 다시 정리한 뒤 보고서를 생성할 수 있습니다.'
-                    : topicSectionsOutdated
-                        ? '주제별 정리를 다시 한 뒤 보고서를 생성할 수 있습니다.'
-                        : speakerContextOutdated
-                            ? '참석자별 정리를 다시 한 뒤 보고서를 생성할 수 있습니다.'
-                            : '';
-    const canShowAnyMeetingReport = hasGeneratedMeetingReport && Boolean(selectedMeeting?.meetingReport);
+    const reportActionBlockedMessage = availability.report?.message;
+    const organizeBlock = availability[organizeTab];
+    const showOrganizeBlock = organizeBlock && !(summaryModelUnavailable && organizeBlock.nextStep === 'settings');
+    const nextStepAction = (block: GenerationBlock | null) => {
+        const target = block?.nextStep;
+        if (!target || (target === 'settings' && !onOpenSettings)) return undefined;
+        const open = () => {
+            if (target === 'settings') {
+                onOpenSettings?.();
+                return;
+            }
+            setDetailTab('summary');
+            setOrganizeTab(target);
+            window.requestAnimationFrame(() => document.getElementById('organize-view-title')?.focus());
+        };
+        return <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={open}>
+            {target === 'settings' ? '모델 준비' : `${organizeViewLabels[target]} 열기`}
+        </Button>;
+    };
     const isCurrentTopicGenerationRequest = Boolean(
         topicGenerationIntent?.meetingId
         && selectedMeeting?.id
@@ -3564,55 +3106,31 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     });
     const shouldShowCustomTopicInput = canShowCompletedCustomTopicInput || isCustomTopicGenerationRunning;
     const customTopicButtonLabel = isCustomTopicGenerationRunning ? '정리 중' : '추가 정리';
-    const customTopicButtonTitle = isCustomTopicGenerationRunning
-        ? '추가 주제를 정리 중입니다.'
-        : isTopicGenerationRunning || isOtherMeetingGenerating
-            ? '다른 정리가 진행 중입니다.'
-            : summaryModelUnavailable
-                ? organizeModelGuidanceMessage
-                : canRunTopicGeneration
-                    ? '입력한 주제로 추가 정리'
-                    : '전체 요약을 먼저 정리해 주세요.';
+    const customTopicButtonTitle = isCustomTopicGenerationRunning ? '추가 주제를 정리 중입니다.'
+        : isTopicGenerationRunning || isOtherMeetingGenerating ? '다른 정리가 진행 중입니다.'
+        : availability.topics?.message ?? '입력한 주제로 추가 정리';
     const customTopicButtonAriaLabel = isCustomTopicGenerationRunning ? '추가 주제 정리 중' : '주제 추가 정리';
     const topicActionButtonLabel = isMainTopicGenerationRunning
         ? '정리 중'
         : topicGenerationStatus === 'completed' && !topicSectionsOutdated
             ? '다시 정리'
             : getActionLabel(topicGenerationStatus);
-    const topicActionButtonTitle = isMainTopicGenerationRunning
-        ? '주제별 정리 중입니다.'
-        : isTopicGenerationRunning || isOtherMeetingGenerating
-            ? '다른 정리가 진행 중입니다.'
-            : summaryModelUnavailable
-                ? organizeModelGuidanceMessage
-                : canRunTopicGeneration
-                    ? (topicGenerationStatus === 'completed' && !topicSectionsOutdated ? '주제별 다시 정리' : '주제별 정리')
-                    : summaryOutdated
-                        ? '전체 요약을 다시 정리해 주세요.'
-                        : '전체 요약을 먼저 정리해 주세요.';
+    const topicActionButtonTitle = isMainTopicGenerationRunning ? '주제별 정리 중입니다.'
+        : isTopicGenerationRunning || isOtherMeetingGenerating ? '다른 정리가 진행 중입니다.'
+        : availability.topics?.message ?? `주제별 ${topicActionButtonLabel}`;
     const topicActionButtonAriaLabel = isMainTopicGenerationRunning ? '주제별 정리 중' : '주제별 정리';
     const speakerActionButtonLabel = speakerGenerationStatus === 'generating'
         ? '정리 중'
         : speakerGenerationStatus === 'completed' && !speakerContextOutdated && !topicSectionsOutdated
             ? '다시 정리'
             : getActionLabel(speakerGenerationStatus);
-    const speakerActionButtonTitle = summaryModelUnavailable
-        ? organizeModelGuidanceMessage
-        : summaryOutdated
-            ? '전체 요약을 다시 정리해 주세요.'
-            : canCreateSpeakerContext
-                ? (speakerGenerationStatus === 'completed' && !speakerContextOutdated && !topicSectionsOutdated ? '참석자별 다시 정리' : '참석자별 정리')
-                : '주제별 정리를 먼저 만들어 주세요.';
+    const speakerActionButtonTitle = availability.speakers?.message ?? `참석자별 ${speakerActionButtonLabel}`;
     const reportActionButtonLabel = meetingReportGenerationStatus === 'generating'
         ? '생성 중'
         : hasGeneratedMeetingReport || meetingReportGenerationFailed
             ? '다시 생성'
             : '생성';
-    const reportActionButtonTitle = summaryModelUnavailable
-        ? organizeModelGuidanceMessage
-        : canRunMeetingReportGeneration
-            ? (hasGeneratedMeetingReport || meetingReportGenerationFailed ? '회의록 보고서 다시 생성' : '회의록 보고서 생성')
-            : reportActionBlockedMessage || '기록 정리를 먼저 완료해 주세요.';
+    const reportActionButtonTitle = reportActionBlockedMessage ?? `회의록 보고서 ${reportActionButtonLabel}`;
 
     const generationClockFor = (kind: GenerationKind): number | null => (
         generationStartedAt?.meetingId === selectedMeeting?.id && generationStartedAt?.kind === kind
@@ -3625,7 +3143,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         ? {
             tone: 'neutral',
             text: hasGeneratedMeetingReport
-                ? '보고서를 생성 중입니다. 완료 전까지 기존 내용을 유지합니다.'
+                ? '다시 생성하는 동안 기존 보고서를 표시합니다.'
                 : '회의록 보고서를 생성 중입니다.',
             startedAt: generationClockFor('meetingReport'),
         }
@@ -3634,9 +3152,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 ? { tone: 'warning', text: reportActionBlockedMessage }
                 : meetingReportGenerationFailed
                     ? { tone: 'error', text: '보고서를 만들지 못했습니다. 잠시 뒤 다시 생성해 주세요.' }
-                    : !hasGeneratedMeetingReport
-                        ? { tone: 'neutral', text: '보고서 생성을 누르면 현재 기록 정리와 선택한 보고 양식으로 회의록 보고서를 만듭니다.' }
-                        : null);
+                    : null);
 
     // The 기록 정리 tab's one reserved line: work in progress (with elapsed time) first, then the last failure.
     const organizeGeneratingKind: GenerationKind | null = summaryGenerationStatus === 'generating'
@@ -3657,6 +3173,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             startedAt: generationClockFor(organizeGeneratingKind),
         }
         : placedDetailError('summary')
+            ?? (showOrganizeBlock ? { tone: 'warning', text: organizeBlock.message } : null)
             // After the moment has passed (another action, another meeting), a failed run still says so.
             ?? (summaryGenerationStatus === 'failed'
                 ? { tone: 'error', text: '전체 요약을 만들지 못했습니다. 잠시 뒤 다시 정리해 주세요.' }
@@ -3699,9 +3216,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     }, [showDiarizationProgress, diarizationCanStop, isDiarizationStopConfirmOpen]);
     const diarizationElapsedMs = diarization.elapsedMs;
     const diarizationStepPercent = diarizationStopRequested ? null : getDiarizationStepPercent(selectedDiarizationProgress?.diarization_step_progress);
-    const diarizationProgressMessage = formatDiarizationProgressMessage(
-        selectedDiarizationProgress?.message || (diarizationStopRequested ? '참석자 구분 중지 중' : '참석자 구분 중'),
-    );
+    const diarizationProgressMessage = diarizationStopRequested
+        ? `참석자 구분 ${diarizationStopLabel}`
+        : formatDiarizationProgressMessage(selectedDiarizationProgress?.message || '참석자 구분 중');
     const backendDiarizationEtaSeconds = typeof selectedDiarizationProgress?.eta_seconds === 'number'
         ? selectedDiarizationProgress.eta_seconds
         : typeof selectedDiarizationProgress?.etaSeconds === 'number'
@@ -3713,9 +3230,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         backendDiarizationUpdatedAtMs,
         diarization.now,
     );
-    const effectiveDiarizationRemainingEstimate = diarizationStopRequested
-        ? diarizationStopLabel
-        : diarizationRemainingEstimate;
     const diarizationProgressPanel = showDiarizationProgress ? (
         <div
             className="writer-analysis-panel"
@@ -3735,7 +3249,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 <div className="writer-analysis-timing" aria-hidden="true">
                     <span>경과 {formatAnalysisDuration(diarizationElapsedMs)}</span>
                     {diarizationStepPercent !== null && <span>단계 {diarizationStepPercent}%</span>}
-                    <span>예상 남은 시간 {effectiveDiarizationRemainingEstimate}</span>
+                    {!diarizationStopRequested && <span>남은 시간 {diarizationRemainingEstimate}</span>}
                 </div>
                 <ProgressBar
                     value={diarizationStepPercent ?? 0}
@@ -3758,19 +3272,14 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                             <Square size={14} className="writer-analysis-stop-symbol" fill="currentColor" aria-hidden="true" />
                         </Button>
                     )}
-                    {diarizationStopRequested && (
-                        <span className="writer-analysis-stop-requested" role="status" aria-label={`참석자 구분 ${diarizationStopLabel}`} title={diarizationStopLabel}>
-                            <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                        </span>
-                    )}
                 </div>
             </div>
             {diarizationCanStop && isDiarizationStopConfirmOpen && (
                 <div className="diarization-stop-panel" role="group" aria-label="참석자 구분 중지 또는 취소 방식 선택">
                     <div className="min-w-0 flex-1">
-                        <div className="text-sm font-semibold text-foreground">참석자 구분을 어떻게 처리할까요?</div>
+                        <div className="text-sm font-semibold text-foreground">참석자 구분 중지·취소</div>
                         <div className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                            중지하면 원본 음성이 남아 있을 때 다시 실행할 수 있고, 취소하면 이번 실행만 멈춥니다.
+                            중지 후 원본 음성으로 다시 실행할 수 있습니다. 취소는 이번 실행만 끝냅니다.
                         </div>
                     </div>
                     <div className="diarization-stop-actions">
@@ -3909,6 +3418,12 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     {noticeToast && (
                         <AppToast
                             message={noticeToast.message}
+                            actionLabel={noticeToast.reportMeetingId && noticeToast.reportMeetingId === selectedMeeting?.id && detailTab !== 'report' ? '보고서 보기' : undefined}
+                            onAction={() => {
+                                setDetailTab('report');
+                                setNoticeToast(null);
+                                document.getElementById('meeting-detail-tab-report')?.focus();
+                            }}
                             tone={noticeToast.tone}
                             closeLabel="성공 알림 닫기"
                             onClose={() => setNoticeToast(null)}
@@ -4286,587 +3801,143 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
 
                         <div className="meeting-detail-body space-y-6">
                             {detailTab === 'summary' && (
-                                <section
-                                    id="meeting-detail-panel-summary"
-                                    role="tabpanel"
-                                    aria-labelledby="meeting-detail-tab-summary"
-                                    className="space-y-6"
-                                >
-                                    {/* Only when the user must act. A runtime that starts itself on 정리 needs no standing notice. */}
-                                    {summaryModelUnavailable && (
-                                        <StatusBanner
-                                            tone="warning"
-                                            heading="모델 필요"
-                                            className="mb-4"
-                                            action={onOpenSettings ? (
-                                                <Button variant="outline" onClick={onOpenSettings}>
-                                                    모델 준비
-                                                </Button>
-                                            ) : undefined}
-                                        >
-                                            {organizeModelGuidanceMessage}
-                                        </StatusBanner>
-                                    )}
-                                    <section className="detail-work-surface">
-                                        <div className="detail-command-bar detail-command-bar-organize" inert={detailLocked || undefined}>
-                                            <div className="detail-result-toolbar">
-                                                <div className="detail-result-leading">
-                                                    <h3 className="sr-only">{organizeViewLabels[organizeTab]}</h3>
-                                                    <MeetingDetailMenu key={selectedMeeting.id} id="organize-view-title" label="정리 보기"
-                                                        choices={organizeViewChoices} value={organizeTab} onSelect={setOrganizeTab} />
-                                                    {organizeTab === 'speakers' && (
-                                                        <div className="detail-command-inline-tools">
-                                                            <DetailHelpButton
-                                                                title="AI가 참석자별로 정리한 초안입니다. 텍스트 비중은 대화록 글자 수 기준입니다."
-                                                                ariaLabel="참석자별 정리 도움말"
-                                                            />
-                                                            {(!!visibleSpeakerSummaries.length || hasCompletedEmptySpeakerContext) && (
-                                                                <IconButton
-                                                                    variant="outline"
-                                                                    icon={<Edit3 size={16} />}
-                                                                    className="h-8 w-8"
-                                                                    onClick={openSpeakerLabelEditor}
-                                                                    aria-label="이름 변경"
-                                                                    title="이름 변경"
-                                                                />
-                                                            )}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                                <div className="detail-output-actions detail-result-actions detail-organize-output-actions">
-                                                    {shouldShowContextPreview && (
-                                                        <span className="detail-current-criterion" title={activeContextTemplate.name}>
-                                                            적용 기준 <strong>{activeContextTemplate.name}</strong>
-                                                        </span>
-                                                    )}
-                                                    <Button
-                                                        id="context-template-menu-button"
-                                                        variant="outline"
-                                                        className="detail-context-button"
-                                                        aria-expanded={organizeSettingsOpen}
-                                                        aria-controls={organizeSettingsOpen ? 'organize-settings' : undefined}
-                                                        title={`정리 설정 · ${activeContextTemplate.name}`}
-                                                        onClick={() => setOrganizeSettingsMeetingId(organizeSettingsOpen ? null : selectedMeeting.id)}
-                                                    >
-                                                        정리 설정
-                                                        <ChevronDown size={15} aria-hidden="true" className={organizeSettingsOpen ? 'rotate-180' : undefined} />
-                                                    </Button>
-                                                    {hasOrganizedContent && (
-                                                        <MeetingDownloadControl meeting={selectedMeeting} scope="organized" presentation="button"
-                                                            label="정리 저장" className="detail-context-button"
-                                                            onNotice={setNoticeMessage}
-                                                            onError={message => showDetailError('summarySave', message, 'warning')}
-                                                            onSaved={showSavedFileToast} onDownloadingChange={setIsDownloading}
-                                                            beforeDownload={() => ensureNoUnsavedDraftChanges('파일 저장', 'summarySave')}
-                                                            disabled={isDownloading || organizeOutputIsGenerating} />
-                                                    )}
-                                                    {organizeTab === 'summary' && (
-                                                        <OrganizeRunButton
-                                                            className="detail-context-button"
-                                                            ariaLabel={`전체 요약 ${summaryActionButtonLabel}`}
-                                                            disabled={!canRunSummaryGeneration || generatingKind !== null || summaryGenerationStatus === 'generating'}
-                                                            onClick={handleGenerateSummary}
-                                                            title={initialModelStatusPending ? MODEL_STATUS_PENDING_NOTE : summaryModelUnavailable ? organizeModelGuidanceMessage : summaryActionButtonTitle}
-                                                            icon={renderRunIcon('summary', summaryGenerationStatus)}
-                                                            label={summaryActionButtonLabel}
-                                                        />
-                                                    )}
-                                                    {organizeTab === 'topics' && (
-                                                        <OrganizeRunButton
-                                                            className="detail-context-button"
-                                                            ariaLabel={topicActionButtonAriaLabel}
-                                                            disabled={!canRunTopicGeneration || generatingKind !== null || topicGenerationStatus === 'generating'}
-                                                            onClick={handleGenerateTopicSections}
-                                                            title={initialModelStatusPending ? MODEL_STATUS_PENDING_NOTE : topicActionButtonTitle}
-                                                            icon={renderRunIcon('topicSections', topicGenerationStatus, isMainTopicGenerationRunning)}
-                                                            label={topicActionButtonLabel}
-                                                        />
-                                                    )}
-                                                    {organizeTab === 'speakers' && (
-                                                        <OrganizeRunButton
-                                                            className="detail-context-button"
-                                                            ariaLabel="참석자별 정리"
-                                                            disabled={!canRunSpeakerContextGeneration || generatingKind !== null || speakerGenerationStatus === 'generating'}
-                                                            onClick={handleGenerateSpeakerContext}
-                                                            title={initialModelStatusPending ? MODEL_STATUS_PENDING_NOTE : speakerActionButtonTitle}
-                                                            icon={renderRunIcon('speakerContextSummaries', speakerGenerationStatus)}
-                                                            label={speakerActionButtonLabel}
-                                                        />
-                                                    )}
-                                                </div>
-                                            </div>
-                                            {organizeSettingsOpen && (
-                                                <div
-                                                    id="organize-settings"
-                                                    role="group"
-                                                    aria-labelledby="context-template-menu-button"
-                                                    className="detail-organize-settings"
-                                                    onKeyDown={event => {
-                                                        if (event.key !== 'Escape' || event.target instanceof HTMLSelectElement) return;
-                                                        event.stopPropagation();
-                                                        document.getElementById('context-template-menu-button')?.focus();
-                                                        setOrganizeSettingsMeetingId(null);
-                                                    }}
-                                                >
-                                                    <fieldset
-                                                        aria-label="정리 기준과 주요 용어"
-                                                        className="detail-organize-settings-controls"
-                                                        disabled={generatingKind !== null || organizeOutputIsGenerating}
-                                                    >
-                                                        <label className="detail-inline-select">
-                                                            <span>정리 기준</span>
-                                                            <select
-                                                                value={activeContextTemplate.id}
-                                                                onChange={event => void handleSelectContextTemplate(event.target.value)}
-                                                                aria-label="이번 정리 기준 선택"
-                                                            >
-                                                                <option value="general">기본 정리</option>
-                                                                {contextTemplates.filter(template => template.id !== 'general').map(template => (
-                                                                    <option key={template.id} value={template.id}>{template.name}</option>
-                                                                ))}
-                                                            </select>
-                                                        </label>
-                                                        <div className="detail-organize-settings-actions">
-                                                            <Button variant="outline" className="detail-context-button" aria-haspopup="dialog" onClick={handleOpenNewContextTemplate}>
-                                                                <Plus size={16} aria-hidden="true" />
-                                                                기준 추가
-                                                            </Button>
-                                                            {canEditActiveContextTemplate && (
-                                                                <>
-                                                                    <Button variant="ghost" onClick={handleOpenEditContextTemplate}>기준 변경</Button>
-                                                                    <Button variant="ghost" onClick={handleDeleteContextTemplate}>기준 삭제</Button>
-                                                                </>
-                                                            )}
-                                                            <Button
-                                                                variant="outline"
-                                                                className="detail-context-button"
-                                                                aria-haspopup="dialog"
-                                                                disabled={meetingReportGenerationStatus === 'generating'}
-                                                                onClick={() => {
-                                                                    document.getElementById('context-template-menu-button')?.focus();
-                                                                    setOrganizeSettingsMeetingId(null);
-                                                                    setKeyTermsDialogMeetingId(selectedMeeting.id);
-                                                                }}
-                                                            >
-                                                                <Edit3 size={16} aria-hidden="true" />
-                                                                {selectedMeetingKeyTerms.length > 0 ? `주요 용어 편집 (${selectedMeetingKeyTerms.length}개)` : '주요 용어 편집'}
-                                                            </Button>
-                                                        </div>
-                                                    </fieldset>
-                                                    {shouldShowContextPreview && (
-                                                        <details className="detail-disclosure" aria-label="선택한 정리 기준 설명" key={`${selectedMeeting.id}-${activeContextTemplate.id}`}>
-                                                            <summary>정리 기준 설명</summary>
-                                                            <p className="mt-2 whitespace-pre-wrap">{activeContextTemplate.prompt || activeContextTemplate.purpose}</p>
-                                                            {!!activeContextTemplate.focus.length && (
-                                                                <div className="detail-context-tags" aria-label="정리 초점">
-                                                                    {activeContextTemplate.focus.map(item => <span key={item}>{item}</span>)}
-                                                                </div>
-                                                            )}
-                                                        </details>
-                                                    )}
-                                                </div>
-                                            )}
-                                        </div>
-                                        {contextTemplateError && (
-                                            <div className="detail-context-inline-error" role="status">
-                                                {contextTemplateError}
-                                            </div>
-                                        )}
-                                        {/* Same reserved line as the report tab: starting, finishing or failing never moves the body. */}
-                                        <DetailStatusLine status={organizeStatus} action={organizeGeneratingKind ? undefined : renderModelSetupAction('summary')} />
+                                <MeetingOrganizePanel
+                                    meeting={selectedMeeting} detailLocked={detailLocked} organizeTab={organizeTab} setOrganizeTab={setOrganizeTab}
+                                    results={organizeResults} summaryOutdated={summaryOutdated} topicSectionsOutdated={topicSectionsOutdated}
+                                    speakerContextOutdated={speakerContextOutdated} hasGeneratedSummary={hasDisplayableSummary}
+                                    summaryModelUnavailable={availability.summary?.nextStep === 'settings'} organizeModelGuidanceMessage={organizeModelGuidanceMessage}
+                                    onOpenSettings={onOpenSettings} isFiltering={isFiltering} topicsBlocked={!!availability.topics} speakersBlocked={!!availability.speakers}
+                                    surfaceHidden={surfaceHidden} renderSearchText={renderSearchText} openSpeakerLabelEditor={openSpeakerLabelEditor}
+                                    settings={{
+                                        activeContextTemplate, contextTemplates, shouldShowContextPreview, organizeSettingsOpen,
+                                        onSettingsOpenChange: open => setOrganizeSettingsMeetingId(open ? selectedMeeting.id : null),
+                                        canEditActiveContextTemplate, settingsDisabled: generatingKind !== null || organizeOutputIsGenerating,
+                                        termEditingDisabled: meetingReportIsGenerating, contextTemplateError, termCount: selectedMeetingKeyTerms.length,
+                                        handleSelectContextTemplate: applyContextTemplate, handleOpenNewContextTemplate, handleOpenEditContextTemplate, handleDeleteContextTemplate,
+                                        onEditTerms: () => setKeyTermsDialogMeetingId(selectedMeeting.id),
+                                    }}
+                                    topics={{ selectedTopicKey, setSelectedTopicKey, topicSectionRefs, handleSelectTopic, handleOpenTopicSection }}
+                                    speakers={{ selectedSpeakerSummaryKey, setSelectedSpeakerSummaryKey, collapsedSpeakerSummaryKeys, setCollapsedSpeakerSummaryKeys }}
+                                    status={<>
+                                        <DetailStatusLine status={organizeStatus} action={organizeGeneratingKind ? undefined
+                                            : placedDetailError('summary') ? renderModelSetupAction('summary') : nextStepAction(showOrganizeBlock ? organizeBlock : null)} />
                                         <DetailStatusLine status={placedDetailError('summarySave')} reserve={false} />
+                                    </>}
+                                    actions={<>
+                                        {hasOrganizedContent && (
+                                            <MeetingDownloadControl meeting={selectedMeeting} scope="organized" presentation="icon-with-filename"
+                                                label="정리 저장"
+                                                onNotice={setNoticeMessage}
+                                                onError={message => showDetailError('summarySave', message, 'warning')}
+                                                onSaved={showSavedFileToast} onDownloadingChange={setIsDownloading}
+                                                beforeDownload={() => ensureNoUnsavedDraftChanges('파일 저장', 'summarySave')}
+                                                disabled={isDownloading || organizeOutputIsGenerating} />
+                                        )}
                                         {organizeTab === 'summary' && (
-                                            <div
-                                                id="organize-mode-panel-summary"
-                                                className="space-y-5"
-                                                data-summary-section="overview"
-                                            >
-                                                {summaryOutdated && hasGeneratedSummary && (
-                                                    <InlineStateNote>
-                                                        회의 정보, 대화록 또는 정리 맥락이 바뀌어 현재 전체 요약은 이전 기준일 수 있습니다.
-                                                    </InlineStateNote>
-                                                )}
-                                                {hasGeneratedSummary ? (
-                                                    summaryMatches ? (
-                                                        <div className="detail-callout">{renderSearchText(toParticipantCopy(selectedMeeting.summary))}</div>
-                                                    ) : (
-                                                        <InlineStateNote>검색과 일치하는 전체 요약이 없습니다.</InlineStateNote>
-                                                    )
-                                                ) : summaryModelUnavailable ? null : (
-                                                    // Same one-line note while 정리 runs, so the body keeps its height; the status line says what is happening.
-                                                    <InlineStateNote>
-                                                        {summaryGenerationStatus === 'generating' || organizeStatus ? '전체 요약이 아직 없습니다.' : '전체 요약이 없습니다. 정리를 실행해 주세요.'}
-                                                    </InlineStateNote>
-                                                )}
-                                                {hasResultHighlights && (
-                                                    <div className="grid gap-6">
-                                                        {!!visibleTopics.length && (
-                                                            <div className="summary-topic-row">
-                                                                <h3 className="detail-section-heading">주요 주제</h3>
-                                                                <ul className="summary-topic-list">
-                                                                    {visibleTopics.map((topic, index) => (
-                                                                        <li key={`${topic}-${index}`}>
-                                                                            {topicSectionKeySet.has(normalizeTopicKey(topic)) ? (
-                                                                                <button
-                                                                                    type="button"
-                                                                                    className="topic-chip"
-                                                                                    title={toParticipantCopy(topic)}
-                                                                                    onClick={() => handleOpenTopicSection(topic)}
-                                                                                >
-                                                                                    {renderSearchText(toParticipantCopy(topic))}
-                                                                                </button>
-                                                                            ) : (
-                                                                                <span className="topic-chip topic-chip-static" title={toParticipantCopy(topic)}>{renderSearchText(toParticipantCopy(topic))}</span>
-                                                                            )}
-                                                                        </li>
-                                                                    ))}
-                                                                </ul>
-                                                            </div>
-                                                        )}
-                                                        {!!visibleDecisions.length && (
-                                                            <div className="detail-subtle-card">
-                                                                <h3 className="mb-2 detail-section-heading">결정사항</h3>
-                                                                <MeetingDecisionList key={`${selectedMeeting.id}-${summaryOutdated}-${surfaceHidden}`}
-                                                                    decisions={visibleDecisions} excerpts={decisionExcerpts}
-                                                                    renderDecision={item => renderSearchText(toParticipantCopy(item))} />
-                                                            </div>
-                                                        )}
-                                                        {!!visibleActions.length && (
-                                                            <div className="detail-subtle-card">
-                                                                <h3 className="mb-2 detail-section-heading">할 일</h3>
-                                                                <ul className="detail-list">
-                                                                    {visibleActions.map((action, index) => <li key={`${action}-${index}`}>{renderSearchText(toParticipantCopy(action))}</li>)}
-                                                                </ul>
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                )}
-                                                {hasNeedsCheckContent && (
-                                                    <div className="detail-subtle-card detail-needs-check">
-                                                        <h3 className="mb-2 detail-section-heading">추가 확인</h3>
-                                                        <ul className="detail-list">
-                                                            {visibleNeedsCheck.map((item, index) => <li key={`${item}-${index}`}>{renderSearchText(toParticipantCopy(item))}</li>)}
-                                                        </ul>
-                                                    </div>
-                                                )}
-                                            </div>
+                                            <OrganizeRunButton
+                                                className="detail-context-button"
+                                                ariaLabel={`전체 요약 ${summaryActionButtonLabel}`}
+                                                disabled={!canRunSummaryGeneration || generatingKind !== null || summaryGenerationStatus === 'generating'}
+                                                onClick={handleGenerateSummary}
+                                                title={availability.summary?.message ?? summaryActionButtonTitle}
+                                                icon={renderRunIcon('summary', summaryGenerationStatus)}
+                                                label={summaryActionButtonLabel}
+                                            />
                                         )}
-
                                         {organizeTab === 'topics' && (
-                                            <div
-                                                id="organize-mode-panel-topics"
-                                                className="space-y-3"
-                                                ref={topicSectionsSectionRef}
-                                            >
-                                                {topicActionBlockedMessage && (
-                                                    <InlineStateNote>
-                                                        {topicActionBlockedMessage}
-                                                    </InlineStateNote>
-                                                )}
-                                                {topicSectionsOutdated && (
-                                                    <InlineStateNote>
-                                                        회의 정보, 대화록 또는 정리 맥락이 바뀌어 현재 주제별 정리는 이전 기준일 수 있습니다.
-                                                    </InlineStateNote>
-                                                )}
-                                                {visibleTopicSections.length ? (
-                                                    <>
-                                                        {!!visibleTopicSectionTopics.length && (
-                                                            <div className="flex flex-wrap gap-2">
-                                                                <button
-                                                                    type="button"
-                                                                    className={`topic-chip ${selectedTopicKey === null ? 'topic-chip-active' : ''}`}
-                                                                    onClick={() => setSelectedTopicKey(null)}
-                                                                    title="전체 주제 보기"
-                                                                    aria-pressed={selectedTopicKey === null}
-                                                                >
-                                                                    {renderSearchText('전체')}
-                                                                </button>
-                                                                {visibleTopicSectionTopics.map(topic => (
-                                                                    <button
-                                                                        key={topic}
-                                                                        type="button"
-                                                                        className={`topic-chip ${selectedTopicKey === normalizeTopicKey(topic) ? 'topic-chip-active' : ''}`}
-                                                                        onClick={() => handleSelectTopic(topic)}
-                                                                        title="해당 주제 위치로 이동"
-                                                                        aria-pressed={selectedTopicKey === normalizeTopicKey(topic)}
-                                                                    >
-                                                                        {renderSearchText(topic)}
-                                                                    </button>
-                                                                ))}
-                                                            </div>
-                                                        )}
-                                                        <div className="grid gap-3">
-                                                            {displayedTopicSections.map((section, index) => (
-                                                                <article
-                                                                    key={`${section.topic}-${index}`}
-                                                                    ref={node => {
-                                                                        const key = normalizeTopicKey(section.topic ?? '');
-                                                                        if (!key) return;
-                                                                        // Keep the first section per key, but replace nodes detached by a tab switch.
-                                                                        if (node && !topicSectionRefs.current[key]?.isConnected) {
-                                                                            topicSectionRefs.current[key] = node;
-                                                                        }
-                                                                    }}
-                                                                    className={`detail-subtle-card ${selectedTopicKey === normalizeTopicKey(section.topic ?? '') ? 'topic-chip-active' : ''}`}
-                                                                >
-                                                                    <h4 className="topic-section-heading detail-section-heading" tabIndex={-1}>{renderSearchText(toParticipantCopy(section.topic))}</h4>
-                                                                    <p className="mt-2 detail-result-copy">{renderSearchText(toParticipantCopy(section.summary))}</p>
-                                                                    {!!section.evidence?.length && (
-                                                                        <ul className="detail-list mt-3">
-                                                                            {section.evidence.map((item, itemIndex) => <li key={`${item}-${itemIndex}`}>{renderSearchText(toParticipantCopy(item))}</li>)}
-                                                                        </ul>
-                                                                    )}
-                                                                </article>
-                                                            ))}
-                                                        </div>
-                                                    </>
-                                                ) : !topicActionBlockedMessage ? (
-                                                    <InlineStateNote>
-                                                        {isFiltering
-                                                            ? '검색과 일치하는 주제별 정리가 없습니다.'
-                                                            : hasCompletedEmptyTopicSections
-                                                                ? '주제별 정리 내용이 없습니다. 대화록을 확인해 주세요.'
-                                                                : organizeStatus ? '주제별 정리 내용이 아직 없습니다.' : '주제별 정리 내용이 없습니다. 정리를 실행해 주세요.'}
-                                                    </InlineStateNote>
-                                                ) : null}
-                                                {shouldShowCustomTopicInput && (
-                                                    <div className="detail-control-card">
-                                                        <Input
-                                                            value={customTopicTitle}
-                                                            onChange={event => setCustomTopicTitle(event.target.value)}
-                                                            onKeyDown={event => {
-                                                                if (event.key === 'Enter') {
-                                                                    event.preventDefault();
-                                                                    void handleGenerateCustomTopicSection();
-                                                                }
-                                                            }}
-                                                            placeholder="추가로 정리할 주제 제목"
-                                                            aria-label="추가로 정리할 주제 제목"
-                                                            disabled={generatingKind !== null}
-                                                        />
-                                                        <OrganizeRunButton
-                                                            className="h-10 sm:w-24"
-                                                            variant="outline"
-                                                            ariaLabel={customTopicButtonAriaLabel}
-                                                            disabled={!customTopicTitle.trim() || !canRunTopicGeneration || generatingKind !== null || topicGenerationStatus === 'generating'}
-                                                            onClick={handleGenerateCustomTopicSection}
-                                                            title={customTopicButtonTitle}
-                                                            icon={renderRunIcon('topicSections', topicGenerationStatus, isCustomTopicGenerationRunning)}
-                                                            label={customTopicButtonLabel}
-                                                        />
-                                                    </div>
-                                                )}
-                                            </div>
+                                            <OrganizeRunButton
+                                                className="detail-context-button"
+                                                ariaLabel={topicActionButtonAriaLabel}
+                                                disabled={!canRunTopicGeneration || generatingKind !== null || topicGenerationStatus === 'generating'}
+                                                onClick={handleGenerateTopicSections}
+                                                title={initialModelStatusPending ? MODEL_STATUS_PENDING_NOTE : topicActionButtonTitle}
+                                                icon={renderRunIcon('topicSections', topicGenerationStatus, isMainTopicGenerationRunning)}
+                                                label={topicActionButtonLabel}
+                                            />
                                         )}
-
                                         {organizeTab === 'speakers' && (
-                                            <div
-                                                id="organize-mode-panel-speakers"
-                                                className="space-y-3"
-                                                ref={speakerSummarySectionRef}
-                                            >
-                                                <InlineStateNote>
-                                                    AI가 참석자별로 정리한 초안입니다. 이름은 필요하면 수정해 주세요.
-                                                </InlineStateNote>
-                                                {speakerContextOutdated && (
-                                                    <InlineStateNote>
-                                                        회의 정보, 대화록 또는 정리 맥락이 바뀌어 현재 참석자별 정리는 이전 기준일 수 있습니다.
-                                                    </InlineStateNote>
-                                                )}
-                                                {speakerActionBlockedMessage && (
-                                                    <InlineStateNote>
-                                                        {speakerActionBlockedMessage}
-                                                    </InlineStateNote>
-                                                )}
-                                                {filteredSpeakerSummaries.length ? (
-                                                    <>
-                                                        {filteredSpeakerSummaries.length > 1 && (
-                                                            <div className="flex flex-wrap gap-2">
-                                                                <button
-                                                                    type="button"
-                                                                    className={`topic-chip ${selectedSpeakerSummaryKey === 'all' ? 'topic-chip-active' : ''}`}
-                                                                    onClick={() => setSelectedSpeakerSummaryKey('all')}
-                                                                    aria-pressed={selectedSpeakerSummaryKey === 'all'}
-                                                                >
-                                                                    {renderSearchText('전체')}
-                                                                </button>
-                                                                {filteredSpeakerSummaries.map(item => {
-                                                                    const chipLabel = getSpeakerSummaryChipLabel(item);
-                                                                    return (
-                                                                    <button
-                                                                        key={item.key}
-                                                                        type="button"
-                                                                        className={`topic-chip ${selectedSpeakerSummaryKey === item.key ? 'topic-chip-active' : ''}`}
-                                                                        onClick={() => setSelectedSpeakerSummaryKey(item.key)}
-                                                                        aria-pressed={selectedSpeakerSummaryKey === item.key}
-                                                                        aria-label={chipLabel}
-                                                                    >
-                                                                        {renderSearchText(chipLabel)}
-                                                                    </button>
-                                                                );
-                                                                })}
-                                                            </div>
-                                                        )}
-                                                        <div className="grid gap-3">
-                                                            {visibleSpeakerSummaries.map(item => (
-                                                                <article key={item.key} className="detail-subtle-card">
-                                                                    <button
-                                                                        type="button"
-                                                                        className="speaker-summary-toggle"
-                                                                        onClick={() => setCollapsedSpeakerSummaryKeys(current => ({
-                                                                            ...current,
-                                                                            [item.key]: !current[item.key],
-                                                                        }))}
-                                                                        aria-expanded={!collapsedSpeakerSummaryKeys[item.key]}
-                                                                    >
-                                                                        <div className="min-w-0">
-                                                                            <div className="flex flex-wrap items-center gap-2">
-                                                                                <h4 className="detail-section-heading">{renderSearchText(item.name)}</h4>
-                                                                                {item.role && (
-                                                                                    <span className="speaker-summary-role">
-                                                                                        {renderSearchText(item.role)}
-                                                                                    </span>
-                                                                                )}
-                                                                            </div>
-                                                                            {item.contributionLabel && (
-                                                                                <div
-                                                                                    className="speaker-summary-contribution"
-                                                                                    title="대화록 글자 수 기준입니다. 발언 시간이나 중요도 비율은 아닙니다."
-                                                                                >
-                                                                                    {renderSearchText(item.contributionLabel)}
-                                                                                </div>
-                                                                            )}
-                                                                        </div>
-                                                                        <span className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden="true">
-                                                                            {collapsedSpeakerSummaryKeys[item.key] ? <ChevronRight size={18} /> : <ChevronDown size={18} />}
-                                                                        </span>
-                                                                    </button>
-                                                                    {!collapsedSpeakerSummaryKeys[item.key] && (
-                                                                        <>
-                                                                            <p className="mt-2 detail-result-copy">{renderSearchText(item.summary)}</p>
-                                                                            {!!item.keyPoints.length && (
-                                                                                <div className="mt-3">
-                                                                                    <div className="mb-2 detail-section-heading">핵심 발언</div>
-                                                                                    <ul className="detail-list">
-                                                                                        {item.keyPoints.map((point, pointIndex) => <li key={`${point}-${pointIndex}`}>{renderSearchText(point)}</li>)}
-                                                                                    </ul>
-                                                                                </div>
-                                                                            )}
-                                                                        </>
-                                                                    )}
-                                                                </article>
-                                                            ))}
-                                                        </div>
-                                                    </>
-                                                ) : !speakerActionBlockedMessage ? (
-                                                    <InlineStateNote>
-                                                        {isFiltering
-                                                            ? '검색과 일치하는 참석자별 정리가 없습니다.'
-                                                            : hasCompletedEmptySpeakerContext
-                                                                ? '참석자별 정리 내용이 없습니다. 참석자 구분을 확인해 주세요.'
-                                                                : organizeStatus ? '참석자별 정리 내용이 아직 없습니다.' : '참석자별 정리 내용이 없습니다. 정리를 실행해 주세요.'}
-                                                    </InlineStateNote>
-                                                ) : null}
-                                            </div>
+                                            <OrganizeRunButton
+                                                className="detail-context-button"
+                                                ariaLabel="참석자별 정리"
+                                                disabled={!canRunSpeakerContextGeneration || generatingKind !== null || speakerGenerationStatus === 'generating'}
+                                                onClick={handleGenerateSpeakerContext}
+                                                title={initialModelStatusPending ? MODEL_STATUS_PENDING_NOTE : speakerActionButtonTitle}
+                                                icon={renderRunIcon('speakerContextSummaries', speakerGenerationStatus)}
+                                                label={speakerActionButtonLabel}
+                                            />
                                         )}
-                                    </section>
-
-                                </section>
+                                    </>}
+                                    customTopicInput={shouldShowCustomTopicInput && (
+                                        <div className="detail-control-card">
+                                            <Input
+                                                value={customTopicTitle}
+                                                onChange={event => setCustomTopicTitle(event.target.value)}
+                                                onKeyDown={event => {
+                                                    if (event.key === 'Enter') {
+                                                        event.preventDefault();
+                                                        void handleGenerateCustomTopicSection();
+                                                    }
+                                                }}
+                                                placeholder="추가로 정리할 주제 제목"
+                                                aria-label="추가로 정리할 주제 제목"
+                                                disabled={generatingKind !== null}
+                                            />
+                                            <OrganizeRunButton
+                                                className="h-10 sm:w-24"
+                                                variant="outline"
+                                                ariaLabel={customTopicButtonAriaLabel}
+                                                disabled={!customTopicTitle.trim() || !canRunTopicGeneration || generatingKind !== null || topicGenerationStatus === 'generating'}
+                                                onClick={handleGenerateCustomTopicSection}
+                                                title={customTopicButtonTitle}
+                                                icon={renderRunIcon('topicSections', topicGenerationStatus, isCustomTopicGenerationRunning)}
+                                                label={customTopicButtonLabel}
+                                            />
+                                        </div>
+                                    )}
+                                />
                             )}
 
                             {detailTab === 'report' && (
-                                <section
-                                    id="meeting-detail-panel-report"
-                                    role="tabpanel"
-                                    aria-labelledby="meeting-detail-tab-report"
-                                    className="detail-work-surface"
-                                >
-                                    <div className="detail-command-bar detail-command-bar-report" inert={detailLocked || undefined}>
-                                        <div className="detail-result-toolbar">
-                                            <MeetingDetailMenu key={selectedMeeting.id} id="report-template-menu-button" label="보고 양식"
-                                                choices={availableReportTemplates.map(template => ({
-                                                    value: template.id,
-                                                    label: template.id === reportOutputTemplate.id ? reportOutputTemplate.name : template.name,
-                                                }))}
-                                                value={reportOutputTemplate.id} onSelect={id => void handleSelectReportTemplate(id)}
-                                                disabled={generatingKind !== null || meetingReportIsGenerating}
-                                                management={{
-                                                    actions: [
-                                                        { label: '양식 추가', icon: <Plus size={14} aria-hidden="true" />, onSelect: handleOpenNewReportTemplate, disabled: !canCreateReportTemplate },
-                                                        { label: '양식 변경', icon: <Edit3 size={14} aria-hidden="true" />, onSelect: handleOpenEditReportTemplate, disabled: !canEditActiveReportTemplate },
-                                                        { label: '양식 삭제', icon: <Trash2 size={14} aria-hidden="true" />, onSelect: handleDeleteReportTemplate, disabled: !canEditActiveReportTemplate, danger: true },
-                                                    ],
-                                                    note: canCreateReportTemplate ? undefined : `최대 ${MAX_CUSTOM_REPORT_TEMPLATES}개까지 저장할 수 있습니다.`,
-                                                }} />
-                                            <div className="detail-output-actions detail-result-actions">
-                                                {hasGeneratedMeetingReport && (
-                                                    <MeetingDownloadControl
-                                                        meeting={selectedMeeting}
-                                                        scope="report"
-                                                        reportArchived={meetingReportIsStoredButNotCurrent}
-                                                        presentation="button"
-                                                        label="보고서 저장"
-                                                        className="detail-context-button"
-                                                        onNotice={setNoticeMessage}
-                                                        onError={message => showDetailError('report', message, 'warning')}
-                                                        onSaved={showSavedFileToast}
-                                                        onDownloadingChange={setIsDownloading}
-                                                        beforeDownload={() => ensureNoUnsavedDraftChanges('파일 저장', 'report')}
-                                                        disabled={isDownloading || meetingReportIsGenerating}
-                                                    />
-                                                )}
-                                                <OrganizeRunButton
-                                                    ariaLabel={`회의록 보고서 ${reportActionButtonLabel}`}
-                                                    disabled={!canRunMeetingReportGeneration || generatingKind !== null || meetingReportGenerationStatus === 'generating'}
-                                                    onClick={handleGenerateMeetingReport}
-                                                    title={initialModelStatusPending ? MODEL_STATUS_PENDING_NOTE : reportActionButtonTitle}
-                                                    icon={renderRunIcon('meetingReport', meetingReportGenerationStatus)}
-                                                    label={reportActionButtonLabel}
-                                                />
-                                            </div>
-                                        </div>
-                                    </div>
-                                    {reportTemplateError && (
-                                        <div className="detail-context-inline-error" role="status">
-                                            {reportTemplateError}
-                                        </div>
+                                <MeetingReportPanel
+                                    meetingId={selectedMeeting.id} detailLocked={detailLocked} report={selectedMeeting.meetingReport}
+                                    hasResult={hasGeneratedMeetingReport} meetingReportIsStoredButNotCurrent={meetingReportIsStoredButNotCurrent}
+                                    meetingReportIsGenerating={meetingReportIsGenerating} meetingReportTemplateName={meetingReportTemplateName}
+                                    reportOutputTemplate={reportOutputTemplate} availableReportTemplates={availableReportTemplates}
+                                    canCreateReportTemplate={canCreateReportTemplate} canEditActiveReportTemplate={canEditActiveReportTemplate}
+                                    menuDisabled={generatingKind !== null || meetingReportIsGenerating} reportTemplateError={reportTemplateError}
+                                    onSelectTemplate={id => void handleSelectReportTemplate(id)} onAddTemplate={handleOpenNewReportTemplate}
+                                    onEditTemplate={handleOpenEditReportTemplate} onDeleteTemplate={handleDeleteReportTemplate}
+                                    renderSearchText={renderSearchText}
+                                    status={(
+                                        <DetailStatusLine status={reportStatus} action={meetingReportIsGenerating ? undefined
+                                            : placedDetailError('report') ? renderModelSetupAction('report') : nextStepAction(availability.report)} />
                                     )}
-                                    {/* One reserved status line: starting or finishing a report never pushes the body. */}
-                                    <DetailStatusLine status={reportStatus} action={meetingReportIsGenerating ? undefined : renderModelSetupAction('report')} />
-                                    {canShowAnyMeetingReport && selectedMeeting?.meetingReport ? (
-                                        <div className="detail-report-result">
-                                            {meetingReportIsStoredButNotCurrent && !meetingReportIsGenerating && (
-                                                <StatusBanner tone="warning" className="detail-report-archived">
-                                                    현재 보고서는 이전 기록 정리 또는 보고 양식 기준으로 생성되었습니다. 아래 기존 보고서는 보관용으로 표시됩니다.
-                                                </StatusBanner>
-                                            )}
-                                            <article className="detail-report-document" aria-label="생성된 보고서">
-                                                {meetingReportTemplateName && meetingReportTemplateName !== reportOutputTemplate.name && (
-                                                    <p className="detail-report-meta">생성 양식: {meetingReportTemplateName}</p>
-                                                )}
-                                                {(selectedMeeting.meetingReport.sections?.length ?? 0) > 0 ? (
-                                                    selectedMeeting.meetingReport.sections?.map(section => (
-                                                        <section key={section.title} className="detail-report-result-section">
-                                                            <h3 className="detail-section-heading">{section.title}</h3>
-                                                            <p>{renderSearchText(section.content)}</p>
-                                                        </section>
-                                                    ))
-                                                ) : (
-                                                    <p className="detail-report-content">{renderSearchText(selectedMeeting.meetingReport.content)}</p>
-                                                )}
-                                            </article>
-                                        </div>
-                                    ) : (
-                                        <div className="detail-report-outline">
-                                            <p>{reportOutputTemplate.purpose}</p>
-                                            <ol className="detail-report-sections" aria-label="보고서 구성">
-                                                {reportOutputTemplate.sections.map(section => (
-                                                    <li key={section}>{section}</li>
-                                                ))}
-                                            </ol>
-                                        </div>
-                                    )}
-                                </section>
+                                    actions={<>
+                                        {hasGeneratedMeetingReport && (
+                                            <MeetingDownloadControl
+                                                meeting={selectedMeeting}
+                                                scope="report"
+                                                reportArchived={meetingReportIsStoredButNotCurrent}
+                                                presentation="icon-with-filename"
+                                                label="보고서 저장"
+                                                onNotice={setNoticeMessage}
+                                                onError={message => showDetailError('report', message, 'warning')}
+                                                onSaved={showSavedFileToast}
+                                                onDownloadingChange={setIsDownloading}
+                                                beforeDownload={() => ensureNoUnsavedDraftChanges('파일 저장', 'report')}
+                                                disabled={isDownloading || meetingReportIsGenerating}
+                                            />
+                                        )}
+                                        <OrganizeRunButton
+                                            ariaLabel={`회의록 보고서 ${reportActionButtonLabel}`}
+                                            disabled={!canRunMeetingReportGeneration || generatingKind !== null || meetingReportGenerationStatus === 'generating'}
+                                            onClick={handleGenerateMeetingReport}
+                                            title={initialModelStatusPending ? MODEL_STATUS_PENDING_NOTE : reportActionButtonTitle}
+                                            icon={renderRunIcon('meetingReport', meetingReportGenerationStatus)}
+                                            label={reportActionButtonLabel}
+                                        />
+                                    </>}
+                                />
                             )}
 
                             {detailTab === 'script' && (
@@ -4916,16 +3987,14 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                     </>
                                                 ) : !isSpeakerLabelPanelOpen && !hasSpeakerLabelChanges && (
                                                     <>
-                                                        <Button variant="outline" onClick={() => void handleCopyEditableTranscript()} disabled={!displaySegments.length}>
-                                                            <Copy size={15} />
-                                                            복사
-                                                        </Button>
+                                                        <TooltipIconButton className="h-9 w-9" aria-label="대화록 복사" tooltip="대화록 복사"
+                                                            onClick={() => void handleCopyEditableTranscript()} disabled={!displaySegments.length}
+                                                            icon={<Copy size={16} aria-hidden="true" />} />
                                                         <MeetingDownloadControl
                                                             meeting={selectedMeeting}
                                                             scope="transcript"
-                                                            presentation="button"
+                                                            presentation="icon-with-filename"
                                                             label="대화록"
-                                                            className="detail-secondary-action"
                                                             onNotice={setNoticeMessage}
                                                             onError={message => showDetailError('script', message, 'warning')}
                                                             onSaved={showSavedFileToast}

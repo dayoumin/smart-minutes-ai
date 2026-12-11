@@ -30,14 +30,14 @@ interface OrganizedMeetingContentShape {
 
 export const hasOrganizedMeetingContent = (
     meeting: OrganizedMeetingContentShape | null | undefined,
-    summaryIsDeferred: boolean,
+    excludeSummary: boolean,
 ): boolean => Boolean(meeting && (
-    (!summaryIsDeferred && meeting.summary?.trim())
+    (!excludeSummary && meeting.summary?.trim())
     || meeting.topics?.length || meeting.topicSections?.length
     || meeting.speakerContextSummaries?.length || meeting.participantSummaries?.length
     || meeting.decisions?.length || meeting.actions?.length
     || meeting.needsCheck?.some(note => note.trim()
-        && (!summaryIsDeferred || note.trim() !== meeting.summary?.trim()))
+        && (!excludeSummary || note.trim() !== meeting.summary?.trim()))
 ));
 
 /**

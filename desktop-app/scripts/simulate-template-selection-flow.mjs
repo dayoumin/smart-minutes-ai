@@ -531,7 +531,13 @@ const run = async () => {
     await retry.waitFor({ timeout: 10000 });
     assert.equal((await readMeeting(page)).selectedContextTemplateId, 'general');
     await openOrganizeSettings();
+    await failNextMeetingWrite(page);
     await contextSelect.selectOption(customContextId);
+    const selectionError = page.getByText('이 회의에 정리 기준을 적용하지 못했습니다. 기준을 다시 선택해 주세요.');
+    await selectionError.waitFor();
+    assert.equal((await readMeeting(page)).selectedContextTemplateId, 'general');
+    await contextSelect.selectOption(customContextId);
+    await selectionError.waitFor({ state: 'hidden' });
     const retryBounds = await retry.boundingBox();
     await openOrganizeSettings();
     await options.getByRole('button', { name: '기준 삭제', exact: true }).click();
@@ -579,7 +585,7 @@ const run = async () => {
     assert.deepEqual(record.selectedTermGlossaryIds, ['lmo']);
     assert.equal(record.termGlossaries?.[0]?.name, 'LMO');
     assert.equal(record.transcriptEditMeta?.summaryOutdated, true);
-    await page.getByText('회의 정보, 대화록 또는 정리 맥락이 바뀌어 현재 전체 요약은 이전 기준일 수 있습니다.').waitFor({ timeout: 10000 });
+    await page.getByText('전체 요약 후 회의 내용이나 정리 기준이 바뀌었습니다.').waitFor({ timeout: 10000 });
 
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByText('템플릿 선택 검증 회의록').first().click();
@@ -612,7 +618,8 @@ const run = async () => {
     });
     assert.equal(reportCommandLayout.actionsTop, reportCommandLayout.primaryTop, '1280px report controls share a row');
     assert.ok(reportCommandLayout.primaryRight <= reportCommandLayout.actionsLeft, 'report choice stays clear of the action buttons');
-    await page.getByText('보고서 생성을 누르면 현재 기록 정리와 선택한 보고 양식으로 회의록 보고서를 만듭니다.', { exact: true }).waitFor({ timeout: 10000 });
+    await page.getByRole('list', { name: '보고서 구성' }).waitFor();
+    assert.equal((await page.locator('#meeting-detail-panel-report .detail-report-status').innerText()).trim(), '');
     assert.equal(await page.locator('[aria-label="보고서 생성 준비"]').count(), 0);
     const initialReportMenu = await openReportTemplateManagement(page);
     await initialReportMenu.waitFor({ timeout: 10000 });
@@ -693,7 +700,7 @@ const run = async () => {
     assert.equal(reportRecord.meetingReport?.templateId, customReportTemplateId);
     assert.equal(reportRecord.meetingReport?.content, '삭제해도 보존되어야 하는 보고서 본문');
     assert.equal(reportRecord.generationStatus?.meetingReport, 'not_started');
-    await page.getByText('현재 보고서는 이전 기록 정리 또는 보고 양식 기준으로 생성되었습니다. 아래 기존 보고서는 보관용으로 표시됩니다.', { exact: true }).waitFor({ timeout: 10000 });
+    await page.getByText('이전 정리 내용이나 양식으로 만든 보관용 보고서입니다.', { exact: true }).waitFor({ timeout: 10000 });
     await page.getByText('삭제해도 보존되어야 하는 보고서 본문').waitFor({ timeout: 10000 });
     await page.getByText('보고 양식을 삭제했습니다.', { exact: true }).waitFor({ timeout: 10000 });
     await page.getByText('다른 회의록', { exact: true }).first().click();
@@ -750,7 +757,13 @@ const run = async () => {
     await reportRetry.waitFor({ timeout: 10000 });
     assert.equal((await readMeeting(page)).selectedReportTemplateId, 'standard-minutes', 'pointer input did not restore behind the dialog');
 
+    await failNextMeetingWrite(page);
     await selectReportTemplate(page, '삭제 검증 보고 양식');
+    const reportSelectionError = page.getByText('이 회의에 보고 양식을 적용하지 못했습니다. 양식을 다시 선택해 주세요.');
+    await reportSelectionError.waitFor();
+    assert.equal((await readMeeting(page)).selectedReportTemplateId, 'standard-minutes');
+    await selectReportTemplate(page, '삭제 검증 보고 양식');
+    await reportSelectionError.waitFor({ state: 'hidden' });
     await openReportTemplateManagement(page);
     await reportMenu.getByRole('menuitem', { name: '양식 변경', exact: true }).click();
     const reportEditDialog = page.getByRole('dialog', { name: '보고 양식 수정' });
@@ -758,7 +771,7 @@ const run = async () => {
     await reportEditDialog.getByLabel('제목', { exact: true }).fill(revisedReportName);
     await reportEditDialog.getByRole('button', { name: '저장', exact: true }).click();
     await page.getByRole('button', { name: `보고 양식 · ${revisedReportName}`, exact: true }).waitFor({ timeout: 10000 });
-    await page.getByText('현재 보고서는 이전 기록 정리 또는 보고 양식 기준으로 생성되었습니다. 아래 기존 보고서는 보관용으로 표시됩니다.', { exact: true }).waitFor({ timeout: 10000 });
+    await page.getByText('이전 정리 내용이나 양식으로 만든 보관용 보고서입니다.', { exact: true }).waitFor({ timeout: 10000 });
     await page.waitForFunction(async ({ meetingId, revisedReportName }) => {
       const request = indexedDB.open('MeetingHistoryDB', 2);
       const db = await new Promise((resolve, reject) => {
@@ -791,6 +804,14 @@ const run = async () => {
     assert.equal(await page.evaluate(id => JSON.parse(localStorage.getItem('meetingReportTemplates'))
       .find(template => template.id === id)?.name, customReportTemplateId), revisedReportName);
 
+    await failNextMeetingWrite(page);
+    await selectReportTemplate(page, '기본 보고서');
+    await reportSelectionError.waitFor();
+    await page.getByText('다른 회의록', { exact: true }).first().click();
+    await page.getByRole('heading', { name: '다른 회의록', exact: true }).waitFor();
+    await page.getByRole('tab', { name: '보고서', exact: true }).click();
+    await reportTemplateTrigger(page).waitFor();
+    assert.equal(await reportSelectionError.count(), 0, 'a failed selection belongs only to the meeting where it occurred');
     console.log('ok - template selection flow simulation');
   } catch (error) {
     console.error(error);

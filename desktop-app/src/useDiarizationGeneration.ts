@@ -71,12 +71,6 @@ const readResponse = async <T,>(response: Response, fallback: string): Promise<T
     throw new DiarizationRequestError(message, detail);
 };
 
-const stopMessage = (action: DiarizationStopAction): string => (
-    action === 'defer'
-        ? '참석자 구분을 중지하고 있습니다. 원본 음성이 남아 있으면 이 회의록에서 다시 실행할 수 있습니다.'
-        : '참석자 구분 실행을 취소하고 있습니다. 나중에 다시 실행할 수 있습니다.'
-);
-
 export function useDiarizationGeneration({ selectedJobId, onFailure, onTerminalStatus }: DiarizationGenerationOptions) {
     const [entries, setEntries] = useState(() => new Map<string, TrackedAttempt>());
     const entriesRef = useRef(entries);
@@ -253,14 +247,13 @@ export function useDiarizationGeneration({ selectedJobId, onFailure, onTerminalS
             if (data.accepted === false) return { ...data, isCurrent };
             request?.controller.abort();
             const acceptedAction = data.action ?? action;
-            const message = data.message || stopMessage(acceptedAction);
             if (current.progress.active) {
                 publish(jobId, {
                     ...current,
-                    progress: { ...current.progress, ...data, action: acceptedAction, message },
+                    progress: { ...current.progress, ...data, action: acceptedAction },
                 });
             }
-            return { ...data, action: acceptedAction, message, isCurrent };
+            return { ...data, action: acceptedAction, isCurrent };
         } catch (error) {
             if (!isCurrent() || (error instanceof DiarizationRequestError && error.detail === 'diarization_attempt_changed')) return null;
             throw error;

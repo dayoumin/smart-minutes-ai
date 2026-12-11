@@ -2021,20 +2021,22 @@ const runDiarizationAttemptScenario = async (browser, fixture, scenario) => {
       await stop.click();
       const legacyStoppingPoll = waitForSnapshot(payload => payload.status === 'stopping' && !payload.action);
       await cancel.click();
-      const cancelStatus = page.getByLabel('참석자 구분 취소 중', { exact: true }).first();
+      const cancelStatus = page.locator('.writer-analysis-progress').getByText('참석자 구분 취소 중', { exact: true });
       await cancelStatus.waitFor();
       await (await legacyStoppingPoll).finished();
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.ok(await cancelStatus.isVisible(), 'a legacy progress response keeps the same attempt labeled as cancelling');
 
-      snapshot = { ...snapshot, action: 'cancel' };
+      snapshot = { ...snapshot, message: '참석자 구분 실행을 취소하고 있습니다. 나중에 다시 실행할 수 있습니다.' };
       const otherTab = await context.newPage();
       try {
         await installBaseRoutes(otherTab);
         await otherTab.route(`**/api/outputs/${jobId}/generation-progress/diarization`, route => route.fulfill({ json: snapshot }));
         await otherTab.goto(APP_URL, { waitUntil: 'domcontentloaded' });
         await selectSidebarMeeting(otherTab, title);
-        await otherTab.getByLabel('참석자 구분 취소 중', { exact: true }).first().waitFor();
+        await otherTab.locator('.writer-analysis-progress').getByText('참석자 구분 취소 중', { exact: true }).waitFor();
+        snapshot = { ...snapshot, message: '' };
+        await otherTab.locator('.writer-analysis-progress').getByText('참석자 구분 종료 중', { exact: true }).waitFor();
       } finally {
         await otherTab.close();
       }

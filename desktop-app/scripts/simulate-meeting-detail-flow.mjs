@@ -2006,9 +2006,11 @@ const run = async () => {
     assert.equal(await cancelRunningButton.isDisabled(), false);
     await cancelRunningButton.click();
     const cancelPanel = page.locator('.diarization-stop-panel');
-    await cancelPanel.getByText('중지하면 원본 음성이 남아 있을 때 다시 실행할 수 있고, 취소하면 이번 실행만 멈춥니다.').waitFor({ timeout: 10000 });
+    await cancelPanel.getByText('중지 후 원본 음성으로 다시 실행할 수 있습니다. 취소는 이번 실행만 끝냅니다.').waitFor({ timeout: 10000 });
     await cancelPanel.getByRole('button', { name: '취소' }).click();
-    await page.getByText('참석자 구분 실행을 취소하고 있습니다. 나중에 다시 실행할 수 있습니다.').first().waitFor({ timeout: 10000 });
+    await page.locator('.writer-analysis-progress').getByText('참석자 구분 취소 중', { exact: true }).waitFor({ timeout: 10000 });
+    assert.equal(await page.locator('.writer-analysis-timing').getByText(/남은 시간/).count(), 0);
+    assert.equal(await page.getByText('참석자 구분 실행을 취소하고 있습니다. 나중에 다시 실행할 수 있습니다.', { exact: true }).count(), 0);
     releaseCancelDiarizationResponse();
     assert.match(cancelDiarizationAttemptId, /^[0-9a-f-]{36}$/);
     assert.deepEqual(cancelDiarizationStopBodies, [{ action: 'cancel', attempt_id: cancelDiarizationAttemptId }]);
@@ -2106,11 +2108,12 @@ const run = async () => {
     await stopDiarizationButton.waitFor({ timeout: 10000 });
     assert.equal(await stopDiarizationButton.isDisabled(), false);
     await stopDiarizationButton.click();
-    await page.getByText('참석자 구분을 어떻게 처리할까요?').waitFor({ timeout: 10000 });
+    await page.locator('.diarization-stop-panel').getByText('참석자 구분 중지·취소', { exact: true }).waitFor({ timeout: 10000 });
     await page.locator('.writer-analysis-timing').getByText(/^경과 /).waitFor({ timeout: 10000 });
-    await page.locator('.writer-analysis-timing').getByText(/(?:추정|예상) 남은 시간/).waitFor({ timeout: 10000 });
+    await page.locator('.writer-analysis-timing').getByText(/^남은 시간 /).waitFor({ timeout: 10000 });
     await page.locator('.diarization-stop-panel').getByRole('button', { name: '중지', exact: true }).click();
-    await page.getByText('참석자 구분을 중지하고 있습니다. 원본 음성이 남아 있으면 이 회의록에서 다시 실행할 수 있습니다.').first().waitFor({ timeout: 10000 });
+    await page.locator('.writer-analysis-progress').getByText('참석자 구분 중지 중', { exact: true }).waitFor({ timeout: 10000 });
+    assert.equal(await page.locator('.writer-analysis-timing').getByText(/남은 시간/).count(), 0);
     assert.equal(await stopDiarizationButton.count(), 0, 'accepted stop requests cannot be submitted a second time');
     releaseDiarizationResponse();
     assert.match(diarizationAttemptId, /^[0-9a-f-]{36}$/);
@@ -2257,7 +2260,7 @@ const run = async () => {
     assert.equal(exportBodies[0]?.displaySegments?.[0]?.text, '사용자가 다듬은 대화록입니다. 통제권과 지식 확장 기준을 길게 설명했습니다.');
 
     await page.locator('.tab-list').getByRole('tab', { name: '대화록' }).click();
-    await page.getByRole('button', { name: '대화록 TXT 파일을 다운로드 폴더에 저장' }).click();
+    await page.getByRole('button', { name: '대화록 TXT 저장' }).click();
     await page.getByRole('button', { name: '파일 저장', exact: true }).click();
     for (let attempt = 0; attempt < 50 && exportCalls.length === 1; attempt += 1) {
       await sleep(100);
@@ -2647,7 +2650,7 @@ const run = async () => {
     assert.deepEqual(await readStoredMeeting(meetingId), savedBeforeReopen);
     assert.deepEqual(await readStoredMeeting(otherMeetingId), otherBeforeReopen);
     const exportsBeforeReopen = exportBodies.length;
-    await page.getByRole('button', { name: '대화록 TXT 파일을 다운로드 폴더에 저장', exact: true }).click();
+    await page.getByRole('button', { name: '대화록 TXT 저장', exact: true }).click();
     await page.getByRole('button', { name: '파일 저장', exact: true }).click();
     for (let attempt = 0; attempt < 100 && exportBodies.length === exportsBeforeReopen; attempt += 1) await sleep(50);
     assert.equal(exportBodies.length, exportsBeforeReopen + 1);
@@ -2732,7 +2735,7 @@ const run = async () => {
     assert.equal(keyTermsSaved.transcriptEditMeta.topicSectionsOutdated, true, 'existing results are marked as made before the terms');
     const exportsBeforeKeyTerms = exportBodies.length;
     await page.locator('.tab-list').getByRole('tab', { name: '대화록', exact: true }).click();
-    await page.getByRole('button', { name: '대화록 TXT 파일을 다운로드 폴더에 저장', exact: true }).click();
+    await page.getByRole('button', { name: '대화록 TXT 저장', exact: true }).click();
     await page.getByRole('button', { name: '파일 저장', exact: true }).click();
     for (let attempt = 0; attempt < 100 && exportBodies.length === exportsBeforeKeyTerms; attempt += 1) await sleep(50);
     assert.deepEqual((exportBodies.at(-1).termGlossaries ?? []).filter(glossary => glossary.id === 'meeting-key-terms')

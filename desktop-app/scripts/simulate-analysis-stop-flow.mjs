@@ -807,6 +807,7 @@ const runFailureScenario = async (browser, fixture) => {
 const runAdmissionScenario = async (browser, fixture, action, { terminalFirst = false, existing = true, missingTerminal = false } = {}) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   const legacyTerm = '연근해 자원조사';
+    const modelUnavailable = '설정의 모델에서 Whisper를 먼저 받아 주세요.';
   const draft = {
     jobId: 'admission-existing-job', title: '이전 진행분 보존', date: '2026-10-18T09:30',
     meetingPurpose: '인수 전 중지 검사', participants: '김수산, 이자원', sourceFilename: fixture.name,
@@ -874,6 +875,7 @@ const runAdmissionScenario = async (browser, fixture, action, { terminalFirst = 
         sttHotwords: JSON.parse(multipartField(body, 'stt_hotwords') ?? 'null'),
       };
       markAnalyze();
+      if (action === 'missing-model') return route.fulfill({ status: 409, json: { detail: modelUnavailable } });
       await analyzeCanFinish;
       const status = action === 'stop' ? 'stopped' : 'cancelled';
       await route.fulfill({ status: 200, contentType: 'text/event-stream', body: missingTerminal ? '' : [
@@ -921,6 +923,16 @@ const runAdmissionScenario = async (browser, fixture, action, { terminalFirst = 
     });
     const beforeDrafts = await readLocalStorageJson(page, 'analysisResumeDrafts') ?? [];
     const beforeMeetings = await readMeetings();
+    if (action === 'missing-model') {
+      await page.evaluate(async () => {
+        const { ANALYSIS_RESUME_DRAFTS_UPDATED_EVENT } = await import('/src/analysisResumeDrafts.ts');
+        window.__failedDraftIds = [];
+        window.addEventListener(ANALYSIS_RESUME_DRAFTS_UPDATED_EVENT, () => {
+          const drafts = JSON.parse(localStorage.getItem('analysisResumeDrafts') || '[]');
+          window.__failedDraftIds.push(...drafts.filter(draft => draft.status === 'failed').map(draft => draft.jobId));
+        });
+      });
+    }
     await Promise.all([
       page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/analyze', { timeout: 15000 }),
       page.locator('.writer-start-button').click(),
@@ -931,6 +943,15 @@ const runAdmissionScenario = async (browser, fixture, action, { terminalFirst = 
       assert.equal(resumedMetadata.participants, draft.participants);
       assert.deepEqual(resumedMetadata.termGlossaries?.[0]?.entries?.map(entry => entry.canonical), [legacyTerm]);
       assert.deepEqual(resumedMetadata.sttHotwords, draft.sttHotwords);
+    }
+    if (action === 'missing-model') {
+      await page.getByText(modelUnavailable, { exact: true }).waitFor({ timeout: 10000 });
+      assert.deepEqual(await page.evaluate(() => window.__failedDraftIds), []);
+      assert.deepEqual(await readLocalStorageJson(page, 'analysisResumeDrafts') ?? [], beforeDrafts);
+      assert.deepEqual(await readMeetings(), beforeMeetings);
+      assert.equal(deletes, 0);
+      console.log(`ok - missing model rejection preserves ${existing ? 'the existing draft' : 'the empty draft list'}`);
+      return;
     }
     await page.getByRole('button', { name: '중지/취소', exact: true }).click();
     await page.locator('.analysis-stop-panel').getByRole('button', { name: action === 'stop'
@@ -1746,19 +1767,22 @@ const runNanoModelInventory = async (browser, fixture) => {
   try {
     const page = await context.newPage();
     let installed = false;
+    let whisperInstalled = false;
     const modelKey = 'stt_cohere_nano';
     await installBaseRoutes(page);
     await page.route('**/api/models/status', route => route.fulfill({ json: {
-      ready: false, nano_stt_ready: installed,
-      selected_stt_device: 'cuda', stt_device_status: { gpu_usable: false },
+      ready: whisperInstalled, nano_stt_ready: installed,
+      selected_stt_device: 'cpu', stt_device_status: { gpu_usable: false },
       models: [
-        { key: 'stt_faster_whisper', label: 'Whisper large-v3', installed: true, required: true },
+        { key: 'stt_faster_whisper', label: 'Whisper large-v3', installed: whisperInstalled, required: true, downloadable: true },
         { key: modelKey, label: 'Transcribe 2 Nano', installed, required: false, downloadable: true },
       ],
     } }));
-    await page.route('**/api/models/download-status?*', route => route.fulfill({ json: {
-      key: modelKey, status: installed ? 'completed' : 'cancelled', active: false, can_resume: false,
-    } }));
+    await page.route('**/api/models/download-status?*', route => {
+      const key = new URL(route.request().url()).searchParams.get('key');
+      const status = key === modelKey ? installed ? 'completed' : 'cancelled' : 'idle';
+      return route.fulfill({ json: { key, status, active: false, can_resume: false } });
+    });
     await page.route('**/api/models/download', route => {
       assert.equal(route.request().postDataJSON().key, modelKey);
       installed = true;
@@ -1766,7 +1790,17 @@ const runNanoModelInventory = async (browser, fixture) => {
     });
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await assertProjectPage(page);
+    await page.getByText('음성 인식 모델 필요', { exact: true }).waitFor();
+    await page.getByLabel('회의 목적', { exact: true }).fill('설치된 모델만 선택하고 분석 시작');
     await page.setInputFiles('#meeting-file-input', fixture.path);
+    const start = page.getByRole('button', { name: '분석 시작', exact: true });
+    assert.equal(await start.count(), 0);
+    assert.equal(await page.locator('.writer-model-picker').count(), 0);
+    await page.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).waitFor();
+
+    const refreshModels = () => page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
+    whisperInstalled = true;
+    await refreshModels();
     await page.locator('.writer-model-picker').getByText('Whisper large-v3', { exact: true }).waitFor();
     const models = page.getByRole('combobox', { name: '음성 인식 모델', exact: true });
     assert.equal(await models.count(), 0);
@@ -1779,9 +1813,30 @@ const runNanoModelInventory = async (browser, fixture) => {
     await page.getByText('새 회의록에서 Nano를 선택할 수 있습니다.', { exact: true }).waitFor();
     await page.getByRole('button', { name: '설정 닫기', exact: true }).click();
     await settings.and(page.locator(':focus')).waitFor();
+    assert.equal(await models.inputValue(), 'cohere-transcribe-2.0-nano');
+    await models.selectOption('faster-whisper-large-v3');
+    assert.equal(await models.inputValue(), 'faster-whisper-large-v3');
     await models.selectOption('cohere-transcribe-2.0-nano');
     await page.getByText(fixture.name, { exact: true }).waitFor();
-    console.log('ok - the writer offers a model choice after downloading in Settings, with file and focus preserved');
+    await start.waitFor();
+
+    whisperInstalled = false;
+    await refreshModels();
+    await page.locator('.writer-model-picker').getByText('Transcribe 2 Nano', { exact: true }).waitFor();
+    assert.equal(await models.count(), 0, 'a single installed model does not need a picker');
+    assert.equal(await start.getAttribute('aria-disabled'), null);
+
+    whisperInstalled = true;
+    installed = false;
+    await refreshModels();
+    await models.waitFor();
+    assert.equal(await models.inputValue(), '', 'removing the selected model must not silently switch models');
+    assert.equal(await models.getByRole('option', { name: 'Transcribe 2 Nano', exact: true }).count(), 0);
+    assert.equal(await start.count(), 0, 'analysis waits until the user chooses an installed model');
+    await models.selectOption('faster-whisper-large-v3');
+    await start.waitFor();
+    assert.equal(await start.getAttribute('aria-disabled'), null);
+    console.log('ok - no models, a single model, both models, and removal of the selected model');
   } finally {
     await context.close();
   }
@@ -1825,8 +1880,7 @@ const runNanoDiarizationStage = async (browser, fixture) => {
     await page.getByLabel('회의 목적', { exact: true }).fill('Nano와 참석자 구분 진행 확인');
     await page.setInputFiles('#meeting-file-input', fixture.path);
     const models = page.getByLabel('음성 인식 모델', { exact: true });
-    assert.equal(await models.inputValue(), 'faster-whisper-large-v3');
-    await models.selectOption('cohere-transcribe-2.0-nano');
+    assert.equal(await models.inputValue(), 'cohere-transcribe-2.0-nano');
     await page.getByRole('button', { name: '분석 시작', exact: true }).click();
     await page.waitForFunction(() => Boolean(window.__publishAnalysis));
     assert.equal(await page.evaluate(() => window.__selectedSttModel), 'cohere-transcribe-2.0-nano');
@@ -2064,6 +2118,9 @@ try {
     await runAdmissionScenario(browser, fixture, 'cancel', { missingTerminal: true });
     await runScenario(browser, fixture, 'stop');
     await runScenario(browser, fixture, 'cancel', { delayPartialDuringCancel: true });
+  } else if (process.argv.includes('model-admission-rejection')) {
+    await runAdmissionScenario(browser, fixture, 'missing-model');
+    await runAdmissionScenario(browser, fixture, 'missing-model', { existing: false });
   } else if (process.argv.includes('pending-cancellation-transition')) {
     await runScenario(browser, fixture, 'cancel', {
       delayPartialDuringCancel: true,

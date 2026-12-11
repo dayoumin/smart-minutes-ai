@@ -68,11 +68,12 @@ export const Ready: Story = {
 };
 
 export const UnsupportedNanoResume: Story = {
-    name: 'Nano를 지원하지 않는 엔진의 이어하기',
+    name: 'Nano가 필요한 기록의 이어하기',
     args: { speechModelInstalled: true, nanoResumeUnsupported: true },
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
-        await expect(canvas.getByText(/Nano를 지원하는 분석 엔진이 필요합니다/)).toBeVisible();
+        await expect(canvas.getByText('이 기록은 Nano로만 이어갈 수 있습니다', { exact: true })).toBeVisible();
+        await expect(canvas.getByText('새 분석에서 모델을 바꿀 수 있습니다.', { exact: true })).toBeVisible();
         await expect(canvas.queryByRole('button', { name: '음성 인식 모델 받기' })).not.toBeInTheDocument();
     },
 };

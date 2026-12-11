@@ -20,7 +20,8 @@ export function WriterSpeechModelPicker({
     const selectId = useId();
     const selectedInstalled = value === 'cohere-transcribe-2.0-nano' ? nanoInstalled : whisperInstalled;
     const selectedName = value === 'cohere-transcribe-2.0-nano' ? 'Transcribe 2 Nano' : 'Whisper large-v3';
-    if (disabled || !whisperInstalled || !nanoInstalled) {
+    const canChoose = !disabled && (whisperInstalled || nanoInstalled) && (!selectedInstalled || (whisperInstalled && nanoInstalled));
+    if (!canChoose) {
         return (
             <div className="writer-model-picker">
                 <span>음성 인식 모델</span>
@@ -39,11 +40,15 @@ export function WriterSpeechModelPicker({
         <div className="writer-model-picker">
             <label htmlFor={selectId}>음성 인식 모델</label>
             <div className="writer-model-select">
-                <select id={selectId} value={value} data-settings-focus-fallback
-                    onChange={event => onChange(event.target.value === 'cohere-transcribe-2.0-nano'
-                        ? 'cohere-transcribe-2.0-nano' : 'faster-whisper-large-v3')}>
-                    <option value="faster-whisper-large-v3">Whisper large-v3</option>
-                    <option value="cohere-transcribe-2.0-nano">Transcribe 2 Nano</option>
+                <select id={selectId} value={selectedInstalled ? value : ''} data-settings-focus-fallback
+                    onChange={event => {
+                        const model = event.target.value;
+                        if (model === 'faster-whisper-large-v3' && whisperInstalled) onChange(model);
+                        if (model === 'cohere-transcribe-2.0-nano' && nanoInstalled) onChange(model);
+                    }}>
+                    {!selectedInstalled && <option value="" disabled>선택한 모델을 쓸 수 없음</option>}
+                    {whisperInstalled && <option value="faster-whisper-large-v3">Whisper large-v3</option>}
+                    {nanoInstalled && <option value="cohere-transcribe-2.0-nano">Transcribe 2 Nano</option>}
                 </select>
                 <ChevronDown size={16} aria-hidden="true" />
             </div>

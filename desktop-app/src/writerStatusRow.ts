@@ -74,7 +74,7 @@ export interface WriterInputState {
      * The selected resume draft cannot continue: its run is still going elsewhere, it already finished
      * (its result is a saved meeting), or nothing is left to reuse.
      */
-    resumeUnavailable?: 'running' | 'completed' | 'nano-unsupported' | 'unavailable' | null;
+    resumeUnavailable?: 'running' | 'completed' | 'nano-unsupported' | 'nano-missing' | 'unavailable' | null;
     /** The chosen file is already being analyzed by another run. */
     sameFileRunning?: boolean;
     /** Another run, or a cancelled one still being cleaned up, holds the engine. */
@@ -234,8 +234,8 @@ const selectReadinessRow = (input: SelectWriterStatusRowInput): WriterStatusRow 
         return readinessRow({
             state: 'models-missing',
             tone: 'info',
-            title: '음성 인식 준비',
-            message: '녹음을 글로 바꾸는 파일입니다.',
+            title: '음성 인식 모델 필요',
+            message: null,
             actions: input.canOpenModelSettings ? [{ kind: 'speech-model', label: '음성 인식 모델 받기' }] : [],
         });
     }
@@ -309,6 +309,25 @@ const selectInputRow = (state: WriterInputState | undefined): WriterStatusRow | 
             actions: [],
         });
     }
+    if (state.resumeUnavailable === 'nano-unsupported') {
+        return inputRow({
+            state: 'resume-unavailable',
+            tone: 'error',
+            title: '이 기록은 Nano로만 이어갈 수 있습니다',
+            message: '새 분석에서 모델을 바꿀 수 있습니다.',
+            messageId: 'writer-nano-resume-requirement',
+            actions: [],
+        });
+    }
+    if (state.resumeUnavailable === 'nano-missing') {
+        return inputRow({
+            state: 'resume-unavailable',
+            tone: 'error',
+            title: '',
+            message: null,
+            actions: [],
+        });
+    }
     if (state.resumeUnavailable) {
         return inputRow({
             state: 'resume-unavailable',
@@ -316,10 +335,7 @@ const selectInputRow = (state: WriterInputState | undefined): WriterStatusRow | 
             title: '이전 분석을 이어서 진행할 수 없습니다',
             message: state.resumeUnavailable === 'running'
                 ? '진행이 끝나거나 중단된 뒤 이어갈 수 있습니다.'
-                : state.resumeUnavailable === 'nano-unsupported'
-                    ? '이전 분석을 이어가려면 Nano를 지원하는 분석 엔진이 필요합니다. Whisper로 새 분석을 시작할 수 있습니다.'
-                    : '새 분석으로 시작할 수 있습니다.',
-            messageId: state.resumeUnavailable === 'nano-unsupported' ? 'writer-nano-resume-requirement' : undefined,
+                : '새 분석으로 시작할 수 있습니다.',
             actions: [],
         });
     }
@@ -385,9 +401,12 @@ const selectInputRow = (state: WriterInputState | undefined): WriterStatusRow | 
 };
 
 export const selectWriterStatusRow = (input: SelectWriterStatusRowInput): WriterStatusRow => {
+    const inputStatus = selectInputRow(input.input);
+    const nanoResumeBlocked = (input.input?.resumeUnavailable === 'nano-unsupported' || input.input?.resumeUnavailable === 'nano-missing')
+        && (input.readinessState === 'ready' || input.readinessState === 'missing-models');
     const row = input.connection && !input.connection.analysisReady
         ? connectionRow(input.connection)
-        : selectReadinessRow(input) ?? selectInputRow(input.input) ?? (input.connection ? {
+        : (nanoResumeBlocked ? inputStatus : selectReadinessRow(input)) ?? inputStatus ?? (input.connection ? {
             stage: 'ready',
             state: 'ready',
             tone: 'success',

@@ -20,6 +20,7 @@ import {
     AnalysisResumeDraftUnavailableReason,
     getAnalysisResumeDraft,
     getResumeCandidateKey,
+    getResumeDraftKey,
     listAnalysisResumeDrafts,
     listSuppressedResumeCandidateKeys,
     markAnalysisResumeDraftUnavailable,
@@ -158,8 +159,8 @@ const getAnalysisProgressGuidance = (
 ): string | null => {
     if (isTranscriptReady) {
         return includeDiarizationDuringAnalysis
-            ? '대화록은 저장되었습니다. 참석자 구분을 계속 진행합니다. 문제가 생겨도 저장된 대화록은 남습니다.'
-            : '대화록은 저장되었습니다. 이 화면에서 음성 파일이 보관된 경우 참석자 구분과 정리를 실행할 수 있습니다.';
+            ? '대화록을 저장했습니다.'
+            : '대화록을 저장했습니다. 보관된 음성으로 참석자 구분과 정리를 실행할 수 있습니다.';
     }
     if (!durationSeconds || durationSeconds < LONG_MEDIA_NOTICE_SECONDS) return null;
     if (durationSeconds >= VERY_LONG_MEDIA_NOTICE_SECONDS) {
@@ -712,6 +713,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     // Set by 중지 before the analysis stream starts; the run then unwinds without leaving a resume record.
     const analysisPreparationStoppedRef = useRef(false);
     const selectedResumeDraftIdRef = useRef<string | null>(null);
+    const startFreshFileKeyRef = useRef<string | null>(null);
     const queueMeetingMutation = queueAnalysisJobMutation;
     const invalidateFileMetadata = React.useCallback(() => {
         fileMetadataRequestRef.current += 1;
@@ -720,6 +722,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     }, []);
     const clearSelectedFileState = React.useCallback(() => {
         invalidateFileMetadata();
+        startFreshFileKeyRef.current = null;
         setFile(null);
         setStoppedTranscript(null);
         setFileDurationSeconds(null);
@@ -1101,12 +1104,16 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     }, [hasSelectedResumeDraft]);
     const resumeTermsChanged = selectedResumeDraft !== null
         && !sameSttHotwords(submittedKeyTerms, getMeetingKeyTerms(selectedResumeDraft.termGlossaries));
-    const whisperInstalled = modelsPayload?.models.some(model => model.key === 'stt_faster_whisper' && model.installed);
-    const preferredModelInstalled = sttModelChoice === 'cohere-transcribe-2.0-nano' ? nanoModelStatus?.installed : whisperInstalled;
+    const whisperInstalled = Boolean(modelsPayload?.models.some(model => model.key === 'stt_faster_whisper' && model.installed));
+    const nanoInstalled = Boolean(nanoModelStatus?.installed);
     const selectedSttModel = selectedResumeDraft
         ? selectedResumeDraft.sttModel ?? 'faster-whisper-large-v3'
-        : sttModelChoice && preferredModelInstalled ? sttModelChoice
-            : nanoModelStatus?.installed && !whisperInstalled ? 'cohere-transcribe-2.0-nano' : 'faster-whisper-large-v3';
+        : sttModelChoice ?? (nanoInstalled ? 'cohere-transcribe-2.0-nano' : 'faster-whisper-large-v3');
+    const selectedSpeechModelInstalled = selectedSttModel === 'cohere-transcribe-2.0-nano' ? nanoInstalled : whisperInstalled;
+    const canStartWithSelectedModel = ANALYSIS_MODE !== 'real' || selectedSpeechModelInstalled;
+    const nanoResumeNeedsModel = Boolean(selectedResumeDraft && selectedSttModel === 'cohere-transcribe-2.0-nano'
+        && modelsPayload && !isModelStatusInspectionFailure(modelsPayload) && !nanoInstalled);
+    const nanoResumeUnavailable = nanoResumeNeedsModel && !nanoModelStatus;
     const writerInputSnapshot = JSON.stringify([title, date, meetingPurpose, selectedReportTemplateId, selectedSttModel]);
     const selectedResumeDraftActive = selectedResumeDraft?.status === 'active';
 
@@ -1180,7 +1187,9 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         readinessState: selectedReadinessState,
         readinessMessage,
         readinessNoResponse,
-        missingModels: missingRequiredModels,
+        missingModels: selectedSttModel === 'cohere-transcribe-2.0-nano' && nanoInstalled
+            ? missingRequiredModels.filter(model => model.key !== 'stt_faster_whisper')
+            : missingRequiredModels,
         diarizationDuringAnalysis: modelsPayload?.diarization_generate_during_analysis === true,
         diarizationModelMissing,
         gpuUnavailable: selectedSttModel !== 'cohere-transcribe-2.0-nano'
@@ -1193,8 +1202,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             resumeUnavailable: selectedResumeDraftActive ? 'running'
                 : selectedResumeDraft && (selectedResumeDraft.status === 'completed' || selectedResumeDraft.resumeUnavailableReason === 'completed')
                     ? 'completed'
-                    : selectedResumeDraft && selectedSttModel === 'cohere-transcribe-2.0-nano' && modelsPayload && !nanoModelStatus
-                        ? 'nano-unsupported'
+                    : nanoResumeNeedsModel
+                        ? nanoResumeUnavailable ? 'nano-unsupported' : 'nano-missing'
                         : selectedResumeDraftUnavailable ? 'unavailable' : null,
             sameFileRunning: Boolean(matchingActiveDraft) && !isAnalyzing,
             otherAnalysisRunning: analysisStartBlocked,
@@ -1208,7 +1217,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const speechModelSetup = writerStatusRow.actions.some(action => action.kind === 'speech-model');
     const speechDownload = useWriterSpeechModelDownload(speechModelSetup, notifyModelAvailabilityUpdated);
     const reportSpeechDownload = speechModelSetup || speechDownload.pending || speechDownload.status?.active;
-    const speechInstalled = Boolean(whisperInstalled || nanoModelStatus?.installed);
+    const speechInstalled = whisperInstalled || nanoInstalled;
     const summaryModel = modelsPayload?.models?.find(model => model.key === 'llm');
     const setupSummaryModel = summaryModel?.installed ? 'installed'
         : summaryModel?.inventory_checked === true && isOllamaSummaryModel(summaryModel.configured_model) ? 'missing' : 'needs-settings';
@@ -1244,13 +1253,13 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         || selectedResumeDraftUnavailable
         || resumeDraftFileMismatch
         || Boolean(fileDurationLimitError)
+        || !canStartWithSelectedModel
         || selectedReadinessState !== 'ready'
         || (localEngineConnectionRequired && !localEngineAnalysisReady)
         || writerStatusRow.blocksStart
         || analysisStartBlocked;
 
-    const canGuideSpeechDownload = speechModelSetup && !isAnalyzing && !isExtractingAudio;
-    const showStartAction = Boolean(file) && (!writerStatusRow.blocksStart || speechModelSetup);
+    const showStartAction = Boolean(file) && canStartWithSelectedModel && !writerStatusRow.blocksStart;
     useLayoutEffect(() => {
         const focusedStatusFinished = !writerStatusRow.blocksStart && document.activeElement === writerStatusRef.current;
         if (!restoreMovedStatusFocus.current && !focusedStatusFinished) return;
@@ -1332,7 +1341,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         setStatusMessage('분석 환경을 확인하고 있습니다.');
         const check = await waitForBackendReady(analysisAbortControllerRef.current?.signal);
         if (analysisCancelledRef.current) return null;
-        if (usesNano && check.models && !check.models.models.some(model => model.key === 'stt_cohere_nano')) {
+        const modelKey = usesNano ? 'stt_cohere_nano' : 'stt_faster_whisper';
+        if (check.models && !check.models.models.some(model => model.key === modelKey && model.installed)) {
             setStatusMessage('');
             setAnalysisPhase('idle');
             return null;
@@ -1467,8 +1477,9 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const handleStartFreshFromResume = () => {
         if (selectedResumeDraft) {
             suppressResumeCandidateKey(getResumeCandidateKey(selectedResumeDraft, selectedResumeDraft.sttModel));
-            setSttModelChoice(selectedSttModel);
+            startFreshFileKeyRef.current = getResumeDraftKey(selectedResumeDraft);
         }
+        setSttModelChoice(undefined);
         clearResumeSelectionOnly();
         setStatusMessage('');
         showOperationToast('새 분석을 처음부터 시작합니다.');
@@ -1617,6 +1628,9 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         }
         setCompletionNotice(null);
         invalidateFileMetadata();
+        if (startFreshFileKeyRef.current && startFreshFileKeyRef.current !== getResumeDraftKey(toResumeDraftFileKey(selectedFile))) {
+            startFreshFileKeyRef.current = null;
+        }
         const metadataRequestId = fileMetadataRequestRef.current;
         setStoppedTranscript(null);
         setFile(selectedFile);
@@ -1894,12 +1908,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             const modelsReady = await ensureModelsReady(usesNano);
             if (!modelsReady) return;
             if (analysisCancelledRef.current) return;
-            if (usesNano && !modelsReady.models?.models.some(model => model.key === 'stt_cohere_nano' && model.installed)) {
-                throw new Error('설정의 모델에서 Transcribe 2 Nano를 먼저 받아 주세요.');
-            }
-            if (!usesNano && modelsReady.models?.models.some(model => model.key === 'stt_faster_whisper' && !model.installed)) {
-                throw new Error('설정의 모델에서 Whisper를 먼저 받아 주세요.');
-            }
             const supportsHotwords = !usesNano && modelsReady.models?.stt_hotwords_supported === true;
             // 2026-12-07: key terms are a summary reference only. No measured gain from STT hints (synthetic
             // comparison, docs/audio-performance-improvement-log.md) against slower runs and a token limit, so new
@@ -1924,7 +1932,9 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             let analysisJobId: string = initialAnalysisId;
             let resumeRequested = false;
             let resumePayload: ResumeCandidatesPayload | null = null;
-            const currentFileResumeKey = getResumeCandidateKey(toResumeDraftFileKey(file), selectedSttModel);
+            const source = toResumeDraftFileKey(file);
+            const currentFileResumeKey = getResumeCandidateKey(source, selectedSttModel);
+            const startFreshForFile = startFreshFileKeyRef.current === getResumeDraftKey(source);
             const suppressedResumeKeys = new Set(listSuppressedResumeCandidateKeys());
             if (ANALYSIS_MODE === 'real' && file) {
                 try {
@@ -2038,7 +2048,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                     return;
                 }
                 const orderedCandidates = filterPromptableResumeCandidates(allCandidates, {
-                    suppressed: suppressedResumeKeys.has(currentFileResumeKey),
+                    suppressed: startFreshForFile || suppressedResumeKeys.has(currentFileResumeKey),
                 });
                 const availableCandidate = orderedCandidates
                     .find(candidate => canReuseHotwordCandidate(candidate) || canResumeWithDraftHotwords(candidate)) ?? null;
@@ -2147,11 +2157,18 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
 
             if (!response.ok) {
                 const errorInfo = await readApiErrorInfo(response, `서버 응답 오류: ${response.status}`);
+                // The installed engine reports these admission failures as string details before saving the upload.
+                const speechModelRejected = response.status === 409 && (
+                    errorInfo.detail === '설정의 모델에서 Whisper를 먼저 받아 주세요.'
+                    || errorInfo.detail === '설정의 모델에서 Transcribe 2 Nano를 먼저 받아 주세요.'
+                    || errorInfo.detail === '이 분석 엔진에서 Transcribe 2 Nano를 실행할 수 없습니다. Whisper를 선택해 주세요.'
+                );
                 admissionRejected = errorInfo.code === 'duration_limit_exceeded'
                     || errorInfo.code === 'media_duration_unavailable'
                     || errorInfo.code === 'invalid_stt_hotwords'
                     || errorInfo.code === 'analysis_source_active'
-                    || errorInfo.code === 'stt_hotwords_mismatch';
+                    || errorInfo.code === 'stt_hotwords_mismatch'
+                    || speechModelRejected;
                 // Keep legacy string details while also accepting structured backend error codes. A key-term rejection
                 // keeps the engine's own sentence (how far over the budget). Only a draft resumed with its old STT terms can still meet it.
                 const termsSentence = errorInfo.code === 'invalid_stt_hotwords' ? errorInfo.engineMessage : undefined;
@@ -2765,13 +2782,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     // 분석 시작 stays focusable while blocked (aria-disabled); pressing it then moves focus to the status row
     // that says why. Empty required fields alone do not block it.
     const handleStartClick = () => {
-        if (canGuideSpeechDownload) {
-            showOperationToast(speechDownload.pending || speechDownload.status?.active
-                ? '음성 인식 모델을 받는 중입니다. 준비가 끝나면 분석을 시작할 수 있습니다.'
-                : '분석하려면 음성 인식 모델이 필요합니다. 모델 받기를 눌러 주세요.', 'warning');
-            uploadSectionRef.current?.querySelector<HTMLButtonElement>('[data-speech-model-action]')?.focus();
-            return;
-        }
         if (startButtonOperationallyDisabled) {
             if (writerStatusRow.blocksStart) writerStatusRef.current?.focus();
             return;
@@ -3092,7 +3102,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                 onFocus={() => { startActionFocusedRef.current = true; }}
                 onBlur={() => { startActionFocusedRef.current = false; }}
                 onClick={handleStartClick}
-                aria-disabled={(startButtonOperationallyDisabled && !canGuideSpeechDownload) || undefined}
+                aria-disabled={startButtonOperationallyDisabled || undefined}
                 aria-describedby="writer-local-engine-requirement"
                 data-incomplete={missingFields.length > 0 ? 'true' : undefined}
                 data-settings-focus-fallback
@@ -3311,11 +3321,11 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                     </div>
                     </div>
                     <div className="writer-file-support">
-                    {nanoModelStatus && (whisperInstalled || nanoModelStatus.installed || selectedResumeDraft) && (
+                    {!nanoResumeUnavailable && (speechInstalled || (selectedResumeDraft && modelsPayload)) && (
                         <WriterSpeechModelPicker
                             value={selectedSttModel}
-                            whisperInstalled={Boolean(whisperInstalled)}
-                            nanoInstalled={nanoModelStatus.installed}
+                            whisperInstalled={whisperInstalled}
+                            nanoInstalled={nanoInstalled}
                             disabled={isAnalyzing || Boolean(selectedResumeDraft)}
                             onChange={setSttModelChoice}
                             onOpenModelSettings={selectedResumeDraft && !isAnalyzing

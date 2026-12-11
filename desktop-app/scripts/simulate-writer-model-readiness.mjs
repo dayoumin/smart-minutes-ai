@@ -476,11 +476,10 @@ const verifyDesktopDiarizationFallback = async browser => {
     await page.setInputFiles('#meeting-file-input', {
       name: '회의.wav', mimeType: 'audio/wav', buffer: Buffer.from('readiness fixture'),
     });
-    await startButtonOf(page).click();
-    await page.getByText('분석하려면 음성 인식 모델이 필요합니다. 모델 받기를 눌러 주세요.', { exact: true }).waitFor();
-    assert.equal(await rowOf(page).getByRole('button', { name: '음성 인식 모델 받기' }).evaluate(button => button === document.activeElement), true);
-    assert.equal(speech.downloading, false, 'analysis guidance does not start a model download');
-    assert.equal(analysisRequests.length, 0, 'analysis guidance does not submit the file');
+    assert.equal(await startButtonOf(page).count(), 0, 'a selected file cannot start without a speech model');
+    await rowOf(page).getByRole('button', { name: '음성 인식 모델 받기' }).waitFor();
+    assert.equal(speech.downloading, false, 'selecting a file does not start a model download');
+    assert.equal(analysisRequests.length, 0, 'selecting a file does not submit it');
 
     speech.ready = true;
     await refreshModelsOnFocus(page);
@@ -663,7 +662,7 @@ const verifyDesktopStatusRow = async (browser) => {
     await page.clock.runFor(11_000);
     await waitForRowState(page, 'models-missing');
     assert.deepEqual(await readRow(page), {
-      state: 'models-missing', title: '음성 인식 준비', message: '녹음을 글로 바꾸는 파일입니다.', buttons: ['모델 받기'],
+      state: 'models-missing', title: '음성 인식 모델 필요', message: null, buttons: ['모델 받기'],
     });
     await assertDesktopSurfaces();
 
@@ -1079,7 +1078,7 @@ const run = async () => {
     // The direct speech-model action opens model preparation without an unusable analysis action.
     await waitForRowState(page, 'models-missing');
     assert.deepEqual(await readRow(page), {
-      state: 'models-missing', title: '음성 인식 준비', message: '녹음을 글로 바꾸는 파일입니다.', buttons: ['모델 받기'],
+      state: 'models-missing', title: '음성 인식 모델 필요', message: null, buttons: ['모델 받기'],
     });
     const speechModelAction = rowOf(page).getByRole('button', { name: '음성 인식 모델 받기', exact: true });
     assert.equal(await speechModelAction.count(), 1);
@@ -1095,10 +1094,8 @@ const run = async () => {
       buffer: Buffer.from('readiness fixture'),
     });
     assert.equal(await page.getByLabel('회의 제목', { exact: true }).inputValue(), '준비 상태 확인');
-    assert.equal(await isStartBlocked(page), false, 'with a file, analysis start points at the missing speech model');
-    await startButtonOf(page).click();
-    await page.getByText('분석하려면 음성 인식 모델이 필요합니다. 모델 받기를 눌러 주세요.', { exact: true }).waitFor();
-    assert.equal(await speechModelAction.evaluate(button => button === document.activeElement), true);
+    assert.equal(await startButtonOf(page).count(), 0, 'analysis cannot start until a model is installed even with a selected file');
+    await speechModelAction.waitFor();
     assert.equal(state.downloading, false);
     await assertNoOldSurfaces(page);
 

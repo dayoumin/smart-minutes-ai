@@ -996,7 +996,7 @@ const runGeneratedContentPreservationScenario = async (browser, fixtureUpload, s
     if (spec.checkNote) {
       await page.getByRole('button', { name: spec.title, exact: true }).click();
       await page.getByRole('tab', { name: '기록 정리' }).click();
-      await page.getByText('현재 전체 요약은 이전 기준일 수 있습니다.').waitFor({ timeout: 10000 });
+      await page.getByText('전체 요약 후 회의 내용이나 정리 기준이 바뀌었습니다.').waitFor({ timeout: 10000 });
     }
     if (spec.keepEditedTranscript) {
       await page.getByRole('button', { name: spec.title, exact: true }).click();
@@ -1004,7 +1004,7 @@ const runGeneratedContentPreservationScenario = async (browser, fixtureUpload, s
       await page.getByText('사용자가 고친 대화록', { exact: true }).waitFor({ timeout: 10000 });
       await page.getByRole('tab', { name: '기록 정리' }).click();
       await page.getByText('보관할 회의 요약', { exact: true }).waitFor({ timeout: 10000 });
-      assert.equal(await page.getByText('현재 전체 요약은 이전 기준일 수 있습니다.').count(), 0);
+      assert.equal(await page.getByText('전체 요약 후 회의 내용이나 정리 기준이 바뀌었습니다.').count(), 0);
     }
     console.log(`ok - ${spec.label}`);
   } finally {
@@ -1967,7 +1967,7 @@ const runSuppressedActiveCandidateBlocksFreshStartScenario = async (browser, fix
   }
 };
 
-const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, unsupportedNano = false) => {
+const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, nanoAvailability = 'installed') => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 960 } });
   const page = await context.newPage();
   const appDialogs = await installAppDialogs(page);
@@ -1993,7 +1993,7 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, unsup
     stage: 'cancelled',
     lastMessage: 'Transcribing chunk 2/4...',
     lastProgress: 50,
-    ...(unsupportedNano ? { sttModel: 'cohere-transcribe-2.0-nano' } : {}),
+    ...(nanoAvailability === 'installed' ? {} : { sttModel: 'cohere-transcribe-2.0-nano' }),
   };
 
   await context.addInitScript(value => {
@@ -2006,6 +2006,24 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, unsup
   });
 
   await installBaseRoutes(page);
+  if (nanoAvailability === 'installed') {
+    await page.route('**/api/models/status', route => route.fulfill({ json: {
+      ready: true,
+      nano_stt_ready: true,
+      models: [
+        { key: 'stt_faster_whisper', installed: true, required: true },
+        { key: 'stt_cohere_nano', installed: true, required: false },
+      ],
+    } }));
+  } else if (nanoAvailability === 'missing') {
+    await page.route('**/api/models/status', route => route.fulfill({ json: {
+      ready: false,
+      models: [
+        { key: 'stt_faster_whisper', installed: false, required: true, downloadable: true },
+        { key: 'stt_cohere_nano', installed: false, required: false, downloadable: true },
+      ],
+    } }));
+  }
   await page.route('**/api/analyze/draft-statuses', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -2025,13 +2043,13 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, unsup
       }],
     }),
   }));
-  await page.route('**/api/analyze/resume-candidates', route => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify(unsupportedNano ? { recommended_job_id: null, candidates: [] } : {
-      recommended_job_id: 'fresh-choice-draft-job',
+  await page.route('**/api/analyze/resume-candidates', route => {
+    const nanoRequested = route.request().postDataJSON()?.stt_model === 'cohere-transcribe-2.0-nano';
+    const jobId = nanoRequested ? 'other-nano-draft-job' : 'fresh-choice-draft-job';
+    return route.fulfill({ json: nanoAvailability !== 'installed' ? { recommended_job_id: null, candidates: [] } : {
+      recommended_job_id: jobId,
       candidates: [{
-        job_id: 'fresh-choice-draft-job',
+        job_id: jobId,
         stage: 'transcribing',
         updated_at: '2026-05-14T10:15:00.000Z',
         resume_supported: true,
@@ -2044,8 +2062,8 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, unsup
           status: 'cancelled',
         },
       }],
-    }),
-  }));
+    } });
+  });
   await page.route('**/api/analyze', async route => {
     const postData = await route.request().postDataBuffer();
     analyzeRequestSnapshot = postData.toString('utf-8');
@@ -2072,8 +2090,25 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, unsup
     await page.locator('.sidebar-resume-draft-button').filter({ hasText: '새 분석 선택 회의' }).click();
     await page.getByRole('heading', { name: '이어하기' }).waitFor({ timeout: 10000 });
     await page.setInputFiles('#meeting-file-input', fixtureUpload.path);
-    if (unsupportedNano) {
-      await page.getByText(/Nano를 지원하는 분석 엔진이 필요합니다/).waitFor();
+    if (nanoAvailability === 'installed') {
+      await page.locator('.writer-model-picker').getByText('Whisper large-v3', { exact: true }).waitFor();
+      assert.equal(await page.getByRole('combobox', { name: '음성 인식 모델' }).count(), 0);
+    }
+    if (nanoAvailability === 'missing') {
+      await page.getByText('Transcribe 2 Nano · 미설치', { exact: true }).waitFor();
+      await page.getByRole('button', { name: '모델 설정', exact: true }).waitFor();
+      assert.equal(await page.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).count(), 0);
+      assert.equal(await page.getByRole('button', { name: '이어하기', exact: true }).count(), 0);
+      await page.getByRole('button', { name: '새 분석', exact: true }).click();
+      await page.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).waitFor();
+      assert.equal(await page.getByRole('button', { name: '분석 시작', exact: true }).count(), 0);
+      assert.equal(analyzeRequestSnapshot, null);
+      console.log('ok - a Nano draft offers Nano settings before the fresh-analysis model download');
+      return;
+    }
+    if (nanoAvailability === 'unsupported') {
+      await page.getByText('이 기록은 Nano로만 이어갈 수 있습니다', { exact: true }).waitFor();
+      await page.getByText('새 분석에서 모델을 바꿀 수 있습니다.', { exact: true }).waitFor();
       assert.equal(await page.getByRole('button', { name: '이어하기', exact: true }).count(), 0);
       assert.equal(analyzeRequestSnapshot, null);
       assert.ok(await page.evaluate(id => JSON.parse(localStorage.getItem('analysisResumeDrafts') || '[]')
@@ -2081,16 +2116,20 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, unsup
     }
     await page.getByRole('button', { name: '새 분석', exact: true }).click();
     await page.getByRole('heading', { name: '새 회의록' }).waitFor({ timeout: 10000 });
+    if (nanoAvailability === 'installed') {
+      assert.equal(await page.getByRole('combobox', { name: '음성 인식 모델' }).inputValue(), 'cohere-transcribe-2.0-nano');
+    }
     await page.getByRole('button', { name: '분석 시작' }).click();
     await completedAnalysis(page).waitFor({ timeout: 10000 });
     await page.locator('.meeting-detail-shell').waitFor({ timeout: 10000 });
     assert.equal(await page.locator('.writer-panel .writer-action-row').count(), 0, 'the completed meeting detail replaces the writer controls');
     assert.equal(await page.getByRole('button', { name: '결과 보기', exact: true }).count(), 0, 'completion already shows the detail');
     assert.equal(dialogShown, false);
-    assert.doesNotMatch(analyzeRequestSnapshot ?? '', /name="job_id"\r\n\r\nfresh-choice-draft-job/);
+    assert.doesNotMatch(analyzeRequestSnapshot ?? '', /name="job_id"\r\n\r\n(?:fresh-choice-draft-job|other-nano-draft-job)/);
     assert.doesNotMatch(analyzeRequestSnapshot ?? '', /이전 참석자 이름|이전 분석 전용 용어/, 'starting fresh does not silently reuse the old draft context');
     assert.match(analyzeRequestSnapshot ?? '', /name="resume_requested"\r\n\r\nfalse/);
-    if (unsupportedNano) assert.doesNotMatch(analyzeRequestSnapshot ?? '', /name="stt_model"/);
+    if (nanoAvailability === 'installed') assert.match(analyzeRequestSnapshot ?? '', /name="stt_model"\r\n\r\ncohere-transcribe-2\.0-nano/);
+    if (nanoAvailability === 'unsupported') assert.doesNotMatch(analyzeRequestSnapshot ?? '', /name="stt_model"/);
     await page.getByRole('tab', { name: '대화록' }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('tab', { name: '대화록' }).getAttribute('aria-selected'), 'true');
     await page.getByText('후속 회의를 시작합니다.', { exact: true }).waitFor({ timeout: 10000 });
@@ -3091,7 +3130,8 @@ const run = async () => {
       runSuppressedActiveCandidateBlocksFreshStartScenario(browser, fixture, true)
     )],
     ['selected-resume-fresh-start', runSelectedResumeFreshStartScenario],
-    ['unsupported-nano-resume', (browser, fixture) => runSelectedResumeFreshStartScenario(browser, fixture, true)],
+    ['unsupported-nano-resume', (browser, fixture) => runSelectedResumeFreshStartScenario(browser, fixture, 'unsupported')],
+    ['missing-nano-resume', (browser, fixture) => runSelectedResumeFreshStartScenario(browser, fixture, 'missing')],
     ['active-draft-delete-after-backend-error', runActiveDraftDeleteAfterBackendErrorScenario],
     ['local-only-delete-retries-pending-cleanup', runLocalOnlyDeleteRetriesPendingCleanupScenario],
     ['delete-server-error-keeps-draft', runDeleteServerErrorKeepsDraftScenario],

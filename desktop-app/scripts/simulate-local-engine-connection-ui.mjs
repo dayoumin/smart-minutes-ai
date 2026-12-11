@@ -134,9 +134,11 @@ const captureWhisperFirstVisit = async (page, action, modelState) => {
   try {
     for (const viewport of [originalViewport, { width: 860, height: 720 }]) {
       await page.setViewportSize(viewport);
+      if (viewport !== originalViewport) await action.scrollIntoViewIfNeeded();
       const bounds = await action.boundingBox();
-      assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= viewport.height,
-        `the first action fits the initial viewport with the Whisper model ${modelState} at ${viewport.width}px`);
+      assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= viewport.width
+        && bounds.y >= 0 && bounds.y + bounds.height <= viewport.height,
+      `the first action is fully visible with the Whisper model ${modelState} at ${viewport.width}px`);
       assert.equal(await action.evaluate(element => getComputedStyle(
         element.closest('.writer-action-row-model-setup, .file-drop-zone') ?? element,
       ).backgroundColor), 'rgb(255, 255, 255)', 'model setup and file selection use the same white surface');
@@ -342,7 +344,7 @@ const verifySummaryReadinessAfterPairing = async browser => {
       }
       authenticatedModelRequests += 1;
       return json({
-        ready: true, models: [], errors: [], summary_ready: false,
+        ready: true, models: [{ key: 'stt_faster_whisper', installed: true, required: true }], errors: [], summary_ready: false,
         summary_message: '요약 프로그램이 중지되어 모델 상태를 확인하지 못했습니다.',
         ollama_connection: { status: 'managed_stopped', can_auto_start: true, managed_runtime_available: true },
       });
@@ -482,9 +484,9 @@ const verifyMissingModelsAfterPairing = async browser => {
     await action.waitFor();
     const firstLiveRegion = await statusOf(page).elementHandle();
     assert.equal(await rowState(page), 'models-missing');
-    await upload.getByText('음성 인식 준비', { exact: true }).waitFor();
+    await upload.getByText('음성 인식 모델 필요', { exact: true }).waitFor();
     assert.equal(await whisperSetupAction(page).count(), 1, 'there is one setup action');
-    assert.equal(await picker.isVisible(), false, 'the setup action takes the file picker position');
+    await picker.waitFor();
     assert.equal(await page.getByText('분석 준비 완료', { exact: true }).count(), 0, 'connected is not ready while a required model is missing');
     assert.equal(await rail.getByRole('button', { name: '문제해결', exact: true }).count(), 0, 'the specific action replaces generic recovery');
     const start = rail.getByRole('button', { name: '분석 시작', exact: true });
@@ -541,18 +543,16 @@ const verifyMissingModelsAfterPairing = async browser => {
     assert.equal(stopRequests, 2);
     assert.equal(await start.count(), 0, 'readiness alone does not expose start before selecting a file');
 
-    // A new settings check can discover a missing model while focus is still on the file picker.
+    // A model can disappear while the file picker is still available and focused.
     modelInstalled = false;
     await page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
     await action.waitFor();
-    await page.waitForFunction(() => document.activeElement?.hasAttribute('data-speech-model-action'));
-    assert.equal(await picker.isVisible(), false);
+    assert.equal(await picker.evaluate(node => node === document.activeElement), true);
+    await page.setInputFiles('#meeting-file-input', { name: 'prepared.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('model readiness fixture') });
+    await page.getByText('prepared.mp3', { exact: true }).waitFor();
+    assert.equal(await start.count(), 0, 'selecting a file still cannot start analysis without a speech model');
     modelInstalled = true;
     await expectQuietReady(page);
-    await picker.waitFor();
-    await page.waitForFunction(() => document.activeElement?.id === 'meeting-file-drop');
-
-    await page.setInputFiles('#meeting-file-input', { name: 'prepared.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('model readiness fixture') });
     await start.waitFor({ state: 'visible' });
     assert.equal(await isAriaDisabled(start), false, 'a completed model installation is detected without a retry or focus event');
     assert.deepEqual(errors, []);
@@ -620,7 +620,7 @@ const verifyReadinessNoResponse = async browser => {
     if (path === '/api/health') return json({ ok: true });
     if (path === '/api/models/status' && engine === 'models-failing') return json({ detail: 'model status failed' }, 503);
     if (path === '/api/models/status') return route.request().headers().authorization === `Bearer ${grant.session_token}`
-      ? json({ ready: true, models: [], errors: [] }) : json({}, 401);
+      ? json({ ready: true, models: [{ key: 'stt_faster_whisper', installed: true, required: true }], errors: [] }) : json({}, 401);
     return json({}, 404);
   });
   const rail = statusRowOf(page);

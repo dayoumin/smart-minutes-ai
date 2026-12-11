@@ -30,11 +30,26 @@ export const WhisperOnly: Story = {
 
 export const BothInstalled: Story = {
     name: '두 모델 준비됨',
-    args: { nanoInstalled: true },
+    args: { value: 'cohere-transcribe-2.0-nano', nanoInstalled: true },
     play: async ({ args, canvasElement }) => {
         const canvas = within(canvasElement);
-        await userEvent.selectOptions(canvas.getByRole('combobox', { name: '음성 인식 모델' }), 'cohere-transcribe-2.0-nano');
-        await expect(args.onChange).toHaveBeenCalledWith('cohere-transcribe-2.0-nano');
+        const select = canvas.getByRole('combobox', { name: '음성 인식 모델' });
+        await expect(select).toHaveValue('cohere-transcribe-2.0-nano');
+        await userEvent.selectOptions(select, 'faster-whisper-large-v3');
+        await expect(args.onChange).toHaveBeenCalledWith('faster-whisper-large-v3');
+    },
+};
+
+export const SelectedModelUnavailable: Story = {
+    name: '선택한 모델 제거됨',
+    args: { value: 'cohere-transcribe-2.0-nano' },
+    play: async ({ args, canvasElement }) => {
+        const canvas = within(canvasElement);
+        const select = canvas.getByRole('combobox', { name: '음성 인식 모델' });
+        await expect(select).toHaveValue('');
+        await expect(canvas.queryByRole('option', { name: 'Transcribe 2 Nano' })).not.toBeInTheDocument();
+        await userEvent.selectOptions(select, 'faster-whisper-large-v3');
+        await expect(args.onChange).toHaveBeenCalledWith('faster-whisper-large-v3');
     },
 };
 

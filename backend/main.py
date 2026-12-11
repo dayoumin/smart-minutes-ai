@@ -88,6 +88,7 @@ from model_manager import (
     resolve_diarization_model_path,
     resolve_model_path,
 )
+from pipeline.transcribe_nano import nano_runtime_available
 from ollama_catalog import (
     CatalogSelectionError, CatalogUnavailableError, search_summary_models, verify_summary_catalog_model,
 )
@@ -1562,6 +1563,8 @@ def _run_model_download(model_key: str) -> None:
 
 def _start_model_download(model_key: str) -> dict:
     model_key = _validate_downloadable_model_key(model_key)
+    if model_key == NANO_STT_KEY:
+        _require_nano_runtime()
     spec = get_model_spec(model_key)
     target_path = resolve_model_path(BASE_DIR, spec)
 
@@ -6806,10 +6809,17 @@ def _validate_analysis_stt_model(value: object) -> str:
     return value
 
 
+def _require_nano_runtime() -> None:
+    if not nano_runtime_available():
+        raise HTTPException(409, detail="이 분석 엔진에서 Transcribe 2 Nano를 실행할 수 없습니다. Whisper를 선택해 주세요.")
+
+
 def _prepare_nano_analysis_config(config: dict, *, require_installed: bool = False) -> None:
     spec = get_model_spec(NANO_STT_KEY)
-    if require_installed and not model_exists(BASE_DIR, spec):
-        raise HTTPException(409, detail="설정의 모델에서 Transcribe 2 Nano를 먼저 받아 주세요.")
+    if require_installed:
+        _require_nano_runtime()
+        if not model_exists(BASE_DIR, spec):
+            raise HTTPException(409, detail="설정의 모델에서 Transcribe 2 Nano를 먼저 받아 주세요.")
     config.setdefault("stt", {})["selected_model"] = NANO_STT_MODEL
     # The shipped Whisper CUDA runtime does not imply a CUDA-enabled PyTorch build.
     config["stt"]["device"] = "cpu"
@@ -6824,6 +6834,7 @@ async def analyze_resume_candidates(payload: dict = Body(...)) -> dict:
 
     config = load_config()
     if _validate_analysis_stt_model(payload.get("stt_model")) == NANO_STT_MODEL:
+        _require_nano_runtime()
         _prepare_nano_analysis_config(config)
     has_hotwords = "stt_hotwords" in payload
     hotwords = _parse_analysis_hotwords(payload.get("stt_hotwords", []))
@@ -6853,7 +6864,8 @@ async def analyze_draft_statuses(payload: dict = Body(...)) -> dict:
     temp_dir = resolve_config_path(config["paths"]["temp_dir"])
     drafts: list[dict] = []
     nano_fingerprint = None
-    if payload.get("check_nano_resume") is True and model_exists(BASE_DIR, get_model_spec(NANO_STT_KEY)):
+    if (payload.get("check_nano_resume") is True and nano_runtime_available()
+            and model_exists(BASE_DIR, get_model_spec(NANO_STT_KEY))):
         nano_config = copy.deepcopy(config)
         _prepare_nano_analysis_config(nano_config)
         nano_fingerprint = _analysis_config_fingerprint(nano_config)

@@ -1967,7 +1967,7 @@ const runSuppressedActiveCandidateBlocksFreshStartScenario = async (browser, fix
   }
 };
 
-const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload) => {
+const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, unsupportedNano = false) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 960 } });
   const page = await context.newPage();
   const appDialogs = await installAppDialogs(page);
@@ -1993,6 +1993,7 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload) => {
     stage: 'cancelled',
     lastMessage: 'Transcribing chunk 2/4...',
     lastProgress: 50,
+    ...(unsupportedNano ? { sttModel: 'cohere-transcribe-2.0-nano' } : {}),
   };
 
   await context.addInitScript(value => {
@@ -2027,7 +2028,7 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload) => {
   await page.route('**/api/analyze/resume-candidates', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
-    body: JSON.stringify({
+    body: JSON.stringify(unsupportedNano ? { recommended_job_id: null, candidates: [] } : {
       recommended_job_id: 'fresh-choice-draft-job',
       candidates: [{
         job_id: 'fresh-choice-draft-job',
@@ -2071,6 +2072,13 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload) => {
     await page.locator('.sidebar-resume-draft-button').filter({ hasText: '새 분석 선택 회의' }).click();
     await page.getByRole('heading', { name: '이어하기' }).waitFor({ timeout: 10000 });
     await page.setInputFiles('#meeting-file-input', fixtureUpload.path);
+    if (unsupportedNano) {
+      await page.getByText(/Nano를 지원하는 분석 엔진이 필요합니다/).waitFor();
+      assert.equal(await page.getByRole('button', { name: '이어하기', exact: true }).count(), 0);
+      assert.equal(analyzeRequestSnapshot, null);
+      assert.ok(await page.evaluate(id => JSON.parse(localStorage.getItem('analysisResumeDrafts') || '[]')
+        .some(draft => draft.jobId === id), draft.jobId));
+    }
     await page.getByRole('button', { name: '새 분석', exact: true }).click();
     await page.getByRole('heading', { name: '새 회의록' }).waitFor({ timeout: 10000 });
     await page.getByRole('button', { name: '분석 시작' }).click();
@@ -2082,6 +2090,7 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload) => {
     assert.doesNotMatch(analyzeRequestSnapshot ?? '', /name="job_id"\r\n\r\nfresh-choice-draft-job/);
     assert.doesNotMatch(analyzeRequestSnapshot ?? '', /이전 참석자 이름|이전 분석 전용 용어/, 'starting fresh does not silently reuse the old draft context');
     assert.match(analyzeRequestSnapshot ?? '', /name="resume_requested"\r\n\r\nfalse/);
+    if (unsupportedNano) assert.doesNotMatch(analyzeRequestSnapshot ?? '', /name="stt_model"/);
     await page.getByRole('tab', { name: '대화록' }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('tab', { name: '대화록' }).getAttribute('aria-selected'), 'true');
     await page.getByText('후속 회의를 시작합니다.', { exact: true }).waitFor({ timeout: 10000 });
@@ -3082,6 +3091,7 @@ const run = async () => {
       runSuppressedActiveCandidateBlocksFreshStartScenario(browser, fixture, true)
     )],
     ['selected-resume-fresh-start', runSelectedResumeFreshStartScenario],
+    ['unsupported-nano-resume', (browser, fixture) => runSelectedResumeFreshStartScenario(browser, fixture, true)],
     ['active-draft-delete-after-backend-error', runActiveDraftDeleteAfterBackendErrorScenario],
     ['local-only-delete-retries-pending-cleanup', runLocalOnlyDeleteRetriesPendingCleanupScenario],
     ['delete-server-error-keeps-draft', runDeleteServerErrorKeepsDraftScenario],

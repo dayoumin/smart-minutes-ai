@@ -2119,6 +2119,46 @@ class AnalyzeApiTest(unittest.TestCase):
                 self.assertFalse(response.json()["ready"])
                 self.assertEqual(response.json()["nano_stt_ready"], diarization_installed)
 
+    def test_nano_runtime_support_gates_model_inventory(self) -> None:
+        for supported in (True, False):
+            with (
+                self.subTest(supported=supported),
+                patch.object(model_manager, "nano_runtime_available", return_value=supported),
+                patch.object(model_manager, "model_exists", return_value=True),
+                patch.object(model_manager, "resolve_diarization_model_path", return_value="fixture"),
+                patch.object(main, "get_stt_device_status", return_value={"gpu_usable": False}),
+                patch.object(main, "_ollama_connection_status", return_value={"status": "missing"}),
+            ):
+                response = self.client.get("/api/models/status")
+                self.assertEqual(response.status_code, 200, response.text)
+                status = response.json()
+                models = {entry["key"]: entry for entry in status["models"]}
+                self.assertEqual(status["nano_stt_ready"], supported)
+                self.assertEqual(main.NANO_STT_KEY in models, supported)
+                self.assertTrue(models["stt_faster_whisper"]["installed"])
+                self.assertTrue(models["stt_faster_whisper"]["downloadable"])
+
+    def test_unsupported_nano_rejects_download_and_analysis_before_writing(self) -> None:
+        with (
+            patch.object(main, "nano_runtime_available", return_value=False),
+            patch.object(main, "model_exists", return_value=True),
+            patch.object(main, "_discard_abandoned_model_downloads") as cleanup,
+            patch.object(main, "save_analysis_upload") as save,
+        ):
+            download = self.client.post("/api/models/download", json={"key": main.NANO_STT_KEY})
+            analysis = self.client.post("/api/analyze", data={"title": "Nano test", "date": "2026-12-10",
+                                        "stt_model": main.NANO_STT_MODEL},
+                                        files={"file": ("fixture.wav", _pcm_wav_fixture(), "audio/wav")})
+            resume = self.client.post("/api/analyze/resume-candidates", json={
+                "source_filename": "fixture.wav", "stt_model": main.NANO_STT_MODEL,
+            })
+
+        for response in (download, analysis, resume):
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertIn("Whisper", response.json()["detail"])
+        cleanup.assert_not_called()
+        save.assert_not_called()
+
     def test_nano_only_inventory_preserves_legacy_whisper_contract(self) -> None:
         inventory = {"models": [
             {"key": "stt_faster_whisper", "installed": False},
@@ -2148,6 +2188,7 @@ class AnalyzeApiTest(unittest.TestCase):
         fingerprint = main._analysis_config_fingerprint(nano_config)
         with (
             patch.object(main, "load_config", return_value=config),
+            patch.object(main, "nano_runtime_available", return_value=True),
             patch.object(main, "model_exists", return_value=True),
             patch.object(main, "_load_job_state", side_effect=[
                 {"config_fingerprint": fingerprint}, {"config_fingerprint": "from-different-settings"},
@@ -2471,6 +2512,7 @@ class AnalyzeApiTest(unittest.TestCase):
             key = main.NANO_STT_KEY
             with (
                 patch.dict(main.MODEL_DOWNLOAD_STATUS, clear=True),
+                patch.object(main, "nano_runtime_available", return_value=True),
                 patch.object(main, "resolve_model_path", return_value=str(target)),
                 patch.object(main, "model_exists", return_value=False),
                 patch.object(main, "_model_download_preflight", side_effect=preflight),
@@ -4574,11 +4616,16 @@ class AnalyzeApiTest(unittest.TestCase):
             main._analysis_compatible_config_fingerprints(nano)))
 
     def test_nano_requested_without_model_rejects_before_upload(self) -> None:
-        with patch.object(main, "model_exists", return_value=False), patch.object(main, "save_analysis_upload") as save:
+        with (
+            patch.object(main, "nano_runtime_available", return_value=True),
+            patch.object(main, "model_exists", return_value=False),
+            patch.object(main, "save_analysis_upload") as save,
+        ):
             result = self.client.post("/api/analyze", data={"title": "Nano test", "date": "2026-12-10",
                                       "stt_model": main.NANO_STT_MODEL},
                                       files={"file": ("fixture.wav", _pcm_wav_fixture(), "audio/wav")})
         self.assertEqual(result.status_code, 409, result.text)
+        self.assertIn("먼저 받아 주세요", result.json()["detail"])
         save.assert_not_called()
 
     def test_analysis_config_fingerprint_ignores_summary_and_diarization_execution_policy(self) -> None:

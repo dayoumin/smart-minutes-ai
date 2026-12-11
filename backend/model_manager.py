@@ -20,6 +20,7 @@ from ollama_utils import (
     ollama_executable_available,
     probe_ollama_server,
 )
+from pipeline.transcribe_nano import nano_runtime_available
 
 
 def normalize_windows_path(path: str) -> str:
@@ -342,6 +343,8 @@ def _summary_model_status(base_dir: str, config: Optional[dict], *, start_ollama
 def get_model_status(base_dir: str, config: Optional[dict] = None, *, start_ollama: bool = True) -> Dict:
     models = []
     for spec in MODEL_SPECS:
+        if spec.key == NANO_STT_KEY and not nano_runtime_available():
+            continue
         if spec.key == "diarization":
             diarization_path = resolve_diarization_model_path(base_dir, config)
             installed = diarization_path is not None

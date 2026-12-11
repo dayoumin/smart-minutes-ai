@@ -74,7 +74,7 @@ export interface WriterInputState {
      * The selected resume draft cannot continue: its run is still going elsewhere, it already finished
      * (its result is a saved meeting), or nothing is left to reuse.
      */
-    resumeUnavailable?: 'running' | 'completed' | 'unavailable' | null;
+    resumeUnavailable?: 'running' | 'completed' | 'nano-unsupported' | 'unavailable' | null;
     /** The chosen file is already being analyzed by another run. */
     sameFileRunning?: boolean;
     /** Another run, or a cancelled one still being cleaned up, holds the engine. */
@@ -316,7 +316,10 @@ const selectInputRow = (state: WriterInputState | undefined): WriterStatusRow | 
             title: '이전 분석을 이어서 진행할 수 없습니다',
             message: state.resumeUnavailable === 'running'
                 ? '진행이 끝나거나 중단된 뒤 이어갈 수 있습니다.'
-                : '새 분석으로 시작할 수 있습니다.',
+                : state.resumeUnavailable === 'nano-unsupported'
+                    ? '이전 분석을 이어가려면 Nano를 지원하는 분석 엔진이 필요합니다. Whisper로 새 분석을 시작할 수 있습니다.'
+                    : '새 분석으로 시작할 수 있습니다.',
+            messageId: state.resumeUnavailable === 'nano-unsupported' ? 'writer-nano-resume-requirement' : undefined,
             actions: [],
         });
     }

@@ -1193,7 +1193,9 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             resumeUnavailable: selectedResumeDraftActive ? 'running'
                 : selectedResumeDraft && (selectedResumeDraft.status === 'completed' || selectedResumeDraft.resumeUnavailableReason === 'completed')
                     ? 'completed'
-                    : selectedResumeDraftUnavailable ? 'unavailable' : null,
+                    : selectedResumeDraft && selectedSttModel === 'cohere-transcribe-2.0-nano' && modelsPayload && !nanoModelStatus
+                        ? 'nano-unsupported'
+                        : selectedResumeDraftUnavailable ? 'unavailable' : null,
             sameFileRunning: Boolean(matchingActiveDraft) && !isAnalyzing,
             otherAnalysisRunning: analysisStartBlocked,
             fileTooLong: Boolean(fileDurationLimitError),
@@ -1330,6 +1332,11 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         setStatusMessage('분석 환경을 확인하고 있습니다.');
         const check = await waitForBackendReady(analysisAbortControllerRef.current?.signal);
         if (analysisCancelledRef.current) return null;
+        if (usesNano && check.models && !check.models.models.some(model => model.key === 'stt_cohere_nano')) {
+            setStatusMessage('');
+            setAnalysisPhase('idle');
+            return null;
+        }
         if (check.state === 'ready') return check;
         if (usesNano && check.state === 'missing-models' && check.models?.nano_stt_ready) return check;
 

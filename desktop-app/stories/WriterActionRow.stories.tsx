@@ -9,6 +9,7 @@ import type { ModelDownloadStatus } from '../src/modelDownload';
 
 interface WriterActionPreviewProps {
     speechModelInstalled: boolean;
+    nanoResumeUnsupported?: boolean;
     missingRequired?: string[];
     onAction: (action: WriterStatusAction) => void;
     connection?: LocalEngineConnectionViewModel;
@@ -17,7 +18,7 @@ interface WriterActionPreviewProps {
     speechStatus?: ModelDownloadStatus;
 }
 
-function WriterActionPreview({ speechModelInstalled, missingRequired, onAction, connection, installerUrl, updateUrl, speechStatus }: WriterActionPreviewProps) {
+function WriterActionPreview({ speechModelInstalled, nanoResumeUnsupported, missingRequired, onAction, connection, installerUrl, updateUrl, speechStatus }: WriterActionPreviewProps) {
     const statusRef = useRef<HTMLDivElement>(null);
     const row = selectWriterStatusRow({
         connection: connection ?? null,
@@ -31,7 +32,7 @@ function WriterActionPreview({ speechModelInstalled, missingRequired, onAction, 
         diarizationDuringAnalysis: false,
         gpuUnavailable: false,
         installerAvailable: Boolean(installerUrl),
-        input: { missingRequired },
+        input: { missingRequired, resumeUnavailable: nanoResumeUnsupported ? 'nano-unsupported' : undefined },
     });
     return <div className="writer-upload-main max-w-xl"><div className={row.stage === 'connection' ? 'writer-file-panel' : undefined}>
         <WriterActionRow row={row} statusRef={statusRef} onAction={onAction} installerUrl={installerUrl} updateUrl={updateUrl}
@@ -62,6 +63,16 @@ export const Ready: Story = {
     args: { speechModelInstalled: true },
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
+        await expect(canvas.queryByRole('button', { name: '음성 인식 모델 받기' })).not.toBeInTheDocument();
+    },
+};
+
+export const UnsupportedNanoResume: Story = {
+    name: 'Nano를 지원하지 않는 엔진의 이어하기',
+    args: { speechModelInstalled: true, nanoResumeUnsupported: true },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByText(/Nano를 지원하는 분석 엔진이 필요합니다/)).toBeVisible();
         await expect(canvas.queryByRole('button', { name: '음성 인식 모델 받기' })).not.toBeInTheDocument();
     },
 };

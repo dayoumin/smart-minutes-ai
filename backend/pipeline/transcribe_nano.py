@@ -1,6 +1,26 @@
 """Local Transcribe 2 Nano inference for bounded chunks of 16 kHz audio."""
 
 import math
+from functools import lru_cache
+from importlib.machinery import PathFinder
+from importlib.util import find_spec
+
+
+@lru_cache(maxsize=1)
+def nano_runtime_available() -> bool:
+    """Check the local runtime without loading any transcription weights."""
+    try:
+        if find_spec("torch") is None or find_spec("soundfile") is None:
+            return False
+        transformers = find_spec("transformers")
+        if transformers is None or transformers.submodule_search_locations is None:
+            return False
+        # Probing a dotted name via importlib.util would import its parent packages.
+        models = PathFinder.find_spec("transformers.models", transformers.submodule_search_locations)
+        return bool(models and models.submodule_search_locations is not None
+                    and PathFinder.find_spec("transformers.models.cohere_asr_v2", models.submodule_search_locations))
+    except (AttributeError, ImportError, OSError, RuntimeError, ValueError):
+        return False
 
 
 def nano_transcriber(model_path: str, language: str):

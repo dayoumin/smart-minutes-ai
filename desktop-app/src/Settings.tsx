@@ -10,7 +10,7 @@ import {
 import { getApiBase, getDesktopActionHeaders, isTauriRuntime, openExternalUrl, restartDesktopBackend } from './apiBase';
 import { localEngineClient, toLocalEngineApiPath } from './localEngineClient';
 import { requestFiniteEngineJson } from './localEngineClientCore';
-import { readApiErrorMessage, toUserFacingError } from './apiError';
+import { readApiErrorMessage } from './apiError';
 import { LocalEngineConnectionHelp } from './LocalEngineConnectionHelp';
 import { MeetingCleanupPanel } from './MeetingCleanupPanel';
 import { OllamaModelSearch } from './OllamaModelSearch';
@@ -119,6 +119,42 @@ interface SettingsPayload {
         auto_save_audio_copy?: boolean;
     };
 }
+
+const readGeneralSettings = (settings: SettingsPayload) => ({
+    diarizationDuringAnalysis: settings.diarization?.generate_during_analysis ?? false,
+    sttDevice: settings.stt?.device === 'cuda' ? 'cuda' as const : 'cpu' as const,
+    normalizeAudio: settings.preprocessing?.enabled !== false && Boolean(settings.preprocessing?.normalize_audio),
+    preserveExtractedAudio: settings.privacy?.preserve_extracted_audio ?? true,
+    autoSaveHwpxCopy: settings.privacy?.auto_save_hwpx_copy ?? false,
+    autoSaveAudioCopy: settings.privacy?.preserve_extracted_audio !== false && Boolean(settings.privacy?.auto_save_audio_copy),
+});
+type GeneralSettings = ReturnType<typeof readGeneralSettings>;
+const blocksNormalization = (settings?: SettingsPayload | null) => settings?.preprocessing?.enabled === false
+    && (settings.preprocessing.noise_gate || settings.preprocessing.trim_silence || settings.preprocessing.denoise);
+const normalizationBlockedMessage = '다른 음성 보정 설정이 있어 켜지 못했습니다. 문의해 주세요.';
+const generalSettingNames = {
+    diarizationDuringAnalysis: '참석자 구분 실행', sttDevice: '분석 장치', normalizeAudio: '음량 자동 보정',
+    preserveExtractedAudio: '음성 재생 파일 보관', autoSaveHwpxCopy: '회의 요약 HWPX 자동 저장', autoSaveAudioCopy: '음성 파일 자동 저장',
+} satisfies Record<keyof GeneralSettings, string>;
+const changedGeneralSettings = (saved: GeneralSettings, wanted: Partial<GeneralSettings>): Partial<GeneralSettings> =>
+    Object.fromEntries((Object.keys(wanted) as (keyof GeneralSettings)[])
+        .filter(key => wanted[key] !== saved[key]).map(key => [key, wanted[key]]));
+const generalSettingsPatch = (changes: Partial<GeneralSettings>): SettingsPayload => {
+    const patch: SettingsPayload = {};
+    if (changes.normalizeAudio !== undefined) {
+        patch.preprocessing = { normalize_audio: changes.normalizeAudio, ...(changes.normalizeAudio && { enabled: true }) };
+    }
+    if (changes.sttDevice !== undefined) patch.stt = { device: changes.sttDevice };
+    if (changes.diarizationDuringAnalysis !== undefined) patch.diarization = { generate_during_analysis: changes.diarizationDuringAnalysis };
+    const privacy: SettingsPayload['privacy'] = {};
+    if (changes.preserveExtractedAudio !== undefined) privacy.preserve_extracted_audio = changes.preserveExtractedAudio;
+    if (changes.autoSaveHwpxCopy !== undefined) privacy.auto_save_hwpx_copy = changes.autoSaveHwpxCopy;
+    if (changes.autoSaveAudioCopy !== undefined) privacy.auto_save_audio_copy = changes.autoSaveAudioCopy;
+    if (Object.keys(privacy).length) patch.privacy = privacy;
+    return patch;
+};
+// Session-only recovery, scoped to the same engine as the pending write queue.
+const failedGeneralChanges = new Map<string, Partial<GeneralSettings>>();
 
 interface OllamaPullStatus {
     model: string;
@@ -383,10 +419,10 @@ export const Settings: React.FC<SettingsProps> = ({
     const ollamaRuntimePollingRequestIdRef = useRef<number | null>(null);
     const modelDownloadRequestIdsRef = useRef<Record<string, number>>({});
     const restoredOllamaPullsRef = useRef<Record<string, number>>({});
-    const lastSavedGeneralKeyRef = useRef('');
+    const savedGeneralRef = useRef<GeneralSettings | null>(null);
     // Values whose save failed are not retried on their own; the banner offers 다시 저장, and changing a value saves again.
     const failedGeneralKeyRef = useRef('');
-    const [generalSaveFailed, setGeneralSaveFailed] = useState(false);
+    const [failedChanges, setFailedChanges] = useState<Partial<GeneralSettings> | null>(null);
     const currentGeneralKeyRef = useRef('');
     const generalSaveQueueRef = useRef<Promise<void> | null>(null);
     const pendingGeneralKeyRef = useRef('');
@@ -640,29 +676,17 @@ export const Settings: React.FC<SettingsProps> = ({
         return () => window.cancelAnimationFrame(frame);
     }, [isSaving, searchView, selectionFocusModel, summaryModelOptions, visibleModelPage]);
 
-    const applyGeneralSettingsToForm = useCallback((nextSettings: SettingsPayload) => {
-        setDiarizationDuringAnalysis(nextSettings.diarization?.generate_during_analysis ?? false);
-        setSttDevice(nextSettings.stt?.device === 'cuda' ? 'cuda' : 'cpu');
-        setNormalizeAudio(nextSettings.preprocessing?.enabled !== false && Boolean(nextSettings.preprocessing?.normalize_audio));
-        setPreserveExtractedAudio(nextSettings.privacy?.preserve_extracted_audio ?? true);
-        setAutoSaveHwpxCopy(nextSettings.privacy?.auto_save_hwpx_copy ?? false);
-        setAutoSaveAudioCopy(nextSettings.privacy?.auto_save_audio_copy ?? false);
+    const applyGeneralSettingsToForm = useCallback((values: GeneralSettings) => {
+        setDiarizationDuringAnalysis(values.diarizationDuringAnalysis);
+        setSttDevice(values.sttDevice);
+        setNormalizeAudio(values.normalizeAudio);
+        setPreserveExtractedAudio(values.preserveExtractedAudio);
+        setAutoSaveHwpxCopy(values.autoSaveHwpxCopy);
+        setAutoSaveAudioCopy(values.autoSaveAudioCopy);
     }, []);
 
-    const applySettingsToForm = useCallback((nextSettings: SettingsPayload) => {
-        applyGeneralSettingsToForm(nextSettings);
-        setSummaryModelInput(normalizeSummaryModelName(nextSettings.summary?.model));
-    }, [applyGeneralSettingsToForm]);
-
     // Engine-backed values only: the download format is a browser preference saved on change.
-    const generalSettingsKey = useCallback((values: {
-        diarizationDuringAnalysis: boolean;
-        sttDevice: 'cpu' | 'cuda';
-        normalizeAudio: boolean;
-        preserveExtractedAudio: boolean;
-        autoSaveHwpxCopy: boolean;
-        autoSaveAudioCopy: boolean;
-    }) => JSON.stringify(values), []);
+    const generalSettingsKey = useCallback((values: GeneralSettings | null) => JSON.stringify(values), []);
 
     useEffect(() => {
         if (!preserveExtractedAudio && autoSaveAudioCopy) {
@@ -1283,7 +1307,7 @@ export const Settings: React.FC<SettingsProps> = ({
     const loadSettings = useCallback(async ({ quiet = false }: { quiet?: boolean } = {}): Promise<boolean> => {
         const loadSeq = settingsLoadSeqRef.current + 1;
         settingsLoadSeqRef.current = loadSeq;
-        const superseded = () => loadSeq !== settingsLoadSeqRef.current;
+        const superseded = () => !mountedRef.current || loadSeq !== settingsLoadSeqRef.current;
         if (!quiet) setIsLoading(true);
         setMessage('');
         setOllamaInstallPrompted(false);
@@ -1305,15 +1329,24 @@ export const Settings: React.FC<SettingsProps> = ({
             setSettings(nextSettings);
             setSettingsRetryRound(0);
             setErrorMessage(previous => previous.includes('설정을 불러오') ? '' : previous);
-            applySettingsToForm(nextSettings);
-            lastSavedGeneralKeyRef.current = generalSettingsKey({
-                diarizationDuringAnalysis: nextSettings.diarization?.generate_during_analysis ?? false,
-                sttDevice: nextSettings.stt?.device === 'cuda' ? 'cuda' : 'cpu',
-                normalizeAudio: nextSettings.preprocessing?.enabled !== false && Boolean(nextSettings.preprocessing?.normalize_audio),
-                preserveExtractedAudio: nextSettings.privacy?.preserve_extracted_audio ?? true,
-                autoSaveHwpxCopy: nextSettings.privacy?.auto_save_hwpx_copy ?? false,
-                autoSaveAudioCopy: nextSettings.privacy?.auto_save_audio_copy ?? false,
-            });
+            const saved = readGeneralSettings(nextSettings);
+            const changes = changedGeneralSettings(saved, failedGeneralChanges.get(base) ?? {});
+            if (changes.normalizeAudio && blocksNormalization(nextSettings)) {
+                delete changes.normalizeAudio;
+                setErrorMessage(normalizationBlockedMessage);
+            }
+            const values = { ...saved, ...changes };
+            if (!values.preserveExtractedAudio) values.autoSaveAudioCopy = false;
+            const pending = changedGeneralSettings(saved, values);
+            const needsRetry = Object.keys(pending).length > 0;
+            if (needsRetry) failedGeneralChanges.set(base, pending);
+            else failedGeneralChanges.delete(base);
+            failedGeneralKeyRef.current = needsRetry ? generalSettingsKey(values) : '';
+            normalizationTouchedRef.current = pending.normalizeAudio !== undefined;
+            setFailedChanges(needsRetry ? pending : null);
+            savedGeneralRef.current = saved;
+            applyGeneralSettingsToForm(values);
+            setSummaryModelInput(normalizeSummaryModelName(nextSettings.summary?.model));
             const nextModels = await loadModelsStatus();
             return Boolean(nextModels);
         } catch {
@@ -1327,7 +1360,7 @@ export const Settings: React.FC<SettingsProps> = ({
         } finally {
             if (!superseded()) setIsLoading(false);
         }
-    }, [applySettingsToForm, generalSettingsKey, loadModelsStatus]);
+    }, [applyGeneralSettingsToForm, generalSettingsKey, loadModelsStatus]);
 
     useEffect(() => {
         setDownloadFormat(getDownloadFormatPreference());
@@ -1718,6 +1751,12 @@ export const Settings: React.FC<SettingsProps> = ({
         // A close-time flush must follow the earlier write, including when the
         // user returned to the previously saved value while that write was pending.
         await previousSave;
+        const changes = changedGeneralSettings(savedGeneralRef.current ?? readGeneralSettings(settings), requestValues);
+        // An earlier write may have reached the engine even if its reply failed.
+        // A queued edit owns the final value of those fields as well.
+        const fieldsToWrite = Object.keys({ ...failedGeneralChanges.get(apiBase), ...changes }) as (keyof GeneralSettings)[];
+        const requestedChanges: Partial<GeneralSettings> = Object.fromEntries(fieldsToWrite.map(key => [key, requestValues[key]]));
+        if (!normalizationTouchedRef.current) delete requestedChanges.normalizeAudio;
 
         const finishUpdateActivity = beginSettingsUpdateActivity();
         setIsSaving(true);
@@ -1731,24 +1770,7 @@ export const Settings: React.FC<SettingsProps> = ({
             const response = await fetchWithTimeout(`${base}/api/settings`, {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    ...(normalizationTouchedRef.current ? { preprocessing: {
-                        normalize_audio: requestValues.normalizeAudio,
-                        ...(requestValues.normalizeAudio ? { enabled: true } : {}),
-                    } } : {}),
-                    diarization: {
-                        generate_during_analysis: diarizationDuringAnalysis,
-                    },
-                    stt: {
-                        selected_model: 'faster-whisper-large-v3',
-                        device: sttDevice,
-                    },
-                    privacy: {
-                        preserve_extracted_audio: requestValues.preserveExtractedAudio,
-                        auto_save_hwpx_copy: requestValues.autoSaveHwpxCopy,
-                        auto_save_audio_copy: requestValues.autoSaveAudioCopy,
-                    },
-                }),
+                body: JSON.stringify(generalSettingsPatch(requestedChanges)),
             });
 
             if (!response.ok) {
@@ -1768,16 +1790,17 @@ export const Settings: React.FC<SettingsProps> = ({
             notifyAnalysisSettingsUpdated();
             await loadModelsStatus({ surfaceErrors: false });
             if (currentGeneralKeyRef.current === requestKey) {
-                applyGeneralSettingsToForm(nextSettings);
+                applyGeneralSettingsToForm(readGeneralSettings(nextSettings));
             }
-            lastSavedGeneralKeyRef.current = requestKey;
+            savedGeneralRef.current = readGeneralSettings(nextSettings);
             failedGeneralKeyRef.current = '';
-            setGeneralSaveFailed(false);
+            failedGeneralChanges.delete(apiBase);
+            setFailedChanges(null);
             setSaveState('saved');
-        } catch (error) {
+        } catch {
             failedGeneralKeyRef.current = requestKey;
-            setGeneralSaveFailed(true);
-            setErrorMessage(toUserFacingError(error, '설정을 저장하지 못했습니다.', { desktopApp: isTauriRuntime() }));
+            failedGeneralChanges.set(apiBase, requestedChanges);
+            setFailedChanges(requestedChanges);
             setSaveState('idle');
         } finally {
             finishUpdateActivity();
@@ -1876,14 +1899,21 @@ export const Settings: React.FC<SettingsProps> = ({
         });
         currentGeneralKeyRef.current = nextKey;
         // Moving off the failed values forgets them, so coming back to them later saves again.
-        if (nextKey !== failedGeneralKeyRef.current) failedGeneralKeyRef.current = '';
+        if (failedGeneralKeyRef.current && nextKey !== failedGeneralKeyRef.current) {
+            failedGeneralKeyRef.current = '';
+            if (nextKey === generalSettingsKey(savedGeneralRef.current)) {
+                failedGeneralChanges.delete(apiBase);
+                setFailedChanges(null);
+            }
+        }
         if (!settings || isLoading || isSaving || isRestartingBackend) return;
-        if (nextKey === lastSavedGeneralKeyRef.current || nextKey === failedGeneralKeyRef.current) return;
+        if (nextKey === generalSettingsKey(savedGeneralRef.current) || nextKey === failedGeneralKeyRef.current) return;
         const timeoutId = window.setTimeout(() => {
             void saveGeneralSettings();
         }, 600);
         return () => window.clearTimeout(timeoutId);
     }, [
+        apiBase,
         autoSaveAudioCopy,
         autoSaveHwpxCopy,
         diarizationDuringAnalysis,
@@ -1909,12 +1939,12 @@ export const Settings: React.FC<SettingsProps> = ({
         generalSettingsLoadedRef.current = Boolean(settings);
     }, [settings]);
     useEffect(() => () => {
-        if (generalSettingsLoadedRef.current && (pendingGeneralKeyRef.current
+        if (generalSettingsLoadedRef.current && currentGeneralKeyRef.current !== failedGeneralKeyRef.current && (pendingGeneralKeyRef.current
             ? currentGeneralKeyRef.current !== pendingGeneralKeyRef.current
-            : currentGeneralKeyRef.current !== lastSavedGeneralKeyRef.current)) {
+            : currentGeneralKeyRef.current !== generalSettingsKey(savedGeneralRef.current))) {
             void saveGeneralSettingsRef.current();
         }
-    }, []);
+    }, [generalSettingsKey]);
 
     const handleDownloadFormatChange = (nextFormat: DownloadFormat) => {
         setDownloadFormat(nextFormat);
@@ -1936,7 +1966,7 @@ export const Settings: React.FC<SettingsProps> = ({
 
         restartFocusPendingRef.current = document.activeElement === restartButtonRef.current;
         // A change still inside the save delay would be overwritten by the reload after the restart.
-        if (settings && currentGeneralKeyRef.current !== lastSavedGeneralKeyRef.current) {
+        if (settings && currentGeneralKeyRef.current !== generalSettingsKey(savedGeneralRef.current)) {
             await saveGeneralSettings();
         }
         const finishUpdateActivity = beginSettingsUpdateActivity();
@@ -2073,6 +2103,8 @@ export const Settings: React.FC<SettingsProps> = ({
     const showGlobalErrorMessage = Boolean(errorMessage && !ollamaInstallNotice && !settingsReadError);
     const modelStatusWarning = modelStatusCanAutoRetry && !isLoading
         ? `${modelStatusErrorMessage} 자동으로 다시 확인합니다. ${getEngineRecoveryStep()}` : '';
+    const speechInventoryUnconfirmed = modelStatusCanAutoRetry || isCheckingModels;
+    const headerSpeechModel = !speechInventoryUnconfirmed && analysisModels.length === 1 ? analysisModels[0] : null;
     // The troubleshooting page already explains these failures inline.
     const warningText = connectionRecoveryActive ? '' : settingsReadError || modelStatusWarning;
     const showWarningPopup = Boolean(warningText && warningText !== dismissedWarning && !ollamaInstallNotice);
@@ -2125,6 +2157,19 @@ export const Settings: React.FC<SettingsProps> = ({
         return url ? <button type="button" className="btn btn-outline h-8 shrink-0 px-3 text-xs"
             aria-label={`${getUserModelLabel(model)} 준비 안내 열기`}
             onClick={() => { void openExternalUrl(url).catch(() => setErrorMessage('모델 페이지를 열지 못했습니다. 잠시 후 다시 시도해 주세요.')); }}>안내</button> : null;
+    };
+    const renderAnalysisModelProgress = (model: ModelStatus) => {
+        const status = modelDownloads[model.key];
+        if (!status?.active && (model.installed || !status?.can_resume || status.status !== 'cancelled')) return null;
+        const percent = getModelDownloadProgressPercent(status);
+        const detail = getModelDownloadProgressText(status) || getModelDownloadStatusMessage(status);
+        return (
+            <div className="settings-analysis-progress" title={detail}>
+                <ProgressBar value={percent} size="sm" indeterminate={!Number.isFinite(status.progress_percent)} label={`${getUserModelLabel(model)} 받기 진행률`} />
+                <span aria-hidden="true">{Number.isFinite(status.progress_percent) ? `${percent.toFixed(1)}%` : '계산 중'}</span>
+                <span className="sr-only">{detail}</span>
+            </div>
+        );
     };
     const renderDismissButton = (label: string, onClick: () => void) => (
         <button
@@ -2371,20 +2416,22 @@ export const Settings: React.FC<SettingsProps> = ({
                         {searchHasMore && <p className="text-xs text-muted-foreground">더 정확한 모델명으로 검색하면 다른 결과도 찾을 수 있습니다.</p>}
                     </section> : <>
 
+                    {failedChanges && settings && (
+                        <div className="settings-page sticky top-0 z-10 mb-4">
+                            <StatusBanner tone="error" heading="변경 사항을 저장하지 못했습니다"
+                                action={<Button variant="outline" className="h-7 px-2.5 text-xs" disabled={isSaving || isRestartingBackend} onClick={() => void saveGeneralSettings()}>다시 저장</Button>}>
+                                {Object.keys(failedChanges).map(key => generalSettingNames[key as keyof GeneralSettings]).join(', ')}
+                            </StatusBanner>
+                        </div>
+                    )}
                     {showGlobalErrorMessage && (
                         <div className="settings-page sticky top-0 z-10 mb-4">
                             <StatusBanner
                                 tone="error"
                                 heading={errorHeading}
                                 action={<>
-                                    {generalSaveFailed && (
-                                        <Button variant="outline" className="h-7 px-2.5 text-xs" disabled={isSaving || isRestartingBackend} onClick={() => void saveGeneralSettings()}>
-                                            다시 저장
-                                        </Button>
-                                    )}
                                     {renderDismissButton('설정 오류 알림 닫기', () => {
                                         setErrorMessage('');
-                                        setGeneralSaveFailed(false);
                                     })}
                                 </>}
                             >
@@ -2440,8 +2487,9 @@ export const Settings: React.FC<SettingsProps> = ({
                                 <div className="settings-inline-models settings-analysis-model-cell" id="settings-analysis-models" tabIndex={-1} data-settings-highlighted={highlightedSetting === 'settings-analysis-models'}>
                                     <div className="settings-analysis-model-status">
                                         <div className="settings-row-title">음성 인식 모델</div>
-                                        {analysisModels.length === 1 && (!analysisModels[0].installed || modelDownloads[analysisModels[0].key]?.active)
-                                            ? renderAnalysisModelAction(analysisModels[0])
+                                        {headerSpeechModel && renderAnalysisModelProgress(headerSpeechModel)}
+                                        {headerSpeechModel && (!headerSpeechModel.installed || modelDownloads[headerSpeechModel.key]?.active)
+                                            ? renderAnalysisModelAction(headerSpeechModel)
                                             : (engineSettingsPending && !models) || isCheckingModels ? (
                                             <span role="status" className="settings-analysis-readiness text-muted-foreground">
                                                 <Loader2 size={14} className="animate-spin" aria-hidden="true" />확인 중
@@ -2461,8 +2509,8 @@ export const Settings: React.FC<SettingsProps> = ({
                                                     </Button>
                                                 )}
                                             </span>
-                                        ) : analysisModels.length === 1 && analysisModels[0].installed ? (
-                                            <span role="status" aria-label={`${getUserModelLabel(analysisModels[0])} 있음`} className="settings-analysis-readiness text-[var(--status-success-fg)]">
+                                        ) : headerSpeechModel?.installed ? (
+                                            <span role="status" aria-label={`${getUserModelLabel(headerSpeechModel)} 있음`} className="settings-analysis-readiness text-[var(--status-success-fg)]">
                                                 <Check size={14} aria-hidden="true" />준비됨
                                             </span>
                                         ) : null}
@@ -2488,50 +2536,33 @@ export const Settings: React.FC<SettingsProps> = ({
                                         </StatusBanner>
                                     )}
 
-                                    {isLoading && !models ? null : analysisModels.length === 1 && analysisModels[0].installed ? null : analysisModels.length > 0 ? (
+                                    {isLoading && !models ? null : analysisModels.length > 0 ? (
                                         <div className="settings-analysis-downloads">
                                             {analysisModels.map(model => {
                                                 const modelDownloadStatus = modelDownloads[model.key];
                                                 const modelDownloadActive = Boolean(modelDownloadStatus?.active);
                                                 const showProgress = modelDownloadActive || (modelDownloadStatus?.can_resume && modelDownloadStatus.status === 'cancelled');
-                                                const progressText = getModelDownloadProgressText(modelDownloadStatus);
-                                                const progressPercent = getModelDownloadProgressPercent(modelDownloadStatus);
+                                                if (speechInventoryUnconfirmed && !modelDownloadActive) return null;
+                                                if (headerSpeechModel && (model.installed || showProgress)) return null;
                                                 const manualNote = model.manual_note || '관리자가 준비한 모델 파일을 실행 폴더의 models 폴더에 넣어 주세요.';
                                                 return (
                                                     <div key={model.key}>
-                                                        <div className="flex items-center justify-between gap-3">
-                                                            <div className="min-w-0">
-                                                                {analysisModels.length > 1 && <div className="text-sm font-semibold text-foreground">{model.key === 'stt_faster_whisper' ? 'Whisper large-v3' : getUserModelLabel(model)}</div>}
-                                                                {model.key === 'stt_cohere_nano' && model.installed && (
-                                                                    <span className="mt-1 block text-xs text-muted-foreground">새 회의록에서 Nano를 선택할 수 있습니다.</span>
-                                                                )}
-                                                                {!model.installed && !showProgress && (
-                                                                    <span className="mt-1 block text-xs text-muted-foreground">
-                                                                        {getModelDownloadStatusMessage(modelDownloadStatus) || (model.downloadable
-                                                                            ? '처음 한 번만 받으면 됩니다.'
-                                                                            : manualNote)}
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                            {analysisModels.length > 1 && (model.installed && !modelDownloadActive
-                                                                ? <span className="text-xs text-muted-foreground">받음</span>
-                                                                : renderAnalysisModelAction(model))}
-                                                        </div>
-                                                        {showProgress && (
-                                                            <div className="settings-analysis-progress">
-                                                                <ProgressBar
-                                                                    value={progressPercent}
-                                                                    size="sm"
-                                                                    label={`${getUserModelLabel(model)} 받기 진행률`}
-                                                                />
-                                                                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                                                                    {progressText && (
-                                                                        <>
-                                                                            <span>{!modelDownloadActive ? '중지됨 · ' : ''}{progressText}</span>
-                                                                        </>
-                                                                    )}
-                                                                </div>
-                                                            </div>
+                                                        {!headerSpeechModel && <div className="settings-analysis-model-detail">
+                                                            <div className="text-sm font-semibold text-foreground">{model.key === 'stt_faster_whisper' ? 'Whisper large-v3' : getUserModelLabel(model)}</div>
+                                                            {renderAnalysisModelProgress(model)}
+                                                            {model.installed && !modelDownloadActive
+                                                                ? <span className="shrink-0 text-xs text-muted-foreground">받음</span>
+                                                                : renderAnalysisModelAction(model)}
+                                                        </div>}
+                                                        {model.key === 'stt_cohere_nano' && model.installed && (
+                                                            <span className="mt-1 block text-xs text-muted-foreground">새 회의록에서 Nano를 선택할 수 있습니다.</span>
+                                                        )}
+                                                        {!model.installed && !showProgress && (
+                                                            <span className="mt-1 block text-xs text-muted-foreground">
+                                                                {getModelDownloadStatusMessage(modelDownloadStatus) || (model.downloadable
+                                                                    ? '처음 한 번만 받으면 됩니다.'
+                                                                    : manualNote)}
+                                                            </span>
                                                         )}
                                                     </div>
                                                 );
@@ -2554,9 +2585,8 @@ export const Settings: React.FC<SettingsProps> = ({
                                     </span>
                                     {renderEngineSetting(<input ref={normalizationSwitchRef} aria-label="음량 자동 보정" type="checkbox" className="settings-switch"
                                         checked={normalizeAudio} onChange={event => {
-                                            if (event.target.checked && settings?.preprocessing?.enabled === false
-                                                && (settings.preprocessing.noise_gate || settings.preprocessing.trim_silence || settings.preprocessing.denoise)) {
-                                                setErrorMessage('다른 음성 보정 설정이 있어 켜지 못했습니다. 문의해 주세요.');
+                                            if (event.target.checked && blocksNormalization(settings)) {
+                                                setErrorMessage(normalizationBlockedMessage);
                                                 return;
                                             }
                                             normalizationTouchedRef.current = true;

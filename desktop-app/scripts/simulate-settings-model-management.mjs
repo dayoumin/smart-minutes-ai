@@ -980,6 +980,120 @@ const run = async () => {
       return row;
     };
 
+    if (process.env.SETTINGS_MODEL_SCENARIO === 'general-save-recovery') {
+      await page.setViewportSize({ width: 1100, height: 720 });
+      await settingsButton.click();
+      const autoSave = modelsPanel.getByRole('checkbox', { name: '회의 요약 HWPX 자동 저장', exact: true });
+      const diarization = modelsPanel.getByRole('checkbox', { name: '참석자 구분 실행', exact: true });
+      const retry = settingsDialog.getByRole('button', { name: '다시 저장', exact: true });
+      assert.equal(await autoSave.isChecked(), false);
+      let writes = 0;
+      let releaseFailure;
+      const failureGate = new Promise(resolve => { releaseFailure = resolve; });
+      await page.route('**/api/settings', async route => {
+        if (route.request().method() !== 'PATCH') return route.fallback();
+        writes++;
+        if (writes === 3) return route.fulfill({ status: 503, body: 'save unavailable' });
+        if (writes > 1) return route.fallback();
+        await failureGate;
+        return route.fulfill({ status: 503, body: 'save unavailable' });
+      });
+      try {
+        await autoSave.check();
+        await page.keyboard.press('Escape');
+        await settingsDialog.waitFor({ state: 'hidden' });
+        await waitForSaved(page, () => writes === 1, 'closing flushes the unsaved change');
+        // The next dialog should merge the failed edit into the latest engine settings.
+        state.settingsState.diarization.generate_during_analysis = true;
+      } finally {
+        releaseFailure();
+      }
+      await settingsButton.click();
+      await retry.waitFor();
+      assert.ok(await autoSave.isChecked(), 'failed change remains staged for retry');
+      assert.ok(await diarization.isChecked(), 'an unrelated engine change is retained');
+      const error = settingsDialog.getByRole('alert');
+      assert.match(await error.innerText(), /회의 요약 HWPX 자동 저장/);
+      await captureSettings('settings-save-failed-reopened');
+      // Wait longer than the autosave debounce, then close/reopen without retrying.
+      await sleep(800);
+      await page.keyboard.press('Escape');
+      await settingsDialog.waitFor({ state: 'hidden' });
+      await settingsButton.click();
+      await retry.waitFor();
+      assert.equal(writes, 1, 'neither restoring nor closing a failed change retries it');
+      state.settingsState.privacy.auto_save_audio_copy = true;
+      await retry.click();
+      await retry.waitFor({ state: 'hidden' });
+      assert.equal(writes, 2);
+      assert.ok(state.settingsState.privacy.auto_save_hwpx_copy);
+      assert.ok(state.settingsState.diarization.generate_during_analysis);
+      assert.ok(state.settingsState.privacy.auto_save_audio_copy, 'retry preserves a change to the same settings group after reopening');
+      await page.keyboard.press('Escape');
+      await settingsDialog.waitFor({ state: 'hidden' });
+      await settingsButton.click();
+      await autoSave.waitFor();
+      assert.ok(await autoSave.isChecked());
+      assert.equal(await retry.count(), 0, 'a successful retry clears recovery on subsequent opens');
+      const volume = modelsPanel.getByRole('checkbox', { name: '음량 자동 보정', exact: true });
+      await volume.check();
+      await retry.waitFor();
+      await page.keyboard.press('Escape');
+      await settingsDialog.waitFor({ state: 'hidden' });
+      state.settingsState.preprocessing.noise_gate = true;
+      await settingsButton.click();
+      await settingsDialog.getByText('다른 음성 보정 설정이 있어 켜지 못했습니다. 문의해 주세요.', { exact: true }).waitFor();
+      assert.equal(await volume.isChecked(), false);
+      assert.equal(await retry.count(), 0, 'an incompatible recovered choice cannot enable advanced preprocessing');
+      await sleep(800);
+      assert.equal(writes, 3);
+      assert.equal(state.settingsState.preprocessing.enabled, false);
+      console.log('ok - close-time save failure is recovered and retried explicitly, preserving fresh engine settings (mocked APIs)');
+      return;
+    }
+
+    if (process.env.SETTINGS_MODEL_SCENARIO === 'stale-inventory') {
+      await settingsButton.click();
+      const getSpeech = speechModelCell.getByRole('button', { name: '음성 인식 모델 받기', exact: true });
+      const retry = speechModelCell.getByRole('button', { name: '다시 확인', exact: true });
+      await getSpeech.waitFor();
+      // The installer completed outside the app. The last known inventory still says missing.
+      state.setSttInstalled(true);
+      const pattern = '**/api/models/status';
+      const failLookup = route => route.fulfill({ status: 503, body: 'unavailable' });
+      await page.route(pattern, failLookup);
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await retry.waitFor();
+      assert.equal(await getSpeech.count(), 0, 'failed refresh removes the stale download action');
+      assert.equal(await speechModelCell.getByText('처음 한 번만 받으면 됩니다.').count(), 0);
+      await captureSettings('settings-inventory-refresh-failed');
+      await page.unroute(pattern, failLookup);
+      await retry.click();
+      await speechReady().waitFor();
+      assert.equal(await getSpeech.count(), 0);
+      assert.equal(state.sttDownloadRequests.length, 0, 'a retry only reads inventory');
+      await captureSettings('settings-inventory-recovered');
+
+      // A failed inventory read must not take away Stop for a real transfer.
+      state.setSttInstalled(false);
+      await refreshModelsOnFocus(page, state);
+      await getSpeech.click();
+      const stop = speechModelCell.getByRole('button', { name: '음성 인식 모델 중지', exact: true });
+      await stop.waitFor();
+      await page.route(pattern, failLookup);
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await retry.waitFor();
+      await stop.click();
+      await waitForSaved(page, () => state.sttStopRequests.length === 1, 'the active transfer can still be stopped');
+      assert.equal(await speechModelCell.getByRole('button', { name: /이어받기/ }).count(), 0);
+      await page.unroute(pattern, failLookup);
+      await retry.click();
+      await speechModelCell.getByRole('button', { name: /이어받기/ }).waitFor();
+      assert.equal(state.sttDownloadRequests.length, 1);
+      console.log('ok - speech inventory refresh failure, explicit retry and active download cancellation');
+      return;
+    }
+
     if (process.env.SETTINGS_MODEL_SCENARIO === 'status-events') {
       const notifications = () => page.evaluate(() => window.__modelStatusNotifications);
       await waitForSaved(page, () => state.settingsReads.length >= 2, 'writer retries the initial failed settings read once the engine answers');
@@ -1097,9 +1211,19 @@ const run = async () => {
         assert.ok(Math.abs((device.y + device.height / 2) - (speech.y + speech.height / 2)) <= 1, 'device and speech titles align while progress is visible');
         const stop = await modelsPanel.getByRole('button', { name: '음성 인식 모델 중지', exact: true }).boundingBox();
         assert.ok(Math.abs((stop.y + stop.height / 2) - (speech.y + speech.height / 2)) <= 1, 'Stop is on the speech model title line');
-        assert.ok((await speechModelCell.boundingBox()).height <= 96, 'speech progress stays compact with comfortable edge padding');
+        const progress = await speechModelCell.getByRole('progressbar').boundingBox();
+        assert.ok(Math.abs(progress.y + progress.height / 2 - stop.y - stop.height / 2) <= 1, 'speech progress and Stop share the title line');
+        assert.ok((await speechModelCell.boundingBox()).height <= 56, 'speech progress uses one setting row');
         const panel = await modelsPanel.locator('.settings-analysis-list').boundingBox();
         const deviceSelect = await page.locator('#settings-analysis-device select').boundingBox();
+        const rightEdge = box => box.x + box.width;
+        const format = await modelsPanel.getByRole('combobox', { name: '다운로드 형식' }).boundingBox();
+        const autoSave = await modelsPanel.getByRole('checkbox', { name: '회의 요약 HWPX 자동 저장' }).boundingBox();
+        const firstActions = await summaryPanel.locator('.settings-model-actions').first().boundingBox();
+        for (const control of [await volume.boundingBox(), format, firstActions]) {
+          assert.ok(Math.abs(rightEdge(deviceSelect) - rightEdge(control)) <= 1, 'first-column controls share a trailing edge');
+        }
+        assert.ok(Math.abs(rightEdge(stop) - rightEdge(autoSave)) <= 1, 'second-column actions share a trailing edge');
         assert.ok(deviceSelect.y - panel.y >= 12, 'analysis control has breathing room above it');
         assert.ok(device.x - panel.x >= 20, 'analysis content is inset from the border');
         const summaryBox = await summaryPanel.locator('.settings-summary-panel').boundingBox();
@@ -1109,6 +1233,20 @@ const run = async () => {
         assert.ok(dividers.every(border => border.top === '0px' && border.bottom === '0px'), 'summary models use spacing instead of row dividers');
         await captureSettings('settings-analysis-aligned-' + width);
       }
+      await page.setViewportSize({ width: 640, height: 720 });
+      const narrowProgress = await speechModelCell.getByRole('progressbar').boundingBox();
+      const narrowStop = await modelsPanel.getByRole('button', { name: '음성 인식 모델 중지', exact: true }).boundingBox();
+      assert.ok(Math.abs(narrowProgress.y + narrowProgress.height / 2 - narrowStop.y - narrowStop.height / 2) <= 1, 'narrow settings keep download progress and Stop together');
+      const deviceAt640 = await page.locator('#settings-analysis-device select').boundingBox();
+      assert.ok(Math.abs(deviceAt640.y - narrowStop.y) <= 1, '640px keeps the device and speech model on the same row');
+      await captureSettings('settings-download-640');
+      await page.setViewportSize({ width: 390, height: 720 });
+      const phonePanel = await modelsPanel.locator('.settings-analysis-list').boundingBox();
+      const phoneSwitch = await volume.boundingBox();
+      const trailingInset = phonePanel.x + phonePanel.width - phoneSwitch.x - phoneSwitch.width;
+      assert.ok(trailingInset >= 0 && trailingInset <= 16, 'single-column settings use the full row width');
+      await captureSettings('settings-download-390');
+      await page.setViewportSize({ width: 860, height: 900 });
       const beforeOff = await getLayoutMetrics(modelsPanel);
       await volume.uncheck();
       await offNotice.waitFor();
@@ -1184,6 +1322,13 @@ const run = async () => {
       await sleep(800);
       assert.equal(state.settingsPatches.length, patchesBeforeGuard);
       assert.deepEqual(state.settingsState.preprocessing, disabledAdvanced, 'advanced settings are not overwritten');
+      await modelsPanel.getByRole('button', { name: '음성 인식 모델 중지', exact: true }).click();
+      state.setSttInstalled(true);
+      await refreshModelsOnFocus(page, state);
+      await speechReady().waitFor();
+      assert.equal(await speechModelCell.getByRole('progressbar').count(), 0, 'ready models do not show a stale paused download');
+      await page.setViewportSize({ width: 860, height: 720 });
+      await captureSettings('settings-ready-860');
       console.log('ok - focused alignment, normalization on/off, stable guidance and save/close/reopen (mocked APIs)');
       return;
     }

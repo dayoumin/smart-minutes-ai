@@ -37,6 +37,18 @@ export const Ready: Story = {
     },
 };
 export const Missing: Story = { name: '처음 받기', parameters: { settingsScenario: 'missing' } };
+export const StaleInventory: Story = {
+    name: '화면 복귀 · 음성 모델 상태 확인 실패',
+    parameters: { settingsScenario: 'stale-inventory' },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(await canvas.findByRole('button', { name: '음성 인식 모델 받기' })).toBeVisible();
+        canvasElement.ownerDocument.dispatchEvent(new Event('visibilitychange'));
+        const cell = within(canvasElement.querySelector<HTMLElement>('#settings-analysis-models')!);
+        await expect(await cell.findByRole('button', { name: '다시 확인' })).toBeVisible();
+        await expect(cell.queryByRole('button', { name: '음성 인식 모델 받기' })).not.toBeInTheDocument();
+    },
+};
 export const Nano: Story = {
     name: '음성 인식 · Nano 받기',
     args: { initialSection: 'nano-model' },
@@ -51,7 +63,7 @@ export const RequestedSummaryDownload: Story = {
         await expect(await canvas.findByRole('button', { name: 'gemma4:e2b 중지' })).toBeVisible();
     },
 };
-export const Downloading: Story = { name: '받는 중 · 0.3%', parameters: { settingsScenario: 'downloading' } };
+export const Downloading: Story = { name: '음성 인식 모델 행 · 받는 중 0.3%', parameters: { settingsScenario: 'downloading' } };
 export const Paused: Story = {
     name: '중지됨 · 이어받기',
     play: async ({ canvasElement }) => {

@@ -1,4 +1,4 @@
-export type SettingsScenario = 'ready' | 'missing' | 'downloading' | 'paused' | 'failed' | 'runtime-missing' | 'loading' | 'many-models' | 'nano';
+export type SettingsScenario = 'ready' | 'missing' | 'downloading' | 'paused' | 'failed' | 'runtime-missing' | 'loading' | 'many-models' | 'nano' | 'stale-inventory';
 
 type ApiHandler = (url: URL, init: RequestInit) => Promise<Response>;
 let activeHandler: ApiHandler | undefined;
@@ -84,6 +84,9 @@ export const configureSettingsScenario = (scenario?: SettingsScenario) => {
     };
     if (scenario === 'many-models') settings.summary.user_models = ['example:one', 'example:two', 'example:three'].map(model => ({ model, source: 'user' }));
     let sttInstalled = scenario === 'ready' || scenario === 'runtime-missing' || scenario === 'many-models' || scenario === 'nano';
+    let inventoryOffline = false;
+    const simulateReturnOffline = () => { inventoryOffline = true; };
+    if (scenario === 'stale-inventory') document.addEventListener('visibilitychange', simulateReturnOffline);
     const installed = new Set(scenario === 'ready' || scenario === 'many-models' ? ['gemma4:e2b'] : []);
     let runtimeAvailable = scenario !== 'runtime-missing';
     const initialStatus = scenario === 'downloading' ? 'running'
@@ -137,6 +140,7 @@ export const configureSettingsScenario = (scenario?: SettingsScenario) => {
             }
             return json(settings);
         }
+        if (path === '/api/models/status' && inventoryOffline) return json({ detail: '모델 상태 조회 실패' }, 503);
         if (path === '/api/models/status') return json({
             ready: sttInstalled, summary_ready: installed.has(settings.summary.model), errors: [],
             ollama_connection: { status: runtimeAvailable ? 'managed_ready' : 'missing', source: runtimeAvailable ? 'managed' : 'none', executable_available: runtimeAvailable, server_ready: runtimeAvailable, can_auto_start: runtimeAvailable },
@@ -189,6 +193,7 @@ export const configureSettingsScenario = (scenario?: SettingsScenario) => {
     };
     activeHandler = handler;
     return () => {
+        if (scenario === 'stale-inventory') document.removeEventListener('visibilitychange', simulateReturnOffline);
         if (activeHandler === handler) activeHandler = undefined;
         sttInstalled = false;
     };

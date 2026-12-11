@@ -3073,6 +3073,9 @@ async def get_output_generation_progress(job_id: str, kind: str) -> dict:
     generation_key = (job_id, kind)
     with GENERATION_STATUS_LOCK:
         progress = dict(GENERATION_PROGRESS.get(generation_key) or {})
+        pending_stop = GENERATION_STOP_REQUESTS.get(generation_key)
+        if progress.get("status") == "stopping" and pending_stop:
+            progress["action"] = pending_stop["action"]
 
     if progress:
         return progress

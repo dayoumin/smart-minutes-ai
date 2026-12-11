@@ -472,6 +472,7 @@ class AnalyzeApiTest(unittest.TestCase):
                     progress = progress_response.json()
                     self.assertTrue(progress["active"])
                     self.assertEqual(progress["status"], "stopping")
+                    self.assertEqual(progress["action"], "defer")
                     self.assertIn("중지", progress["message"])
                     self.assertEqual(main.GENERATION_STOP_REQUESTS[generation_key]["action"], "defer")
 
@@ -659,15 +660,21 @@ class AnalyzeApiTest(unittest.TestCase):
                 self.assertTrue(current_stop.json()["accepted"])
                 self.assertEqual(current_stop.json()["attempt_id"], current_attempt)
                 apply_stop.assert_called_once()
+                progress_path = f"/api/outputs/{job_id}/generation-progress/diarization"
+                stopping = self.client.get(progress_path).json()
+                self.assertEqual((stopping["attempt_id"], stopping["status"], stopping["action"]),
+                                 (current_attempt, "stopping", "cancel"))
                 conflicting_stop = self.client.post(path, json={"action": "defer", "attempt_id": current_attempt})
                 self.assertTrue(conflicting_stop.json()["accepted"])
                 self.assertEqual(conflicting_stop.json()["action"], "cancel")
+                self.assertEqual(self.client.get(progress_path).json()["action"], "cancel")
                 apply_stop.assert_called_once()
                 with main.GENERATION_STATUS_LOCK:
                     main._set_generation_progress(key, 100, "완료", status="completed", active=False)
                 already_completed = self.client.post(path, json={"action": "cancel", "attempt_id": current_attempt})
                 self.assertFalse(already_completed.json()["accepted"])
                 self.assertEqual(already_completed.json()["status"], "completed")
+                self.assertNotIn("action", self.client.get(progress_path).json())
                 apply_stop.assert_called_once()
         finally:
             with main.GENERATION_STATUS_LOCK:

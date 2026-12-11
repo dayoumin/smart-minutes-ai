@@ -1917,7 +1917,9 @@ const runDiarizationAttemptScenario = async (browser, fixture, scenario) => {
       const expected = scenario === 'reattach' ? nextRemoteAttempt : attemptIds[0];
       assert.deepEqual(body, { action: 'cancel', attempt_id: expected });
       const stoppedStatus = scenario === 'reattach' ? 'cancelled' : 'deferred';
-      snapshot = { ...snapshot, active: false, status: stoppedStatus, diarization_step_progress: null };
+      snapshot = scenario === 'reattach'
+        ? { ...snapshot, status: 'stopping', updated_at: new Date().toISOString(), diarization_step_progress: null }
+        : { ...snapshot, active: false, status: stoppedStatus, diarization_step_progress: null };
       releasedFirst();
       await route.fulfill({ json: { accepted: true, active: true, status: 'stopping', action: stoppedStatus === 'deferred' ? 'defer' : 'cancel', attempt_id: expected } });
     });
@@ -1963,8 +1965,27 @@ const runDiarizationAttemptScenario = async (browser, fixture, scenario) => {
       await confirm.waitFor({ state: 'hidden' });
       assert.deepEqual(stopBodies, [], 'the old confirmation cannot send a stop for the new attempt');
       await stop.click();
+      const legacyStoppingPoll = waitForSnapshot(payload => payload.status === 'stopping' && !payload.action);
       await cancel.click();
-      await stop.waitFor({ state: 'hidden' });
+      const cancelStatus = page.getByLabel('참석자 구분 취소 중', { exact: true }).first();
+      await cancelStatus.waitFor();
+      await (await legacyStoppingPoll).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.ok(await cancelStatus.isVisible(), 'a legacy progress response keeps the same attempt labeled as cancelling');
+
+      snapshot = { ...snapshot, action: 'cancel' };
+      const otherTab = await context.newPage();
+      try {
+        await installBaseRoutes(otherTab);
+        await otherTab.route(`**/api/outputs/${jobId}/generation-progress/diarization`, route => route.fulfill({ json: snapshot }));
+        await otherTab.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+        await selectSidebarMeeting(otherTab, title);
+        await otherTab.getByLabel('참석자 구분 취소 중', { exact: true }).first().waitFor();
+      } finally {
+        await otherTab.close();
+      }
+      snapshot = { ...snapshot, active: false, status: 'cancelled', updated_at: new Date().toISOString() };
+      await cancelStatus.waitFor({ state: 'hidden' });
       assert.equal(stopBodies.length, 1);
       console.log('ok - duplicate start reattaches and a new attempt invalidates the old stop confirmation');
       return;

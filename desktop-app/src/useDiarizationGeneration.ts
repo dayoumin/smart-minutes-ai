@@ -141,7 +141,9 @@ export function useDiarizationGeneration({ selectedJobId, onFailure, onTerminalS
                 attempt: owner,
                 observedActive: Boolean(progress.active || (!replacesAttempt && current?.observedActive)),
                 pendingStop: replacesAttempt ? undefined : current?.pendingStop,
-                progress,
+                progress: progress.status === 'stopping' && !replacesAttempt
+                    ? { ...progress, action: progress.action ?? current?.progress.action }
+                    : progress,
             };
             const firstFailure = progress.status === 'failed' && current?.progress.active && !replacesAttempt && !local;
             publish(jobId, entry);

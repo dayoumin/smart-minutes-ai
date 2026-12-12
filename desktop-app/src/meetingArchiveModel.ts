@@ -66,7 +66,7 @@ export const buildMeetingArchiveItems = (meetings: MeetingRecord[]): MeetingArch
             ...base,
             id: `meeting:${meeting.id}`,
             kind: 'meeting',
-            text: meeting.summary?.trim() || meeting.meetingPurpose?.trim() || '회의록과 대화록을 확인하세요.',
+            text: meeting.summary?.trim() || meeting.meetingPurpose?.trim() || '',
             searchableText: commonSearchText,
         };
         const decisionItems = (meeting.decisions ?? []).filter(Boolean).map((decision, index): MeetingArchiveItem => ({

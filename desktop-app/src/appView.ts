@@ -1,10 +1,6 @@
-export type AppView = 'minutes' | 'history' | 'archive' | 'asr-benchmark';
+export type AppView = 'minutes' | 'history' | 'asr-benchmark';
 
-export const getInitialAppView = (): AppView => (
-    import.meta.env.DEV && new URLSearchParams(window.location.search).get('view') === 'archive'
-        ? 'archive'
-        : 'minutes'
-);
+export const getInitialAppView = (): AppView => 'minutes';
 
 // Asked before leaving the current work surface; it may open an app dialog, so callers await it.
 export type LeaveGuard = () => boolean | Promise<boolean>;

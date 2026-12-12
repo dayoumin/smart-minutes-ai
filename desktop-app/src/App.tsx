@@ -171,6 +171,8 @@ export const App: React.FC = () => {
     const [writerSessionKey, setWriterSessionKey] = useState(0);
     const [closeGuardActive, setCloseGuardActive] = useState(false);
     const closeGuardSourcesRef = useRef(new Map<string, boolean>());
+    const [searchOpen, setSearchOpen] = useState(() =>
+        import.meta.env.DEV && new URLSearchParams(window.location.search).get('view') === 'archive');
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [modelAvailability] = useState(createModelAvailabilityObserver);
     const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('general');
@@ -399,7 +401,8 @@ export const App: React.FC = () => {
                 selectedMeetingId={selectedMeetingId}
                 onTabChange={handleTabChange}
                 onOpenSettings={() => openSettings('general')}
-                onOpenArchive={() => void handleTabChange('archive')}
+                onOpenArchive={() => setSearchOpen(true)}
+                searchOpen={searchOpen}
                 onOpenStart={() => {
                     // A finished analysis notice is stale once the user has moved on; the logo starts a fresh record.
                     if (analysisStatus.completionVisible && !analysisStatus.active && !analysisStartBlocked) {
@@ -476,22 +479,26 @@ export const App: React.FC = () => {
                         }}
                     />
                 </div>
-                <div className={activeTab === 'archive' ? 'contents' : 'hidden'}>
-                    <MeetingArchive
-                        active={activeTab === 'archive'}
-                        onOpenMeeting={(id) => {
-                            setMeetingDetailOpenRequest({ meetingId: id, detailTab: 'script', focusHeading: true });
-                            setSelectedMeetingId(id);
-                            setActiveTab('history');
-                        }}
-                    />
-                </div>
                 {showAsrBenchmark && (
                     <div className={activeTab === 'asr-benchmark' ? 'contents' : 'hidden'}>
                         <AsrBenchmark />
                     </div>
                 )}
             </Layout>
+            {searchOpen && (
+                <MeetingArchive
+                    onClose={() => setSearchOpen(false)}
+                    onMeetingsDeleted={handleMeetingsDeleted}
+                    beforeDelete={ids => selectedMeetingId && ids.includes(selectedMeetingId) ? canLeaveCurrentMeeting() : true}
+                    onOpenMeeting={async id => {
+                        if (!(await canLeaveCurrentMeeting())) return;
+                        setSearchOpen(false);
+                        setMeetingDetailOpenRequest({ meetingId: id, detailTab: 'script', focusHeading: true });
+                        setSelectedMeetingId(id);
+                        setActiveTab('history');
+                    }}
+                />
+            )}
             {isSettingsOpen && (
                 <Settings
                     onClose={() => setIsSettingsOpen(false)}

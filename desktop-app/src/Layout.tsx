@@ -26,6 +26,7 @@ export interface LayoutProps {
     onSelectResumeDraft?: (jobId: string) => void;
     onOpenStart?: () => void;
     onOpenAnalysis?: () => void;
+    searchOpen?: boolean;
     onOpenArchive?: () => void;
     newMeetingBlocked?: boolean;
     newMeetingBlockedReason?: string;
@@ -35,7 +36,7 @@ export interface LayoutProps {
     showAsrBenchmark?: boolean;
 }
 
-export const Layout: React.FC<LayoutProps> = ({ children, activeTab, selectedMeetingId, onTabChange, onSelectMeeting, onCreateMeeting, onDeleteMeeting, onSelectResumeDraft, onOpenStart, onOpenAnalysis, onOpenArchive, newMeetingBlocked, newMeetingBlockedReason, resumeSelectionBlocked, onOpenSettings, analysisStatus, showAsrBenchmark }) => {
+export const Layout: React.FC<LayoutProps> = ({ children, activeTab, selectedMeetingId, onTabChange, onSelectMeeting, onCreateMeeting, onDeleteMeeting, onSelectResumeDraft, onOpenStart, onOpenAnalysis, searchOpen, onOpenArchive, newMeetingBlocked, newMeetingBlockedReason, resumeSelectionBlocked, onOpenSettings, analysisStatus, showAsrBenchmark }) => {
     const { mode, narrow, expand, close } = useSidebarCollapse();
     const slotRef = useRef<HTMLDivElement>(null);
     const closeOverlay = () => {
@@ -58,7 +59,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, activeTab, selectedMee
         });
     } : undefined;
     return (
-        <div className="barorok-app-frame flex min-w-[320px] flex-col overflow-hidden text-foreground">
+        <div inert={searchOpen} className="barorok-app-frame flex min-w-[320px] flex-col overflow-hidden text-foreground">
             <div className={`barorok-shell-body flex min-h-0 flex-1 ${narrow ? 'shell-narrow flex-col' : 'flex-row'}`}>
                 <div ref={slotRef} className={`barorok-sidebar-slot ${mode === 'expanded' ? 'sidebar-slot-expanded' : 'sidebar-slot-rail'}`}>
                 {mode === 'overlay' && <div className="sidebar-rail-spacer" aria-hidden="true" />}

@@ -43,6 +43,7 @@ try {
         'settings-screen--model-search-empty', 'settings-screen--model-search-unavailable',
         'settings-screen--model-search-needs-update',
         'common-feedback--transient', 'common-feedback--failed-action', 'common-feedback--repeated-failure',
+        'common-icon-action--selection', 'meeting-archive--selection',
         'meeting-archive--meeting-management', 'meeting-archive--full-archive', 'meeting-archive--read-failure',
         ...['ready', 'missing', 'downloading', 'paused', 'failed', 'runtime-missing', 'loading', 'normalization-off', 'paginated'].map(name => `settings-screen--${name}`)];
     for (const id of required) assert.ok(index.entries[id], `registered story: ${id}`);
@@ -62,10 +63,13 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     const visit = async id => {
         await page.goto(`${origin}/iframe.html?id=${id}&viewMode=story`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-        if (id === 'meeting-archive--meeting-management') await page.getByRole('dialog', { name: 'PC에서 회의록 복구' }).waitFor();
-        else await page.locator('#storybook-root').waitFor();
+        // A fixed dialog (or a portal) can leave the story root with zero height.
+        if (id.startsWith('meeting-archive--') && id !== 'meeting-archive--backup') {
+            await page.getByRole('dialog', { name: id === 'meeting-archive--meeting-management'
+                ? 'PC에서 회의록 복구' : '회의록 검색', exact: true }).waitFor();
+        } else await page.locator('#storybook-root').waitFor();
     };
-    if (iconActionsOnly || includes('settings') || includes('writer') || includes('detail')) {
+    if (iconActionsOnly || includes('archive') || includes('settings') || includes('writer') || includes('detail')) {
         const assertIconAction = async (action, name) => {
             await action.waitFor();
             assert.equal((await action.innerText()).trim(), '', `${name} is visually icon-only`);
@@ -73,6 +77,21 @@ try {
             const box = await action.boundingBox();
             assert.ok(Math.abs(box.width - 36) <= 1 && Math.abs(box.height - 36) <= 1, `${name} expected 36×36px, got ${box.width}×${box.height}px`);
         };
+        if (iconActionsOnly || includes('archive')) {
+            await visit('common-icon-action--selection');
+            for (const [name, tooltip] of [['선택한 회의록 삭제', '삭제'], ['선택 취소', '취소']]) {
+                const action = page.getByRole('button', { name, exact: true });
+                await assertIconAction(action, name);
+                if (name === '선택 취소') {
+                    assert.equal(await action.evaluate(el => getComputedStyle(el).borderTopWidth), '0px');
+                    assert.ok(await action.evaluate(el => el.classList.contains('btn-ghost')));
+                }
+                await action.focus();
+                await page.getByRole('tooltip', { name: tooltip, exact: true }).waitFor();
+                await page.keyboard.press('Escape');
+            }
+            results.push({ story: 'common-icon-action--selection', passed: true });
+        }
         if (full || iconActionsOnly) {
         await visit('common-icon-action--navigation-and-copy');
         for (const [name, tooltip] of [['메뉴', '메뉴 열기'], ['메뉴 닫기', '메뉴 닫기'], ['설정으로 돌아가기', '설정으로 돌아가기'], ['대화록 복사', '대화록 복사']]) {
@@ -310,12 +329,74 @@ try {
     }
     for (const [id, label] of [
         ['meeting-archive--full-archive', '처음 작성한 회의록'],
+        ['meeting-archive--selection', '1개 중 0개 선택'],
+        ['meeting-archive--backup', '회의록 1건과 폴더 1개를 가져왔습니다. 이미 있거나 삭제 중인 기록 1건은 건너뛰었습니다.'],
+        ['meeting-archive--empty', '저장된 회의록이 없습니다.'],
+        ['meeting-archive--no-results', '검색 결과가 없습니다.'],
+        ['meeting-archive--retry', '처음 작성한 회의록'],
         ['meeting-archive--read-failure', '저장된 회의 기록을 불러오지 못했습니다.'],
         ['meeting-archive--meeting-management', '연결되지 않은 분석 파일이 없습니다.'],
     ]) {
-        if (!includes(id.startsWith('meeting-archive') ? 'archive' : 'settings')) continue;
+        const storageStory = id === 'meeting-archive--backup' || id === 'meeting-archive--meeting-management';
+        if (!includes('archive') && !(storageStory && includes('settings'))) continue;
         await visit(id);
-        await page.getByText(label, { exact: id !== 'meeting-archive--full-archive' }).first().waitFor();
+        if (id === 'meeting-archive--full-archive') {
+            await page.waitForFunction(() => document.querySelector('input[type="search"]')?.value === '처음 작성한',
+                undefined, { timeout: 60000 });
+            await page.getByRole('button', { name: /처음 작성한 회의록/ }).waitFor();
+        } else {
+            await page.getByText(label, { exact: true }).first().waitFor();
+        }
+        if (id === 'meeting-archive--selection') {
+            const actions = page.getByRole('group', { name: '회의록 선택 작업' });
+            assert.equal((await actions.innerText()).trim(), '');
+            assert.ok(await actions.getByRole('button', { name: '선택한 회의록 삭제' }).isDisabled());
+            const cancel = actions.getByRole('button', { name: '선택 취소' });
+            await cancel.hover();
+            const hint = page.getByRole('tooltip', { name: '취소' });
+            await hint.waitFor();
+            const box = await hint.boundingBox();
+            assert.ok(box.y + box.height <= (await cancel.boundingBox()).y, 'hint stays above the first checkbox');
+            await page.getByRole('listitem').first().getByRole('checkbox').check();
+            await cancel.click();
+            const search = page.getByRole('searchbox');
+            await search.fill('');
+            await page.getByRole('button', { name: '선택', exact: true }).waitFor();
+            assert.equal(await search.inputValue(), '');
+            assert.ok(await search.evaluate(el => el === document.activeElement));
+        }
+        if (id === 'meeting-archive--backup') {
+            const backup = page.getByRole('group', { name: '회의록 백업' });
+            await backup.and(page.locator('[aria-busy="false"]')).waitFor();
+            for (const name of ['회의록 백업 내보내기', '회의록 백업 가져오기']) {
+                const action = backup.getByRole('button', { name, exact: true });
+                assert.ok(await action.isEnabled());
+                assert.equal(await action.innerText(), '');
+                await action.focus();
+                await page.getByRole('tooltip', { name, exact: true }).waitFor();
+            }
+            assert.equal(await page.getByRole('button', { name: 'PC에서 회의록 복구', exact: true }).count(), 0);
+        }
+        if (id === 'meeting-archive--empty') {
+            const dialog = page.getByRole('dialog', { name: '회의록 검색' });
+            assert.equal(await dialog.getByRole('searchbox').count(), 1);
+            assert.equal(await dialog.getByRole('button', { name: 'PC에서 회의록 복구' }).count(), 0);
+        }
+        if (id === 'meeting-archive--no-results') {
+            await page.getByRole('button', { name: '검색 초기화' }).click();
+            await page.getByRole('list', { name: '회의록 검색 결과' }).waitFor();
+            assert.equal(await page.getByRole('searchbox').inputValue(), '');
+        }
+        if (id === 'meeting-archive--meeting-management') {
+            for (const [width, height] of [[1360, 900], [860, 720]]) {
+                await page.setViewportSize({ width, height });
+                const dialog = page.getByRole('dialog', { name: 'PC에서 회의록 복구' });
+                await dialog.screenshot({ path: resolve(output, `cleanup-${width}.png`) });
+                assert.equal(await dialog.locator('.meeting-cleanup-card').count(), 0);
+                assert.equal(await page.getByRole('dialog', { name: '설정' }).count(), 0);
+            }
+            await page.setViewportSize({ width: 1360, height: 900 });
+        }
         results.push({ story: id, passed: true });
     }
     if (includes('settings')) {
@@ -327,13 +408,15 @@ try {
         if (name === 'ready') {
             await page.getByText('준비됨', { exact: true }).waitFor();
             const hint = page.getByRole('img', { name: '재생용 음성 보관 도움말' });
+            await page.evaluate(() => document.fonts.ready);
             await hint.focus();
             const tip = page.getByRole('tooltip', { name: /다시 듣기/ });
             await tip.waitFor();
             const trigger = await hint.boundingBox();
             const bubble = await tip.boundingBox();
             assert.ok(bubble.y >= trigger.y + trigger.height, 'storage help opens below its own row when space allows');
-            assert.ok(Math.abs(bubble.x + bubble.width / 2 - trigger.x - trigger.width / 2) <= 1, 'storage help points to its own icon');
+            assert.ok(Math.abs(bubble.x + bubble.width / 2 - trigger.x - trigger.width / 2) <= 1,
+                'storage help points to its own icon ' + JSON.stringify({ bubble, trigger }));
             await page.keyboard.press('Escape');
             await tip.waitFor({ state: 'hidden' });
             assert.equal(await page.getByText('음량을 보정하지 않고 분석합니다.', { exact: true }).count(), 0);
@@ -522,7 +605,9 @@ try {
             (includes('writer') && /^(Writer|ReplaceMeetingFileButton|DesktopInstallDownload)/.test(file))
         )) continue;
         await visit(id);
-        if (id !== 'meeting-archive--meeting-management') await page.locator('#storybook-root > *').first().waitFor();
+        if (!id.startsWith('meeting-archive--') || id === 'meeting-archive--backup') {
+            await page.locator('#storybook-root > *').first().waitFor();
+        }
         results.push({ story: id, mounted: true, passed: true });
     }
     // A focus ring must actually render: an undefined custom property silently turns the whole

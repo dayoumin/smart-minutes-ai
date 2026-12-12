@@ -23,7 +23,7 @@ import { DELETION_PENDING_NEXT_STEP, useDeletionPendingRecordIds } from './useDe
 import { isTauriRuntime } from './apiBase';
 import { toUserFacingError } from './apiError';
 import { BRAND_NAME, LOCAL_ENGINE_NAME, withJosa } from './brand';
-import { AppToast, ProgressBar, TooltipIconButton, getAppToastHost, useAppDialog, type AppToastMessage } from './components/common';
+import { AppToast, IconButton, ProgressBar, TooltipIconButton, getAppToastHost, useAppDialog, type AppToastMessage } from './components/common';
 import { SidebarRecordMoveMenu } from './SidebarRecordMoveMenu';
 import { formatAnalysisDuration, formatTranscriptReadyEstimate, getTranscriptReadyProgressPercent } from './analysisTimeEstimate';
 import type { SidebarMode } from './useSidebarCollapse';
@@ -1048,20 +1048,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                 {analysisStatus?.active && !newMeetingBlocked && (
                     <span id="sidebar-create-analysis-note" className="sr-only">분석이 끝나면 새 회의록을 만들 수 있습니다. 로고를 누르면 진행 상황을 볼 수 있습니다.</span>
                 )}
-                {onOpenArchive && (
-                    <button
-                        type="button"
-                        className={`sidebar-create-button sidebar-archive-button mb-1 ${activeTab === 'archive' ? 'sidebar-archive-button-active' : ''}`}
-                        aria-current={activeTab === 'archive' ? 'page' : undefined}
-                        onClick={() => {
-                            setOpenMenuId(null);
-                            onOpenArchive();
-                        }}
-                    >
-                        <Search size={17} aria-hidden="true" />
-                        기록 찾기
-                    </button>
-                )}
                 <div className="sidebar-content-scroll custom-scrollbar">
                 <div className={`sidebar-folder-toolbar ${folders.length ? 'sidebar-section-header' : ''}`}>
                     {folders.length > 0 && <span>폴더</span>}
@@ -1314,6 +1300,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                 )}
                 <div className="sidebar-section-header sidebar-records-header">
                     <span className="inline-flex h-6 items-center">회의록</span>
+                    {onOpenArchive && <IconButton variant="ghost" className="sidebar-archive-button h-8 w-8"
+                        aria-label="회의록 검색" aria-haspopup="dialog"
+                        icon={<Search size={17} aria-hidden="true" />} onClick={onOpenArchive} />}
                 </div>
                 <div className="flex flex-col" data-sidebar-records>
                     {unfiledRecords.length ? (

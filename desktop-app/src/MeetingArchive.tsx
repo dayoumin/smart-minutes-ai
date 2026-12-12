@@ -1,49 +1,28 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, CalendarDays, CheckCircle2, FileText, ListChecks, RotateCw, Search } from 'lucide-react';
+import { CalendarDays, CheckSquare, FileText, RotateCw, Search, X } from 'lucide-react';
 import { getAllMeetings, MeetingRecord } from './meetingRepository';
+import { Button, SelectionActions, TooltipIconButton } from './components/common';
+import { useMeetingSelection } from './useMeetingSelection';
 import {
     buildMeetingArchiveItems,
-    countMeetingArchiveKinds,
     filterMeetingArchiveItems,
-    MeetingArchiveFilter,
     MeetingArchiveItem,
 } from './meetingArchiveModel';
 
 interface MeetingArchiveProps {
-    active: boolean;
+    onClose: () => void;
+    beforeDelete?: (ids: string[]) => boolean | Promise<boolean>;
     onOpenMeeting: (meetingId: string) => void;
+    onMeetingsDeleted?: (ids: string[]) => void;
     readMeetings?: typeof getAllMeetings;
 }
 
 const PAGE_SIZE = 50;
 
-const filterOptions: Array<{ value: MeetingArchiveFilter; label: string }> = [
-    { value: 'decisions', label: '결정' },
-    { value: 'actions', label: '할 일' },
-    { value: 'meetings', label: '회의록' },
-    { value: 'all', label: '전체' },
-];
-
 const formatArchiveDate = (value: string): string => {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return value || '날짜 미정';
-    return new Intl.DateTimeFormat('ko-KR', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-    }).format(date);
-};
-
-const kindLabel: Record<MeetingArchiveItem['kind'], string> = {
-    decision: '결정',
-    action: '할 일',
-    meeting: '회의록',
-};
-
-const kindIcon = (kind: MeetingArchiveItem['kind']) => {
-    if (kind === 'decision') return <CheckCircle2 size={15} aria-hidden="true" />;
-    if (kind === 'action') return <ListChecks size={15} aria-hidden="true" />;
-    return <FileText size={15} aria-hidden="true" />;
+    return new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
 };
 
 const highlightText = (text: string, query: string): React.ReactNode => {
@@ -56,16 +35,31 @@ const highlightText = (text: string, query: string): React.ReactNode => {
         : part);
 };
 
-export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMeeting, readMeetings = getAllMeetings }) => {
+export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ onClose, onOpenMeeting, onMeetingsDeleted, beforeDelete, readMeetings = getAllMeetings }) => {
+    const dialogRef = useRef<HTMLElement>(null);
+    const selectRef = useRef<HTMLButtonElement>(null);
+    const [selectionMode, setSelecting] = useState(false);
+    const [selectedIds, setSelectedIds] = useState(new Set<string>());
+    const { busy, deleteSelected, feedback, progress, clearMessage } = useMeetingSelection(onMeetingsDeleted, setSelectedIds);
+    const selecting = selectionMode || busy;
+    const clearSelection = () => {
+        setSelectedIds(new Set());
+        clearMessage();
+    };
     const [meetings, setMeetings] = useState<MeetingRecord[]>([]);
     const [loaded, setLoaded] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [query, setQuery] = useState('');
-    const [filter, setFilter] = useState<MeetingArchiveFilter>('meetings');
     const [periodDays, setPeriodDays] = useState<number | null>(null);
     const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
-    const headingRef = useRef<HTMLHeadingElement>(null);
+    const searchRef = useRef<HTMLInputElement>(null);
     const resultListRef = useRef<HTMLOListElement>(null);
+    const pendingFocus = useRef<'select' | 'first' | null>(null);
+    React.useLayoutEffect(() => {
+        if (pendingFocus.current === 'select') selectRef.current?.focus();
+        if (pendingFocus.current === 'first') resultListRef.current?.querySelector('input')?.focus();
+        pendingFocus.current = null;
+    }, [selecting]);
     const loadId = useRef(0);
     const cancelLoad = useCallback(() => { ++loadId.current; }, []);
 
@@ -75,7 +69,16 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMe
         setLoadError(null);
         try {
             const records = await readMeetings();
-            if (loadId.current === id) setMeetings(records);
+            if (loadId.current === id) {
+                setMeetings(records);
+                setSelectedIds(current => new Set(records.filter(record => current.has(record.id)).map(record => record.id)));
+                if (!records.length) {
+                    setSelecting(false);
+                    setQuery('');
+                    setPeriodDays(null);
+                    setVisibleCount(PAGE_SIZE);
+                }
+            }
         } catch {
             if (loadId.current === id) setLoadError('저장된 회의 기록을 불러오지 못했습니다.');
         } finally {
@@ -84,8 +87,6 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMe
     }, [readMeetings]);
 
     useEffect(() => {
-        if (!active) return undefined;
-        headingRef.current?.focus();
         void loadMeetings();
         const handleMeetingsUpdated = () => void loadMeetings();
         window.addEventListener('meetings:updated', handleMeetingsUpdated);
@@ -93,134 +94,204 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMe
             cancelLoad();
             window.removeEventListener('meetings:updated', handleMeetingsUpdated);
         };
-    }, [active, cancelLoad, loadMeetings]);
+    }, [cancelLoad, loadMeetings]);
+
+    React.useLayoutEffect(() => {
+        const opener = document.querySelector<HTMLElement>('.sidebar-archive-button, .sidebar-rail-expand');
+        searchRef.current?.focus();
+        return () => { window.requestAnimationFrame(() => {
+            if (document.activeElement === document.body && opener?.isConnected) opener.focus();
+        }); };
+    }, []);
+
+    const handleKeys = (event: React.KeyboardEvent) => {
+        if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            if (busy) return;
+            if (selecting) {
+                clearSelection();
+                pendingFocus.current = 'select';
+                setSelecting(false);
+            } else onClose();
+        }
+        if (event.key === 'Tab') {
+            const controls = dialogRef.current?.querySelectorAll<HTMLElement>('button:enabled, input:enabled, select:enabled');
+            if (!controls?.length) return;
+            const first = controls[0], last = controls[controls.length - 1];
+            if (event.target === (event.shiftKey ? first : last)) {
+                event.preventDefault();
+                (event.shiftKey ? last : first).focus();
+            }
+        }
+    };
 
     const archiveItems = useMemo(() => buildMeetingArchiveItems(meetings), [meetings]);
-    const counts = useMemo(() => countMeetingArchiveKinds(archiveItems), [archiveItems]);
-    const visibleItems = useMemo(() => filterMeetingArchiveItems(archiveItems, {
-        query,
-        filter,
+    const matches = useMemo(() => filterMeetingArchiveItems(archiveItems, {
+        query, filter: 'all',
         periodDays,
-    }), [archiveItems, filter, periodDays, query]);
-    const visibleLabel = filterOptions.find(option => option.value === filter)?.label ?? '기록';
+    }), [archiveItems, periodDays, query]);
+    const visibleItems = useMemo(() => {
+        const unique = new Map<string, MeetingArchiveItem>();
+        for (const item of matches) {
+            if (!unique.has(item.meetingId)) unique.set(item.meetingId, item);
+        }
+        return [...unique.values()];
+    }, [matches]);
+    const matchedIds = useMemo(() => new Set(visibleItems.map(item => item.meetingId)), [visibleItems]);
+    const targets = selecting ? meetings.filter(record => matchedIds.has(record.id) && selectedIds.has(record.id)) : [];
+    const allChecked = targets.length > 0 && targets.length === matchedIds.size;
     const hasNarrowedResults = Boolean(query.trim()) || periodDays !== null;
 
     return (
-        <section className="meeting-archive" aria-labelledby="meeting-archive-title" data-settings-focus-scope>
+        <div className="archive-backdrop" onClick={event => {
+            if (event.target === event.currentTarget && !busy) onClose();
+        }}>
+        <section className="meeting-archive" ref={dialogRef} role="dialog" aria-modal="true"
+            aria-label="회의록 검색" tabIndex={-1} onKeyDown={handleKeys}>
             <header className="meeting-archive-header">
-                <div>
-                    <h1 id="meeting-archive-title" className="page-title" ref={headingRef} tabIndex={-1} data-settings-focus-fallback>기록 찾기</h1>
-                    <p>회의록, 결정과 할 일을 검색하고 날짜순으로 확인합니다.</p>
-                </div>
-                <dl className="meeting-archive-counts" aria-label="저장된 기록 요약">
-                    <div><dt>회의</dt><dd>{counts.meetings}</dd></div>
-                    <div><dt>결정</dt><dd>{counts.decisions}</dd></div>
-                    <div><dt>할 일</dt><dd>{counts.actions}</dd></div>
-                </dl>
-            </header>
-
-
-            <div className="meeting-archive-controls">
-                <div className="meeting-archive-search-field">
-                    <Search size={18} aria-hidden="true" />
-                    <label className="sr-only" htmlFor="meeting-archive-search">선택한 종류의 기록 검색</label>
-                    <input
-                        id="meeting-archive-search"
-                        type="search"
-                        value={query}
-                        placeholder="제목, 기록 내용, 참석자 검색"
-                        onChange={event => { setQuery(event.target.value); setVisibleCount(PAGE_SIZE); }}
-                    />
-                </div>
-                <label className="meeting-archive-period-field">
-                    <CalendarDays size={16} aria-hidden="true" />
-                    <span className="sr-only">기간</span>
-                    <select
-                        value={periodDays ?? ''}
-                        onChange={event => { setPeriodDays(event.target.value ? Number(event.target.value) : null); setVisibleCount(PAGE_SIZE); }}
-                    >
-                        <option value="">전체 기간</option>
-                        <option value="30">최근 30일</option>
-                        <option value="180">최근 6개월</option>
-                        <option value="365">최근 1년</option>
-                    </select>
-                </label>
-                <div className="meeting-archive-filter-list" role="group" aria-label="기록 종류">
-                    {filterOptions.map(option => (
-                        <button
-                            key={option.value}
-                            type="button"
-                            className={filter === option.value ? 'meeting-archive-filter-active' : ''}
-                            aria-pressed={filter === option.value}
-                            onClick={() => { setFilter(option.value); setVisibleCount(PAGE_SIZE); }}
+                <div className="meeting-archive-controls">
+                    <label className="meeting-archive-search-field">
+                        <Search size={18} aria-hidden="true" />
+                        <input ref={searchRef} type="search" aria-label="회의록 검색" placeholder="회의록 검색"
+                            disabled={busy} value={query}
+                            onChange={event => { resultListRef.current?.parentElement?.scrollTo(0, 0); clearSelection(); setQuery(event.target.value); setVisibleCount(PAGE_SIZE); }}
+                            onKeyDown={event => {
+                                if (event.nativeEvent.isComposing || selecting || !loaded || loadError) return;
+                                if (event.key === 'ArrowDown') resultListRef.current?.querySelector('button')?.focus();
+                                if (event.key === 'Enter' && visibleItems.length) onOpenMeeting(visibleItems[0].meetingId);
+                            }} />
+                    </label>
+                    <label className="meeting-archive-period-field">
+                        <CalendarDays size={16} aria-hidden="true" />
+                        <span className="sr-only">기간</span>
+                        <select
+                            disabled={busy}
+                            value={periodDays ?? ''}
+                            onChange={event => { resultListRef.current?.parentElement?.scrollTo(0, 0); clearSelection(); setPeriodDays(event.target.value ? Number(event.target.value) : null); setVisibleCount(PAGE_SIZE); }}
                         >
-                            {option.label}
-                        </button>
-                    ))}
+                            <option value="">전체 기간</option>
+                            <option value="30">최근 30일</option>
+                            <option value="180">최근 180일</option>
+                        </select>
+                    </label>
+                    <TooltipIconButton variant="ghost" icon={<X size={17} />} aria-label="회의록 검색 닫기"
+                        tooltip="닫기" allowEscapeThrough disabled={busy} onClick={onClose} />
                 </div>
-            </div>
-
-            <div className="meeting-archive-result-heading" aria-live="polite">
-                <h2>{visibleLabel}</h2>
-                <span>{visibleItems.length}건</span>
-            </div>
-
+            </header>
+            {feedback}
+            {meetings.length > 0 && !loadError && (
+                    <div className="meeting-archive-toolbar">
+                        {selecting ? (
+                            <div className="meeting-archive-selection">
+                                <label className="meeting-cleanup-row-head">
+                                    <input className="meeting-cleanup-checkbox" type="checkbox" checked={allChecked}
+                                        ref={el => { if (el) el.indeterminate = targets.length > 0 && !allChecked; }}
+                                        disabled={busy || !loaded || !matchedIds.size}
+                                        onChange={() => { clearMessage(); setSelectedIds(allChecked ? new Set() : new Set(matchedIds)); }} />
+                                    모두 선택
+                                </label>
+                                <span role="status" className="text-sm text-muted-foreground tabular-nums">
+                                    {busy ? progress : `${matchedIds.size}개 중 ${targets.length}개 선택`}
+                                </span>
+                            </div>
+                        ) : <span className="text-xs text-muted-foreground" aria-live="polite">{matchedIds.size}건</span>}
+                        {selecting ? <SelectionActions target="회의록" hasSelection={targets.length > 0}
+                                busy={!loaded} deleting={busy} onDelete={async () => {
+                                    if (!beforeDelete || await beforeDelete(targets.map(record => record.id))) await deleteSelected(targets);
+                                }}
+                                onCancel={() => {
+                                    clearSelection();
+                                    pendingFocus.current = 'select';
+                                    setSelecting(false);
+                                }} /> :
+                            <Button ref={selectRef} variant="ghost" className="text-foreground px-3" disabled={!loaded || !matchedIds.size} onClick={event => {
+                                clearSelection();
+                                if (event.detail === 0) pendingFocus.current = 'first';
+                                setSelecting(true);
+                            }}>
+                                <CheckSquare size={16} aria-hidden="true" />선택
+                            </Button>
+                        }
+                    </div>
+            )}
+            <div className="archive-results custom-scrollbar">
             {!loaded ? (
                 <div className="empty-state" aria-busy="true">기록을 불러오고 있습니다.</div>
             ) : loadError ? (
                 <div className="empty-state meeting-archive-error" role="alert">
                     <p>{loadError}</p>
-                    <button type="button" className="btn btn-outline" onClick={() => void loadMeetings()}>
+                    <Button variant="outline" onClick={() => void loadMeetings()}>
                         <RotateCw size={15} aria-hidden="true" /> 다시 확인
-                    </button>
+                    </Button>
                 </div>
             ) : visibleItems.length === 0 ? (
                 <div className="empty-state meeting-archive-empty">
-                    <strong>{hasNarrowedResults ? '검색 결과가 없습니다.' : filter === 'meetings' ? '저장된 회의록이 없습니다.' : `${visibleLabel} 기록이 없습니다.`}</strong>
-                    {hasNarrowedResults && <p>검색어나 기간을 바꿔 보세요.</p>}
-                    {!hasNarrowedResults && filter !== 'meetings' && <p>회의 상세에서 기록 정리를 만들면 이곳에 모아 볼 수 있습니다.</p>}
+                    {meetings.length === 0 ? (
+                        <>
+                            <FileText size={28} aria-hidden="true" />
+                            <strong>저장된 회의록이 없습니다.</strong>
+                        </>
+                    ) : hasNarrowedResults ? (
+                        <>
+                            <strong>검색 결과가 없습니다.</strong>
+                            <Button variant="outline" onClick={() => {
+                                clearSelection();
+                                setQuery('');
+                                setPeriodDays(null);
+                                setVisibleCount(PAGE_SIZE);
+                                searchRef.current?.focus();
+                            }}>검색 초기화</Button>
+                        </>
+                    ) : <strong>검색 결과가 없습니다.</strong>}
                 </div>
             ) : (
                 <>
-                <ol ref={resultListRef} className="meeting-archive-timeline" aria-label={`${visibleLabel} 검색 결과`}>
-                    {visibleItems.slice(0, visibleCount).map(item => (
-                        <li key={item.id} className={`meeting-archive-item meeting-archive-item-${item.kind}`}>
-                            <span className="meeting-archive-marker" aria-hidden="true" />
-                            <button type="button" onClick={() => onOpenMeeting(item.meetingId)}>
-                                <span className="meeting-archive-item-meta">
-                                    <span className={`meeting-archive-kind meeting-archive-kind-${item.kind}`}>
-                                        {kindIcon(item.kind)} {kindLabel[item.kind]}
+                <ol ref={resultListRef} className="meeting-archive-timeline" aria-label="회의록 검색 결과">
+                    {visibleItems.slice(0, visibleCount).map(item => {
+                        const preview = item.topics.find(topic => query.trim() && topic.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+                            && !item.text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ?? item.text;
+                        const Row = selecting ? 'label' : 'button';
+                        return (
+                            <li key={item.id} className={`meeting-archive-item meeting-archive-item-${item.kind}`}>
+                                <Row {...(selecting ? {} : { type: 'button' as const, onClick: () => onOpenMeeting(item.meetingId) })}>
+                                    <span className="min-w-0 flex-1">
+                                        <strong>{highlightText(item.meetingTitle, query)}</strong>
+                                        {preview && preview !== item.meetingTitle && (
+                                            <span className="meeting-archive-preview">{highlightText(preview, query)}</span>
+                                        )}
                                     </span>
                                     <time dateTime={item.meetingDate}>{formatArchiveDate(item.meetingDate)}</time>
-                                </span>
-                                <strong>{highlightText(item.text, query)}</strong>
-                                <span className="meeting-archive-source">
-                                    {highlightText(item.meetingTitle, query)}
-                                    <ArrowRight size={14} aria-hidden="true" />
-                                </span>
-                                {item.topics.length > 0 && (
-                                    <span className="meeting-archive-topics" aria-label="회의 주제">
-                                        {item.topics.map(topic => <span key={topic}>{highlightText(topic, query)}</span>)}
-                                    </span>
-                                )}
-                            </button>
-                        </li>
-                    ))}
+                                    {selecting ? <input type="checkbox" className="meeting-cleanup-checkbox" disabled={busy}
+                                        checked={selectedIds.has(item.meetingId)} onChange={event => {
+                                            clearMessage();
+                                            const next = new Set(selectedIds);
+                                            if (event.target.checked) next.add(item.meetingId);
+                                            else next.delete(item.meetingId);
+                                            setSelectedIds(next);
+                                        }} /> : null}
+                                </Row>
+                            </li>
+                        );
+                    })}
                 </ol>
                 {visibleCount < visibleItems.length && (
-                    <button type="button" className="btn btn-outline" onClick={event => {
+                    <Button variant="outline" onClick={event => {
                         if (event.detail === 0 || visibleCount + PAGE_SIZE >= visibleItems.length) {
                             window.requestAnimationFrame(() => {
-                                resultListRef.current?.children[visibleCount]?.querySelector('button')?.focus();
+                                resultListRef.current?.children[visibleCount]?.querySelector<HTMLElement>('button, input')?.focus();
                             });
                         }
                         setVisibleCount(visibleCount + PAGE_SIZE);
                     }}>
                         검색 결과 더 보기
-                    </button>
+                    </Button>
                 )}
                 </>
             )}
+            </div>
         </section>
+        </div>
     );
 };

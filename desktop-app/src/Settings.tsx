@@ -2571,9 +2571,6 @@ export const Settings: React.FC<SettingsProps> = ({
                                                                 ? <span className="shrink-0 text-xs text-muted-foreground">받음</span>
                                                                 : renderAnalysisModelAction(model)}
                                                         </div>}
-                                                        {model.key === 'stt_cohere_nano' && model.installed && (
-                                                            <span className="mt-1 block text-xs text-muted-foreground">새 회의록에서 Nano를 선택할 수 있습니다.</span>
-                                                        )}
                                                         {!model.installed && !showProgress && downloadNote && (
                                                             <span className="mt-1 block text-xs text-muted-foreground">
                                                                 {downloadNote}

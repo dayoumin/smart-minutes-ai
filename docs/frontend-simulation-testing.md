@@ -14,6 +14,12 @@
 - `simulate-organize-ui.mjs`로 1440px·1024px·760px에서 전체 요약 생성 중 참석자별 보기 유지, 정리를 건너뛴 기록의 첫 재시도 실패 후 저장 버튼 숨김, 분석 결과 연결이 없는 기록의 안내, 부분 결과 저장을 확인했다. 두 탭 사이의 선행 작업 바로가기와 모델 설정 진입은 보고서 검사와 `simulate-report-tab-edge-flow.mjs`에서도 확인했다.
 - `simulate-template-selection-flow.mjs`에서 회의별 기준·양식 저장 실패와 재선택을 검사했다. Storybook의 전체 요약·보고서 생성 결과·보관 보고서 예제에서 실제 패널의 상호작용과 접근성 검사를 통과했다.
 
+## 새 회의록의 음성 인식 모델 선택
+
+- `node desktop-app/scripts/simulate-analysis-stop-flow.mjs nano-diarization`으로 모델 없음, 한 모델만 설치, 두 모델 설치, 선택한 모델 제거를 확인한다. 두 모델이 있으면 Nano에 선택 표시가 있고 Whisper로 바꿀 수 있다. 이어하기는 원래 모델을 쓴다.
+- 개발 서버의 `/api/settings`에서 `analysis_mode`가 `real`인지, `/api/models/status`에서 두 음성 인식 모델의 설치 여부와 `nano_stt_ready`를 확인한다. 모델 파일만 있어도 실행 라이브러리가 맞지 않으면 Nano가 표시되지 않는다.
+- 이 PC에서 Qwen용 환경과 분리한 Nano 개발 서버는 `backend`에서 PowerShell 환경 변수 `$env:ANALYSIS_MODE='real'`을 지정한 뒤 `.\.venv-nano\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 17863`으로 실행한다. 이 환경은 기존 `.venv`의 공통 패키지를 참조하고 Nano 관련 패키지는 `requirements-desktop.txt`의 지정 버전을 사용한다. 가상환경과 모델은 Git에 포함하지 않는다.
+
 ## Nano 받기·대기·이어하기 회귀 검사 — 2026-12-10
 
 - 격리 Vite와 모의 엔진으로 `simulate-analysis-stop-flow.mjs`의 `nano-diarization`, `stop-actions`, `admission-preservation`, `failure-recovery`를 실행했다. 760px에서 Nano 다운로드 바로가기, 다시 받기, 창을 닫을 때 모델 선택으로 돌아오는 초점, Whisper GPU를 쓸 수 없을 때 Nano 선택을 확인했다. 전사 대기·자동 참석자 구분에는 백분율이 없고, 중지 후 대화록을 열 수 있다. 중지 뒤 제목을 바꾸고 이동을 취소하면 제목과 파일을 보존한다.

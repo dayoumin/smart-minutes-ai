@@ -555,7 +555,7 @@ interface MeetingWriterProps {
     /** Opens Settings at 문제 해결 (desktop: restart the analysis engine). */
     onOpenTroubleshooting?: () => void;
     /** Opens Settings > 일반 at 분석 장치 (GPU unusable) or 참석자 구분까지 이어서 실행 (its model is missing). */
-    onOpenAnalysisSettings?: (section: 'device' | 'diarization' | 'nano-model') => void;
+    onOpenAnalysisSettings?: (section: 'device' | 'diarization' | 'nano-model' | 'speech-model') => void;
     /** Shown under the input form while no analysis, completion or resume selection is on screen. */
     idleCompanion?: React.ReactNode;
 }
@@ -3333,14 +3333,19 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                             nanoInstalled={nanoInstalled}
                             disabled={isAnalyzing || Boolean(selectedResumeDraft)}
                             onChange={setSttModelChoice}
-                            onOpenModelSettings={selectedResumeDraft && !isAnalyzing
+                            onOpenModelSettings={isAnalyzing ? undefined : selectedResumeDraft
                                 ? selectedSttModel === 'cohere-transcribe-2.0-nano' && onOpenAnalysisSettings
                                     ? () => onOpenAnalysisSettings('nano-model') : onOpenSettings
-                                : undefined}
+                                : onOpenAnalysisSettings && !nanoInstalled && nanoModelStatus?.downloadable
+                                    ? () => onOpenAnalysisSettings('nano-model')
+                                    : onOpenAnalysisSettings && !whisperInstalled && modelsPayload?.models.some(model =>
+                                        model.key === 'stt_faster_whisper' && model.downloadable)
+                                        ? () => onOpenAnalysisSettings('speech-model') : undefined}
                         />
                     )}
                     <div className="writer-privacy" role="note" id="writer-file-privacy">
-                        <p className="writer-local-promise"><ShieldCheck size={17} aria-hidden="true" />이 PC에서 분석</p>
+                        <ShieldCheck size={22} aria-hidden="true" />
+                        <p className="writer-local-promise">이 PC에서 분석</p>
                         <p>회의 파일은 외부 AI 서버로 보내지 않습니다.</p>
                     </div>
                     {selectedFileGuidance && (

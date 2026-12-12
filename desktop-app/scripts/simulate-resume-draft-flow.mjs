@@ -2091,7 +2091,7 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, nanoA
     await page.setInputFiles('#meeting-file-input', fixtureUpload.path);
     if (nanoAvailability === 'installed') {
       await page.locator('.writer-model-picker').getByText('Whisper large-v3', { exact: true }).waitFor();
-      assert.equal(await page.getByRole('combobox', { name: '음성 인식 모델' }).count(), 0);
+      assert.equal(await page.locator('.writer-model-picker').getByRole('radio').count(), 0);
     }
     if (nanoAvailability === 'missing') {
       await page.getByText('Transcribe 2 Nano · 미설치', { exact: true }).waitFor();
@@ -2116,7 +2116,7 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, nanoA
     await page.getByRole('button', { name: '새 분석', exact: true }).click();
     await page.getByRole('heading', { name: '새 회의록' }).waitFor({ timeout: 10000 });
     if (nanoAvailability === 'installed') {
-      assert.equal(await page.getByRole('combobox', { name: '음성 인식 모델' }).inputValue(), 'cohere-transcribe-2.0-nano');
+      assert.ok(await page.getByRole('radio', { name: 'Transcribe 2 Nano' }).isChecked());
     }
     await page.getByRole('button', { name: '분석 시작' }).click();
     await completedAnalysis(page).waitFor({ timeout: 10000 });

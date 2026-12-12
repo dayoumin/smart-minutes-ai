@@ -290,6 +290,23 @@ try {
         }
     }
     if (!downloadActionsOnly) {
+    if (includes('writer')) {
+        await visit('writer-speech-model--both-installed');
+        const picker = page.getByRole('group', { name: '음성 인식 모델' });
+        const nano = picker.getByRole('radio', { name: 'Transcribe 2 Nano' });
+        await nano.waitFor();
+        assert.equal(await picker.getByRole('radio').count(), 2);
+        assert.ok(await nano.isChecked());
+        const row = nano.locator('..');
+        assert.ok(await row.locator('svg').isVisible());
+        const whisper = picker.getByRole('radio', { name: 'Whisper large-v3' }).locator('..');
+        assert.equal(await whisper.locator('svg').isVisible(), false);
+        assert.equal((await row.boundingBox()).y, (await whisper.boundingBox()).y);
+        const selectedBackground = await row.evaluate(el => getComputedStyle(el).backgroundColor);
+        await row.hover();
+        assert.equal(await row.evaluate(el => getComputedStyle(el).backgroundColor), selectedBackground);
+        results.push({ story: 'writer-speech-model--both-installed', passed: true });
+    }
     for (const [id, label] of [
         ['meeting-archive--full-archive', '처음 작성한 회의록'],
         ['meeting-archive--read-failure', '저장된 회의 기록을 불러오지 못했습니다.'],

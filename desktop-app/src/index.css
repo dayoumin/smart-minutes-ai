@@ -2033,17 +2033,6 @@
     line-height: 2.5rem;
   }
 
-  /* Processing guidance stays with the file and start action. */
-  .writer-local-promise {
-    @apply m-0 flex items-center gap-1.5 text-sm font-medium leading-6 text-foreground;
-    word-break: keep-all;
-  }
-
-  .writer-local-promise > svg {
-    @apply shrink-0;
-    color: var(--brand-primary);
-  }
-
   /* The processing picture remains an editable, local-only explanation beside the work controls. */
   .local-flow {
     @apply flex shrink-0 items-center gap-3 rounded-[var(--radius-card)] py-2 pl-2.5 pr-3.5;
@@ -2427,11 +2416,19 @@
   }
 
   .writer-privacy {
-    @apply grid gap-1.5 text-sm leading-6 text-muted-foreground;
+    @apply grid items-center gap-x-3 gap-y-1 rounded-[var(--radius-btn)] px-4 py-3 text-sm leading-5 text-foreground;
+    grid-template-columns: auto minmax(0, 1fr);
+    background: color-mix(in srgb, var(--brand-primary-soft) 60%, var(--bg-page));
     word-break: keep-all;
+    overflow-wrap: anywhere;
   }
 
-  .writer-model-picker + .writer-privacy { @apply border-t border-border pt-4; }
+  .writer-privacy > svg {
+    grid-row: span 2;
+    color: var(--brand-primary);
+  }
+
+  .writer-local-promise { @apply text-[15px] font-semibold; }
 
   .writer-model-picker {
     @apply grid min-w-0 gap-2.5 text-sm font-medium;
@@ -2442,27 +2439,26 @@
     @apply font-normal text-muted-foreground;
   }
 
-  .writer-model-select {
-    @apply relative max-w-full;
-    width: 100%;
+  .writer-model-picker legend { @apply mb-2; }
+  .writer-model-options {
+    @apply grid gap-1 rounded-[var(--radius-btn)] border border-border p-1;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+    background: var(--color-neutral-50);
   }
-
-  .writer-model-select select {
-    @apply h-11 w-full appearance-none truncate rounded-[var(--radius-btn)] border pl-3 pr-8 text-sm;
-    border-color: var(--border-default);
-    background: var(--color-neutral-0);
+  .writer-model-option {
+    @apply relative flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-transparent px-2 font-medium;
+    color: var(--text-muted);
+  }
+  .writer-model-option:has(:checked) {
+    background: var(--brand-primary-soft);
+    border-color: var(--brand-primary);
     color: var(--text-default);
-    cursor: pointer;
   }
-
-  .writer-model-select svg {
-    @apply pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground;
-  }
-
-  @media (forced-colors: active) {
-    .writer-model-select select { appearance: auto; }
-    .writer-model-select svg { display: none; }
-  }
+  .writer-model-option svg { @apply shrink-0; color: var(--brand-primary); }
+  .writer-model-option input:not(:checked) + svg { display: none; }
+  .writer-model-option:hover:not(:has(:checked)) { @apply bg-background text-foreground; }
+  .writer-model-option input { @apply absolute inset-0 m-0 h-full w-full cursor-pointer opacity-0; }
+  .writer-model-option:has(:focus-visible) { outline: 2px solid var(--focus-ring-color); outline-offset: 2px; }
 
   .writer-file-tools {
     @apply flex min-w-0 flex-wrap items-center gap-2;

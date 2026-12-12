@@ -23,8 +23,8 @@ export const WhisperOnly: Story = {
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
         await expect(canvas.getByText('Whisper large-v3', { exact: true })).toBeVisible();
-        await expect(canvas.queryByRole('combobox')).not.toBeInTheDocument();
-        await expect(canvas.queryByRole('button')).not.toBeInTheDocument();
+        await expect(canvas.queryByRole('radio')).not.toBeInTheDocument();
+        await expect(canvas.getByRole('button', { name: 'Nano 설정' })).toBeVisible();
     },
 };
 
@@ -33,9 +33,8 @@ export const BothInstalled: Story = {
     args: { value: 'cohere-transcribe-2.0-nano', nanoInstalled: true },
     play: async ({ args, canvasElement }) => {
         const canvas = within(canvasElement);
-        const select = canvas.getByRole('combobox', { name: '음성 인식 모델' });
-        await expect(select).toHaveValue('cohere-transcribe-2.0-nano');
-        await userEvent.selectOptions(select, 'faster-whisper-large-v3');
+        await expect(canvas.getByRole('radio', { name: 'Transcribe 2 Nano' })).toBeChecked();
+        await userEvent.click(canvas.getByRole('radio', { name: 'Whisper large-v3' }));
         await expect(args.onChange).toHaveBeenCalledWith('faster-whisper-large-v3');
     },
 };
@@ -45,10 +44,9 @@ export const SelectedModelUnavailable: Story = {
     args: { value: 'cohere-transcribe-2.0-nano' },
     play: async ({ args, canvasElement }) => {
         const canvas = within(canvasElement);
-        const select = canvas.getByRole('combobox', { name: '음성 인식 모델' });
-        await expect(select).toHaveValue('');
-        await expect(canvas.queryByRole('option', { name: 'Transcribe 2 Nano' })).not.toBeInTheDocument();
-        await userEvent.selectOptions(select, 'faster-whisper-large-v3');
+        await expect(canvas.queryByRole('radio', { checked: true })).not.toBeInTheDocument();
+        await expect(canvas.queryByRole('radio', { name: 'Transcribe 2 Nano' })).not.toBeInTheDocument();
+        await userEvent.click(canvas.getByRole('radio', { name: 'Whisper large-v3' }));
         await expect(args.onChange).toHaveBeenCalledWith('faster-whisper-large-v3');
     },
 };

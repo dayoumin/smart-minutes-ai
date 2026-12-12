@@ -11,7 +11,7 @@
     "login": "node wrangler.mjs login --use-keyring",
     "check": "node wrangler.mjs deploy --dry-run",
     "test": "node --experimental-strip-types test-download.mjs && node --experimental-strip-types --test handoff/handoff.test.mjs handoff/start.test.mjs handoff/promotion.test.mjs",
-    "deploy": "node wrangler.mjs deploy"
+    "deploy": "corepack pnpm --dir ../../desktop-app run storybook:verify all && node wrangler.mjs deploy"
   },
   "dependencies": {
     "fflate": "0.8.2",

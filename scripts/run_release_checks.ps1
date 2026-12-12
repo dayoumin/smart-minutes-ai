@@ -150,6 +150,9 @@ if (-not $SkipFrontend) {
     }
 
     if ($Tier -in @("release", "portable")) {
+        Invoke-Step "Storybook full UI checks" {
+            Invoke-External "corepack" @("pnpm", "--dir", "desktop-app", "run", "storybook:verify", "all")
+        }
         Invoke-Step "frontend engine and update contracts" {
             Invoke-External "corepack" @(
                 "pnpm", "--dir", "desktop-app", "exec", "node", "--experimental-strip-types",

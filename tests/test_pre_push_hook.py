@@ -88,9 +88,11 @@ def run_fixture_hook(fixture: Path, ref_updates: str):
 class PrePushHookTest(unittest.TestCase):
     def test_actual_hook_dispatches_selected_groups_in_isolated_repositories(self):
         for changed, expected in (
-            ("desktop-app/src/Layout.tsx", ["types", "node"]),
+            ("desktop-app/src/Layout.tsx", ["types", "node", "storybook:all"]),
+            ("desktop-app/src/Settings.tsx", ["types", "node", "backend", "storybook:settings"]),
+            ("desktop-app/stories/MeetingArchive.stories.tsx", ["types", "node", "backend", "storybook:archive"]),
             ("backend/analysis_errors.py", ["backend"]),
-            ("configs/brand.json", ["types", "node", "backend"]),
+            ("configs/brand.json", ["types", "node", "backend", "storybook:all"]),
             ("AGENTS.md", ["types", "node", "backend", "hook"]),
         ):
             with self.subTest(changed=changed), fixture_repository() as (fixture, git):
@@ -127,6 +129,8 @@ class PrePushHookTest(unittest.TestCase):
                         actual.append("backend")
                     elif "typecheck" in line:
                         actual.append("types")
+                    elif "storybook:verify" in line:
+                        actual.append("storybook:" + line.split()[-1])
                     else:
                         actual.append("node")
                 self.assertEqual(actual, expected)
@@ -219,6 +223,27 @@ class PrePushHookTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             plan = json.loads(result.stdout)
             self.assertTrue(all(plan[name] for name in ("Frontend", "Backend", "Hook")))
+
+    def test_storybook_impact_and_release_scope(self):
+        cases = [
+            (["desktop-app/src/WriterActionRow.tsx", "desktop-app/src/MeetingDetailMenu.tsx"], "detail,writer"),
+            (["desktop-app/src/Settings.tsx", "desktop-app/src/index.css"], "all"),
+            (["desktop-app/.storybook/preview.ts"], "all"),
+            (["desktop-app/scripts/check-storybook.mjs"], "all"),
+            (["backend/main.py", "docs/design.md"], ""),
+            ([], "all"),
+        ]
+        for paths, expected in cases:
+            result = run_powershell(
+                f". '{SCRIPT}'; Get-StorybookScope ([pscustomobject]@{{DocumentationOnly=$false;"
+                f"Paths=(ConvertFrom-Json '{json.dumps(dict(paths=paths))}').paths;ForceCore=$false}})"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), expected)
+        release = (ROOT / "scripts/run_release_checks.ps1").read_text(encoding="utf-8")
+        self.assertIn('"storybook:verify", "all"', release)
+        deploy = json.loads((ROOT / "deploy/cloudflare/package.json").read_text(encoding="utf-8"))
+        self.assertIn("storybook:verify all && node wrangler.mjs deploy", deploy["scripts"]["deploy"])
 
     def test_release_checks_include_the_push_contract_tests(self):
         push = SCRIPT.read_text(encoding="utf-8")

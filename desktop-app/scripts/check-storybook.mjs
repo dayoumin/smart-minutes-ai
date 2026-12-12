@@ -10,8 +10,15 @@ process.env.PLAYWRIGHT_BROWSERS_PATH ??= fileURLToPath(new URL('../../.cache/ms-
 const { chromium } = await import('playwright');
 const root = fileURLToPath(new URL('../storybook-static', import.meta.url));
 const output = process.env.QA_OUTPUT_DIR ?? fileURLToPath(new URL('../../.tmp/storybook-check', import.meta.url));
-const downloadActionsOnly = process.env.STORYBOOK_CHECK_SCOPE === 'download-actions';
-const iconActionsOnly = process.env.STORYBOOK_CHECK_SCOPE === 'icon-actions';
+const scope = process.argv[2] ?? process.env.STORYBOOK_CHECK_SCOPE ?? 'all';
+const groups = scope.split(',');
+const full = scope === 'all';
+const includes = group => full || groups.includes(group);
+const downloadActionsOnly = scope === 'download-actions';
+const iconActionsOnly = scope === 'icon-actions';
+assert.ok(full || downloadActionsOnly || iconActionsOnly ||
+    groups.every(group => ['settings', 'archive', 'detail', 'writer'].includes(group)), 'Unknown Storybook scope: ' + scope);
+console.log('Storybook scope:', scope);
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png' };
 await stat(resolve(root, 'index.json')); // Run storybook:build first; never reuse another session's server.
 await mkdir(output, { recursive: true });
@@ -57,7 +64,7 @@ try {
         await page.goto(`${origin}/iframe.html?id=${id}&viewMode=story`, { waitUntil: 'domcontentloaded', timeout: 60000 });
         await page.locator('#storybook-root').waitFor();
     };
-    if (!downloadActionsOnly) {
+    if (iconActionsOnly || includes('settings') || includes('writer') || includes('detail')) {
         const assertIconAction = async (action, name) => {
             await action.waitFor();
             assert.equal((await action.innerText()).trim(), '', `${name} is visually icon-only`);
@@ -65,6 +72,7 @@ try {
             const box = await action.boundingBox();
             assert.ok(Math.abs(box.width - 36) <= 1 && Math.abs(box.height - 36) <= 1, `${name} expected 36×36px, got ${box.width}×${box.height}px`);
         };
+        if (full || iconActionsOnly) {
         await visit('common-icon-action--navigation-and-copy');
         for (const [name, tooltip] of [['메뉴', '메뉴 열기'], ['메뉴 닫기', '메뉴 닫기'], ['설정으로 돌아가기', '설정으로 돌아가기'], ['대화록 복사', '대화록 복사']]) {
             const action = page.getByRole('button', { name, exact: true });
@@ -90,6 +98,8 @@ try {
         assert.equal(await page.locator('body').getAttribute('data-escape-reached'), 'true', 'a hovered tooltip does not trap Escape on a focused close action');
         await page.getByRole('tooltip').first().waitFor({ state: 'hidden' });
 
+        }
+        if (includes('settings') || iconActionsOnly) {
         await visit('common-icon-action--search-submit');
         const input = page.getByRole('textbox', { name: '요약 모델 검색', exact: true });
         const submit = page.getByRole('button', { name: '검색', exact: true });
@@ -117,6 +127,8 @@ try {
             }
         }
 
+        }
+        if (includes('writer') || iconActionsOnly) {
         await page.setViewportSize({ width: 760, height: 420 });
         await visit('writer-help--close-actions');
         const help = page.getByRole('button', { name: '도움말', exact: true });
@@ -137,6 +149,8 @@ try {
             await help.and(page.locator(':focus')).waitFor();
         }
 
+        }
+        if (includes('detail') || iconActionsOnly) {
         await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
         await page.setViewportSize({ width: 1000, height: 720 });
         await visit('meeting-detail--transcript');
@@ -148,7 +162,8 @@ try {
         await copy.click();
         await page.getByText('편집용 대화록을 복사했습니다.', { exact: true }).waitFor();
         assert.ok((await page.evaluate(() => navigator.clipboard.readText())).trim().length > 0);
-        results.push({ story: 'icon-action-names-size-search-dismiss-and-copy', passed: true });
+        }
+        results.push({ story: 'icon-actions', scope, passed: true });
     }
     if (!iconActionsOnly) {
     const measure = () => page.evaluate(async () => {
@@ -194,7 +209,7 @@ try {
         assert.deepEqual({ active: ring.active, visible: ring.visible, style: ring.style }, { active: true, visible: true, style: 'solid' }, `${label}: keyboard focus draws a solid ring`);
         assert.ok(ring.width >= 2, `${label}: focus ring is at least 2px (${ring.width})`);
     };
-    for (const [width, height] of [[1360, 900], [860, 720]]) {
+    if (downloadActionsOnly || includes('settings')) for (const [width, height] of [[1360, 900], [860, 720]]) {
         await page.setViewportSize({ width, height });
         for (const key of ['Enter', 'Space']) {
             await visit('settings-screen--ready');
@@ -279,10 +294,12 @@ try {
         ['meeting-archive--read-failure', '저장된 회의 기록을 불러오지 못했습니다.'],
         ['settings-screen--meeting-management', '연결되지 않은 분석 파일이 없습니다.'],
     ]) {
+        if (!includes(id.startsWith('meeting-archive') ? 'archive' : 'settings')) continue;
         await visit(id);
         await page.getByText(label, { exact: id !== 'meeting-archive--full-archive' }).first().waitFor();
         results.push({ story: id, passed: true });
     }
+    if (includes('settings')) {
     for (const name of ['ready', 'missing', 'downloading', 'paused', 'failed', 'runtime-missing', 'loading']) {
         await visit(`settings-screen--${name}`);
         await page.getByRole('dialog', { name: '설정', exact: true }).waitFor();
@@ -472,11 +489,19 @@ try {
     await page.getByRole('button', { name: '취소', exact: true }).click();
     await page.getByRole('button', { name: '이전 모델', exact: true }).waitFor();
     results.push({ story: 'pagination-and-confirmation-height', passed: true });
+    }
     // Every registered story must mount: a component change that breaks an example nobody opens
     // would otherwise pass (N3-DS-3). Settings stories are exercised in depth above.
     const storyIds = Object.values(index.entries).filter(entry => entry.type === 'story').map(entry => entry.id);
     assert.ok(storyIds.length >= required.length, 'index lists the registered stories');
     for (const id of storyIds) {
+        const file = index.entries[id].importPath.split('/').pop();
+        if (!full && !(
+            (includes('settings') && file === 'Settings.stories.tsx') ||
+            (includes('archive') && file === 'MeetingArchive.stories.tsx') ||
+            (includes('detail') && file === 'MeetingDetail.stories.tsx') ||
+            (includes('writer') && /^(Writer|ReplaceMeetingFileButton|DesktopInstallDownload)/.test(file))
+        )) continue;
         await visit(id);
         await page.locator('#storybook-root > *').first().waitFor();
         results.push({ story: id, mounted: true, passed: true });
@@ -493,10 +518,13 @@ try {
         return ring;
     };
     await page.setViewportSize({ width: 1360, height: 900 });
+    if (full) {
     await visit('common-button--primary');
     await page.keyboard.press('Tab');
     const focusedButton = page.getByRole('button', { name: 'AI 모델 받기', exact: true });
     results.push({ story: 'button-focus-ring', ring: await assertFocusRing(focusedButton, 'keyboard-focused button'), passed: true });
+    }
+    if (includes('settings')) {
     await visit('settings-screen--ready');
     await page.getByRole('radio').first().waitFor();
     const trash = page.locator('.settings-model-delete');
@@ -513,6 +541,8 @@ try {
         assert.equal(await target.evaluate(el => el === document.activeElement), true, `${label} takes focus`);
         results.push({ story: `settings-focus-ring:${label}`, ring: await assertFocusRing(target, label), passed: true });
     }
+    }
+    if (full) {
     // The confirmation dialog must fit the smallest supported window and keep its actions reachable.
     await page.setViewportSize({ width: 860, height: 540 });
     for (const id of ['common-app-dialog--default', 'common-app-dialog--long-title']) {
@@ -545,6 +575,8 @@ try {
         assert.equal(await page.locator('#storybook-root').getByRole(other).count(), 0, `${id} toast is not also a ${other}`);
         results.push({ story: `common-feedback--${id}`, passed: true });
     }
+    }
+    if (includes('settings')) {
     await page.goto(`${origin}/iframe.html?id=settings-screen--docs&viewMode=docs`, { waitUntil: 'domcontentloaded' });
     await page.locator('#story--settings-screen--ready--primary iframe').scrollIntoViewIfNeeded();
     const readyFrame = page.frameLocator('#story--settings-screen--ready--primary iframe');
@@ -555,6 +587,8 @@ try {
     results.push({ story: 'settings-docs-isolation', passed: true });
     }
     }
+    }
+    assert.ok(results.length, 'Storybook scope must exercise at least one check');
     assert.deepEqual(escaped, [], 'all engine requests stayed in fixtures');
     assert.deepEqual(errors, [], 'stories rendered without browser exceptions');
     await writeFile(resolve(output, 'report.json'), JSON.stringify({ registered: required.length, networkEscapes: escaped, layouts, results }, null, 2));

@@ -1,5 +1,11 @@
 # Frontend Simulation Testing
 
+## Storybook 변경 영향 검사
+
+- 푸시 전에는 전송할 전체 변경 경로에서 설정(`settings`), 기록 찾기(`archive`), 회의 상세(`detail`), 작성(`writer`) 검사 그룹을 합친다. 개별 파일과 그룹의 연결은 `scripts/check_pre_push.ps1`의 `Get-StorybookScope`에서 관리한다. 공통 UI·스타일·Storybook 설정·분류되지 않은 화면과 범위가 불분명한 전송은 전체 검사한다. 일반 문서 또는 백엔드만 바뀌면 Storybook은 생략한다.
+- 예를 들어 `corepack pnpm --dir desktop-app run storybook:verify settings,archive`는 Storybook을 한 번 빌드하고 두 그룹의 브라우저 검사를 실행한다. 모든 그룹에서 필수 예제 등록 여부도 확인한다.
+- Windows release·portable 검사와 Cloudflare 웹의 `deploy` 스크립트는 `corepack pnpm --dir desktop-app run storybook:verify all`을 사용한다. 명시한 범위가 로컬 `STORYBOOK_CHECK_SCOPE`보다 우선한다. 빌드 실패 시 이전 산출물로 검사하지 않는다. 프론트엔드를 생략한 실행은 부분 검증이다.
+
 > 경로 안내: 저장소 폴더 이름은 PC마다 다르다(예: `D:\Projects\audio`, `D:\Projects\LMO_audio`). 아래 실행 기록의 절대 경로는 당시 PC 기준이므로 그대로 복사하지 말고 저장소 기준 경로로 읽는다. Storybook 검사와 브라우저 시뮬레이션은 `desktop-app/scripts/playwrightBrowsers.mjs`로 저장소의 `.cache/ms-playwright`를 기본값으로 쓰므로 `PLAYWRIGHT_BROWSERS_PATH`를 따로 지정하지 않아도 된다. 다른 위치를 쓸 때만 지정한다.
 
 ## 정리·보고서 생성 후 읽던 위치와 선행 작업 이동 — 2026-12-11

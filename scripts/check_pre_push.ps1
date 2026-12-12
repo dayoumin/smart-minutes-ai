@@ -121,6 +121,28 @@ function Get-PrePushScope([string]$RefUpdates) {
     }
 }
 
+function Get-StorybookScope($Scope) {
+    if ($Scope.DocumentationOnly) { return "" }
+    if ($Scope.ForceCore -or @($Scope.Paths).Count -eq 0) { return "all" }
+    $groups = @{}
+    foreach ($path in $Scope.Paths) {
+        if (Test-PrePushDocumentationPath $path) { continue }
+        if ($path -match '^desktop-app/(src|stories)/(Settings|SettingsHint|OllamaModelSearch|MeetingCleanupPanel|settingsScenario)(\.stories)?\.tsx?$') {
+            $groups.settings = $true
+        } elseif ($path -match '^desktop-app/(src|stories)/(MeetingArchive|meetingArchiveModel)(\.stories)?\.tsx?$') {
+            $groups.archive = $true
+        } elseif ($path -match '^desktop-app/(src|stories)/(MeetingDetail|MeetingDetailFeedback|MeetingDetailMenu|MeetingOrganizePanel|MeetingReportPanel|MeetingParticipants|meetingDetailText)(\.stories)?\.tsx?$') {
+            $groups.detail = $true
+        } elseif ($path -match '^desktop-app/(src|stories)/(WriterActionRow|WriterSpeechModelPicker|writerStatusRow|ReplaceMeetingFileButton|DesktopInstallDownload)(\.stories)?\.tsx?$') {
+            $groups.writer = $true
+        } elseif ($path -match '^desktop-app/(src/|stories/|public/|\.storybook/|scripts/[^/]*(storybook|modelSearchUi)|[^/]+$)' `
+            -or $path -match '^(package.json|pnpm-lock.yaml|pnpm-workspace.yaml|configs/brand.json|scripts/(check_pre_push|run_release_checks).ps1)$') {
+            return "all"
+        }
+    }
+    return (@($groups.Keys | Sort-Object) -join ",")
+}
+
 function Get-PrePushCheckPlan($Scope) {
     $frontend = $false; $backend = $false; $hook = $false
     if (-not $Scope.DocumentationOnly) {
@@ -157,6 +179,7 @@ function Get-PrePushCheckPlan($Scope) {
     }
     return [pscustomobject]@{
         Frontend = $frontend; Backend = $backend; Hook = $hook
+        Storybook = Get-StorybookScope $Scope
         Reason = $Scope.Reason
     }
 }
@@ -169,7 +192,7 @@ function Get-PrePushPython {
     throw "Pre-push requires an existing Windows backend virtual environment."
 }
 
-function Invoke-PrePushChecks([bool]$Frontend = $true, [bool]$Backend = $true, [bool]$Hook = $false) {
+function Invoke-PrePushChecks([bool]$Frontend = $true, [bool]$Backend = $true, [bool]$Hook = $false, [string]$Storybook = "") {
     $previousPythonPath = $env:PYTHONPATH
     Push-Location $PrePushRepoRoot
     try {
@@ -197,6 +220,10 @@ function Invoke-PrePushChecks([bool]$Frontend = $true, [bool]$Backend = $true, [
         if ($Hook) {
             Invoke-PrePushCommand $python @("-X", "utf8", "-B", "-m", "unittest", "tests.test_pre_push_hook")
         }
+        if ($Storybook) {
+            Write-Host "Storybook scope: $Storybook"
+            Invoke-PrePushCommand "corepack" @("pnpm", "--dir", "desktop-app", "run", "storybook:verify", $Storybook)
+        }
         Write-Host "Pre-push checks passed."
     }
     finally {
@@ -222,7 +249,7 @@ if ($MyInvocation.InvocationName -ne ".") {
         else {
             Write-Host ("Pre-push: " + $scope.Reason)
             $plan = Get-PrePushCheckPlan $scope
-            Invoke-PrePushChecks -Frontend $plan.Frontend -Backend $plan.Backend -Hook $plan.Hook
+            Invoke-PrePushChecks -Frontend $plan.Frontend -Backend $plan.Backend -Hook $plan.Hook -Storybook $plan.Storybook
         }
     }
     catch {

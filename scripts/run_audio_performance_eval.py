@@ -15,6 +15,40 @@ def repo_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
+def prepare_output(root: Path, output: str, clean: bool, inputs: list[Path]) -> Path:
+    output_path = root / output
+    work_dir = output_path.parent
+    marker = work_dir / ".audio-eval-owner"
+    if not clean:
+        if marker.exists() and marker.read_text(encoding="utf-8") != output_path.name:
+            raise ValueError("Choose a separate directory for each evaluation report")
+        work_dir.mkdir(parents=True, exist_ok=True)
+        return output_path
+
+    # Never claim an existing shared folder. Only a previous clean run for
+    # this exact report can authorize replacing its temporary workspace.
+    base = root / "backend" / "temp" / "audio_performance_eval"
+    if (work_dir.parent != base or not re.fullmatch(r"[A-Za-z0-9_-]+", work_dir.name)
+            or not re.fullmatch(r"[A-Za-z0-9_-]+\.json", output_path.name)):
+        raise ValueError("--clean requires backend/temp/audio_performance_eval/<run>/<report>.json")
+    if work_dir.resolve() != work_dir or any(
+        path.is_symlink() or os.path.isjunction(path)
+        for path in (root / "backend", base.parent, base, work_dir)
+    ):
+        raise ValueError("--clean does not accept redirected directories")
+    if work_dir.exists():
+        if (marker.is_symlink() or not marker.is_file()
+                or marker.read_text(encoding="utf-8") != output_path.name):
+            raise ValueError("--clean requires a new run directory or its original report")
+        if any(path.absolute().is_relative_to(work_dir) or path.resolve().is_relative_to(work_dir)
+               for path in inputs):
+            raise ValueError("--clean would remove an input file or manifest")
+        shutil.rmtree(work_dir)
+    work_dir.mkdir(parents=True)
+    marker.write_text(output_path.name, encoding="utf-8")
+    return output_path
+
+
 def add_backend_to_path(root: Path) -> None:
     backend = root / "backend"
     if str(backend) not in sys.path:
@@ -247,7 +281,10 @@ def main() -> int:
     parser.add_argument("--diarization-model", default=None)
     parser.add_argument("--modes", default=None, help="Comma-separated preprocessing modes to run.")
     parser.add_argument("--variants", default=None, help="Comma-separated audio variants to run.")
-    parser.add_argument("--clean", action="store_true", help="Delete the output work directory before running.")
+    parser.add_argument("--clean", action="store_true", help=(
+        "Replace a dedicated run directory created with --clean. "
+        "Requires --output backend/temp/audio_performance_eval/<run>/<report>.json."
+    ))
     args = parser.parse_args()
 
     root = repo_root()
@@ -281,11 +318,12 @@ def main() -> int:
     if not videos:
         raise SystemExit(f"No audio/video files found in {video_dir}")
 
-    output_path = root / args.output
+    try:
+        inputs = [*all_media, manifest_path] if manifest_path else all_media
+        output_path = prepare_output(root, args.output, args.clean, inputs)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     work_dir = output_path.parent
-    if args.clean and work_dir.exists():
-        shutil.rmtree(work_dir)
-    work_dir.mkdir(parents=True, exist_ok=True)
 
     stt_model = find_stt_model(root, args.stt_model)
     diarization_model = find_diarization_model(root, args.diarization_model)

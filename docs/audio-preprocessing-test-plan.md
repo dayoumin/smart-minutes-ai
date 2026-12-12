@@ -253,10 +253,10 @@
 반복 비교는 아래 스크립트를 사용한다.
 
 ```powershell
-python scripts\run_audio_performance_eval.py --video-dir "Smart Minutes AI\video" --limit 2 --sample-seconds 60 --run-stt --long-seconds 1800 --output backend\temp\audio_performance_eval\stt_eval_limit2.json
-python scripts\run_audio_performance_eval.py --manifest docs\audio-testset-manifest.csv --limit 2 --sample-seconds 60 --run-stt --long-seconds 1800 --clean --output backend\temp\audio_performance_eval\manifest_stt_eval.json
+python scripts\run_audio_performance_eval.py --video-dir "Smart Minutes AI\video" --limit 2 --sample-seconds 60 --run-stt --long-seconds 1800 --output backend\temp\audio_performance_eval\stt_eval_limit2\results.json
+python scripts\run_audio_performance_eval.py --manifest docs\audio-testset-manifest.csv --limit 2 --sample-seconds 60 --run-stt --long-seconds 1800 --clean --output backend\temp\audio_performance_eval\manifest_stt_eval\results.json
 ```
 
 이 스크립트는 작은 목소리/잡음 변형, `off / auto / loudnorm / speechnorm` 비교, 긴 파일 청크 측정을 같은 JSON 형식으로 남긴다.
 기준 샘플을 고정해서 비교할 때는 `--manifest docs\audio-testset-manifest.csv`를 사용한다.
-반복 실행으로 산출물이 커질 수 있으므로 임시 결과를 새로 만들 때는 `--clean`을 붙인다.
+평가별 출력 폴더를 분리한다. `--clean`은 [전용 실행 폴더 전체를 폐기할 때](audio-performance-improvement-log.md#eval-clean)만 사용한다.

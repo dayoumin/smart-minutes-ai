@@ -709,14 +709,18 @@
 실행한 명령:
 
 ```powershell
-python scripts\run_audio_performance_eval.py --video-dir "Smart Minutes AI\video" --limit 2 --sample-seconds 60 --run-stt --long-seconds 1800 --output backend\temp\audio_performance_eval\stt_eval_limit2.json
-python scripts\run_audio_performance_eval.py --video-dir "Smart Minutes AI\video" --limit 1 --sample-seconds 60 --run-diarization --long-seconds 1800 --output backend\temp\audio_performance_eval\diarization_eval_limit1.json
-python scripts\run_audio_performance_eval.py --manifest docs\audio-testset-manifest.csv --limit 2 --sample-seconds 60 --run-stt --long-seconds 1800 --clean --output backend\temp\audio_performance_eval\manifest_stt_eval.json
+python scripts\run_audio_performance_eval.py --video-dir "Smart Minutes AI\video" --limit 2 --sample-seconds 60 --run-stt --long-seconds 1800 --output backend\temp\audio_performance_eval\stt_eval_limit2\results.json
+python scripts\run_audio_performance_eval.py --video-dir "Smart Minutes AI\video" --limit 1 --sample-seconds 60 --run-diarization --long-seconds 1800 --output backend\temp\audio_performance_eval\diarization_eval_limit1\results.json
+python scripts\run_audio_performance_eval.py --manifest docs\audio-testset-manifest.csv --limit 2 --sample-seconds 60 --run-stt --long-seconds 1800 --clean --output backend\temp\audio_performance_eval\manifest_stt_eval\results.json
 ```
 
 운영 주의:
 
-- 반복 실행 전 기존 평가 산출물을 지우려면 `--clean`을 붙인다.
+<a id="eval-clean"></a>
+
+- 각 평가의 `--output`을 `backend/temp/audio_performance_eval/<run>/<report>.json`으로 분리한다. 실행명과 파일 기본 이름에는 영문·숫자·하이픈·밑줄만 쓴다.
+- `--clean`은 해당 실행 폴더 **전체**를 지운다. 처음부터 이 옵션과 새 실행명을 함께 쓰면 전용 폴더와 소유 표시 파일을 만든다. 재실행은 같은 보고서 이름과 소유 표시가 일치할 때만 허용한다. 원본·비교 자료를 함께 두지 않는다. 기존 결과를 보존하려면 다른 실행명을 사용한다. 기존 공용 폴더·연결된 폴더·기본 출력에는 이 옵션을 사용하지 않는다.
+- 2026-12-12에 삭제 전 검사를 추가했다. 이번 평가의 입력 파일이나 표본 목록이 실행 폴더 안에 있으면 중단한다. 전용 폴더에는 다른 이름의 보고서도 저장할 수 없다. [폴더 보호 테스트](../tests/test_audio_performance_eval.py)는 임시 파일로 정상 재실행과 거부 조건을 확인한다.
 - `--limit`은 STT/diarization을 돌릴 샘플 개수만 제한한다. 긴 파일 측정은 폴더 전체에서 가장 큰 파일을 고른다.
 - 공식 테스트셋은 `docs/audio-testset-manifest.csv`를 우선 사용한다. 파일을 새로 넣거나 기준 샘플을 바꿀 때는 이 CSV만 갱신하면 같은 조건으로 재실행할 수 있다.
 - 스크립트 JSON만 보고 기본값을 바꾸지 않는다. 사람이 청취한 품질 메모와 요약 품질 확인이 같이 필요하다.

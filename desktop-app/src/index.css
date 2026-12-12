@@ -636,11 +636,11 @@
   .settings-model-progress { height: 18px; margin-top: 2px; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); }
   .settings-model-progress > :first-child:not(span) { flex: 0 0 24%; }
   .settings-model-progress span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .settings-summary-panel { padding: var(--summary-padding) var(--settings-content-inset); }
   .settings-model-search { display: flex; gap: 8px; align-items: center; }
   .settings-model-search .input-field { min-width: 0; flex: 1; height: 36px; }
   #settings-additional-models { margin-top: 8px; }
   .settings-summary-panel {
+    padding: var(--summary-padding) var(--settings-content-inset);
     --summary-padding: 16px;
     --summary-rows: 2;
     --settings-model-row-height: 68px;
@@ -669,13 +669,11 @@
   .settings-analysis-list .settings-paired-row { align-items: start; }
   .settings-analysis-downloads { margin-top: 6px; }
   .settings-analysis-downloads:empty { display: none; }
-  .settings-analysis-progress { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text-muted); }
+  .settings-analysis-progress { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text-muted); flex-shrink: 0; }
   .settings-analysis-progress > .progress-track { width: 40px; }
-  .settings-analysis-model-status, .settings-analysis-model-detail { display: flex; align-items: center; gap: 12px; }
-  .settings-analysis-model-status, .settings-analysis-model-detail { max-width: var(--settings-field-width); }
+  .settings-analysis-model-status, .settings-analysis-model-detail { display: flex; align-items: center; gap: 12px; max-width: var(--settings-field-width); }
   .settings-analysis-model-status { min-height: 32px; }
   .settings-analysis-model-status > .settings-row-title, .settings-analysis-model-detail > :first-child { min-width: 0; margin-right: auto; overflow-wrap: anywhere; }
-  .settings-analysis-progress { flex-shrink: 0; }
   .settings-analysis-readiness { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
   .settings-analysis-list .settings-paired-row > .settings-row + .settings-row,
   .settings-storage .settings-paired-row > .settings-row + .settings-row { border-left: 0; }

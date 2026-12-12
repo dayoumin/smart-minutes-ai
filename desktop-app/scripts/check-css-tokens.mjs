@@ -3,6 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import postcss from 'postcss';
+import { runtimeStyleProperties } from './runtimeStyleProperties.mjs';
 
 // Static style checks the browser never reports (N3-DS-3 follow-up):
 // - a custom property used without a fallback must be defined somewhere, because an undefined
@@ -42,6 +43,9 @@ for (const file of files) {
     } else {
         // Inline styles and Tailwind arbitrary values can define variables too.
         for (const match of text.matchAll(/['"](--[\w-]+)['"]\s*:/g)) defined.add(match[1]);
+        if (text.includes('setProperty')) {
+            for (const property of runtimeStyleProperties(file, text)) defined.add(property);
+        }
     }
     const uses = [
         ...[...text.matchAll(/var\(\s*(--[\w-]+)\s*(,)?/g)].filter(match => !match[2]).map(match => match[1]),

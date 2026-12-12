@@ -5,7 +5,7 @@ import { IconButton, type IconButtonProps } from './IconButton';
 export interface TooltipIconButtonProps extends IconButtonProps {
     'aria-label': string;
     tooltip: string;
-    tooltipSide?: 'bottom' | 'left';
+    tooltipSide?: 'bottom' | 'left' | 'top';
     /** Let Escape also close the surrounding menu or dialog. */
     allowEscapeThrough?: boolean;
 }
@@ -36,13 +36,15 @@ export const TooltipIconButton = React.forwardRef<HTMLButtonElement, TooltipIcon
         const width = bubble.current.offsetWidth;
         const height = bubble.current.offsetHeight;
         const below = anchor.bottom + 8;
+        const above = anchor.top - height - 8;
+        const placeAbove = (tooltipSide === 'top' && above >= 8) || below + height > window.innerHeight - 8;
         if (tooltipSide === 'left' && anchor.left >= width + 16) {
             setPosition({ left: anchor.left - width - 8, top: Math.max(8, Math.min(anchor.top + (anchor.height - height) / 2, window.innerHeight - height - 8)) });
             return;
         }
         setPosition({
             left: Math.max(8, Math.min(anchor.right - width, window.innerWidth - width - 8)),
-            top: Math.max(8, below + height <= window.innerHeight - 8 ? below : anchor.top - height - 8),
+            top: Math.max(8, placeAbove ? above : below),
         });
     }, [open, tooltip, tooltipSide]);
     useEffect(() => {

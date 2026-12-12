@@ -474,7 +474,7 @@
     --settings-column-gap: 32px;
     --settings-content-inset: 20px;
     --settings-field-width: 16rem;
-    height: auto;
+    height: 700px;
     max-width: calc(48rem + 3rem + 2px);
     max-height: min(760px, calc(100vh - var(--settings-top-inset) - 16px));
     max-height: min(760px, calc(100dvh - var(--settings-top-inset) - 16px));
@@ -484,7 +484,7 @@
 
   .settings-content {
     @apply min-h-0 overflow-y-auto px-6 py-5;
-    flex: 0 1 auto;
+    flex: 1;
     background-color: var(--bg-page);
     scrollbar-gutter: stable;
   }
@@ -493,7 +493,7 @@
     @apply mx-auto flex w-full max-w-3xl flex-col gap-3;
   }
 
-  #settings-general-panel { gap: 20px; }
+  #settings-general-panel, .meeting-cleanup { gap: 20px; }
   .settings-search-overlay {
     position: absolute;
     inset: 0;
@@ -593,7 +593,8 @@
     border-top: 1px solid var(--border-default);
   }
 
-  .settings-group-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .settings-group-heading { display: flex; align-items: center; gap: 6px; }
+  .settings-storage .settings-group-heading { margin-bottom: 3px; }
   .settings-summary-model-list { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--settings-column-gap); margin-inline: calc(-1 * var(--settings-content-inset)); min-height: var(--settings-model-row-height); align-content: start; }
   .settings-summary-model-list[data-model-capacity="4"] { min-height: calc(2 * var(--settings-model-row-height)); }
   .settings-summary-model-list > .settings-model-row { min-width: 0; min-height: var(--settings-model-row-height); padding: 8px var(--settings-content-inset); border: 0; }
@@ -757,47 +758,31 @@
     @apply w-48 shrink-0;
   }
 
-  /* 일반 > 보관 > 회의록 정리: shown in place of the 일반 page inside the settings dialog. */
-  .meeting-cleanup-heading {
-    @apply grid justify-items-start gap-1;
+  /* 기록 찾기 > PC에서 복구 */
+  .meeting-cleanup-dialog { --settings-content-inset: 20px; width: min(818px, 100%); max-height: calc(100dvh - 32px); }
+  .meeting-cleanup-dialog[data-recovery="true"] {
+    max-width: 560px;
+    align-self: flex-start;
+    margin-top: max(0px, min(30dvh, 100dvh - 360px));
+    max-height: calc(100dvh - 32px - max(0px, min(30dvh, 100dvh - 360px)));
+  }
+  .meeting-cleanup-dialog .meeting-cleanup { min-height: 0; overflow-y: auto; }
+  .meeting-cleanup-dialog .meeting-cleanup > section { flex-shrink: 0; }
+  .meeting-cleanup :is(.meeting-cleanup-row, .meeting-cleanup-actions, .meeting-cleanup-pc, .meeting-cleanup-pc-delete) {
+    padding-inline: var(--settings-content-inset);
   }
 
-  .meeting-cleanup-heading h3 {
-    @apply text-base font-semibold text-foreground outline-none;
+.meeting-cleanup-row-head {
+    @apply flex shrink-0 cursor-pointer items-center gap-3 text-sm font-medium text-foreground;
   }
 
-  .meeting-cleanup-heading p {
-    @apply text-xs text-muted-foreground;
-  }
-
-  .meeting-cleanup-toolbar {
-    @apply flex items-center gap-3 border-b border-border/70 px-4 py-3;
-  }
-
-  .meeting-cleanup-toolbar > label {
-    @apply shrink-0 text-[13px] font-medium text-muted-foreground;
-  }
-
-  .meeting-cleanup-period {
-    @apply h-8 w-48 py-1;
-  }
-
-  .meeting-cleanup-count {
-    @apply ml-auto shrink-0 text-xs text-muted-foreground;
-  }
-
-  /* The list scrolls inside the card so the delete row stays in reach on long lists. */
   .meeting-cleanup-list {
     @apply overflow-y-auto;
     max-height: min(20rem, 42vh);
   }
 
   .meeting-cleanup-row {
-    @apply flex min-h-11 cursor-pointer items-center gap-3 border-b border-border/70 px-4 py-2.5 text-sm;
-  }
-
-  .meeting-cleanup-row-head {
-    background-color: color-mix(in srgb, var(--text-default) 3%, var(--bg-page));
+    @apply flex min-h-11 cursor-pointer items-center gap-3 py-2.5 text-sm hover:bg-accent;
   }
 
   .meeting-cleanup-checkbox {
@@ -812,21 +797,15 @@
   .meeting-cleanup-date,
   .meeting-cleanup-empty,
   .meeting-cleanup-hint {
-    @apply shrink-0 text-xs text-muted-foreground;
+    @apply text-xs text-muted-foreground;
   }
 
   .meeting-cleanup-empty {
-    @apply border-b border-border/70 px-4 py-6 text-center;
+    @apply flex min-h-8 items-center gap-2 text-sm;
   }
 
-  .meeting-cleanup-selected {
-    @apply shrink-0 text-[13px] font-medium;
-    color: var(--brand-primary);
-  }
-
-  .meeting-cleanup-actions {
-    @apply flex min-h-14 items-center gap-4 px-4 py-3;
-    background-color: color-mix(in srgb, var(--text-default) 3%, var(--bg-page));
+.meeting-cleanup-actions {
+    @apply flex min-h-14 items-center justify-end gap-4 border-t border-border/70 py-3;
   }
 
   .meeting-cleanup-actions > p {
@@ -838,18 +817,17 @@
     color: var(--status-warning-fg);
   }
 
-  .meeting-cleanup-danger {
-    @apply h-8 shrink-0 px-3 text-xs;
+  .selection-delete:not(:disabled) {
     color: var(--status-error-fg);
     border-color: color-mix(in srgb, var(--status-error-fg) 35%, transparent);
   }
 
-  .meeting-cleanup-danger:not(:disabled):hover {
+  .selection-delete:not(:disabled):hover {
     background-color: var(--status-error-bg);
   }
 
   .meeting-cleanup-pc {
-    @apply flex min-h-14 flex-wrap items-center gap-3 px-4 py-3;
+    @apply flex min-h-14 flex-wrap items-center gap-3 py-3;
   }
 
   .meeting-cleanup-pc-copy {
@@ -866,7 +844,12 @@
   }
 
   .meeting-cleanup-pc-delete {
-    @apply grid gap-2 border-t border-border px-4 py-3;
+    @apply grid gap-2 border-t border-border pt-3;
+  }
+
+  .meeting-cleanup-pc-delete:not([open]) { padding-bottom: 12px; }
+  .meeting-cleanup-pc-delete :is(.meeting-cleanup-row, .meeting-cleanup-actions) {
+    padding-inline: 0;
   }
 
   .meeting-cleanup-pc-delete summary {
@@ -946,8 +929,9 @@
 
   /* Short windows (860×720) need about 25px more for a full four-model page; trim the vertical gaps only. */
   @media (max-height: 760px) {
+    .settings-dialog { height: 668px; }
     .settings-content { padding-block: 16px; }
-    #settings-general-panel { gap: 12px; }
+    #settings-general-panel, .meeting-cleanup { gap: 12px; }
     .settings-summary-panel { --summary-padding: 12px; }
   }
 

@@ -43,8 +43,8 @@ try {
         'settings-screen--model-search-empty', 'settings-screen--model-search-unavailable',
         'settings-screen--model-search-needs-update',
         'common-feedback--transient', 'common-feedback--failed-action', 'common-feedback--repeated-failure',
-        'meeting-archive--full-archive', 'meeting-archive--read-failure',
-        ...['ready', 'missing', 'downloading', 'paused', 'failed', 'runtime-missing', 'loading', 'normalization-off', 'paginated', 'meeting-management'].map(name => `settings-screen--${name}`)];
+        'meeting-archive--meeting-management', 'meeting-archive--full-archive', 'meeting-archive--read-failure',
+        ...['ready', 'missing', 'downloading', 'paused', 'failed', 'runtime-missing', 'loading', 'normalization-off', 'paginated'].map(name => `settings-screen--${name}`)];
     for (const id of required) assert.ok(index.entries[id], `registered story: ${id}`);
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
@@ -62,7 +62,8 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     const visit = async id => {
         await page.goto(`${origin}/iframe.html?id=${id}&viewMode=story`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-        await page.locator('#storybook-root').waitFor();
+        if (id === 'meeting-archive--meeting-management') await page.getByRole('dialog', { name: 'PC에서 회의록 복구' }).waitFor();
+        else await page.locator('#storybook-root').waitFor();
     };
     if (iconActionsOnly || includes('settings') || includes('writer') || includes('detail')) {
         const assertIconAction = async (action, name) => {
@@ -310,7 +311,7 @@ try {
     for (const [id, label] of [
         ['meeting-archive--full-archive', '처음 작성한 회의록'],
         ['meeting-archive--read-failure', '저장된 회의 기록을 불러오지 못했습니다.'],
-        ['settings-screen--meeting-management', '연결되지 않은 분석 파일이 없습니다.'],
+        ['meeting-archive--meeting-management', '연결되지 않은 분석 파일이 없습니다.'],
     ]) {
         if (!includes(id.startsWith('meeting-archive') ? 'archive' : 'settings')) continue;
         await visit(id);
@@ -497,13 +498,13 @@ try {
     await page.locator('[data-model-name="example:three"]').waitFor();
     const lastPage = await page.locator('#settings-storage-title').boundingBox();
     assert.ok(Math.abs(firstPage.storage.y - lastPage.y) <= 1, 'last page reserves the same model rows');
-    const header = await page.locator('#settings-dialog-title').boundingBox();
+    const header = await page.locator('.settings-dialog-header').boundingBox();
     await page.getByRole('button', { name: 'example:three 삭제 옵션', exact: true }).click();
     await page.getByRole('menuitem', { name: 'example:three 목록에서 제거', exact: true }).click();
     await page.getByRole('heading', { name: '모델 목록에서 제거', exact: true }).waitFor();
     const confirmation = await page.getByRole('dialog').boundingBox();
-    assert.ok(confirmation.height < firstPage.dialog.height, 'short confirmation fits its content');
-    assert.ok(Math.abs((await page.locator('#settings-dialog-title').boundingBox()).y - header.y) <= 1, 'context change retains header anchor');
+    assert.deepEqual(confirmation, { x: firstPage.dialog.x, y: firstPage.dialog.y, width: firstPage.dialog.width, height: firstPage.dialog.height }, 'confirmation keeps the dialog in place');
+    assert.deepEqual(await page.locator('.settings-dialog-header').boundingBox(), header, 'context change retains header anchor');
     await page.getByRole('button', { name: '취소', exact: true }).click();
     await page.getByRole('button', { name: '이전 모델', exact: true }).waitFor();
     results.push({ story: 'pagination-and-confirmation-height', passed: true });
@@ -521,7 +522,7 @@ try {
             (includes('writer') && /^(Writer|ReplaceMeetingFileButton|DesktopInstallDownload)/.test(file))
         )) continue;
         await visit(id);
-        await page.locator('#storybook-root > *').first().waitFor();
+        if (id !== 'meeting-archive--meeting-management') await page.locator('#storybook-root > *').first().waitFor();
         results.push({ story: id, mounted: true, passed: true });
     }
     // A focus ring must actually render: an undefined custom property silently turns the whole

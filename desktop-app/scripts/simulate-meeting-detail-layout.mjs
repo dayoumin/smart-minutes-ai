@@ -799,12 +799,13 @@ const runRestoredTimingScenario = async browser => {
   }
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '기록 찾기', exact: true }).click();
+    await page.getByRole('button', { name: '설정', exact: true }).click();
     await page.getByRole('button', { name: 'PC에서 회의록 복구', exact: true }).click();
-    const settings = page.getByRole('dialog', { name: '설정' });
+    const settings = page.getByRole('dialog', { name: 'PC에서 회의록 복구' });
     await settings.getByRole('button', { name: '회의록 복구', exact: true }).click();
     await settings.getByText('연결되지 않은 분석 파일이 없습니다.', { exact: true }).waitFor();
-    await settings.getByRole('button', { name: '설정 닫기', exact: true }).click();
+    await settings.getByRole('button', { name: '복구 창 닫기', exact: true }).click();
+    await page.getByRole('button', { name: '설정 닫기', exact: true }).click();
     const statuses = page.locator('.meeting-process-grid');
     await openMeeting(page, names[0]);
     await statuses.getByText('소요 0:00', { exact: true }).waitFor();

@@ -8,6 +8,8 @@ export type { IconButtonProps } from './IconButton';
 
 /** 아이콘 조작: hover·키보드 초점 설명, Escape 닫기, 표시 이름 필수 */
 export { TooltipIconButton } from './TooltipIconButton';
+// 목록 선택 모드의 삭제·취소 아이콘 버튼
+export { SelectionActions } from './SelectionActions';
 export type { TooltipIconButtonProps } from './TooltipIconButton';
 
 /** 텍스트 입력: input-field 스타일 (회의 정보, 이름 변경, 연결 코드) */

@@ -1,3 +1,6 @@
+import { AppDialogProvider } from '../src/components/common';
+import { MeetingBackupControls } from '../src/MeetingBackupControls';
+import { MeetingCleanupPanel } from '../src/MeetingCleanupPanel';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, within } from 'storybook/test';
 import { MeetingArchive } from '../src/MeetingArchive';
@@ -22,7 +25,8 @@ const meta = {
     id: 'meeting-archive',
     title: 'Meetings/기록 찾기',
     component: MeetingArchive,
-    args: { active: true, onOpenMeeting: () => undefined, readMeetings: async () => records, backupActions },
+    decorators: [Story => <AppDialogProvider><Story /></AppDialogProvider>],
+    args: { active: true, onOpenMeeting: () => undefined, readMeetings: async () => records },
 } satisfies Meta<typeof MeetingArchive>;
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -43,13 +47,26 @@ export const ReadFailure: Story = {
     args: { readMeetings: async () => { throw new Error('Isolated fixture'); } },
 };
 
+export const MeetingManagement: Story = {
+    name: 'PC에서 회의록 복구 · 복구할 파일 없음',
+    render: () => <MeetingCleanupPanel onClose={() => undefined} />,
+    args: { readMeetings: async () => [] },
+    parameters: { settingsScenario: 'ready' },
+    play: async ({ canvasElement }) => {
+        const dialog = within(await within(canvasElement.ownerDocument.body).findByRole('dialog', { name: 'PC에서 회의록 복구' }));
+        await expect(await dialog.findByText('연결되지 않은 분석 파일이 없습니다.')).toBeVisible();
+        await expect(dialog.queryByRole('combobox', { name: '기간' })).toBeNull();
+    },
+};
+
 export const Backup: Story = {
     name: '회의록 백업 · 가져오기 결과',
+    parameters: { settingsScenario: 'ready' },
+    render: () => <MeetingBackupControls actions={backupActions} recovering={false} onRecover={() => undefined} onBusyChange={() => undefined} />,
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
-        await userEvent.click(canvas.getByText('회의록 백업', { exact: true }));
-        await expect(canvas.getByRole('button', { name: '내보내기' })).toBeEnabled();
-        await expect(canvas.getByRole('button', { name: '가져오기' })).toBeEnabled();
+        await expect(canvas.getByRole('button', { name: '회의록 백업 내보내기' })).toBeEnabled();
+        await expect(canvas.getByRole('button', { name: '회의록 백업 가져오기' })).toBeEnabled();
         await userEvent.upload(canvas.getByLabelText('회의록 백업 파일'), new File(['{}'], 'backup.json', { type: 'application/json' }));
         await expect(await canvas.findByRole('status')).toHaveTextContent('회의록 1건과 폴더 1개를 가져왔습니다.');
     },

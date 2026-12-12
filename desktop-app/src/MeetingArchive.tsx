@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, CalendarDays, CheckCircle2, FileText, ListChecks, RotateCw, Search } from 'lucide-react';
 import { getAllMeetings, MeetingRecord } from './meetingRepository';
-import { MeetingBackupControls } from './MeetingBackupControls';
-import type { MeetingBackupActions } from './meetingBackup';
 import {
     buildMeetingArchiveItems,
     countMeetingArchiveKinds,
@@ -14,9 +12,7 @@ import {
 interface MeetingArchiveProps {
     active: boolean;
     onOpenMeeting: (meetingId: string) => void;
-    onOpenRecovery?: () => void;
     readMeetings?: typeof getAllMeetings;
-    backupActions?: MeetingBackupActions;
 }
 
 const PAGE_SIZE = 50;
@@ -60,7 +56,7 @@ const highlightText = (text: string, query: string): React.ReactNode => {
         : part);
 };
 
-export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMeeting, onOpenRecovery, readMeetings = getAllMeetings, backupActions }) => {
+export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMeeting, readMeetings = getAllMeetings }) => {
     const [meetings, setMeetings] = useState<MeetingRecord[]>([]);
     const [loaded, setLoaded] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
@@ -123,7 +119,6 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMe
                 </dl>
             </header>
 
-            <MeetingBackupControls actions={backupActions} />
 
             <div className="meeting-archive-controls">
                 <div className="meeting-archive-search-field">
@@ -184,9 +179,6 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ active, onOpenMe
                     <strong>{hasNarrowedResults ? '검색 결과가 없습니다.' : filter === 'meetings' ? '저장된 회의록이 없습니다.' : `${visibleLabel} 기록이 없습니다.`}</strong>
                     {hasNarrowedResults && <p>검색어나 기간을 바꿔 보세요.</p>}
                     {!hasNarrowedResults && filter !== 'meetings' && <p>회의 상세에서 기록 정리를 만들면 이곳에 모아 볼 수 있습니다.</p>}
-                    {!hasNarrowedResults && !meetings.length && onOpenRecovery && (
-                        <button type="button" className="btn btn-outline" onClick={onOpenRecovery}>PC에서 회의록 복구</button>
-                    )}
                 </div>
             ) : (
                 <>

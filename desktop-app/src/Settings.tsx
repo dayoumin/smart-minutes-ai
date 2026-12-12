@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { MeetingBackupControls } from './MeetingBackupControls';
+import { MeetingCleanupPanel } from './MeetingCleanupPanel';
 import { Plus, Check, ChevronLeft, ChevronRight, Download, Loader2, Mail, Play, RefreshCw, Square, Trash2, X } from 'lucide-react';
 import { AppToast, Button, ProgressBar, StatusBanner, TooltipIconButton } from './components/common';
 import {
@@ -12,7 +14,6 @@ import { localEngineClient, toLocalEngineApiPath } from './localEngineClient';
 import { requestFiniteEngineJson } from './localEngineClientCore';
 import { readApiErrorMessage } from './apiError';
 import { LocalEngineConnectionHelp } from './LocalEngineConnectionHelp';
-import { MeetingCleanupPanel } from './MeetingCleanupPanel';
 import { OllamaModelSearch } from './OllamaModelSearch';
 import { SettingsHint } from './SettingsHint';
 import { LOCAL_ENGINE_NAME, withJosa } from './brand';
@@ -184,12 +185,11 @@ interface SettingsProps {
     initialTab?: SettingsTab;
     /** Scroll a section into view on open (the writer's 문제 해결 button). */
     initialSection?: SettingsSection;
-    onMeetingsDeleted?: (ids: string[]) => void;
 }
 
 export type SettingsTab = 'general' | 'models';
 /** Where a writer shortcut lands inside 일반: 문제 해결 (재시작), 분석 장치, or 참석자 구분. */
-export type SettingsSection = 'troubleshooting' | 'device' | 'diarization' | 'meeting-cleanup' | 'speech-model' | 'nano-model' | 'summary-model' | 'summary-model-download';
+export type SettingsSection = 'troubleshooting' | 'device' | 'diarization' | 'speech-model' | 'nano-model' | 'summary-model' | 'summary-model-download';
 
 const getUserModelLabel = (model: ModelStatus): string => {
     if (model.key === 'stt_faster_whisper') return '음성 인식 모델';
@@ -322,17 +322,9 @@ const fetchWithTimeout = (url: string, init: RequestInit = {}): Promise<Response
 
 export const Settings: React.FC<SettingsProps> = ({
     onClose, onModelStatusRead, onEngineRestarted = notifyModelAvailabilityUpdated,
-    analysisActive = false, initialTab = 'general', initialSection, onMeetingsDeleted,
+    analysisActive = false, initialTab = 'general', initialSection,
 }) => {
     const summaryDownloadRequested = useRef(initialSection === 'summary-model-download');
-    const [meetingCleanupOpen, setMeetingCleanupOpen] = useState(initialSection === 'meeting-cleanup');
-    const [meetingCleanupBusy, setMeetingCleanupBusy] = useState(false);
-    const openedToMeetingCleanup = useRef(initialSection === 'meeting-cleanup');
-    const cleanupTriggerRef = useRef<HTMLButtonElement>(null);
-    const closeMeetingCleanup = () => {
-        setMeetingCleanupOpen(false);
-        window.requestAnimationFrame(() => cleanupTriggerRef.current?.focus());
-    };
     const [settings, setSettings] = useState<SettingsPayload | null>(null);
     // Status side requests wait until the engine has answered once; a stopped engine only gets the settings retry.
     const engineAnswered = Boolean(settings);
@@ -349,6 +341,9 @@ export const Settings: React.FC<SettingsProps> = ({
     const [ollamaInstallPrompted, setOllamaInstallPrompted] = useState(false);
     const [ollamaInstallNoticeMessage, setOllamaInstallNoticeMessage] = useState('');
     const [supportContactVisible, setSupportContactVisible] = useState(false);
+    const [recovering, setRecovering] = useState(false);
+    const [backupBusy, setBackupBusy] = useState(false);
+    const closeRecovery = useCallback(() => setRecovering(false), []);
     const [modelStatusErrorMessage, setModelStatusErrorMessage] = useState('');
     // A repeated failure sets the same text, so this round keeps the automatic model-status retry scheduled.
     const [modelStatusRetryRound, setModelStatusRetryRound] = useState(0);
@@ -507,7 +502,7 @@ export const Settings: React.FC<SettingsProps> = ({
     };
     useEffect(() => {
         // Scroll once when entered from a shortcut.
-        if (!initialSection || initialSection === 'meeting-cleanup' || initialSectionHandledRef.current) return undefined;
+        if (!initialSection || initialSectionHandledRef.current) return undefined;
         // Analysis controls only exist once settings have loaded; 재시작 is there from the start.
         if (initialSection !== 'troubleshooting' && (!settings || isRestartingBackend)) return undefined;
         if (initialSection === 'nano-model' && !models && !modelStatusErrorMessage) return undefined;
@@ -549,7 +544,7 @@ export const Settings: React.FC<SettingsProps> = ({
         const previouslyFocusedElement = previouslyFocusedElementRef.current;
         const returnFocusScope = previouslyFocusedElement?.closest<HTMLElement>('[data-settings-focus-scope]');
         const focusFrame = window.requestAnimationFrame(() => {
-            if (!openedToMeetingCleanup.current) closeButtonRef.current?.focus();
+            closeButtonRef.current?.focus();
         });
         return () => {
             window.cancelAnimationFrame(focusFrame);
@@ -1259,6 +1254,7 @@ export const Settings: React.FC<SettingsProps> = ({
     }, [apiBase, loadModelsStatus]);
 
     const openModelDeleteConfirmation = (modelName: string, deleteFiles: boolean) => {
+        if (backupBusy) return;
         const model = normalizeSummaryModelName(modelName);
         if (!model || modelDeleteConfirmationRef.current) return;
         const confirmation = { model, deleteFiles };
@@ -1664,6 +1660,7 @@ export const Settings: React.FC<SettingsProps> = ({
 
     useEffect(() => {
         const handleKeyDown = (event: KeyboardEvent) => {
+            if (recovering) return;
             if (event.key === 'Tab') {
                 const dialog = dialogRef.current;
                 if (!dialog) return;
@@ -1672,6 +1669,7 @@ export const Settings: React.FC<SettingsProps> = ({
                     'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])',
                 )).filter(element => (
                     element.getAttribute('aria-hidden') !== 'true'
+                    && element.tabIndex >= 0
                     && element.getClientRects().length > 0
                 ));
                 if (focusableElements.length === 0) {
@@ -1693,10 +1691,6 @@ export const Settings: React.FC<SettingsProps> = ({
             }
 
             if (event.key !== 'Escape' || event.defaultPrevented) return;
-            if (meetingCleanupBusy) {
-                event.preventDefault();
-                return;
-            }
             if (modelDeleteConfirmationRef.current) {
                 event.preventDefault();
                 finishModelDeleteConfirmation(false);
@@ -1717,17 +1711,17 @@ export const Settings: React.FC<SettingsProps> = ({
                 setSearchView(false);
                 return;
             }
-            onClose();
+            if (!backupBusy) onClose();
         };
-        const previousOverflow = document.body.style.overflow;
-
-        document.body.style.overflow = 'hidden';
         window.addEventListener('keydown', handleKeyDown);
-        return () => {
-            document.body.style.overflow = previousOverflow;
-            window.removeEventListener('keydown', handleKeyDown);
-        };
-    }, [closeSupportContact, finishModelDeleteConfirmation, meetingCleanupBusy, onClose, openSummaryModelMenu, searchView, supportContactVisible]);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [backupBusy, recovering, closeSupportContact, finishModelDeleteConfirmation, onClose, openSummaryModelMenu, searchView, supportContactVisible]);
+
+    useEffect(() => {
+        const previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        return () => { document.body.style.overflow = previousOverflow; };
+    }, []);
 
     const saveGeneralSettings = useCallback(async () => {
         if (!settings) {
@@ -2252,10 +2246,13 @@ export const Settings: React.FC<SettingsProps> = ({
         }} />;
     return (
         <div className="settings-backdrop fixed inset-0 z-50 flex justify-center overflow-hidden bg-[var(--bg-overlay)]">
+            {recovering && <MeetingCleanupPanel onClose={closeRecovery} />}
             <div
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="settings-dialog-title"
+                inert={recovering}
+                aria-hidden={recovering}
                 aria-describedby={modelDeleteConfirmation ? 'settings-model-delete-description' : undefined}
                 className="settings-dialog relative flex w-full flex-col overflow-hidden border border-border bg-background"
                 ref={dialogRef}
@@ -2318,8 +2315,8 @@ export const Settings: React.FC<SettingsProps> = ({
                             }}
                             className="icon-button btn-outline h-8 w-8"
                             aria-label="설정 닫기"
+                            disabled={backupBusy}
                             title="닫기"
-                            disabled={meetingCleanupBusy}
                             ref={closeButtonRef}
                         >
                             <X size={16} aria-hidden="true" />
@@ -2327,7 +2324,7 @@ export const Settings: React.FC<SettingsProps> = ({
                     </div>
                 </div>
 
-                {showWarningPopup && !meetingCleanupOpen && (
+                {showWarningPopup && (
                     <div className="settings-toast-slot">
                         {showWarningPopup && <AppToast
                             message={warningText}
@@ -2407,9 +2404,7 @@ export const Settings: React.FC<SettingsProps> = ({
                     </div>
                 </div>}
                 <div inert={searchView} aria-hidden={searchView} className="settings-content custom-scrollbar">
-                    {meetingCleanupOpen ? (
-                        <MeetingCleanupPanel onBack={closeMeetingCleanup} onBusyChange={setMeetingCleanupBusy} onMeetingsDeleted={onMeetingsDeleted} />
-                    ) : modelDeleteConfirmation ? <section className="settings-page" aria-labelledby="settings-model-delete-title">
+                    {modelDeleteConfirmation ? <section className="settings-page" aria-labelledby="settings-model-delete-title">
                         <h3 id="settings-model-delete-title" className="text-sm font-semibold text-foreground">
                             {modelDeleteConfirmation.deleteFiles ? 'PC에서 모델 삭제' : '모델 목록에서 제거'}
                         </h3>
@@ -2461,7 +2456,7 @@ export const Settings: React.FC<SettingsProps> = ({
 
                         {!isTauriRuntime() && initialSection === 'troubleshooting' && <div className="settings-group" id="settings-troubleshooting" ref={connectionHelpRef} tabIndex={-1} data-settings-highlighted={highlightedSetting === 'settings-troubleshooting'}>
                             <LocalEngineConnectionHelp
-                                onReturnToWriter={onClose}
+                                onReturnToWriter={backupBusy ? undefined : onClose}
                                 onRequestSupport={() => {
                                     supportReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
                                     setSupportContactVisible(true);
@@ -2749,7 +2744,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                             const canPull = isOllamaSummaryModel(optionModel) && ollamaModelActionsReady;
                                             const canRemove = option.source === 'user' && !selected;
                                             const canDeleteFiles = installed && canPull && !summaryModelInventoryUnknown;
-                                            const deleteDisabled = ollamaRuntimeActive || selected || pullActive || deleting || isSaving || (!canRemove && !canDeleteFiles);
+                                            const deleteDisabled = backupBusy || ollamaRuntimeActive || selected || pullActive || deleting || isSaving || (!canRemove && !canDeleteFiles);
                                             const deleteReason = selected ? '사용 중인 모델입니다. 다른 모델을 선택한 뒤 삭제할 수 있습니다.'
                                                 : pullActive ? '받기를 중지한 뒤 삭제할 수 있습니다.' : deleteDisabled ? '현재 삭제할 수 없는 모델입니다.' : '삭제 옵션';
                                             const menuId = `summary-model-menu-${index}`;
@@ -2833,11 +2828,9 @@ export const Settings: React.FC<SettingsProps> = ({
                             </div>
                         </section>
                         <section className="settings-group settings-storage gap-0" aria-labelledby="settings-storage-title">
-                            <div className="settings-group-heading">
+                            <div className="settings-group-heading flex-wrap justify-between">
                                 <h4 id="settings-storage-title">저장</h4>
-                                <Button ref={cleanupTriggerRef} variant="ghost" className="h-6 shrink-0 px-2 py-0" onClick={() => setMeetingCleanupOpen(true)}>
-                                    기록 관리
-                                </Button>
+                                <MeetingBackupControls onRecover={() => setRecovering(true)} recovering={recovering} onBusyChange={setBackupBusy} />
                             </div>
                             <div className="settings-list">
                                 <div className="settings-paired-row">

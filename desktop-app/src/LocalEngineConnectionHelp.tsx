@@ -7,7 +7,7 @@ import { useUpdateControls } from './UpdateContext';
 
 /** Recovery lives in Settings; first-use browser permission still follows an explicit click. */
 interface LocalEngineConnectionHelpProps {
-    onReturnToWriter: () => void;
+    onReturnToWriter?: () => void;
     onRequestSupport: () => void;
     preparationReady: boolean;
     remainingIssue?: { title: string; description: string; actionLabel: string; onAction: () => void };
@@ -45,7 +45,7 @@ export const LocalEngineConnectionHelp: React.FC<LocalEngineConnectionHelpProps>
                     : view.analysisReady
                     ? remainingIssue
                         ? <Button variant="outline" onClick={remainingIssue.onAction}>{remainingIssue.actionLabel}</Button>
-                        : preparationReady ? <Button variant="outline" onClick={onReturnToWriter}>작성 화면으로 돌아가기</Button> : null
+                        : preparationReady ? <Button variant="outline" disabled={!onReturnToWriter} onClick={onReturnToWriter}>작성 화면으로 돌아가기</Button> : null
                     : view.primaryAction && !['download', 'update'].includes(view.primaryAction)
                         ? <Button variant="outline" disabled={view.primaryDisabled || view.busy}
                             onClick={() => { if (view.primaryAction) void controls.runAction(view.primaryAction); }}>

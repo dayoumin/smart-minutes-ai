@@ -479,7 +479,6 @@ export const App: React.FC = () => {
                 <div className={activeTab === 'archive' ? 'contents' : 'hidden'}>
                     <MeetingArchive
                         active={activeTab === 'archive'}
-                        onOpenRecovery={() => openSettings('general', 'meeting-cleanup')}
                         onOpenMeeting={(id) => {
                             setMeetingDetailOpenRequest({ meetingId: id, detailTab: 'script', focusHeading: true });
                             setSelectedMeetingId(id);
@@ -500,7 +499,6 @@ export const App: React.FC = () => {
                     onEngineRestarted={modelAvailability.engineRestarted}
                     initialTab={settingsInitialTab}
                     initialSection={settingsInitialSection}
-                    onMeetingsDeleted={handleMeetingsDeleted}
                     analysisActive={analysisStatus.active || remoteAnalysisActive || backendTaskActive}
                 />
             )}

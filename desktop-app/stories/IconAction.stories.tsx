@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useRef, useState } from 'react';
 import { ArrowLeft, Copy, Download, Mail, Menu, X } from 'lucide-react';
 import { expect, userEvent, within } from 'storybook/test';
-import { TooltipIconButton } from '../src/components/common';
+import { SelectionActions, TooltipIconButton } from '../src/components/common';
 import { OllamaModelSearch } from '../src/OllamaModelSearch';
 
 const meta = {
@@ -25,6 +25,11 @@ export const DownloadAction: Story = {
 };
 export const Contact: Story = { name: '문의', args: { 'aria-label': '문의 연락처 보기', tooltip: '문의', icon: <Mail size={16} aria-hidden="true" /> } };
 export const Disabled: Story = { name: '받기 불가', args: { disabled: true } };
+
+export const Selection: Story = {
+    name: '목록 선택 · 삭제와 취소',
+    render: () => <SelectionActions target="회의록" hasSelection onDelete={() => undefined} onCancel={() => undefined} />,
+};
 
 const SearchExample = () => {
     const input = useRef<HTMLInputElement>(null);

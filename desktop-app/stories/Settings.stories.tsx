@@ -31,6 +31,9 @@ export const Ready: Story = {
     name: '준비 완료 · 요약 모델 선택 및 삭제 제한',
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
+        const backup = within(await canvas.findByRole('group', { name: '회의록 백업' }));
+        await expect(backup.getByRole('button', { name: '내보내기' })).toBeEnabled();
+        await expect(backup.getByRole('button', { name: '가져오기' })).toBeEnabled();
         await expect(await canvas.findByRole('checkbox', { name: '음량 자동 보정' })).toBeChecked();
         await waitFor(() => expect(canvas.getByRole('checkbox', { name: '음량 자동 보정' })).toBeEnabled());
         await expect(canvas.queryByText('음량을 보정하지 않고 분석합니다.')).not.toBeInTheDocument();
@@ -113,15 +116,6 @@ export const Failed: Story = { name: '실패 · 복구 안내', parameters: { se
 export const RuntimeMissing: Story = { name: '실행 도구 준비 필요', parameters: { settingsScenario: 'runtime-missing' } };
 export const Loading: Story = { name: '상태 확인 중 · 모델 목록 자리 유지', parameters: { settingsScenario: 'loading' } };
 export const Paginated: Story = { name: '모델 여러 개 · 페이지 전환', parameters: { settingsScenario: 'many-models' } };
-export const MeetingManagement: Story = {
-    name: '기록 관리 · 복구할 파일 없음',
-    play: async ({ canvasElement }) => {
-        const canvas = within(canvasElement);
-        await userEvent.click(canvas.getByRole('button', { name: '기록 관리' }));
-        await expect(await canvas.findByRole('heading', { name: '기록 관리' })).toBeVisible();
-        await expect(await canvas.findByText('연결되지 않은 분석 파일이 없습니다.')).toBeVisible();
-    },
-};
 export const NormalizationOff: Story = {
     name: '음량 보정 끄기 · 인접 안내',
     play: async ({ canvasElement }) => {

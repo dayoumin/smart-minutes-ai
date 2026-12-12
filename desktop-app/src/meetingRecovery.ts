@@ -1,11 +1,33 @@
 import { isAnalysisJobClaimed, queueAnalysisJobMutation } from './analysisJobRuntime';
 import { meetingRecordFromSavedAnalysis, type AnalyzeResult } from './analysisMeetingPersistence';
 import { localEngineClient } from './localEngineClient';
-import { listPendingMeetingOutputCleanups, type StoredAnalysis } from './meetingDeletion';
+import { listAnalysisResumeDrafts } from './analysisResumeDrafts';
+import { listPendingMeetingOutputCleanups, listStoredAnalyses, type StoredAnalysis, type StoredAnalysesLookup } from './meetingDeletion';
 import { restoreMeetingGenerationStatus } from './meetingGeneration';
-import { readMeetingDeletionIntent } from './meetingDeletionIntents';
+import { listMeetingDeletionIntents, readMeetingDeletionIntent } from './meetingDeletionIntents';
 import { withMeetingOutputLock } from './meetingOutputMutation';
-import { mergeStoredAnalysisMeeting, type MeetingRecord } from './meetingRepository';
+import { getAllMeetings, mergeStoredAnalysisMeeting, type MeetingRecord } from './meetingRepository';
+
+export type PcFilesState =
+    | { status: 'checking' }
+    | { status: 'ready'; unlinked: StoredAnalysis[]; sizeBytes: number }
+    | { status: Exclude<StoredAnalysesLookup['status'], 'ok'> };
+
+export async function readPcFiles(): Promise<PcFilesState> {
+    const lookup = await listStoredAnalyses();
+    if (lookup.status !== 'ok') return { status: lookup.status };
+    if (!lookup.analyses.length) return { status: 'ready', unlinked: [], sizeBytes: 0 };
+    // Never treat a failed read as an empty meeting list.
+    const knownRecords = await getAllMeetings().catch(() => null);
+    if (!knownRecords) return { status: 'failed' };
+    const usedJobIds = new Set([
+        ...knownRecords.flatMap(record => record.jobId ? [record.id, record.jobId] : [record.id]),
+        ...listAnalysisResumeDrafts().map(draft => draft.jobId),
+        ...listPendingMeetingOutputCleanups(), ...listMeetingDeletionIntents().map(intent => intent.jobId),
+    ]);
+    const unlinked = lookup.analyses.filter(analysis => !usedJobIds.has(analysis.jobId));
+    return { status: 'ready', unlinked, sizeBytes: unlinked.reduce((total, analysis) => total + analysis.sizeBytes, 0) };
+}
 
 type RecoveryMetadata = {
     title?: string;

@@ -3137,8 +3137,13 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                     <div className="writer-field-grid">
                         <div className="writer-field writer-field-wide">
                             <label htmlFor="meeting-title">회의 제목<sup className="writer-required-mark" aria-hidden="true">*</sup></label>
-                            <Input
+                            <textarea
                                 id="meeting-title"
+                                rows={1}
+                                className="input-field writer-title-input"
+                                onKeyDown={event => {
+                                    if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault();
+                                }}
                                 aria-label="회의 제목"
                                 required
                                 aria-required="true"
@@ -3147,7 +3152,14 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                                 value={title}
                                 onChange={event => {
                                     autoDerivedTitleRef.current = null;
-                                    setTitle(event.target.value);
+                                    const field = event.currentTarget;
+                                    // Preserve the insertion point when pasting lines into an existing title.
+                                    if (field.value.includes('\n')) {
+                                        const caret = field.selectionStart;
+                                        field.value = field.value.replaceAll('\n', ' ');
+                                        field.setSelectionRange(caret, caret);
+                                    }
+                                    setTitle(field.value);
                                 }}
                                 placeholder="예: 2026년 상반기 기획 회의"
                                 disabled={isAnalyzing}
@@ -3231,8 +3243,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                         tabIndex={-1}
                         hidden
                     />)}
-                    <div className="writer-file-panel" data-connection={showConnectionAboveFile || undefined}>
                     {showConnectionAboveFile && writerActions}
+                    <div className="writer-file-panel" data-connection={showConnectionAboveFile || undefined}>
                     {!file ? (
                         <div
                             id="meeting-file-drop"
@@ -3279,7 +3291,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                                     <FileAudio size={20} />
                                 </div>
                                 <div className="selected-file-copy">
-                                    <div className="truncate text-sm font-semibold text-foreground" title={file.name}>
+                                    <div className="line-clamp-2 text-sm font-semibold text-foreground [overflow-wrap:anywhere]" title={file.name}>
                                         {file.name}
                                     </div>
                                     <div className="mt-1 truncate text-xs text-muted-foreground" title={resumeDraftFileMismatch ? selectedResumeDraft?.sourceFilename : undefined}>
@@ -3305,7 +3317,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                             </div>
                         </div>
                     )}
-                    <div className="writer-file-meta">
                         {!file && <div className="file-drop-format-list">
                             <dl id="writer-file-formats">
                                 <dt>음성</dt><dd>{AUDIO_FORMAT_LABEL}</dd>
@@ -3313,12 +3324,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                             </dl>
                             <span className="file-duration-limit" id="writer-file-limit">최대 {MAX_ANALYSIS_DURATION_SECONDS / 3600}시간</span>
                         </div>}
-                        <div className="writer-privacy" role="note" aria-label="처리·보관 안내">
-                            <p className="writer-local-promise" id="writer-file-privacy"><ShieldCheck size={15} aria-hidden="true" />
-                                <span>회의 파일은 이 PC에서 분석하며 외부 AI 서버로 보내지 않습니다.</span>
-                            </p>
-                        </div>
-                    </div>
                     </div>
                     <div className="writer-file-support">
                     {!nanoResumeUnavailable && (speechInstalled || (selectedResumeDraft && modelsPayload)) && (
@@ -3334,6 +3339,10 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                                 : undefined}
                         />
                     )}
+                    <div className="writer-privacy" role="note" id="writer-file-privacy">
+                        <p className="writer-local-promise"><ShieldCheck size={17} aria-hidden="true" />이 PC에서 분석</p>
+                        <p>회의 파일은 외부 AI 서버로 보내지 않습니다.</p>
+                    </div>
                     {selectedFileGuidance && (
                         <div className="detail-inline-note">
                             {selectedFileGuidance}
@@ -3386,6 +3395,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                             </span>
                         </div>
                     )}
+                    {!showConnectionAboveFile && writerActions}
                     </div>
                     {stoppedTranscript && (
                         <StatusBanner tone="neutral" action={(
@@ -3397,7 +3407,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                             분석을 중지했습니다. 지금까지 만든 대화록은 저장했습니다.
                         </StatusBanner>
                     )}
-                    {!showConnectionAboveFile && writerActions}
                 </section>
                     {localEngineConnectionRequired && connectionControls.codeDialogOpen && (
                         <LocalEngineCodeDialog onClose={connectionControls.closeCodeDialog} />

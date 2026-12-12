@@ -10,7 +10,7 @@ let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173/?view=minutes';
 const shouldStartServer = !process.env.APP_URL;
 const PAGE_GOTO_TIMEOUT_MS = 60000;
 
-const LOCAL_PROMISE = '회의 파일은 이 PC에서 분석하며 외부 AI 서버로 보내지 않습니다.';
+const LOCAL_PROMISE = '회의 파일은 외부 AI 서버로 보내지 않습니다.';
 const savedAudioPath = 'C:\\Users\\User\\Downloads\\meeting-demo.wav';
 
 const waitForApp = async (url, timeoutMs = 30000) => {

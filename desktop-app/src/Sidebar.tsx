@@ -1031,7 +1031,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                 <button
                     ref={createMeetingButtonRef}
                     type="button"
-                    className={`sidebar-create-button mb-3 ${activeTab === 'minutes' && !selectedMeetingId && !analysisStatus?.active ? 'sidebar-create-button-active' : ''}`}
+                    className={`sidebar-create-button mb-1 ${activeTab === 'minutes' && !selectedMeetingId && !analysisStatus?.active ? 'sidebar-create-button-active' : ''}`}
                     disabled={newMeetingBlocked || Boolean(analysisStatus?.active)}
                     aria-describedby={newMeetingBlocked ? 'sidebar-create-blocked' : analysisStatus?.active ? 'sidebar-create-analysis-note' : undefined}
                     title={newMeetingBlocked
@@ -1042,7 +1042,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                         onCreateMeeting?.();
                     }}
                 >
-                    <Plus size={15} />
+                    <Plus size={17} aria-hidden="true" />
                     새 회의록
                 </button>
                 {analysisStatus?.active && !newMeetingBlocked && (
@@ -1051,7 +1051,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                 {onOpenArchive && (
                     <button
                         type="button"
-                        className={`sidebar-create-button sidebar-archive-button mb-3 ${activeTab === 'archive' ? 'sidebar-archive-button-active' : ''}`}
+                        className={`sidebar-create-button sidebar-archive-button mb-1 ${activeTab === 'archive' ? 'sidebar-archive-button-active' : ''}`}
                         aria-current={activeTab === 'archive' ? 'page' : undefined}
                         onClick={() => {
                             setOpenMenuId(null);
@@ -1063,11 +1063,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                     </button>
                 )}
                 <div className="sidebar-content-scroll custom-scrollbar">
-                <div className="sidebar-folder-toolbar sidebar-section-header">
-                    <span>폴더</span>
+                <div className={`sidebar-folder-toolbar ${folders.length ? 'sidebar-section-header' : ''}`}>
+                    {folders.length > 0 && <span>폴더</span>}
                     <button
                         type="button"
-                        className="sidebar-section-action"
+                        className={folders.length ? 'sidebar-section-action' : 'sidebar-create-button'}
                         aria-label="폴더 만들기"
                         title="폴더 만들기"
                         aria-expanded={showFolderForm}
@@ -1076,7 +1076,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                             setShowFolderForm(current => !current);
                         }}
                     >
-                        <FolderPlus size={15} aria-hidden="true" />
+                        <FolderPlus size={folders.length ? 15 : 17} aria-hidden="true" />
+                        {!folders.length && '폴더 만들기'}
                     </button>
                 </div>
                 {folderLoadFailed && (
@@ -1319,7 +1320,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                         unfiledRecords.map(renderRecord)
                     ) : (
                         <div className="sidebar-empty-note px-3 py-2 leading-relaxed text-muted-foreground">
-                            {records.length ? '폴더 없는 회의록이 없습니다.' : '아직 저장된 회의록이 없습니다.'}
+                            {records.length ? '폴더 없는 회의록이 없습니다.' : '저장된 회의록이 없습니다.'}
                         </div>
                     )}
                 </div>

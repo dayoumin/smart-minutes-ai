@@ -93,7 +93,7 @@ const installBaseRoutes = async page => {
   await page.route('**/api/models/status', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
-    body: JSON.stringify({ ready: true, models: [] }),
+    body: JSON.stringify({ ready: true, models: [{ key: 'stt_faster_whisper', required: true, installed: true, downloadable: true }] }),
   }));
 };
 
@@ -260,26 +260,56 @@ const runEmptyHomeScene = async browser => {
     assert.equal(await page.getByRole('region', { name: '최근 회의록' }).count(), 0);
     assert.equal(await page.locator('.recent-meeting-row, .writer-recovery').count(), 0);
 
-    for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }]) {
+    for (const viewport of [{ width: 1348, height: 1108 }, { width: 1280, height: 720 }, { width: 1440, height: 900 }, { width: 1024, height: 768 }]) {
       await page.setViewportSize(viewport);
       await settleHomePaint(page);
       const layout = await readHomeLayout(page);
-      // a1307b8 set the meeting information column to 15.5rem.
-      assert.ok(Math.abs(layout.info.width - 248) <= 1, `meeting information keeps a 248px column at ${viewport.width}px`);
-      assert.ok(layout.info.right <= layout.work.left, 'meeting information sits left of the file work area');
-      assert.ok(layout.drop.left >= layout.work.left && layout.cta.right <= layout.work.right + 1, 'file and start action stay in the right column');
+      if (viewport.width === 1280) {
+        const recordsHeading = page.locator('.sidebar-records-header:visible');
+        await expect(recordsHeading).toHaveCSS('border-top-width', '1px');
+        await expect(recordsHeading).toHaveCSS('color', 'rgb(0, 0, 0)');
+      }
+      assert.ok(layout.title.width >= 420 && layout.title.top === layout.date.top && layout.purpose.width === layout.info.width, 'meeting inputs leave space for long titles and purposes');
+      assert.ok(layout.info.bottom <= layout.work.top, 'meeting information sits above the file work area');
+      assert.ok(layout.drop.left >= layout.work.left && layout.drop.right < layout.cta.left && layout.cta.right <= layout.work.right + 1, 'file stays left of the start action');
       assert.ok(layout.cta.bottom <= viewport.height, 'analysis start stays visible on the supported desktop window');
       assert.ok(layout.titleBeforeDate && layout.dateBeforePurpose && layout.purposeBeforeFile, 'reading order is title, date, purpose, then file');
       assert.ok(layout.date.width >= 190 && layout.dateOverflow <= 1 && layout.date.right <= layout.info.right, 'date and time input fits without clipping');
       assert.equal(await page.locator('.writer-work-column .writer-local-promise').count(), 1, 'privacy guidance belongs to the file work area');
       await assertNoHorizontalOverflow(page);
       const helpBounds = await help.boundingBox();
+      if (viewport.height > 1000) {
+        const midpoint = (layout.info.top + layout.cta.bottom) / 2;
+        assert.ok(Math.abs(midpoint - viewport.height / 2) < viewport.height * 0.12, 'tall windows balance the writer around the middle');
+      }
       assert.ok(helpBounds && helpBounds.x + helpBounds.width <= viewport.width,
         `help stays inside the header at ${viewport.width}px`);
       await assertManualFieldsAbsent(page);
       assert.equal(await glossaryDisclosureOf(page).count(), 0, 'the prior open preference does not put glossary controls on the first screen');
     }
 
+    const title = page.locator('#meeting-title');
+    const purpose = page.locator('#meeting-purpose');
+    await title.fill('상반기 회의');
+    await title.evaluate(el => el.setSelectionRange(4, 4));
+    await page.keyboard.insertText('예산\n편성 ');
+    assert.equal(await title.inputValue(), '상반기 예산 편성 회의');
+    assert.equal(await title.evaluate(el => el.selectionStart), 10, 'caret stays after pasted title text');
+    const longTitle = '2026년 하반기 지역별 연구개발 사업 추진 현황 점검 및 차년도 예산 편성 협의 회의';
+    await title.fill(longTitle.replace('현황 점검', '현황\n점검'));
+    await title.press('Enter');
+    assert.equal(await title.inputValue(), longTitle);
+    const agenda = '지난 회의의 후속 조치와 부서별 진행 상황을 확인합니다.\n미완료 과제의 우선순위를 정하고 다음 분기 예산과 일정을 조율합니다.\n담당자와 제출 기한을 확정합니다.';
+    await purpose.fill(agenda);
+    for (const width of [1348, 1024, 860, 760]) {
+      await page.setViewportSize({ width, height: 768 });
+      await settleHomePaint(page);
+      for (const field of [title, purpose]) {
+        assert.ok(await field.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), 'long meeting information wraps inside the field');
+      }
+      assert.equal(await purpose.inputValue(), agenda);
+    }
+    await page.setViewportSize({ width: 1024, height: 768 });
     // Missing input is a recoverable validation action, never an unreachable disabled button.
     await page.getByLabel('회의 제목', { exact: true }).fill('');
     await page.getByLabel('일시', { exact: true }).fill('');
@@ -292,6 +322,7 @@ const runEmptyHomeScene = async browser => {
     await page.setInputFiles('#meeting-file-input', homeAudioFixture());
     await page.getByLabel('회의 제목', { exact: true }).fill('');
     const start = page.getByRole('button', { name: '분석 시작', exact: true });
+    await start.waitFor();
     await page.waitForFunction(() => document.querySelector('.writer-start-button')?.getAttribute('aria-disabled') !== 'true');
     assert.equal(await start.isEnabled(), true, 'empty fields keep the validation action reachable');
     await start.click();
@@ -315,13 +346,16 @@ const runEmptyHomeScene = async browser => {
     assert.equal(await start.count(), 0, 'removing the file removes analysis start');
     assert.equal(analysisRequests, 0, 'missing input never reaches the analysis API');
 
-    // Below 1200px the navigation is a top bar, so the 50rem writer container stacks only below ~848px.
-    await page.setViewportSize({ width: 820, height: 768 });
+    // A narrow workspace stacks model selection and analysis below the file.
+    await page.setViewportSize({ width: 700, height: 768 });
     await settleHomePaint(page);
     const stacked = await readHomeLayout(page);
-    assert.ok(stacked.info.bottom <= stacked.work.top + 1, 'below the supported two-column threshold the information stacks above the file area');
+    assert.ok(stacked.info.bottom <= stacked.work.top + 1 && stacked.drop.bottom < stacked.cta.top, 'below the supported two-column threshold the information stacks above the file area');
     await assertNoHorizontalOverflow(page);
     await page.setInputFiles('#meeting-file-input', homeAudioFixture());
+    await start.scrollIntoViewIfNeeded();
+    await expect(start).toBeInViewport({ ratio: 1 });
+    await assertNoHorizontalOverflow(page);
     const response = page.waitForResponse(candidate => candidate.request().method() === 'POST' && new URL(candidate.url()).pathname === '/api/analyze');
     await start.click();
     assert.ok((await response).request().postDataBuffer()?.length, 'a complete form sends an analysis request');
@@ -345,7 +379,7 @@ const readHomeLayout = page => page.evaluate(() => {
   const before = (first, second) => Boolean(document.querySelector(first).compareDocumentPosition(document.querySelector(second)) & Node.DOCUMENT_POSITION_FOLLOWING);
   const date = document.querySelector('#meeting-date');
   return {
-    info: rect('.writer-info-column'), work: rect('.writer-work-column'),
+    title: rect('#meeting-title'), purpose: rect('#meeting-purpose'), info: rect('.writer-info-column'), work: rect('.writer-work-column'),
     drop: rect('.file-drop-zone, .selected-file-card'), cta: rect('.writer-action-buttons'), date: rect('#meeting-date'),
     dateOverflow: date.scrollWidth - date.clientWidth,
     titleBeforeDate: before('#meeting-title', '#meeting-date'), dateBeforePurpose: before('#meeting-date', '#meeting-purpose'),
@@ -363,7 +397,7 @@ const homeAudioFixture = () => {
 };
 
 const runIHomeLayoutScene = async browser => {
-  for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, { width: 860, height: 900 }, { width: 2044, height: 1149 }]) {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, { width: 860, height: 900 }, { width: 1280, height: 720 }, { width: 2044, height: 1149 }]) {
     const context = await browser.newContext({ viewport });
     const page = await context.newPage();
     await installBaseRoutes(page);
@@ -380,6 +414,7 @@ const runIHomeLayoutScene = async browser => {
           await putMeeting(page, meetingAt('i-recent-second', '두 번째 최근 회의', Date.now() - 2 * DAY_MS));
           assert.equal((await readMeetingIds(page)).length, 2, 'records remain stored when the narrow sidebar is closed');
         }
+        let initialFileBounds;
         for (const hasFile of [false, true]) {
           if (hasFile) {
             await page.getByLabel('회의 제목', { exact: true }).fill('주간 업무 협의');
@@ -406,14 +441,23 @@ const runIHomeLayoutScene = async browser => {
               action: rect('.writer-action-row'), cta: rect('.writer-action-buttons'), status: rect('.writer-status-line'),
             };
           });
-          assert.ok(Math.abs(layout.info.width - 248) <= 1, 'metadata reserves 224px for inputs and 24px padding');
-          assert.ok(layout.guide.top >= layout.file.bottom - 1, 'the processing note follows the file');
+          if (!hasFile) initialFileBounds = layout.file;
+          else {
+            assert.deepEqual(layout.file, initialFileBounds, 'selection preserves the drop area bounds');
+            const start = page.getByRole('button', { name: '분석 시작', exact: true });
+            await expect(start).toBeInViewport({ ratio: 1 });
+            const button = await start.boundingBox();
+            assert.ok(button && Math.abs(button.x + button.width - layout.guide.right) <= 1, 'start aligns with the right edge of the guidance');
+          }
+          assert.ok(layout.info.width >= 324 && layout.upload.width >= 420, 'both columns remain usable');
+          assert.ok(layout.guide.left > layout.file.right && layout.action.top >= layout.guide.bottom, 'processing and start stay together on the right');
           assert.ok(layout.guide.right <= layout.upload.right + 1, 'the processing note fits the upload area');
-          assert.ok(layout.cta.top >= layout.status.bottom + 12 && layout.cta.right <= layout.action.right + 1,
-            `status has its own row above the right-aligned start action: ${JSON.stringify(layout)}`);
+          assert.equal(layout.status.top, layout.status.bottom, 'empty live status consumes no space');
+          assert.equal(layout.cta.top - layout.guide.bottom, viewport.height <= 780 ? 12 : 20,
+            'only the normal support gap separates privacy and the ready action');
           assert.ok(layout.cta.top >= 0 && layout.cta.bottom <= viewport.height, 'analysis start is reachable inside the desktop viewport');
           const guidance = page.locator('.writer-privacy');
-          await guidance.getByText('회의 파일은 이 PC에서 분석하며 외부 AI 서버로 보내지 않습니다.', { exact: true }).waitFor();
+          await guidance.getByText('회의 파일은 외부 AI 서버로 보내지 않습니다.', { exact: true }).waitFor();
           assert.equal(await page.getByRole('button', { name: '분석 시작', exact: true }).count(), hasFile ? 1 : 0, 'analysis is offered only after selecting a file');
           for (const id of ['meeting-title', 'meeting-date', 'meeting-purpose']) {
             assert.equal(await page.locator(`label[for="${id}"] sup.writer-required-mark`).innerText(), '*');
@@ -431,9 +475,9 @@ const runIHomeLayoutScene = async browser => {
           if (hasFile) {
             const filename = await page.locator('.selected-file-main [title]').first().evaluate(el => {
               const style = getComputedStyle(el);
-              return { overflow: el.scrollWidth - el.clientWidth, textOverflow: style.textOverflow, overflowX: style.overflowX };
+              return { overflow: el.scrollHeight - el.clientHeight, lines: style.webkitLineClamp, title: el.title, overflowX: style.overflowX };
             });
-            assert.ok(filename.overflow > 0 && filename.textOverflow === 'ellipsis' && filename.overflowX === 'hidden', 'long names stay available in title while visually truncated');
+            assert.ok(filename.overflow > 0 && filename.lines === '2' && filename.title === longName && filename.overflowX === 'hidden', 'long names stay available in title while visually truncated');
           }
           await assertManualFieldsAbsent(page);
           assert.equal(await glossaryDisclosureOf(page).count(), 0);
@@ -685,20 +729,20 @@ const runPrivacyNoteWithoutEngineScene = async browser => {
     await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor({ timeout: 10000 });
     // The processing promise is fixed copy, so it shows even before (or without) an engine answer.
     const privacyNote = page.locator('.writer-privacy');
-    await privacyNote.getByText('회의 파일은 이 PC에서 분석하며 외부 AI 서버로 보내지 않습니다.', { exact: true }).waitFor({ timeout: 10000 });
+    await privacyNote.getByText('회의 파일은 외부 AI 서버로 보내지 않습니다.', { exact: true }).waitFor({ timeout: 10000 });
     const promiseOverflow = await privacyNote.evaluate(el => el.scrollHeight - el.clientHeight);
     assert.ok(promiseOverflow <= 1, 'privacy guidance is readable without clipping');
     assert.equal(await privacyNote.evaluate(el => Boolean(el.closest('.writer-work-column'))), true, 'privacy guidance stays beside the file work');
     // The short local-processing promise remains visible without a persistent details action.
     assert.equal(await page.getByText('외부 AI 서비스 없이', { exact: false }).count(), 0);
     const headerLayout = await page.evaluate(() => ({
-      flowTop: Math.round(document.querySelector('.writer-privacy')?.getBoundingClientRect().top ?? -1),
-      fileBottom: Math.round(document.querySelector('.file-drop-zone')?.getBoundingClientRect().bottom ?? Infinity),
+      flowLeft: Math.round(document.querySelector('.writer-privacy')?.getBoundingClientRect().left ?? -1),
+      fileRight: Math.round(document.querySelector('.file-drop-zone')?.getBoundingClientRect().right ?? Infinity),
       startBottom: Math.round(document.querySelector('.writer-action-buttons')?.getBoundingClientRect().bottom ?? Infinity),
       flowInWorkColumn: Boolean(document.querySelector('.writer-privacy')?.closest('.writer-work-column')),
     }));
     assert.equal(headerLayout.flowInWorkColumn, true);
-    assert.ok(headerLayout.flowTop >= headerLayout.fileBottom - 1, 'the local-processing note follows the file picker');
+    assert.ok(headerLayout.flowLeft > headerLayout.fileRight, 'the local-processing note follows the file picker');
     assert.ok(headerLayout.startBottom <= 720, `analysis start must stay on the first 1280x720 screen (bottom ${headerLayout.startBottom})`);
     const helpTitle = '회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다';
     // The first-visit notice belongs to the web connection build; the default dev UI opens straight to the writer.
@@ -844,7 +888,20 @@ const runStartVisibilityScene = async browser => {
     let mode = 'ready';
     let analysisRequests = 0;
     await page.clock.install();
+    await page.route('**/api/**', route => route.fulfill({ status: 404, json: {} }));
     await installBaseRoutes(page);
+    let downloading = false;
+    const downloadStatus = () => ({
+      key: 'stt_faster_whisper', active: downloading && mode === 'missing',
+      status: downloading ? (mode === 'missing' ? 'running' : 'completed') : 'idle',
+      progress_percent: downloading ? 42 : null,
+    });
+    await page.route('**/api/models/download-status?*', route => route.fulfill({ json: downloadStatus() }));
+    await page.route('**/api/models/download', route => {
+      assert.equal(route.request().postDataJSON().key, 'stt_faster_whisper');
+      downloading = true;
+      return route.fulfill({ json: downloadStatus() });
+    });
     await page.route('**/api/models/status', route => route.fulfill({
       status: mode === 'error' ? 503 : 200, contentType: 'application/json',
       body: JSON.stringify({ ready: mode === 'ready', errors: [], models: [
@@ -891,12 +948,12 @@ const runStartVisibilityScene = async browser => {
       assert.equal(await start.count(), 0);
       await page.waitForFunction(() => document.activeElement?.id === 'writer-local-engine-requirement');
       await page.locator('.writer-upload-section').getByRole('button', { name: '음성 인식 모델 받기', exact: true }).click();
-      const settings = page.getByRole('dialog', { name: '설정', exact: true });
-      await settings.locator('#settings-analysis-models').waitFor();
+      await page.getByRole('progressbar', { name: '음성 인식 모델 받기 진행률' }).waitFor();
+      assert.equal(await page.getByRole('dialog', { name: '설정', exact: true }).count(), 0);
       mode = 'ready';
       await page.clock.runFor(6_000);
       await waitState('ready');
-      await settings.getByRole('button', { name: '설정 닫기', exact: true }).click();
+      downloading = false;
       assert.equal(await start.evaluate(el => el === document.activeElement), true);
       assert.deepEqual(await anchors(), stable, 'model recovery keeps shared surfaces still');
       mode = 'error';
@@ -906,14 +963,21 @@ const runStartVisibilityScene = async browser => {
       assert.equal(await start.count(), 0);
       await page.locator('.writer-action-row').getByRole('button', { name: '문제해결', exact: true }).waitFor();
       await assertAdjacentRecovery();
-      assert.deepEqual(await anchors(), stable, 'error offers recovery without moving the layout');
+      const errorLayout = await anchors();
+      assert.deepEqual(errorLayout['.writer-privacy'], stable['.writer-privacy'], 'recovery keeps privacy in place');
+      assert.ok(errorLayout['.writer-action-buttons'].y >= stable['.writer-action-buttons'].y + 56,
+        'a visible error has room for its status and gap');
       mode = 'ready';
       await page.clock.runFor(6_000);
       await waitState('ready');
       await start.waitFor();
       await page.getByRole('button', { name: 'weekly-meeting.wav 제거', exact: true }).click();
       assert.equal(await start.count(), 0);
-      assert.deepEqual(await anchors(), stable);
+      await waitState('required-fields');
+      assert.deepEqual((await anchors())['.writer-privacy'], stable['.writer-privacy']);
+      await page.setInputFiles('#meeting-file-input', homeAudioFixture());
+      await waitState('ready');
+      assert.deepEqual(await anchors(), stable, 'restoring the file closes the missing-file message');
       assert.equal(analysisRequests, 0, 'validation and recovery never start analysis');
       console.log(`ok - start visibility, recovery, focus and stable layout at ${width}px`);
     } finally { await page.close(); }

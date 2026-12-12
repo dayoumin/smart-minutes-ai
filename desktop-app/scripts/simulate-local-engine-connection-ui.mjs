@@ -119,7 +119,7 @@ const assertWebWriterFirstScreen = async page => {
   assert.deepEqual(await page.locator('.writer-panel sup.writer-required-mark').allTextContents(), ['*', '*', '*', '*']);
   assert.equal(await page.locator('#meeting-participants, #meeting-key-terms').count(), 0);
   assert.equal(await page.getByRole('button', { name: /참석자·주요 용어/ }).count(), 0);
-  assert.equal(await page.locator('.barorok-navigation').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
+  assert.equal(await page.locator('.barorok-navigation').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(247, 247, 245)');
   assert.equal(await page.locator('[data-update-entry]').count(), 0, 'there is no competing sidebar download button on the web writer');
 };
 const dismissFirstVisitNotice = async page => {
@@ -990,7 +990,7 @@ const verifyInputStage = async browser => {
       pairing_available: true, pairing_mode: 'browser-connection', update_required: false });
     if (path === '/api/pair/start') return json({ mode: 'browser-connection', pairing_id: 'input-stage-challenge', expires_in_seconds: 120 });
     if (path === '/api/pair/complete' || path === '/api/pair/restore') return json(grant);
-    if (path === '/api/models/status') return json({ ready: true, models: [], errors: [] });
+    if (path === '/api/models/status') return json({ ready: true, models: [{ key: 'stt_faster_whisper', installed: true, required: true }], errors: [] });
     if (path === '/api/health') return json({ ok: true });
     if (path === '/api/settings') return json({});
     if (path === '/api/analyze/draft-statuses') {
@@ -1088,8 +1088,10 @@ const verifyInputStage = async browser => {
     assert.equal(await page.locator('#meeting-date').getAttribute('aria-describedby'), null, 'a filled field is not described as missing');
     assert.equal(await page.getByText('필수 항목을 확인해 주세요', { exact: false }).count(), 0, 'the old error sentence is gone');
     await expectNoOldSurfaces('required-fields');
-    assert.deepEqual(await actionBox(), readyBox, 'the reserved action area does not move');
-    assert.equal(await rowHeight(), readyRowHeight);
+    const requiredBox = await actionBox();
+    const addedHeight = await rowHeight() - readyRowHeight;
+    assert.ok(addedHeight >= 56, 'required-field guidance has its own line and gap');
+    assert.deepEqual(requiredBox, { ...readyBox, y: readyBox.y + addedHeight }, 'only the visible guidance shifts the action down');
     await page.locator('#meeting-title').fill('입력 단계 확인');
     await expectRow('required-fields', '필수 항목이 비어 있습니다', '회의 목적');
     assert.equal(await page.locator('#meeting-title').getAttribute('aria-describedby'), null);
@@ -1548,7 +1550,7 @@ const run = async () => {
     assert.equal(await page.locator('.writer-action-row [aria-live], .writer-action-bar').count(), 0, 'no live region over the whole row');
     assert.equal(await rail.getByRole('button', { name: '문제 해결 도움말' }).count(), 0, 'the first visit has no ?');
     // The writer states local processing once, under the title, instead of repeating it in the status row.
-    assert.equal(await page.getByText('회의 파일은 이 PC에서 분석하며 외부 AI 서버로 보내지 않습니다.', { exact: true }).count(), 1);
+    assert.equal(await page.getByText('회의 파일은 외부 AI 서버로 보내지 않습니다.', { exact: true }).count(), 1);
     assert.equal(await rail.getByText('이 PC 밖으로', { exact: false }).count(), 0);
     assert.equal(await rail.getByRole('button', { name: '로컬 분석 안내' }).count(), 0);
 

@@ -1029,7 +1029,16 @@ const verifyDevelopmentReadinessError = async (browser, viewport = { width: 1280
     await waitForRowState(page, 'ready');
     assert.deepEqual(await readRow(page), { state: 'ready', title: '', message: null, buttons: [] });
     assert.equal(await startButtonOf(page).count(), 0, 'automatic recovery without a selected file does not show analysis start');
-    assert.deepEqual(await anchors(), before, 'automatic recovery keeps the same layout anchors without a retry click');
+    const after = await anchors();
+    const collapsed = before['.writer-action-buttons'].y - after['.writer-action-buttons'].y;
+    assert.ok(collapsed >= 56, 'automatic recovery collapses the previous error and its gap');
+    assert.deepEqual(after['.writer-header'], before['.writer-header']);
+    assert.deepEqual(after['.writer-privacy'], before['.writer-privacy']);
+    const upload = after['.writer-upload-section'];
+    const previous = before['.writer-upload-section'];
+    assert.deepEqual(upload, { ...previous, height: upload.height }, 'upload stays anchored');
+    assert.ok(upload.height <= previous.height && upload.height >= previous.height - collapsed,
+      'the taller of the file and guidance columns determines the section height');
     await assertNoOldSurfaces(page);
     console.log('ok - recovery opens actionable Settings and failed readiness recovers automatically');
   } finally {

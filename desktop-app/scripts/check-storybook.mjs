@@ -132,6 +132,7 @@ try {
         await page.setViewportSize({ width: 760, height: 420 });
         await visit('writer-help--close-actions');
         const help = page.getByRole('button', { name: '도움말', exact: true });
+        await assertIconAction(help, '도움말');
         for (const [entry, dialogName, closeName] of [['처리·보관 방식', '처리·보관 방식', '처리·보관 방식 닫기'], ['데스크톱 앱 받기', '데스크톱 앱 받기', '데스크톱 앱 안내 닫기']]) {
             await help.click();
             await page.getByRole('button', { name: entry, exact: true }).click();

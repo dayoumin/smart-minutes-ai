@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, MonitorDown, ShieldCheck, X } from 'lucide-react';
+import { CircleHelp, Download, MonitorDown, ShieldCheck, X } from 'lucide-react';
 import { Button, StatusBanner, TooltipIconButton } from './components/common';
 import { fetchDesktopInstallRelease, type DesktopInstallLookup } from './desktopRelease';
 import { LocalProcessingNotice } from './LocalProcessingNotice';
@@ -105,10 +105,10 @@ export function WriterHelpMenu({ storageMessage, loadRelease = fetchDesktopInsta
             setExpanded(false);
             triggerRef.current?.focus();
         }}>
-        <Button ref={triggerRef} variant="outline" aria-expanded={expanded} aria-controls={expanded ? 'writer-help-options' : undefined}
-            onClick={() => setExpanded(current => !current)}>
-            도움말
-        </Button>
+        <TooltipIconButton ref={triggerRef} variant="ghost" className="h-9 w-9" aria-label="도움말"
+            tooltip="도움말" tooltipSide="left" allowEscapeThrough icon={<CircleHelp size={20} aria-hidden="true" />}
+            aria-expanded={expanded} aria-controls={expanded ? 'writer-help-options' : undefined}
+            onClick={() => setExpanded(current => !current)} />
         {expanded && <div className="menu-panel absolute right-0 top-full z-20 mt-1 w-48" id="writer-help-options">
             <button type="button" className="menu-item" aria-haspopup="dialog" onClick={() => openDialog('privacy')}>
                 <ShieldCheck size={16} aria-hidden="true" />처리·보관 방식

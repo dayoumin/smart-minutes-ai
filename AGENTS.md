@@ -7,7 +7,7 @@
 - 일반 변경과 설명 문서는 영향 경로의 집중 검사와 자체 검토로 마친다. 사용자가 독립 리뷰를 요청했거나 기록 저장·복구, 회의 자료 외부 전송, 인증·권한, 설치·업데이트·배포, 필수 검사·승인 조건에 영향을 주는 변경이면 파일 형식에 관계없이 집중 검사 후 `engineering-reviewer`에 따라 독립 에이전트 리뷰를 한다. 문제를 수정한 뒤에는 영향 경로를 다시 확인한다.
 - 수정 중 집중 검사는 바뀐 동작의 정상·실패 사례를 관련 단위 테스트나 계약 검사처럼 좁은 자동 검사로 확인한다. 필요한 에이전트 리뷰와 화면 시뮬레이션은 구현 과정에서 수행한다. 실제 푸시 훅은 전송할 커밋과 의존 영향에 따라 [릴리스 체크리스트 6절](docs/release-checklist.md#6-배포-전-자동-점검)의 필수 자동 검사를 실행한다.
 - 에이전트 리뷰는 확인한 변경 범위와 결과를, 화면 시뮬레이션은 확인한 사용자 흐름·실행 환경과 결과를 근거로 삼는다. 기록이 있고 관련 코드·의존성·설정·실행 경로가 여전히 적용되면 푸시 직전에도 기존 결과를 재사용한다. 후속 수정이나 환경 변경이 확인한 범위에 영향을 주면 해당 부분만 다시 검토하거나 시뮬레이션한다. 기록이 없거나 적용 여부를 판단할 수 없으면 필요한 범위를 다시 확인한다.
-- 탐색적인 구현이나 “루프를 돌리자” 요청에는 [프로젝트 반복 개발 스킬](.agents/skills/lmo-audio-iterative-dev-loop/SKILL.md)의 구현·검사·리뷰 절차를 따른다. 리뷰가 필요하면 영향받는 관점만 나눈다. 변경 범위의 사용자 흐름·실행 안정성·저장 데이터·테스트 신뢰도에 영향을 주는 P2와 필수 검사 실패는 이번에 해결한다. 푸시를 막을 이유가 없는 기존 문제나 추가 검증은 재현 조건과 완료 기준을 `todo.md` 또는 `roadmap.md`에 기록한다. 운영 후보에서 확인할 사항은 [릴리스 체크리스트](docs/release-checklist.md)의 관련 항목에 남긴다.
+- 탐색적 구현과 사용자가 요청한 반복 개발에는 [프로젝트 반복 개발 스킬](.agents/skills/lmo-audio-iterative-dev-loop/SKILL.md)을 적용한다. 이때는 일반 코드 변경도 집중 검사 후 독립 리뷰를 받는다. 설명 문서만 바꾸면 자체 검토하되 위의 위험 조건에 해당하면 파일 형식과 관계없이 독립 리뷰를 받는다. 리뷰가 필요하면 영향받는 관점만 나눈다. 변경 범위의 사용자 흐름·실행 안정성·저장 데이터·테스트 신뢰도에 영향을 주는 P2와 필수 검사 실패는 이번에 해결한다. 푸시를 막을 이유가 없는 기존 문제나 추가 검증은 재현 조건과 완료 기준을 `todo.md` 또는 `roadmap.md`에 기록한다. 운영 후보에서 확인할 사항은 [릴리스 체크리스트](docs/release-checklist.md)의 관련 항목에 남긴다.
 
 <!-- BEGIN:release-rules v5 · 정본: playbook/stack/release-flow.md -->
 ## 브랜치·배포 공통 규칙
@@ -25,7 +25,7 @@
 
 ## 이 저장소의 릴리스와 검증
 
-- 배포·롤백의 첫 실행 명령 전에 `D:\Projects\playbook\stack\release-flow.md`의 **공용 릴리스 지침 차이 점검**을 따른다. 요청과 대화에서 배포 대상을 특정할 수 없으면 실행 전에 확인한다.
+- 배포·롤백의 첫 실행 명령 전에 해당 PC의 공용 `playbook/stack/release-flow.md`의 **공용 릴리스 지침 차이 점검**을 따른다. 요청과 대화에서 배포 대상을 특정할 수 없으면 실행 전에 확인한다.
 - Windows에서는 `core.hooksPath=.githooks`를 확인하고 변경에 필요한 전용 검증을 한다. 일반 푸시는 실제 `git push`에서 `pre-push`를 한 번 실행한다. PowerShell이 없는 클라우드 세션에서는 커밋까지만 진행한다.
 - 공통 규칙 2번의 별도 확인 대상은 [승인 전 검사 절차](docs/release-checklist.md#approval-before-push)를 따른다. 작업본의 집중 검사와 필요한 독립 리뷰를 마치고, 커밋이 승인되면 전송할 커밋에서 필수 훅 검사를 원격 전송 없이 실행한다. 대상 커밋·위험·검사 결과를 공유해 사용자 확인을 받은 뒤에만 실제 푸시를 진행한다.
 - 웹 Worker `barorok`의 기존 배포 경로는 `corepack pnpm --dir deploy/cloudflare run deploy`다. [웹·로컬 엔진 배포 문서](docs/web-local-engine-followup-plan.md)를 따른다. 웹 연결용 설치 엔진의 릴리스 태그에는 설치 파일의 `engineVersion`을 쓴다. 포터블 데스크톱은 `release-manifest.json`의 커밋으로 식별한다.
@@ -35,14 +35,15 @@
 
 ## UI와 브라우저 검사
 
-- 기본 제품 범위는 사용자가 설치한 Windows 로컬 엔진과 연결되는 HTTPS 웹 앱이다. 넓은 데스크톱 브라우저와 지원하는 좁은 데스크톱 창을 확인한다. Vite, 운영 HTTPS, 설치형 로컬 엔진, Tauri 데스크톱 EXE의 검증 결과를 각각 기록한다.
-- 공통 UI와 문구를 바꾸기 전에 [디자인 기준](docs/design.md)을 읽는다. 제품명은 `LMO 회의록`을 쓰고, 공통 UI나 상태 변경은 실제 컴포넌트를 쓰는 Storybook 예제를 갱신해 단독 상태와 조합 화면을 확인한다.
+- UI·문구 변경 전 [공통 규칙과 해당 화면 기준](docs/design.md), [공통 컴포넌트](desktop-app/src/components/common/index.ts)와 기존 동작을 확인한다. 같은 일을 하는 목록·단계·설명을 줄이되 삭제 범위와 복구 한계는 남긴다.
+- 변경 후 [UI 변경 완료 점검](docs/design.md#ui-변경-완료-점검)을 따른다. 공통 UI·상태 변경은 실제 컴포넌트의 Storybook 예제를 갱신한다. 사용자 흐름이 바뀌면 충돌하는 화면 기준도 함께 고친다.
+- 목록 밀도·배치·가시성에 영향이 있으면 같은 데이터와 창 크기로 수정 전후를 캡처해 보이는 항목 수, 반복 정보, 잘림과 조작 위치를 비교한다. Vite, 운영 HTTPS, 설치형 로컬 엔진, Tauri 데스크톱 EXE의 검증 결과는 구분해 기록한다.
 - `desktop-app/scripts/simulate-*.mjs`는 프로젝트 Playwright 검사다. 실행 환경과 검증 범위는 [프론트엔드 시뮬레이션 문서](docs/frontend-simulation-testing.md)를 따른다. 최초 `page.goto`에서 멈추면 Vite 포트·HTTP 응답·이 세션의 검사 프로세스부터 확인한다.
 
 ## 오디오 성능과 분석 멈춤
 
 - 전처리·음성 인식(STT)·참석자 구분(diarization)·긴 파일 성능을 바꾸기 전에 [오디오 성능 개선 기록](docs/audio-performance-improvement-log.md)을 읽고, 시행착오와 비교 결과를 같은 문서에 남긴다.
-- 반복 전처리 비교에는 `scripts/run_audio_performance_eval.py`를 우선 사용한다. 표본이 바뀌면 [테스트 표본 목록](docs/audio-testset-manifest.csv)을 먼저 갱신한다. 비교군에 `off`를 포함하고 새 실행에는 `--clean`을 쓴다. STT 품질·참석자 구분·처리 시간·실패 위험을 함께 비교하며 단일 표본으로 기본값을 정하지 않는다. 잡음 제거와 무음 잘라내기는 조용한 발화 손실을 확인하는 후반 실험으로 다룬다.
+- 반복 전처리 비교에는 `scripts/run_audio_performance_eval.py`를 우선 사용한다. 표본이 바뀌면 [테스트 표본 목록](docs/audio-testset-manifest.csv)을 먼저 갱신한다. 비교군에 `off`를 포함한다. 평가마다 별도 출력 폴더를 쓰고, `--clean`은 [전용 실행 폴더](docs/audio-performance-improvement-log.md#eval-clean) 전체를 폐기해도 될 때만 사용한다. STT 품질·참석자 구분·처리 시간·실패 위험을 함께 비교하며 단일 표본으로 기본값을 정하지 않는다. 잡음 제거와 무음 잘라내기는 조용한 발화 손실을 확인하는 후반 실험으로 다룬다.
 - 분석이 멈춘 것처럼 보이면 백엔드 로그와 진행 이벤트(SSE)를 먼저 확인해 STT 처리·이벤트 전달·화면 상태 중 어디에서 멈췄는지 좁힌다. 긴 파일 문제는 짧은 클립으로 먼저 재현하고, 백엔드 CPU·임시 청크·청크 번호 변화로 실제 진행 여부를 확인한다.
 
 ## 회의록 저장과 결과 파일
@@ -53,7 +54,7 @@
 
 ## Windows 프로젝트 환경
 
-- 저장소 폴더 이름은 PC마다 다르다(예: `D:\Projects\audio`, `D:\Projects\LMO_audio`). 지침·절차 문서·스크립트에는 특정 PC의 절대 경로를 쓰지 않고 저장소 기준 경로를 쓴다.
+- 저장소 안의 파일은 저장소 기준 경로로 표기한다. 외부 공용 지침은 해당 PC에 설치된 playbook 위치를 확인한다.
 - 사용자 폴더의 캐시·임시 파일 쓰기가 막히면 `.tmp\<task>\temp`를 만든 뒤 현재 작업 프로세스에 `COREPACK_HOME`은 `.cache\corepack`, `TEMP`와 `TMP`는 만든 임시 폴더의 저장소 기준 절대 경로로 지정한다. 의존성 복구는 lockfile을 유지하는 `corepack pnpm install --frozen-lockfile`로 하고 store는 PC 기본값을 쓴다. 설치가 중간에 끊겨 `desktop-app\node_modules`에 `.modules.yaml`이나 `.bin`이 없으면 일반 설치는 깨진 패키지를 건너뛰므로 `--force`를 붙인다.
 - Playwright 브라우저는 저장소의 `.cache\ms-playwright`에 둔다. Storybook 검사와 브라우저 시뮬레이션은 `desktop-app/scripts/playwrightBrowsers.mjs`로 이 경로를 기본값으로 쓰므로 `PLAYWRIGHT_BROWSERS_PATH`를 따로 지정하지 않아도 된다. 포터블 빌드의 기본 Python은 `backend\.venv-desktop\Scripts\python.exe`다.
-- Windows/Codex 지침은 3개월마다 실제 도구와 대조해 검토하고 결과를 `todo.md` 또는 관련 작업 기록에 남긴다. 포터블 빌드·프로세스 조회·해시 관련 문제는 릴리스 체크리스트에 기록한다.
+- 전역 기준에 따른 Windows/Codex 지침 정기 검토 결과는 `todo.md` 또는 관련 작업 기록에 남긴다. 포터블 빌드·프로세스 조회·해시 관련 문제는 릴리스 체크리스트에 기록한다.

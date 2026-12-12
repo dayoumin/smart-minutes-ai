@@ -28,12 +28,14 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Ready: Story = {
-    name: '준비 완료 · 알림 생략',
+    name: '준비 완료 · 요약 모델 선택 및 삭제 제한',
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
         await expect(await canvas.findByRole('checkbox', { name: '음량 자동 보정' })).toBeChecked();
         await waitFor(() => expect(canvas.getByRole('checkbox', { name: '음량 자동 보정' })).toBeEnabled());
         await expect(canvas.queryByText('음량을 보정하지 않고 분석합니다.')).not.toBeInTheDocument();
+        await expect(await canvas.findByRole('radio', { name: 'gemma4:e2b 요약 모델로 선택' })).toBeChecked();
+        await expect(canvas.getByRole('button', { name: 'gemma4:e2b 삭제 옵션' })).toBeDisabled();
     },
 };
 const showModelSearch = (query: string, message: string): NonNullable<Story['play']> => async ({ canvasElement }) => {
@@ -109,14 +111,14 @@ export const Paused: Story = {
 };
 export const Failed: Story = { name: '실패 · 복구 안내', parameters: { settingsScenario: 'failed' } };
 export const RuntimeMissing: Story = { name: '실행 도구 준비 필요', parameters: { settingsScenario: 'runtime-missing' } };
-export const Loading: Story = { name: '상태 확인 중', parameters: { settingsScenario: 'loading' } };
+export const Loading: Story = { name: '상태 확인 중 · 모델 목록 자리 유지', parameters: { settingsScenario: 'loading' } };
 export const Paginated: Story = { name: '모델 여러 개 · 페이지 전환', parameters: { settingsScenario: 'many-models' } };
 export const MeetingManagement: Story = {
-    name: '회의록 정리 · 복구할 파일 없음',
+    name: '기록 관리 · 복구할 파일 없음',
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
-        await userEvent.click(canvas.getByRole('button', { name: '회의록 정리' }));
-        await expect(await canvas.findByRole('heading', { name: '회의록 정리' })).toBeVisible();
+        await userEvent.click(canvas.getByRole('button', { name: '기록 관리' }));
+        await expect(await canvas.findByRole('heading', { name: '기록 관리' })).toBeVisible();
         await expect(await canvas.findByText('연결되지 않은 분석 파일이 없습니다.')).toBeVisible();
     },
 };

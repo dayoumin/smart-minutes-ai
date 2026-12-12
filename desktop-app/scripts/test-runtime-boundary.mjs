@@ -37,10 +37,10 @@ const legacyRetention = getMeetingStorageNotice({
 });
 assert.match(legacyRetention, /임시 음성 파일이 남습니다/);
 assert.match(legacyRetention, /원본 파일의 사본/);
-assert.match(legacyRetention, /다운로드 폴더에 회의 요약 HWPX 사본/);
+assert.match(legacyRetention, /다운로드 폴더에 회의록 HWPX 사본/);
 assert.match(getMeetingStorageNotice({
   preserve_extracted_audio: true, auto_save_audio_copy: true, auto_save_hwpx_copy: true,
-}), /다운로드 폴더에 음성 및 회의 요약 HWPX 사본/);
+}), /다운로드 폴더에 음성 및 회의록 HWPX 사본/);
 assert.doesNotMatch(getMeetingStorageNotice({ preserve_extracted_audio: true }), /다운로드 폴더/);
 
 const web = detectRuntimeEnvironment({

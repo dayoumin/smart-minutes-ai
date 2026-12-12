@@ -19,7 +19,7 @@ export const getMeetingStorageNotice = (privacy?: MeetingStorageSettings): strin
     if (privacy.save_original_audio_copy) details.push('분석에 사용한 원본 파일의 사본도 보관합니다.');
     const copies: string[] = [];
     if (privacy.preserve_extracted_audio && privacy.auto_save_audio_copy) copies.push('음성');
-    if (privacy.auto_save_hwpx_copy) copies.push('회의 요약 HWPX');
+    if (privacy.auto_save_hwpx_copy) copies.push('회의록 HWPX');
     if (copies.length) details.push(`다운로드 폴더에 ${copies.join(' 및 ')} 사본도 자동 저장합니다.`);
     return details.join(' ');
 };

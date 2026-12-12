@@ -937,7 +937,7 @@ const verifyRecoveryCompletion = async browser => {
           await recovery.getByRole('button', { name: '분석 장치 설정', exact: true }).click();
           await dialog.locator('#settings-analysis-device[data-settings-highlighted="true"]').waitFor();
           await page.waitForFunction(() => document.activeElement?.closest('#settings-analysis-device') !== null);
-          const cpuHelp = dialog.getByText('GPU 가속을 사용할 수 없습니다. CPU 기본 사용을 선택해 주세요.', { exact: true });
+          const cpuHelp = dialog.getByText('GPU 가속을 사용할 수 없습니다. CPU를 선택해 주세요.', { exact: true });
           await cpuHelp.waitFor();
           await dialog.getByRole('combobox', { name: '분석 장치', exact: true }).selectOption('cpu');
           await cpuHelp.waitFor({ state: 'hidden' });

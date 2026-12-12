@@ -775,7 +775,7 @@ const captures = [
       await seedAndReload(page);
       await page.getByRole('button', { name: '설정', exact: true }).first().click();
       // The switch replaces its 불러오는 중 placeholder only after the settings response arrives.
-      const toggle = page.getByRole('dialog').getByRole('checkbox', { name: '참석자 구분 실행', exact: true });
+      const toggle = page.getByRole('dialog').getByRole('checkbox', { name: '참석자 구분', exact: true });
       const started = Date.now();
       await toggle.waitFor({ state: 'visible', timeout: 20000 });
       const settingsLoadedAfterMs = Date.now() - started;
@@ -789,8 +789,7 @@ const captures = [
       await seedAndReload(page);
       await page.getByRole('button', { name: '설정', exact: true }).first().click();
       await page.getByRole('dialog').waitFor();
-      await page.getByText('모델 상태를 불러오는 중입니다').first().waitFor({ state: 'detached', timeout: 20000 });
-      await page.waitForTimeout(400);
+      await page.locator('.settings-analysis-model-status').getByText('준비됨', { exact: true }).waitFor({ timeout: 20000 });
     },
   },
   {
@@ -799,8 +798,7 @@ const captures = [
       await seedAndReload(page);
       await page.getByRole('button', { name: '설정', exact: true }).first().click();
       await page.getByRole('dialog').waitFor();
-      await page.getByText('모델 상태를 불러오는 중입니다').first().waitFor({ state: 'detached', timeout: 20000 });
-      await page.waitForTimeout(400);
+      await page.getByRole('dialog').getByRole('button', { name: '음성 인식 모델 받기', exact: true }).waitFor({ timeout: 20000 });
     },
   },
   {

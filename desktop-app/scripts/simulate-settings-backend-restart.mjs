@@ -531,7 +531,7 @@ const run = async () => {
     );
     await sleep(900);
     assert.equal(routeState.settingsPatches.length, 0, 'the download format must not write engine settings');
-    await page.getByLabel('회의 요약 HWPX 자동 저장', { exact: true }).check();
+    await page.getByLabel('회의록 HWPX 자동 저장', { exact: true }).check();
     for (let attempt = 0; attempt < 40 && routeState.settingsPatches.length === 0; attempt += 1) {
       await sleep(250);
     }
@@ -580,7 +580,7 @@ const run = async () => {
 
     // Closing right after a change, inside the save delay, must still send it.
     routeState.settingsPatches.length = 0;
-    await page.getByLabel('회의 요약 HWPX 자동 저장', { exact: true }).uncheck();
+    await page.getByLabel('회의록 HWPX 자동 저장', { exact: true }).uncheck();
     await page.keyboard.press('Escape');
     await settingsDialog.waitFor({ state: 'detached', timeout: 10000 });
     for (let attempt = 0; attempt < 40 && routeState.settingsPatches.length === 0; attempt += 1) {
@@ -622,8 +622,8 @@ const run = async () => {
       await sleep(250);
     }
     assert.equal(await page.evaluate(() => window.__restartCalls), restartCallsBeforeRecovery + 1, 'restart should run from the failure state');
-    await page.getByLabel('음성 재생 파일 보관', { exact: true }).waitFor({ state: 'visible', timeout: 10000 });
-    assert.equal(await page.getByLabel('음성 재생 파일 보관', { exact: true }).isEnabled(), true, 'the restarted settings should be loaded');
+    await page.getByLabel('재생용 음성 보관', { exact: true }).waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await page.getByLabel('재생용 음성 보관', { exact: true }).isEnabled(), true, 'the restarted settings should be loaded');
     assert.equal(await settingsDialog.getByText('설정을 불러오지 못했습니다', { exact: false }).count(), 0, 'the settings warning should clear after recovery');
 
     // A restart that fails (for example an engine that came up slowly) should still end with loaded settings.
@@ -635,8 +635,8 @@ const run = async () => {
     await expectDisabled(page.getByRole('button', { name: '재시작' }), false, 'restart should be available');
     await page.getByRole('button', { name: '재시작' }).click();
     await page.getByText('재시작은 확인하지 못했지만 분석 기능에 다시 연결했습니다.').waitFor({ state: 'visible', timeout: 10000 });
-    await page.getByLabel('음성 재생 파일 보관', { exact: true }).waitFor({ state: 'visible', timeout: 10000 });
-    assert.equal(await page.getByLabel('음성 재생 파일 보관', { exact: true }).isEnabled(), true, 'settings should be loaded again after a failed restart');
+    await page.getByLabel('재생용 음성 보관', { exact: true }).waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await page.getByLabel('재생용 음성 보관', { exact: true }).isEnabled(), true, 'settings should be loaded again after a failed restart');
     await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '재시작', undefined, { timeout: 5000 });
 
     await runTroubleshootingEntryScene(browser);

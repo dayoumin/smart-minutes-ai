@@ -236,9 +236,9 @@ const runCleanupScene = async browser => {
     await page.getByRole('button', { name: '설정', exact: true }).first().click();
     const settings = page.getByRole('dialog', { name: '설정' });
     await settings.waitFor({ timeout: 10000 });
-    const openCleanup = settings.getByRole('button', { name: '회의록 정리', exact: true });
+    const openCleanup = settings.getByRole('button', { name: '기록 관리', exact: true });
     await openCleanup.click();
-    await settings.getByRole('heading', { name: '회의록 정리', level: 3 }).waitFor({ timeout: 10000 });
+    await settings.getByRole('heading', { name: '기록 관리', level: 3 }).waitFor({ timeout: 10000 });
     await page.waitForFunction(() => document.activeElement?.id === 'meeting-cleanup-title');
     const count = settings.locator('.meeting-cleanup-count');
     await count.getByText('전체 4개', { exact: true }).waitFor({ timeout: 10000 });
@@ -329,7 +329,7 @@ const runCleanupScene = async browser => {
     assert.equal(await settings.getByText('삭제할 분석 파일 선택', { exact: true }).count(), 0);
     assert.equal(await settings.locator('.meeting-cleanup-list li').count(), 0);
     assert.deepEqual(engine.deleted, []);
-    console.log('ok - 회의록 정리 deletes selected records by period, keeps running ones and clears PC leftovers');
+    console.log('ok - 기록 관리 deletes selected records by period, keeps running ones and clears PC leftovers');
   } finally {
     await context.close();
   }
@@ -356,7 +356,7 @@ const runUnresponsiveDeleteScenes = async browser => {
       });
       await page.getByRole('button', { name: '설정', exact: true }).first().click();
       const settings = page.getByRole('dialog', { name: '설정' });
-      await settings.getByRole('button', { name: '회의록 정리', exact: true }).click();
+      await settings.getByRole('button', { name: '기록 관리', exact: true }).click();
       await settings.getByText('연결되지 않은 분석 결과 1개 · 1 KB', { exact: true }).waitFor({ timeout: 10000 });
       engine.silentDeletes = true;
       const back = settings.getByRole('button', { name: '일반 설정으로 돌아가기', exact: true });
@@ -424,9 +424,9 @@ const runCleanupEntryScene = async browser => {
     const settings = page.getByRole('dialog', { name: '설정' });
     await settings.waitFor({ timeout: 10000 });
     await settings.getByRole('button', { name: '설정 닫기', exact: true }).waitFor({ timeout: 10000 });
-    const trigger = settings.getByRole('button', { name: '회의록 정리', exact: true });
+    const trigger = settings.getByRole('button', { name: '기록 관리', exact: true });
     await trigger.press('Enter');
-    await settings.getByRole('heading', { name: '회의록 정리' }).waitFor();
+    await settings.getByRole('heading', { name: '기록 관리' }).waitFor();
     await settings.getByRole('button', { name: '일반 설정으로 돌아가기', exact: true }).click();
     await trigger.and(settings.locator('button:focus')).waitFor();
     console.log('ok - Settings opens meeting management and restores focus on Back');
@@ -510,7 +510,7 @@ const runRecoveryFromNewProfile = async browser => {
 
     for (const jobId of jobs.slice(100)) engine.recoveries.set(jobId, reply(jobId));
     await page.getByRole('button', { name: '설정', exact: true }).first().click();
-    await settings.getByRole('button', { name: '회의록 정리', exact: true }).click();
+    await settings.getByRole('button', { name: '기록 관리', exact: true }).click();
     await settings.getByText(/^연결되지 않은 분석 결과 3개/).waitFor();
     await settings.getByRole('button', { name: '회의록 복구', exact: true }).click();
     await settings.getByText('연결되지 않은 분석 파일이 없습니다.', { exact: true }).waitFor({ timeout: 20000 });
@@ -537,7 +537,7 @@ const runPcCleanupRechecksLink = async browser => {
     await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor();
     await page.getByRole('button', { name: '설정', exact: true }).first().click();
     const settings = page.getByRole('dialog', { name: '설정' });
-    await settings.getByRole('button', { name: '회의록 정리', exact: true }).click();
+    await settings.getByRole('button', { name: '기록 관리', exact: true }).click();
     await settings.getByText('삭제할 분석 파일 선택', { exact: true }).click();
     await settings.getByRole('checkbox', { name: /orphan-one/ }).check();
     await settings.getByRole('button', { name: '선택한 분석 파일 1개 삭제', exact: true }).click();
@@ -571,7 +571,7 @@ const runScaledDeletion = async browser => {
     }, meetings);
     await page.getByRole('button', { name: '설정', exact: true }).first().click();
     const settings = page.getByRole('dialog', { name: '설정' });
-    await settings.getByRole('button', { name: '회의록 정리', exact: true }).click();
+    await settings.getByRole('button', { name: '기록 관리', exact: true }).click();
     await settings.getByText('전체 101개', { exact: true }).waitFor();
     await settings.locator('.meeting-cleanup-row-head input').check();
     await settings.getByRole('button', { name: '선택한 101개 삭제', exact: true }).click();

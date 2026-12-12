@@ -247,7 +247,7 @@ try {
             const choice = page.getByRole('radio', { name: 'gemma4:e2b 요약 모델로 선택', exact: true });
             await choice.focus();
             await assertFocusRing(choice, 'summary model choice');
-            const diarizationSwitch = page.getByRole('checkbox', { name: '참석자 구분 실행', exact: true });
+            const diarizationSwitch = page.getByRole('checkbox', { name: '참석자 구분', exact: true });
             await diarizationSwitch.focus();
             await assertFocusRing(diarizationSwitch, 'settings switch');
             await resume.focus();
@@ -290,6 +290,16 @@ try {
         else await page.getByRole('checkbox', { name: '음량 자동 보정', exact: true }).waitFor();
         if (name === 'ready') {
             await page.getByText('준비됨', { exact: true }).waitFor();
+            const hint = page.getByRole('img', { name: '재생용 음성 보관 도움말' });
+            await hint.focus();
+            const tip = page.getByRole('tooltip', { name: /다시 듣기/ });
+            await tip.waitFor();
+            const trigger = await hint.boundingBox();
+            const bubble = await tip.boundingBox();
+            assert.ok(bubble.y >= trigger.y + trigger.height, 'storage help opens below its own row when space allows');
+            assert.ok(Math.abs(bubble.x + bubble.width / 2 - trigger.x - trigger.width / 2) <= 1, 'storage help points to its own icon');
+            await page.keyboard.press('Escape');
+            await tip.waitFor({ state: 'hidden' });
             assert.equal(await page.getByText('음량을 보정하지 않고 분석합니다.', { exact: true }).count(), 0);
         }
         if (name === 'missing') await page.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).waitFor();
@@ -301,10 +311,15 @@ try {
             const choices = page.getByRole('radio');
             assert.equal(await choices.count(), 2, 'saved choices remain visible for unknown inventory');
             assert.equal(await choices.first().isChecked(), true, 'saved selection is preserved');
+            const rings = await choices.evaluateAll(inputs => inputs.map(input => {
+                const ring = getComputedStyle(input, '::before');
+                return [input.offsetWidth, input.offsetHeight, ring.width, ring.height];
+            }));
+            assert.deepEqual(rings, [[32, 32, '18px', '18px'], [32, 32, '18px', '18px']], 'selection keeps equal rings and full targets');
             for (const choice of await choices.all()) assert.equal(await choice.isDisabled(), true, 'unknown inventory prevents changing selection');
             assert.equal(await page.getByRole('button', { name: /gemma4:.*AI 모델 받기/ }).count(), 0, 'prepare runtime before model download');
             const beforeUrl = page.url();
-            await page.getByRole('button', { name: '요약 프로그램 설치 페이지 열기', exact: true }).click();
+            await page.getByRole('button', { name: 'Ollama 설치 페이지 열기', exact: true }).click();
             assert.equal(page.url(), beforeUrl, 'install link keeps catalogue open');
             assert.equal(context.pages().length, 1, 'install link opens no external popup');
         }
@@ -386,6 +401,10 @@ try {
     }
     for (const [width, height] of [[1360, 900], [860, 720], [860, 540]]) {
         await page.setViewportSize({ width, height });
+        await visit('settings-screen--loading');
+        await page.getByRole('status', { name: '요약 모델 확인 중' }).waitFor();
+        const loadingStorage = await page.locator('#settings-storage-title').boundingBox();
+        const loadingDialog = await page.locator('.settings-dialog').boundingBox();
         await visit('settings-screen--missing');
         const start = page.getByRole('button', { name: '음성 인식 모델 받기', exact: true });
         await start.waitFor();
@@ -397,7 +416,8 @@ try {
             // Body padding is 20px, or 16px in windows up to 760px tall; the dialog border adds 1px.
             const bottomPadding = height <= 760 ? 16 : 20;
             assert.ok(Math.abs(remaining - (bottomPadding + 1)) <= 3, 'dialog ends after the final group and its padding');
-            assert.ok(before.dialog.height < 680, 'short content does not fill the old 760px window');
+            assert.ok(Math.abs(before.dialog.height - loadingDialog.height) <= 1, 'loading preserves dialog height');
+            assert.ok(Math.abs(before.storage.y - loadingStorage.y) <= 1, 'loading preserves storage position');
             assert.ok(Math.abs(before.header.x - before.analysis.x) <= 1, 'header and group titles share a start edge');
         }
         await start.click();
@@ -479,6 +499,12 @@ try {
     results.push({ story: 'button-focus-ring', ring: await assertFocusRing(focusedButton, 'keyboard-focused button'), passed: true });
     await visit('settings-screen--ready');
     await page.getByRole('radio').first().waitFor();
+    const trash = page.locator('.settings-model-delete');
+    assert.ok(await trash.count() > 0);
+    for (const button of await trash.all()) {
+        assert.deepEqual(await button.evaluate(el => [el.offsetWidth, el.offsetHeight, getComputedStyle(el).borderWidth]),
+            [32, 32, '0px'], 'trash stays borderless with a full target');
+    }
     await page.keyboard.press('Shift'); // keyboard modality, so programmatic focus matches :focus-visible
     for (const [selector, label] of [['.settings-model-choice input:not(:disabled)', 'model choice radio'], ['.settings-model-icon:not(:disabled)', 'model icon action']]) {
         const target = page.locator(selector).first();

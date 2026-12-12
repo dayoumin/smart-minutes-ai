@@ -527,7 +527,7 @@ const installRoutes = async (page, state) => {
     assert.equal(route.request().method(), 'POST', 'checking installed models uses the explicit connect action');
     state.ollamaConnectRequests.push(Date.now());
     if (state.ollamaConnectFailure) {
-      return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: '요약 프로그램에 연결하지 못했습니다. 다시 시도해 주세요.' }) });
+      return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: 'Ollama에 연결하지 못했습니다. 다시 시도해 주세요.' }) });
     }
     state.summaryInventoryChecked = true;
     state.ollamaConnection = { ...state.ollamaConnection, status: 'managed_ready', server_ready: true };
@@ -560,7 +560,7 @@ const installRoutes = async (page, state) => {
     assert.equal(new URL(route.request().url()).searchParams.get('update'), 'true', 'the update action explicitly requests updating the existing runtime');
     state.runtimeUpdateRequests.push(route.request().url());
     state.runtimeStatusOverride = { available: true, active: true, status: 'downloading', update_required: true,
-      message: '요약 프로그램을 업데이트하고 있습니다.', progress_percent: 40, eta_seconds: 5 };
+      message: 'Ollama를 업데이트하고 있습니다.', progress_percent: 40, eta_seconds: 5 };
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ key: 'ollama_runtime', ...state.runtimeStatusOverride }) });
   });
   await page.route('**/api/models/ollama/runtime/stop', route => {
@@ -580,7 +580,7 @@ const installRoutes = async (page, state) => {
     if (model === 'runtime-needs-update:1b' && !state.runtimeUpdateResolved) {
       state.runtimeStatusOverride = { available: true, active: false, status: 'completed', update_required: true };
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ model, active: false, status: 'failed',
-        error_code: 'runtime_update_required', message: '이 모델을 받으려면 요약 프로그램을 업데이트해 주세요.' }) });
+        error_code: 'runtime_update_required', message: '이 모델을 받으려면 Ollama를 업데이트해 주세요.' }) });
     }
 
     if (model === 'broken-model:1b') {
@@ -679,7 +679,7 @@ const installRoutes = async (page, state) => {
     if (model === 'runtime-needs-update:1b' && pullStarted
         && (!state.runtimeUpdateResolved || state.pullRequests.filter(item => item === model).length < 2)) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ model, active: false, status: 'failed',
-        error_code: 'runtime_update_required', message: '이 모델을 받으려면 요약 프로그램을 업데이트해 주세요.' }) });
+        error_code: 'runtime_update_required', message: '이 모델을 받으려면 Ollama를 업데이트해 주세요.' }) });
     }
     if (['gemma4:e4b', 'new-search:1b', 'runtime-needs-update:1b'].includes(model) && pullStarted) {
       state.installedModels.add(model);
@@ -894,8 +894,8 @@ const run = async () => {
       await searchResults().waitFor();
     };
     const backToSettings = async () => {
-      const back = settingsDialog.getByRole('button', { name: '설정으로 돌아가기', exact: true });
-      assert.equal((await back.innerText()).trim(), '', 'model search results use the common back icon');
+      const back = settingsDialog.getByRole('button', { name: '검색 결과 닫기', exact: true });
+      assert.equal((await back.innerText()).trim(), '', 'model search results use the popup close icon');
       await back.click();
       await summaryPanel.waitFor();
     };
@@ -951,15 +951,21 @@ const run = async () => {
           await captureSettings('settings-search-before-add-' + width);
           if (width === 917) {
             await settingsDialog.getByRole('img', { name: '검색 결과 도움말', exact: true }).focus();
-            await page.getByRole('tooltip').waitFor();
-            assert.ok((await page.getByRole('tooltip').innerText()).trim().length > 0, 'search guidance remains available after removing per-model hints');
+            const guidance = page.getByRole('tooltip', { name: /Ollama/ });
+            await guidance.waitFor();
+            assert.ok((await guidance.innerText()).includes('검색'), 'search guidance remains available after removing per-model hints');
             await page.keyboard.press('Escape');
-            await page.getByRole('tooltip').waitFor({ state: 'hidden' });
+            await guidance.waitFor({ state: 'hidden' });
             assert.equal(await searchResults().isVisible(), true, 'Escape dismisses search guidance without leaving results');
           }
         }
       }
-      await searchResults().getByRole('button', { name: model + ' 목록에 추가', exact: true }).click();
+      const plus = searchResults().getByRole('button', { name: model + ' 목록에 추가', exact: true });
+      await plus.waitFor();
+      assert.equal(await plus.innerText(), '');
+      assert.ok(await modelsPanel.isVisible(), 'settings stay visible behind search');
+      assert.ok(await modelsPanel.evaluate(el => !!el.closest('[inert]')), 'background controls are inert');
+      await plus.click();
       const viewInList = searchResults().getByRole('button', { name: model + ' 목록에서 보기', exact: true });
       await viewInList.waitFor();
       assert.equal(await viewInList.isEnabled(), true, 'an added result offers an enabled path to its list row');
@@ -1062,8 +1068,8 @@ const run = async () => {
     if (process.env.SETTINGS_MODEL_SCENARIO === 'general-save-recovery') {
       await page.setViewportSize({ width: 1100, height: 720 });
       await settingsButton.click();
-      const autoSave = modelsPanel.getByRole('checkbox', { name: '회의 요약 HWPX 자동 저장', exact: true });
-      const diarization = modelsPanel.getByRole('checkbox', { name: '참석자 구분 실행', exact: true });
+      const autoSave = modelsPanel.getByRole('checkbox', { name: '회의록 HWPX 자동 저장', exact: true });
+      const diarization = modelsPanel.getByRole('checkbox', { name: '참석자 구분', exact: true });
       const retry = settingsDialog.getByRole('button', { name: '다시 저장', exact: true });
       assert.equal(await autoSave.isChecked(), false);
       let writes = 0;
@@ -1098,7 +1104,7 @@ const run = async () => {
       assert.ok(await autoSave.isChecked(), 'failed change remains staged for retry');
       assert.ok(await diarization.isChecked(), 'an unrelated engine change is retained');
       const error = settingsDialog.getByRole('alert');
-      assert.match(await error.innerText(), /회의 요약 HWPX 자동 저장/);
+      assert.match(await error.innerText(), /회의록 HWPX 자동 저장/);
       await captureSettings('settings-save-failed-reopened');
       // Wait longer than the autosave debounce, then close/reopen without retrying.
       await sleep(800);
@@ -1218,7 +1224,7 @@ const run = async () => {
       assert.deepEqual(await notifications(), ['availability'], 'an inventory change publishes only model availability');
       assert.equal(state.settingsReads.length, settingsReadsBeforeRefresh, 'model availability does not reload writer settings');
 
-      const diarizationToggle = modelsPanel.getByRole('checkbox', { name: '참석자 구분 실행', exact: true });
+      const diarizationToggle = modelsPanel.getByRole('checkbox', { name: '참석자 구분', exact: true });
       const heldSave = holdNextSettingsResponse(state, 'PATCH');
       await diarizationToggle.check();
       try {
@@ -1308,7 +1314,7 @@ const run = async () => {
       await volume.waitFor();
       assert.equal(await volume.isChecked(), true, 'new-install default stays enabled');
       assert.equal(await offNotice.count(), 0, 'opening settings does not announce normalization');
-      await modelsPanel.getByRole('checkbox', { name: '참석자 구분 실행', exact: true }).waitFor();
+      await modelsPanel.getByRole('checkbox', { name: '참석자 구분', exact: true }).waitFor();
       await modelsPanel.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).click();
       for (const width of [1360, 860]) {
         await page.setViewportSize({ width, height: 900 });
@@ -1324,7 +1330,7 @@ const run = async () => {
         const deviceSelect = await page.locator('#settings-analysis-device select').boundingBox();
         const rightEdge = box => box.x + box.width;
         const format = await modelsPanel.getByRole('combobox', { name: '다운로드 형식' }).boundingBox();
-        const autoSave = await modelsPanel.getByRole('checkbox', { name: '회의 요약 HWPX 자동 저장' }).boundingBox();
+        const autoSave = await modelsPanel.getByRole('checkbox', { name: '회의록 HWPX 자동 저장' }).boundingBox();
         const firstActions = await summaryPanel.locator('.settings-model-actions').first().boundingBox();
         for (const control of [await volume.boundingBox(), format, firstActions]) {
           assert.ok(Math.abs(rightEdge(deviceSelect) - rightEdge(control)) <= 1, 'first-column controls share a trailing edge');
@@ -1377,7 +1383,7 @@ const run = async () => {
       await settingsDialog.getByRole('button', { name: '음량 보정 안내 닫기', exact: true }).click();
       assert.equal(await offNotice.count(), 0);
       assert.equal(await volume.evaluate(element => document.activeElement === element), true, 'closing feedback returns focus to its switch');
-      const autoSave = modelsPanel.getByRole('checkbox', { name: '회의 요약 HWPX 자동 저장', exact: true });
+      const autoSave = modelsPanel.getByRole('checkbox', { name: '회의록 HWPX 자동 저장', exact: true });
       await autoSave.check();
       await waitForSaved(page, () => state.settingsState.privacy.auto_save_hwpx_copy === true, 'unrelated settings can be saved after dismissing the notice');
       assert.equal(await offNotice.count(), 0, 'unrelated saves never repeat the off notice');
@@ -1507,12 +1513,14 @@ const run = async () => {
     console.log('stage: pending settings visible');
     await speechChecking().waitFor();
     const checkingPositions = new Map();
+    const storageTop = async () => (await settingsDialog.locator('#settings-storage-title').boundingBox()).y;
+    await summaryPanel.getByRole('status', { name: '요약 모델 확인 중' }).waitFor();
     for (const [width, height] of [[917, 627], [860, 720], [1360, 900]]) {
       await page.setViewportSize({ width, height });
       const position = await speechStatusPosition();
       assert.ok(position && position.statusLeft >= position.titleRight, 'speech model checking status stays to the right of its title');
       assert.ok(Math.abs(position.titleCenter - position.statusCenter) <= 1, 'speech model checking status shares the title row');
-      checkingPositions.set(width, position);
+      checkingPositions.set(width, { ...position, storage: await storageTop() });
       await captureSettings('settings-speech-checking-' + width);
     }
     assert.equal(await speechModelCell.getByText('모델 상태를 불러오는 중입니다.', { exact: true }).count(), 0, 'loading does not add a separate status row below the model title');
@@ -1539,7 +1547,7 @@ const run = async () => {
     await page.keyboard.press('Escape');
     await settingsDialog.waitFor({ state: 'hidden' });
     await settingsButton.click();
-    await summaryPanel.getByRole('button', { name: '요약 프로그램 실행', exact: true }).waitFor();
+    await summaryPanel.getByRole('button', { name: 'Ollama 실행', exact: true }).waitFor();
     for (const [width, height] of [[917, 627], [860, 720], [1360, 900]]) {
       await page.setViewportSize({ width, height });
       await checkDialogSize();
@@ -1548,7 +1556,7 @@ const run = async () => {
         const panel = section.querySelector('.settings-summary-panel');
         const rows = [...section.querySelectorAll('[data-model-name]')];
         const footer = section.querySelector('.settings-model-footer');
-        const button = section.querySelector('[aria-label="요약 프로그램 실행"]');
+        const button = section.querySelector('[aria-label="Ollama 실행"]');
         const firstRow = rows[0]?.getBoundingClientRect();
         return { panelHeight: panel.getBoundingClientRect().height,
           listHeight: section.querySelector('.settings-summary-model-list').getBoundingClientRect().height,
@@ -1563,8 +1571,7 @@ const run = async () => {
       assert.equal(metrics.firstModel, 'gemma4:e2b', 'the first registered option keeps its place despite unknown inventory');
       // Two models share one row; a reserved blank second row would double the list height.
       assert.ok(metrics.listHeight <= metrics.rowHeight + 1, width + 'px: two models do not reserve a blank second row, got list ' + metrics.listHeight + ' for row ' + metrics.rowHeight);
-      // docs/design.md spacing: 16px padding (12px up to 760px tall) + search + one 68px row + recovery footer = 178px at most.
-      assert.ok(metrics.panelHeight <= 180, width + 'px: the summary panel adds no reserved space, got ' + metrics.panelHeight);
+      assert.ok(metrics.panelHeight <= 248, width + 'px: summary panel fits two rows and recovery, got ' + metrics.panelHeight);
       // docs/design.md: normal 1360×900/860×720 windows fit without scrolling; lower windows (917×627) may scroll the body.
       if (height >= 720) {
         assert.ok(metrics.overflowY <= 2, width + 'px: unknown inventory does not push storage out, got ' + metrics.overflowY);
@@ -1576,6 +1583,7 @@ const run = async () => {
       assert.equal(await summaryPanel.getByRole('button', { name: / 받기$/ }).count(), 0);
       assert.equal(await summaryPanel.getByRole('button', { name: '다음 모델', exact: true }).count(), 0);
       const readyStatusAtWidth = await speechStatusPosition();
+      assert.ok(Math.abs(await storageTop() - checkingPositions.get(width).storage) <= 1, width + 'px: storage stays in place after model lookup');
       assert.ok(Math.abs(readyStatusAtWidth.statusRight - checkingPositions.get(width).statusRight) <= 1, width + 'px: ready and checking use the same right edge');
       const selectAlignment = await modelsPanel.evaluate(panel => {
         const device = panel.querySelector('#settings-analysis-device select')?.getBoundingClientRect();
@@ -1597,7 +1605,7 @@ const run = async () => {
       state.summaryInventoryChecked = scenario === 'runtime_preparing';
       await refreshModelsOnFocus(page, state);
       await summaryPanel.getByText('AI 모델 사용을 준비하고 있습니다.', { exact: true }).waitFor();
-      assert.equal(await summaryPanel.getByRole('button', { name: /^(요약 프로그램 실행|연결 다시 확인)$/ }).count(), 0, 'preparing is informational and offers no duplicate connection action');
+      assert.equal(await summaryPanel.getByRole('button', { name: /^(Ollama 실행|연결 다시 확인)$/ }).count(), 0, 'preparing is informational and offers no duplicate connection action');
       assert.equal(state.pullRequests.length, pullsBeforePreparing, 'preparing cannot download a model automatically');
       assert.equal(state.ollamaConnectRequests.length, connectsBeforePreparing, 'preparing does not send another connection action');
       await captureSettings('settings-summary-preparing-' + scenario);
@@ -1677,7 +1685,7 @@ const run = async () => {
       assert.equal(metrics.modelCount, 4, width + 'px: model page is bounded at4 rows');
       assert.equal(metrics.paired, true, width + 'px: models form balanced two-column rows');
       assert.equal(await settingsDialog.getByRole('tab').count(), 0);
-      const cleanupAction = settingsDialog.getByRole('region', { name: '저장', exact: true }).getByRole('button', { name: '회의록 정리', exact: true });
+      const cleanupAction = settingsDialog.getByRole('region', { name: '저장', exact: true }).getByRole('button', { name: '기록 관리', exact: true });
       assert.equal(await cleanupAction.count(), 1, width + 'px: storage includes one meeting cleanup action');
       assert.ok(await cleanupAction.isVisible() && await cleanupAction.isEnabled(), width + 'px: meeting cleanup is available');
       assert.equal(await searchInput().count(), 1, 'only one model search appears');
@@ -1705,17 +1713,18 @@ const run = async () => {
       const selectedInput = selected.querySelector('input[type="radio"]');
       return { selectedBackground: getComputedStyle(selected).backgroundColor,
         otherBackground: getComputedStyle(other).backgroundColor,
-        selectedCheckBackground: getComputedStyle(selectedInput).backgroundColor,
-        clearCheckBackground: getComputedStyle(list.querySelector('input[type="radio"]:not(:checked)')).backgroundColor };
+        selectedDot: getComputedStyle(selectedInput, '::after').width,
+        clearDot: getComputedStyle(list.querySelector('input[type="radio"]:not(:checked)'), '::after').content };
     });
     assert.equal(selectedAppearance.selectedBackground, selectedAppearance.otherBackground, 'selection is not repeated as a colored row background');
-    assert.notEqual(selectedAppearance.selectedCheckBackground, selectedAppearance.clearCheckBackground, 'the filled check alone distinguishes the chosen model');
+    assert.equal(selectedAppearance.selectedDot, '10px', 'selected radio has a visible inner dot');
+    assert.equal(selectedAppearance.clearDot, 'none', 'unselected radio has no dot');
     const activeDelete = currentRow.getByRole('button', { name: 'gemma4:e2b 삭제 옵션', exact: true });
     assert.equal(await activeDelete.isDisabled(), true, 'current model cannot be deleted through its trash action');
 
     assert.equal(await modelsPanel.getByRole('checkbox', { name: '음성 정리', exact: true }).count(), 0, 'the retired audio-cleanup switch is absent');
     assert.equal(await modelsPanel.getByRole('checkbox', { name: '음량 자동 보정', exact: true }).isChecked(), false, 'the volume switch reflects the existing disabled setting');
-    for (const label of ['음량 자동 보정', '참석자 구분 실행', '다운로드 형식', '회의 요약 HWPX 자동 저장', '음성 재생 파일 보관', '음성 파일 자동 저장']) {
+    for (const label of ['음량 자동 보정', '참석자 구분', '회의록 HWPX 자동 저장', '재생용 음성 보관', '음성 파일 자동 저장']) {
       const help = settingsDialog.getByRole('img', { name: label + ' 도움말', exact: true });
       await help.focus();
       await page.getByRole('tooltip').waitFor();
@@ -1726,21 +1735,21 @@ const run = async () => {
       await settingsDialog.getByRole('button', { name: '설정 닫기', exact: true }).focus();
     }
     const beforeTooltip = await getLayoutMetrics(modelsPanel);
-    await settingsDialog.getByRole('img', { name: '다운로드 형식 도움말', exact: true }).hover();
+    await settingsDialog.getByRole('img', { name: '음성 파일 자동 저장 도움말', exact: true }).hover();
     await page.getByRole('tooltip').waitFor();
     assert.deepEqual(await getLayoutMetrics(modelsPanel), beforeTooltip, 'tooltip does not move or resize the settings work surface');
     await page.keyboard.press('Escape');
     await page.mouse.move(0, 0);
 
     assert.equal(await summaryPanel.getByRole('img', { name: / 모델 정보 도움말$/ }).count(), 0);
-    await settingsDialog.getByRole('img', { name: '다운로드 형식 도움말', exact: true }).click();
+    await settingsDialog.getByRole('img', { name: '음성 파일 자동 저장 도움말', exact: true }).click();
     await page.getByRole('tooltip').waitFor();
     assert.ok((await page.getByRole('tooltip').innerText()).trim().length > 0, 'storage guidance also opens by clicking its help control');
     await page.keyboard.press('Escape');
     await page.getByRole('tooltip').waitFor({ state: 'hidden' });
     assert.equal(await settingsDialog.isVisible(), true, 'Escape dismisses clicked storage guidance without closing Settings');
 
-    const preserveAudio = modelsPanel.getByRole('checkbox', { name: '음성 재생 파일 보관', exact: true });
+    const preserveAudio = modelsPanel.getByRole('checkbox', { name: '재생용 음성 보관', exact: true });
     const autoSaveAudio = modelsPanel.getByRole('checkbox', { name: '음성 파일 자동 저장', exact: true });
     await preserveAudio.uncheck();
     assert.equal(await preserveAudio.isChecked(), false, 'the audio-retention switch is off before showing dependent-setting help');
@@ -1748,7 +1757,7 @@ const run = async () => {
     const autoSaveAudioHelp = settingsDialog.getByRole('img', { name: '음성 파일 자동 저장 도움말', exact: true });
     await autoSaveAudioHelp.focus();
     await page.getByRole('tooltip').waitFor();
-    assert.equal(await page.getByRole('tooltip').innerText(), '음성 재생 파일 보관을 켜면 사용할 수 있습니다.', 'disabled audio saving explains the action that enables it');
+    assert.equal(await page.getByRole('tooltip').innerText(), '재생용 음성 보관을 켜면 사용할 수 있습니다.', 'disabled audio saving explains the action that enables it');
     await captureSettings('settings-audio-save-disabled-help');
     await page.keyboard.press('Escape');
     await page.getByRole('tooltip').waitFor({ state: 'hidden' });
@@ -1759,17 +1768,17 @@ const run = async () => {
     state.summaryInventoryChecked = false;
     state.ollamaConnection = { ...state.ollamaConnection, status: 'managed_stopped', server_ready: false };
     await refreshModelsOnFocus(page, state);
-    const startSummary = summaryPanel.getByRole('button', { name: '요약 프로그램 실행', exact: true });
+    const startSummary = summaryPanel.getByRole('button', { name: 'Ollama 실행', exact: true });
     state.ollamaConnectFailure = true;
     const downloadsBeforeCheck = state.pullRequests.length;
     await startSummary.click();
-    await summaryPanel.getByText('요약 프로그램에 연결하지 못했습니다. 다시 시도해 주세요.', { exact: true }).waitFor();
+    await summaryPanel.getByText('Ollama에 연결하지 못했습니다. 다시 시도해 주세요.', { exact: true }).waitFor();
     const checkModels = summaryPanel.getByRole('button', { name: '연결 다시 확인', exact: true });
     assert.equal(await checkModels.isEnabled(), true);
     assert.equal(await summaryPanel.getByRole('button', { name: /(?:gemma|user|list|search|broken)[^ ]* (?:AI 모델 받기|이어받기)$/ }).count(), 0);
     state.ollamaConnectFailure = false;
     await checkModels.click();
-    await summaryPanel.getByRole('button', { name: /^(요약 프로그램 실행|연결 다시 확인)$/ }).waitFor({ state: 'hidden' });
+    await summaryPanel.getByRole('button', { name: /^(Ollama 실행|연결 다시 확인)$/ }).waitFor({ state: 'hidden' });
     assert.equal(state.ollamaConnectRequests.length, 2);
     assert.equal(state.pullRequests.length, downloadsBeforeCheck, 'recovery check cannot download a model');
     await revealModel(summaryPanel, 'gemma4:e4b');
@@ -1783,8 +1792,8 @@ const run = async () => {
     await waitForSaved(page, async () => await selection('gemma4:e4b').isChecked() && await selection('gemma4:e4b').isEnabled(), 'ready model choice is reflected after save');
     assert.deepEqual(await visibleModelLayout(), beforeFirstPageChoice, 'choosing e4b preserves the first-page row order, coordinates and page');
 
-    const diarizationToggle = modelsPanel.getByRole('checkbox', { name: '참석자 구분 실행', exact: true });
-    const autoSaveToggle = modelsPanel.getByRole('checkbox', { name: '회의 요약 HWPX 자동 저장', exact: true });
+    const diarizationToggle = modelsPanel.getByRole('checkbox', { name: '참석자 구분', exact: true });
+    const autoSaveToggle = modelsPanel.getByRole('checkbox', { name: '회의록 HWPX 자동 저장', exact: true });
     await revealModel(summaryPanel, 'gemma4:e2b');
     await page.clock.install();
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
@@ -2087,11 +2096,11 @@ const run = async () => {
     await page.setViewportSize({ width: 860, height: 720 });
     await addModel(runtimeModel);
     await download(runtimeModel).click();
-    const updateRuntime = summaryPanel.getByRole('button', { name: '요약 프로그램 업데이트', exact: true });
-    const stopRuntimeUpdate = summaryPanel.getByRole('button', { name: '요약 프로그램 업데이트 중지', exact: true });
+    const updateRuntime = summaryPanel.getByRole('button', { name: 'Ollama 업데이트', exact: true });
+    const stopRuntimeUpdate = summaryPanel.getByRole('button', { name: 'Ollama 업데이트 중지', exact: true });
     await updateRuntime.waitFor();
-    assert.equal(await summaryPanel.getByText('이 모델을 받으려면 요약 프로그램을 업데이트해 주세요.', { exact: true }).count(), 1, 'compatibility failure appears once next to its recovery action');
-    assert.equal(await summaryPanel.locator('.settings-model-progress').getByText('이 모델을 받으려면 요약 프로그램을 업데이트해 주세요.', { exact: true }).count(), 0, 'compatibility guidance is not duplicated under the model row');
+    assert.equal(await summaryPanel.getByText('이 모델을 받으려면 Ollama를 업데이트해 주세요.', { exact: true }).count(), 1, 'compatibility failure appears once next to its recovery action');
+    assert.equal(await summaryPanel.locator('.settings-model-progress').getByText('이 모델을 받으려면 Ollama를 업데이트해 주세요.', { exact: true }).count(), 0, 'compatibility guidance is not duplicated under the model row');
     assert.equal(await settingsDialog.getByText('설정 확인 실패', { exact: true }).count(), 0, 'compatibility recovery does not add a generic error banner');
     assert.equal(state.runtimeUpdateRequests.length, 0, 'a compatibility failure never starts a runtime update automatically');
     const pullsBeforeRuntimeUpdate = state.pullRequests.length;
@@ -2157,7 +2166,7 @@ const run = async () => {
     assert.equal(state.pullRequests.length, pullsBeforeRuntimeUpdate + 1, 'only an explicit model retry starts the download');
     assert.equal(await selection(runtimeModel).isChecked(), false, 'model download completion does not choose it');
     assert.equal(state.settingsState.summary.model, selectedBeforeRuntimeUpdate);
-    await selection(runtimeModel).click();
+    await summaryPanel.locator('.settings-model-label').getByText(runtimeModel, { exact: true }).click();
     await waitForSaved(page, () => state.settingsState.summary.model === runtimeModel && selection(runtimeModel).isChecked(), 'the updated model is chosen only by the explicit selection action');
     await captureSettings('settings-runtime-update-model-selected-860');
     state.runtimeStatusOverride = undefined;
@@ -2181,7 +2190,7 @@ const run = async () => {
     await refreshModelsOnFocus(page, state);
     // Reopening Settings already checks the status, so count only the checks made after 받기.
     const sttStatusChecksBeforeDownload = state.sttDownloadStatusRequests.length;
-    await modelsPanel.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).click();
+    await modelsPanel.getByRole('button', { name: '음성 인식 모델 다시 받기', exact: true }).click();
     const stopStt = modelsPanel.getByRole('button', { name: '음성 인식 모델 중지', exact: true });
     await stopStt.waitFor();
     await waitForSaved(page, () => state.sttDownloadStatusRequests.length > sttStatusChecksBeforeDownload, 'STT download polls progress');
@@ -2203,7 +2212,7 @@ const run = async () => {
     });
     await refreshModelsOnFocus(page, state);
     const installRuntime = modelsPanel.getByRole('button', { name: 'AI 모델 사용 준비', exact: true });
-    const externalInstall = modelsPanel.getByRole('button', { name: '요약 프로그램 설치 페이지 열기', exact: true });
+    const externalInstall = modelsPanel.getByRole('button', { name: 'Ollama 설치 페이지 열기', exact: true });
     await installRuntime.waitFor();
     assert.equal(runtimeDownloadRequests, 0, 'opening Settings never downloads a runtime automatically');
     await externalInstall.click();

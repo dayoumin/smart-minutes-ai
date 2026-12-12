@@ -5,13 +5,12 @@ import { Info } from 'lucide-react';
 /** Optional explanation without moving the settings layout or toggling its label. */
 export const SettingsHint: React.FC<{ label: string; text: string }> = ({ label, text }) => {
     const id = useId();
-    const [anchor, setAnchor] = useState<{ left: number; top: number; below: boolean; width: number; height: number } | null>(null);
+    const [anchor, setAnchor] = useState<{ left: number; top: number; bottom: number; width: number; height: number } | null>(null);
     const triggerRef = useRef<HTMLElement | null>(null);
     const show = useCallback((target: HTMLElement) => {
         triggerRef.current = target;
         const rect = target.getBoundingClientRect();
-        const below = rect.top < 85;
-        setAnchor({ left: Math.max(8, Math.min(rect.left, window.innerWidth - 288)), top: below ? rect.bottom + 8 : rect.top - 8, below, width: window.innerWidth, height: window.innerHeight });
+        setAnchor({ left: rect.left + rect.width / 2, top: rect.top, bottom: rect.bottom, width: window.innerWidth, height: window.innerHeight });
     }, []);
     useEffect(() => {
         if (!anchor) return;
@@ -51,6 +50,17 @@ export const SettingsHint: React.FC<{ label: string; text: string }> = ({ label,
             <Info size={14} aria-hidden="true" />
         </span>
         {anchor && createPortal(<span id={id} role="tooltip" className="settings-hint-tooltip"
-            style={{ left: anchor.left, top: anchor.top, transform: anchor.below ? undefined : 'translateY(-100%)' }}>{text}</span>, document.body)}
+            style={{ left: 0, top: 0 }}
+            ref={node => {
+                if (!node) return;
+                const space = node.offsetHeight + 16;
+                const lastRow = triggerRef.current?.closest('.settings-paired-row:last-child');
+                const below = anchor.top < space || (Boolean(lastRow) && anchor.height - anchor.bottom >= space);
+                node.dataset.below = String(below);
+                node.style.top = (below ? anchor.bottom + 8 : anchor.top - node.offsetHeight - 8) + 'px';
+                const left = Math.max(8, Math.min(anchor.left - node.offsetWidth / 2, anchor.width - node.offsetWidth - 8));
+                node.style.left = left + 'px';
+                node.style.setProperty('--hint-tip', (anchor.left - left - 1) + 'px');
+            }}>{text}</span>, document.body)}
     </>;
 };

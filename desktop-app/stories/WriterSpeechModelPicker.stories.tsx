@@ -1,11 +1,14 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fn, userEvent, within } from 'storybook/test';
-import { WriterSpeechModelPicker } from '../src/WriterSpeechModelPicker';
+import { useState } from 'react';
+import { SpeechModelOptions, WriterSpeechModelPicker } from '../src/WriterSpeechModelPicker';
+import { speechChoices } from '../src/writerSpeechChoices';
 
 const meta = {
     id: 'writer-speech-model',
     title: 'Writer/음성 인식 모델 선택',
     component: WriterSpeechModelPicker,
+    decorators: [Story => <div className="writer-panel max-w-[390px] pt-10"><Story /></div>],
     args: {
         value: 'faster-whisper-large-v3',
         whisperInstalled: true,
@@ -19,23 +22,51 @@ type Story = StoryObj<typeof meta>;
 
 export const WhisperOnly: Story = {
     name: 'Whisper만 준비됨',
-    decorators: [Story => <div className="writer-panel max-w-[19rem]"><Story /></div>],
-    play: async ({ canvasElement }) => {
+    play: async ({ canvasElement, args }) => {
         const canvas = within(canvasElement);
-        await expect(canvas.getByText('Whisper large-v3', { exact: true })).toBeVisible();
+        await expect(canvas.getByText('Whisper', { exact: true })).toBeVisible();
         await expect(canvas.queryByRole('radio')).not.toBeInTheDocument();
-        await expect(canvas.getByRole('button', { name: 'Nano 설정' })).toBeVisible();
+        await userEvent.click(canvas.getByRole('button', { name: '모델 추가' }));
+        await expect(args.onOpenModelSettings).toHaveBeenCalledOnce();
+        await expect(args.onChange).not.toHaveBeenCalled();
     },
+};
+
+export const NanoOnly: Story = {
+    name: 'Nano만 준비됨',
+    args: { value: 'cohere-transcribe-2.0-nano', nanoInstalled: true, whisperInstalled: false },
+};
+
+const exampleChoices = [
+    ...speechChoices,
+    { id: 'example-c', label: '모델 C', fullName: '예시 음성 인식 모델 C' },
+    { id: 'example-d', label: '모델 D', fullName: '예시 음성 인식 모델 D' },
+];
+
+function ExamplePicker({ count }: { count: number }) {
+    const [value, setValue] = useState<string>(speechChoices[0].id);
+    return <SpeechModelOptions choices={exampleChoices.slice(0, count)} value={value} onChange={setValue} />;
+}
+
+export const ThreeInstalled: Story = {
+    name: '3개 설치 · 예시 모델 포함',
+    render: () => <ExamplePicker count={3} />,
+};
+
+export const FourInstalled: Story = {
+    name: '4개 설치 · 예시 모델 포함',
+    render: () => <ExamplePicker count={4} />,
 };
 
 export const BothInstalled: Story = {
     name: '두 모델 준비됨',
     args: { value: 'cohere-transcribe-2.0-nano', nanoInstalled: true },
-    play: async ({ args, canvasElement }) => {
-        const canvas = within(canvasElement);
-        await expect(canvas.getByRole('radio', { name: 'Transcribe 2 Nano' })).toBeChecked();
-        await userEvent.click(canvas.getByRole('radio', { name: 'Whisper large-v3' }));
-        await expect(args.onChange).toHaveBeenCalledWith('faster-whisper-large-v3');
+    render: function Interactive(args) {
+        const [value, setValue] = useState(args.value);
+        return <WriterSpeechModelPicker {...args} value={value} onChange={model => {
+            args.onChange(model);
+            setValue(model);
+        }} />;
     },
 };
 

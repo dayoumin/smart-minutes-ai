@@ -1801,13 +1801,13 @@ const runNanoModelInventory = async (browser, fixture) => {
     const refreshModels = () => page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
     whisperInstalled = true;
     await refreshModels();
-    await page.locator('.writer-model-picker').getByText('Whisper large-v3', { exact: true }).waitFor();
+    await page.locator('.writer-model-current').getByText('Whisper', { exact: true }).waitFor();
     const models = page.locator('.writer-model-picker').getByRole('radio');
     const nano = page.getByRole('radio', { name: 'Transcribe 2 Nano' });
     const whisper = page.getByRole('radio', { name: 'Whisper large-v3' });
     assert.equal(await models.count(), 0);
     assert.equal(await page.getByRole('button', { name: 'Nano 받기', exact: true }).count(), 0);
-    const settings = page.getByRole('button', { name: 'Nano 설정', exact: true });
+    const settings = page.getByRole('button', { name: '모델 추가', exact: true });
     await settings.click();
     const retry = page.getByRole('button', { name: 'Transcribe 2 Nano 다시 받기', exact: true });
     await retry.waitFor();
@@ -1824,9 +1824,15 @@ const runNanoModelInventory = async (browser, fixture) => {
 
     whisperInstalled = false;
     await refreshModels();
-    await page.locator('.writer-model-current').filter({ hasText: 'Transcribe 2 Nano' }).waitFor();
+    await page.locator('.writer-model-current').getByText('Nano', { exact: true }).waitFor();
     assert.equal(await models.count(), 0, 'a single installed model does not need a picker');
     assert.equal(await start.getAttribute('aria-disabled'), null);
+    await settings.click();
+    await page.locator('.settings-analysis-model-detail').filter({ hasText: 'Whisper large-v3' })
+      .getByRole('button', { name: '음성 인식 모델 받기', exact: true }).waitFor();
+    await page.getByRole('button', { name: '설정 닫기', exact: true }).click();
+    await page.getByText(fixture.name, { exact: true }).waitFor();
+    await page.locator('.writer-model-current').getByText('Nano', { exact: true }).waitFor();
 
     whisperInstalled = true;
     installed = false;

@@ -311,6 +311,43 @@ try {
     }
     if (!downloadActionsOnly) {
     if (includes('writer')) {
+        const originalViewport = page.viewportSize();
+        const hint = page.getByRole('tooltip');
+        const checkHint = async text => {
+            await hint.waitFor();
+            assert.equal(await hint.innerText(), text);
+            const box = await hint.boundingBox();
+            assert.ok(box.y >= 0 && box.x >= 0 && box.x + box.width <= page.viewportSize().width);
+            await page.keyboard.press('Escape');
+            await hint.waitFor({ state: 'hidden' });
+        };
+        await page.setViewportSize({ width: 422, height: 480 });
+        for (const [id, label, fullName, action] of [
+            ['whisper-only', 'Whisper', 'Whisper large-v3', '모델 추가'],
+            ['nano-only', 'Nano', 'Transcribe 2 Nano', '모델 추가'],
+            ['resuming-nano', 'Nano', 'Transcribe 2 Nano', null],
+            ['missing-resume-model', 'Nano · 미설치', 'Transcribe 2 Nano', '모델 설정'],
+        ]) {
+            await visit('writer-speech-model--' + id);
+            const current = page.locator('.writer-model-current');
+            await current.getByText(label, { exact: true }).waitFor();
+            assert.equal(await page.getByRole('radio').count(), 0);
+            assert.equal(await current.locator('svg').count(), id === 'missing-resume-model' ? 0 : 1);
+            if (action === '모델 추가') {
+                const add = page.getByRole('button', { name: action, exact: true });
+                assert.equal((await add.boundingBox()).y, (await current.boundingBox()).y);
+                assert.equal(await add.locator('svg').count(), 1);
+            }
+            if (action) await page.getByRole('button', { name: action, exact: true }).waitFor();
+            else assert.equal(await page.locator('.writer-model-picker button').count(), 0);
+            await current.hover();
+            await checkHint(fullName);
+            await current.focus();
+            await checkHint(fullName);
+            results.push({ story: 'writer-speech-model--' + id, passed: true });
+        }
+        // The previous story can leave the pointer over the first radio on navigation.
+        await page.mouse.move(0, 0);
         await visit('writer-speech-model--both-installed');
         const picker = page.getByRole('group', { name: '음성 인식 모델' });
         const nano = picker.getByRole('radio', { name: 'Transcribe 2 Nano' });
@@ -320,12 +357,46 @@ try {
         const row = nano.locator('..');
         assert.ok(await row.locator('svg').isVisible());
         const whisper = picker.getByRole('radio', { name: 'Whisper large-v3' }).locator('..');
+        assert.equal((await row.innerText()).trim(), 'Nano');
+        assert.equal((await whisper.innerText()).trim(), 'Whisper');
         assert.equal(await whisper.locator('svg').isVisible(), false);
         assert.equal((await row.boundingBox()).y, (await whisper.boundingBox()).y);
         const selectedBackground = await row.evaluate(el => getComputedStyle(el).backgroundColor);
         await row.hover();
+        await checkHint('Transcribe 2 Nano');
         assert.equal(await row.evaluate(el => getComputedStyle(el).backgroundColor), selectedBackground);
+        await nano.focus();
+        await page.keyboard.press('ArrowRight');
+        await checkHint('Whisper large-v3');
+        assert.ok(await whisper.getByRole('radio').isChecked());
+        await nano.click();
+        assert.ok(await nano.isChecked());
         results.push({ story: 'writer-speech-model--both-installed', passed: true });
+        for (const [id, count] of [['three-installed', 3], ['four-installed', 4]]) {
+            await visit('writer-speech-model--' + id);
+            const radios = picker.getByRole('radio');
+            await radios.last().waitFor();
+            assert.equal(await radios.count(), count);
+            const boxes = await Promise.all((await radios.all()).map(item => item.boundingBox()));
+            assert.equal(boxes[0].y, boxes[1].y);
+            assert.ok(boxes[2].y > boxes[0].y);
+            assert.equal(boxes[2].y, boxes.at(-1).y);
+            await radios.nth(2).hover();
+            const hintBox = await hint.boundingBox();
+            assert.ok(hintBox.y >= boxes[2].y + boxes[2].height, 'second row hint clears the first row');
+            await nano.click();
+            assert.ok(await nano.isChecked());
+            await radios.last().click();
+            assert.ok(await radios.last().isChecked());
+            await page.keyboard.press('ArrowRight');
+            assert.ok(await nano.isChecked());
+            await page.setViewportSize({ width: 320, height: 480 });
+            assert.ok((await radios.nth(1).boundingBox()).y > (await nano.boundingBox()).y);
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+            await page.setViewportSize({ width: 422, height: 480 });
+            results.push({ story: 'writer-speech-model--' + id, passed: true });
+        }
+        await page.setViewportSize(originalViewport);
     }
     for (const [id, label] of [
         ['meeting-archive--full-archive', '처음 작성한 회의록'],

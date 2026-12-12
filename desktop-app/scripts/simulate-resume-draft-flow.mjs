@@ -2090,11 +2090,11 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, nanoA
     await page.getByRole('heading', { name: '이어하기' }).waitFor({ timeout: 10000 });
     await page.setInputFiles('#meeting-file-input', fixtureUpload.path);
     if (nanoAvailability === 'installed') {
-      await page.locator('.writer-model-picker').getByText('Whisper large-v3', { exact: true }).waitFor();
+      await page.locator('.writer-model-current').getByText('Whisper', { exact: true }).waitFor();
       assert.equal(await page.locator('.writer-model-picker').getByRole('radio').count(), 0);
     }
     if (nanoAvailability === 'missing') {
-      await page.getByText('Transcribe 2 Nano · 미설치', { exact: true }).waitFor();
+      await page.getByText('Nano · 미설치', { exact: true }).waitFor();
       await page.getByRole('button', { name: '모델 설정', exact: true }).waitFor();
       assert.equal(await page.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).count(), 0);
       assert.equal(await page.getByRole('button', { name: '이어하기', exact: true }).count(), 0);

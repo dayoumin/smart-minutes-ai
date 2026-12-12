@@ -49,10 +49,12 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Missing: Story = {
-    name: '모델 받기 필요',
+    name: '0개 설치 · 모델 받기 필요',
     args: { speechModelInstalled: false },
     play: async ({ args, canvasElement }) => {
         const canvas = within(canvasElement);
+        await expect(canvas.getByText('음성 인식 모델 필요')).toBeVisible();
+        await expect(canvas.queryByRole('button', { name: '분석 시작' })).not.toBeInTheDocument();
         await userEvent.click(canvas.getByRole('button', { name: '음성 인식 모델 받기' }));
         await expect(args.onAction).toHaveBeenCalledWith({ kind: 'speech-model', label: '음성 인식 모델 받기' });
     },

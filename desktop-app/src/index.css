@@ -2419,8 +2419,11 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .writer-model-current {
-    @apply font-normal text-muted-foreground;
+  .writer-model-hint.action-tooltip {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    font-weight: normal;
   }
 
   .writer-model-picker legend { @apply mb-2; }
@@ -2433,16 +2436,17 @@
     @apply relative flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-transparent px-2 font-medium;
     color: var(--text-muted);
   }
-  .writer-model-option:has(:checked) {
+  .writer-model-option.writer-model-current { cursor: default; }
+  .writer-model-option:has(:checked), .writer-model-current[data-installed="true"] {
     background: var(--brand-primary-soft);
     border-color: var(--brand-primary);
     color: var(--text-default);
   }
   .writer-model-option svg { @apply shrink-0; color: var(--brand-primary); }
   .writer-model-option input:not(:checked) + svg { display: none; }
-  .writer-model-option:hover:not(:has(:checked)) { @apply bg-background text-foreground; }
+  .writer-model-option:not(.writer-model-current):hover:not(:has(:checked)) { @apply bg-background text-foreground; }
   .writer-model-option input { @apply absolute inset-0 m-0 h-full w-full cursor-pointer opacity-0; }
-  .writer-model-option:has(:focus-visible) { outline: 2px solid var(--focus-ring-color); outline-offset: 2px; }
+  .writer-model-option:focus-visible, .writer-model-option:has(:focus-visible) { outline: 2px solid var(--focus-ring-color); outline-offset: 2px; }
 
   .writer-file-tools {
     @apply flex min-w-0 flex-wrap items-center gap-2;

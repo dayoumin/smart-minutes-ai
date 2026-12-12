@@ -1,9 +1,70 @@
-import { useId } from 'react';
-import { Check } from 'lucide-react';
-import type { AnalysisResumeDraft } from './analysisResumeDrafts';
-import { Button } from './components/common';
+import { useEffect, useId, useState } from 'react';
+import { Check, Plus } from 'lucide-react';
+import { speechChoices, type Choice, type SpeechModel } from './writerSpeechChoices';
 
-type SpeechModel = NonNullable<AnalysisResumeDraft['sttModel']>;
+function useModelHint() {
+    const [active, setActive] = useState<{ key: string; offset: number; below: boolean }>();
+    const show = (key: string, element: HTMLElement) => {
+        const anchor = element.getBoundingClientRect();
+        const grid = element.closest('.writer-model-options')?.getBoundingClientRect() ?? anchor;
+        const below = grid.top < 48 || (anchor.top > grid.top + 8 && grid.bottom + 48 < window.innerHeight);
+        const offset = below ? grid.bottom - anchor.top : anchor.bottom - grid.top;
+        setActive({ key, offset, below });
+    };
+    const hide = (key: string) => setActive(current => current?.key === key ? undefined : current);
+    useEffect(() => {
+        if (!active) return;
+        const dismiss = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') setActive(undefined);
+        };
+        const close = () => setActive(undefined);
+        window.addEventListener('keydown', dismiss);
+        window.addEventListener('resize', close);
+        window.addEventListener('scroll', close, true);
+        return () => {
+            window.removeEventListener('keydown', dismiss);
+            window.removeEventListener('resize', close);
+            window.removeEventListener('scroll', close, true);
+        };
+    }, [active]);
+    return {
+        events: (key: string) => ({
+            onMouseEnter: (event: React.MouseEvent<HTMLElement>) => show(key, event.currentTarget),
+            onMouseLeave: () => hide(key),
+            onFocus: (event: React.FocusEvent<HTMLElement>) => show(key, event.currentTarget),
+            onBlur: () => hide(key),
+        }),
+        bubble: (choice: Choice<string>) => active?.key === choice.id &&
+            <span role="tooltip" className="action-tooltip writer-model-hint"
+                style={active.below ? { top: active.offset } : { bottom: active.offset }}>{choice.fullName}</span>,
+    };
+}
+
+export function SpeechModelOptions<T extends string>({ choices, value, onChange }: {
+    choices: readonly Choice<T>[];
+    value: T;
+    onChange: (model: T) => void;
+}) {
+    const groupName = useId();
+    const hint = useModelHint();
+    return (
+        <fieldset className="writer-model-picker">
+            <legend>음성 인식 모델</legend>
+            {!choices.some(item => item.id === value) && <span className="text-xs text-muted-foreground">모델을 다시 선택해 주세요.</span>}
+            <div className="writer-model-options">
+                {choices.map(choice => (
+                    <label key={choice.id} className="writer-model-option" {...hint.events(choice.id)}>
+                        <input type="radio" name={groupName} value={choice.id} checked={value === choice.id}
+                            aria-label={choice.fullName} data-settings-focus-fallback onChange={() => onChange(choice.id)} />
+                        <Check size={16} strokeWidth={2.5} aria-hidden="true" />
+                        {choice.label}
+                        {hint.bubble(choice)}
+                    </label>
+                ))}
+            </div>
+        </fieldset>
+    );
+}
 
 interface WriterSpeechModelPickerProps {
     value: SpeechModel;
@@ -17,42 +78,35 @@ interface WriterSpeechModelPickerProps {
 export function WriterSpeechModelPicker({
     value, whisperInstalled, nanoInstalled, disabled, onChange, onOpenModelSettings,
 }: WriterSpeechModelPickerProps) {
-    const groupName = useId();
-    const selectedInstalled = value === 'cohere-transcribe-2.0-nano' ? nanoInstalled : whisperInstalled;
-    const selectedName = value === 'cohere-transcribe-2.0-nano' ? 'Transcribe 2 Nano' : 'Whisper large-v3';
-    const canChoose = !disabled && (whisperInstalled || nanoInstalled) && (!selectedInstalled || (whisperInstalled && nanoInstalled));
-    if (!canChoose) {
+    const hint = useModelHint();
+    const [nano, whisper] = speechChoices;
+    const selected = value === nano.id ? nano : whisper;
+    const choices = speechChoices.filter(item => item === nano ? nanoInstalled : whisperInstalled);
+    const selectedInstalled = choices.includes(selected);
+    // The writer's download row owns initial setup. A draft still needs its original model.
+    if (!choices.length && !disabled) return null;
+    if (disabled || (choices.length === 1 && selectedInstalled)) {
         return (
-            <div className="writer-model-picker">
-                <span>음성 인식 모델</span>
-                <span className="writer-model-current">{selectedInstalled ? selectedName : `${selectedName} · 미설치`}</span>
-                {(!selectedInstalled || !disabled) && onOpenModelSettings && (
-                    <Button variant="outline" className="h-9 shrink-0 px-3" data-settings-focus-fallback
-                        onClick={onOpenModelSettings}>
-                        {selectedInstalled ? (nanoInstalled ? 'Whisper 설정' : 'Nano 설정') : '모델 설정'}
-                    </Button>
-                )}
-            </div>
+            <fieldset className="writer-model-picker">
+                <legend>음성 인식 모델</legend>
+                <div className="writer-model-options">
+                    <span key={value} className="writer-model-option writer-model-current" data-installed={selectedInstalled} tabIndex={0} role="group"
+                        aria-label={selectedInstalled ? selected.fullName : selected.fullName + ' · 미설치'} {...hint.events(value)}>
+                        {selectedInstalled && <Check size={16} strokeWidth={2.5} aria-hidden="true" />}
+                        <span>{selected.label}{!selectedInstalled && ' · 미설치'}</span>
+                        {hint.bubble(selected)}
+                    </span>
+                    {(!selectedInstalled || !disabled) && onOpenModelSettings && (
+                        <button type="button" className="writer-model-option" data-settings-focus-fallback
+                            onClick={onOpenModelSettings}>
+                            {selectedInstalled && <Plus size={16} aria-hidden="true" />}
+                            {selectedInstalled ? '모델 추가' : '모델 설정'}
+                        </button>
+                    )}
+                </div>
+            </fieldset>
         );
     }
 
-    return (
-        <fieldset className="writer-model-picker">
-            <legend>음성 인식 모델</legend>
-            {!selectedInstalled && <span className="text-xs text-muted-foreground">모델을 다시 선택해 주세요.</span>}
-            <div className="writer-model-options">
-                {([
-                    ['cohere-transcribe-2.0-nano', 'Transcribe 2 Nano', nanoInstalled],
-                    ['faster-whisper-large-v3', 'Whisper large-v3', whisperInstalled],
-                ] as const).map(([model, label, installed]) => installed && (
-                    <label key={model} className="writer-model-option">
-                        <input type="radio" name={groupName} value={model} checked={value === model}
-                            data-settings-focus-fallback onChange={() => onChange(model)} />
-                        <Check size={16} strokeWidth={2.5} aria-hidden="true" />
-                        {label}
-                    </label>
-                ))}
-            </div>
-        </fieldset>
-    );
+    return <SpeechModelOptions choices={choices} value={value} onChange={onChange} />;
 }

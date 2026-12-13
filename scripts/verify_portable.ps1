@@ -152,6 +152,7 @@ function Test-ReleaseManifest([string]$PortableRoot, [string]$ManifestPath, [boo
 
     try {
         $manifest = Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $script:InstalledHandoff = $ExistingInstallation -and $manifest.handoff.packageFormat -eq "lmo-audio-slim-handoff-v1"
     }
     catch {
         Add-Result "manifest hash check" $false "manifest parse failed: $($_.Exception.Message)"
@@ -215,7 +216,7 @@ function Test-ReleaseManifest([string]$PortableRoot, [string]$ManifestPath, [boo
         foreach ($marker in $manifest.modelMarkers) {
             $fullPath = Join-Path $PortableRoot ([string]$marker.path)
             $exists = Test-Path -LiteralPath $fullPath
-            # A handoff leaves Whisper out and users add it later. The model
+            # A handoff leaves speech models out and users add them later. The model
             # layout check below still requires every marker once it is there.
             if ($ExistingInstallation -and $exists -and -not [bool]$marker.exists -and
                 ($marker.PSObject.Properties.Name -contains 'excludedFromHandoff') -and [bool]$marker.excludedFromHandoff) {
@@ -227,6 +228,11 @@ function Test-ReleaseManifest([string]$PortableRoot, [string]$ManifestPath, [boo
             }
             if ($exists -and $null -ne $marker.bytes) {
                 $actualBytes = (Get-Item -LiteralPath $fullPath).Length
+                # Installed models may have been updated independently. Require
+                # all their markers and runtime minima instead of the old build size.
+                if ($ExistingInstallation -and ($ModelLayout.fullBuildModels | Where-Object {
+                    ([string]$marker.path).StartsWith("models\$($_.portableDir)\", [StringComparison]::OrdinalIgnoreCase)
+                })) { continue }
                 if ([int64]$marker.bytes -ne [int64]$actualBytes) {
                     $mismatches += "$($marker.path) size mismatch"
                 }
@@ -419,18 +425,30 @@ Add-Result "ffmpeg exists" (Test-Path -LiteralPath $ffmpegExe) $ffmpegExe
 Add-Result "release manifest exists" (Test-Path -LiteralPath $manifestFile) $manifestFile
 if (-not $ExistingInstallation) { Test-CleanPortableSurface $portablePath }
 Test-ReleaseManifest $portablePath $manifestFile ([bool]$AllowDirty)
+$installedExtras = @($ModelLayout.fullBuildModels | Where-Object {
+    Test-Path -LiteralPath (Join-Path $modelsDir $_.portableDir)
+})
 $modelsToVerify = if ($Handoff) {
     @($ModelLayout.models | Where-Object { [string]$_.role -eq "diarization" })
 }
+elseif ($ExistingInstallation) {
+    # A slim installation needs one complete speech model. Check every
+    # additional model folder present so partial downloads are still flagged.
+    @($ModelLayout.models | Where-Object {
+        $_.role -ne "default_stt" -or -not $InstalledHandoff -or $installedExtras.Count -eq 0 -or
+            (Test-Path -LiteralPath (Join-Path $modelsDir $_.portableDir))
+    }) + $installedExtras
+}
 else {
-    @($ModelLayout.models)
+    @($ModelLayout.models) + @($ModelLayout.fullBuildModels)
 }
 foreach ($model in @($modelsToVerify)) {
     $modelDir = Join-Path $modelsDir ([string]$model.portableDir)
     $missingMarkers = @(
         foreach ($marker in @($model.requiredMarkers)) {
             $markerPath = Join-Path $modelDir ([string]$marker)
-            if (-not (Test-Path -LiteralPath $markerPath)) {
+            $minimum = [Math]::Max([long]1, [long]$model.minimumBytes.$marker)
+            if (-not (Test-Path -LiteralPath $markerPath -PathType Leaf) -or (Get-Item -LiteralPath $markerPath).Length -lt $minimum) {
                 [string]$marker
             }
         }
@@ -438,7 +456,7 @@ foreach ($model in @($modelsToVerify)) {
     Add-Result "$($model.label) model layout" ($missingMarkers.Count -eq 0) $(if ($missingMarkers.Count -eq 0) { $modelDir } else { "missing=$($missingMarkers -join ', ')" })
 }
 if ($Handoff) {
-    foreach ($model in @($ModelLayout.models | Where-Object { [string]$_.role -eq "default_stt" })) {
+    foreach ($model in (@($ModelLayout.models | Where-Object { [string]$_.role -eq "default_stt" }) + @($ModelLayout.fullBuildModels))) {
         $modelDir = Join-Path $modelsDir ([string]$model.portableDir)
         Add-Result "$($model.label) excluded from handoff" (-not (Test-Path -LiteralPath $modelDir)) $modelDir
     }
@@ -527,6 +545,7 @@ try {
         }
         else {
             Add-Result "required models ready" ($models.ready -eq $true) "selected=$($models.selected_stt_model); missing=$($missingRequired -join ', ')"
+            Add-Result "Nano ready" ($models.nano_stt_ready -eq $true) "nano_stt_ready=$($models.nano_stt_ready)"
         }
 
         if ($AnalysisSmokeInput) {

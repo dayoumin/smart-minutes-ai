@@ -94,8 +94,9 @@ else {
 $PortableModelsDir = Join-Path $PortableDir "models"
 New-Item -ItemType Directory -Force -Path $PortableModelsDir | Out-Null
 
-$modelLines = @($ModelLayout.models) | ForEach-Object { "- models\$($_.portableDir)" } | Out-String
-$ModelReadme = (ConvertFrom-Utf8Base64 "TE1PIO2ajOydmCDsnbjsgqzsnbTtirgg66qo6424IO2PtOuNlAoK66qo64247J2AIG1vZGVscyDtj7TrjZQg7JWE656Y7JeQIOygle2VtOynhCDsnbTrpoTsnLzroZwg64Sj7Ja07JW8IO2VqeuLiOuLpC4K7Y+0642UIOydtOumhOydhCDrsJTqvrjrqbQg7JWx7J20IOuqqOuNuOydhCDssL7sp4Ag66q77ZWgIOyImCDsnojsirXri4jri6QuCgrtlYTsmpTtlZwg66qo6424IO2PtOuNlDoKe3tNT0RFTF9MSU5FU319CgrrjIDtmZTroZ0g7J6R7ISx7JeQ64qUIOydjOyEsSDsnbjsi50g66qo64247J24IGZhc3Rlci13aGlzcGVyLWxhcmdlLXYz6rCAIO2VhOyalO2VqeuLiOuLpC4K7LC47ISd7J6QIOq1rOu2hOyXkOuKlCBzcGVha2VyLWRpYXJpemF0aW9uLWNvbW11bml0eS0xIOuqqOuNuOydtCDtlYTsmpTtlanri4jri6QuCgrtmozsnZgg7JqU7JW97J2AIOychCDrqqjrjbjqs7wg67OE6rCc7J6F64uI64ukLgotIOuMgO2ZlOuhnSDsnpHshLHrp4wg7ZWgIOuVjOuKlCDsmpTslb0g7ZSE66Gc6re4656o7J20IO2VhOyalO2VmOyngCDslYrsirXri4jri6QuCi0g7KCE7LK0IOyalOyVvSwg7KO87KCc67OEIOygleumrCwg7LC47ISd7J6Q67OEIOygleumrOulvCDsgqzsmqntlaAg65WM64qUIOyalOyVvSDtlITroZzqt7jrnqjqs7wg7ZqM7J2YIOyalOyVvSDrqqjrjbjsnbQg7ZWE7JqU7ZWp64uI64ukLgotIOyalOyVvSDquLDriqXsnbQg7ZWE7JqU7ZWY66m0IOyVsSDshKTsoJUgPiDrqqjrjbjsl5DshJwgIuyalOyVvSDtlITroZzqt7jrnqgi6rO8ICLtmozsnZgg7JqU7JW9IOuqqOuNuCLsnYQg7KSA67mE7ZWY7IS47JqULgo=").Replace("{{MODEL_LINES}}", $modelLines)
+$extraModels = @($ModelLayout.fullBuildModels)
+$modelLines = (@($ModelLayout.models) + $extraModels) | ForEach-Object { "- models\$($_.portableDir)" } | Out-String
+$ModelReadme = (ConvertFrom-Utf8Base64 "TE1PIO2ajOydmCDsnbjsgqzsnbTtirgg66qo6424IO2PtOuNlAoK66qo64247J2AIG1vZGVscyDtj7TrjZQg7JWE656Y7JeQIOygle2VtOynhCDsnbTrpoTsnLzroZwg64Sj7Ja07JW8IO2VqeuLiOuLpC4K7Y+0642UIOydtOumhOydhCDrsJTqvrjrqbQg7JWx7J20IOuqqOuNuOydhCDssL7sp4Ag66q77ZWgIOyImCDsnojsirXri4jri6QuCgrtlYTsmpTtlZwg66qo6424IO2PtOuNlDoKe3tNT0RFTF9MSU5FU319CgrsnYzshLEg7J247Iud7J2AIE5hbm/rpbwg7Jqw7ISgIOyCrOyaqe2VqeuLiOuLpC4gV2hpc3BlcuunjCDshKTsuZjrj7wg7J6I7Jy866m0IFdoaXNwZXLroZwg7Iuc7J6R7ZWp64uI64ukLgrssLjshJ3snpAg6rWs67aE7JeQ64qUIHNwZWFrZXItZGlhcml6YXRpb24tY29tbXVuaXR5LTEg66qo64247J20IO2VhOyalO2VqeuLiOuLpC4KCu2ajOydmCDsmpTslb3snYAg7JyEIOuqqOuNuOqzvCDrs4TqsJzsnoXri4jri6QuCi0g64yA7ZmU66GdIOyekeyEseunjCDtlaAg65WM64qUIOyalOyVvSDtlITroZzqt7jrnqjsnbQg7ZWE7JqU7ZWY7KeAIOyViuyKteuLiOuLpC4KLSDsoITssrQg7JqU7JW9LCDso7zsoJzrs4Qg7KCV66asLCDssLjshJ3snpDrs4Qg7KCV66as66W8IOyCrOyaqe2VoCDrlYzripQg7JqU7JW9IO2UhOuhnOq3uOueqOqzvCDtmozsnZgg7JqU7JW9IOuqqOuNuOydtCDtlYTsmpTtlanri4jri6QuCi0g7JqU7JW9IOq4sOuKpeydtCDtlYTsmpTtlZjrqbQg7JWxIOyEpOyglSA+IOuqqOuNuOyXkOyEnCAi7JqU7JW9IO2UhOuhnOq3uOueqCLqs7wgIu2ajOydmCDsmpTslb0g66qo6424IuydhCDspIDruYTtlZjshLjsmpQuCg==").Replace("{{MODEL_LINES}}", $modelLines)
 [System.IO.File]::WriteAllText(
     (Join-Path $PortableModelsDir "README.txt"),
     $ModelReadme,
@@ -106,13 +107,15 @@ function Test-RequiredMarkers {
     param(
         [string]$Root,
         [string[]]$Markers,
-        [string]$Label
+        [string]$Label,
+        $MinimumBytes = $null
     )
 
     $missing = @()
     foreach ($marker in $Markers) {
         $path = Join-Path $Root $marker
-        if (-not (Test-Path -LiteralPath $path)) {
+        $minimum = [Math]::Max([long]1, [long]$MinimumBytes.$marker)
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -lt $minimum) {
             $missing += $marker
         }
     }
@@ -159,6 +162,20 @@ foreach ($model in @($ModelLayout.models)) {
     $source = Join-Path $ModelSourceRoot ([string]$model.source)
     $destination = Join-Path $PortableModelsDir ([string]$model.portableDir)
     Copy-ModelDirectory $source $destination ([string]$model.label) @($model.requiredMarkers)
+}
+
+# The full local build can start offline with Nano. Do not include download
+# caches or other contents of this directory in the portable installation.
+foreach ($model in $extraModels) {
+    $source = Join-Path $ModelSourceRoot $model.portableDir
+    $destination = Join-Path $PortableModelsDir $model.portableDir
+    Test-RequiredMarkers $source $model.requiredMarkers $model.key $model.minimumBytes
+    foreach ($marker in $model.requiredMarkers) {
+        $target = Join-Path $destination $marker
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $source $marker) -Destination $target -ErrorAction Stop
+    }
+    Test-RequiredMarkers $destination $model.requiredMarkers $model.key $model.minimumBytes
 }
 
 Write-PortableUsageGuide (Join-Path $PortableDir $PortableGuideName) $BuildTime

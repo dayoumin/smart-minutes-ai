@@ -209,6 +209,7 @@ try {
         --hidden-import "transformers.models.cohere_asr.feature_extraction_cohere_asr" `
         --collect-submodules "transformers.models.auto" `
         --recursive-copy-metadata "transformers" `
+        --collect-data "kernels" `
         --collect-submodules "huggingface_hub" `
         --collect-data "huggingface_hub" `
         --collect-submodules "av" `
@@ -258,6 +259,12 @@ if (-not $unicodeData) {
 }
 if (-not (Test-Path -LiteralPath (Join-Path $PackageDestinationDir "_internal\configs\brand.json") -PathType Leaf)) {
     throw "Sidecar build failed: configs\brand.json was not bundled into _internal."
+}
+# Transformers imports kernels when present, even for CPU-only Nano inference.
+$kernelsDir = Join-Path $PackageDestinationDir "_internal\kernels"
+if ((Test-Path -LiteralPath $kernelsDir) -and
+    -not (Test-Path -LiteralPath (Join-Path $kernelsDir "_internals\python_depends.json") -PathType Leaf)) {
+    throw "Sidecar build failed: kernels dependency data for Nano is missing."
 }
 if ((Get-PeSubsystem $OutputPath) -ne 2) {
     throw "Sidecar must be Windows GUI subsystem. Rebuild with PyInstaller --noconsole: $OutputPath"

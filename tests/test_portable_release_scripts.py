@@ -103,6 +103,7 @@ Write-PortableUsageGuide (Join-Path '{tmp}' 'handoff.txt') ([datetimeoffset]'202
             self.assertIn("문의 ecomarin@naver.com", handoff)
             self.assertNotIn("모델 준비", portable)
             self.assertIn("모델 준비", handoff)
+            self.assertIn("Nano", handoff)
             self.assertNotIn("문제", portable + handoff)
             self.assertNotIn("{{", portable + handoff)
 
@@ -252,6 +253,12 @@ try {{
     }}
 }}
 Test-RequiredMarkers $modelDir @("config.json") "sample"
+try {{
+    Test-RequiredMarkers $modelDir @("config.json") "sample" @{{"config.json"=100}}
+    throw "Expected undersized marker failure"
+}} catch {{
+    if ($_.Exception.Message -notlike "*Missing: config.json*") {{ throw }}
+}}
 """
             completed = _run_powershell(command)
             self.assertEqual(
@@ -400,13 +407,14 @@ Test-RequiredMarkers $modelDir @("config.json") "sample"
                     self.assertIn("lmo_audio/사용안내.txt", names)
                     self.assertNotIn("lmo_audio/START_HERE.txt", names)
                     start_here = archive.read("lmo_audio/사용안내.txt").decode("utf-8")
-                    self.assertIn("대화록 작성 모델은 앱 안내에 따라 받으세요.", start_here)
+                    self.assertIn("모델 받기를 누르면 음성 인식 모델 Nano를 받습니다.", start_here)
                     self.assertIn("요약 프로그램", start_here)
                     self.assertNotIn("Ollama", start_here)
                     models_readme_bytes = archive.read("lmo_audio/models/README.txt")
                     self.assertFalse(models_readme_bytes.startswith(b"\xef\xbb\xbf"))
                     models_readme = models_readme_bytes.decode("utf-8")
-                    self.assertIn("포함되지 않은 모델은 대화록 작성에 필요합니다.", models_readme)
+                    self.assertIn("모델 받기를 누르면 Nano를 받습니다.", models_readme)
+                    self.assertIn("cohere-transcribe-2.0-nano", models_readme)
                     self.assertIn("lmo_audio/runtime/ollama/README.txt", names)
                     self.assertNotIn("lmo_audio/runtime/ollama/ollama.exe", names)
                     self.assertNotIn("lmo_audio/runtime/ollama/ollama.dll", names)
@@ -639,6 +647,46 @@ if ($actual -notlike "18777|{temp_path}|real*") {{
             completed = _run_powershell(command)
             self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
 
+    def test_installed_handoff_accepts_nano_alone_but_rejects_partial_models(self):
+        script = (ROOT / "scripts" / "verify_portable.ps1").read_text(encoding="utf-8")
+        layout_check = script[script.index("$installedExtras ="):script.index("if (Test-Path -LiteralPath $appExe) {")]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            result = _run_powershell(f"""
+$ErrorActionPreference = "Stop"
+$modelsDir = '{temp_dir}'
+$ModelLayout = Get-Content '{MODEL_LAYOUT_PATH}' -Raw | ConvertFrom-Json
+$nano = $ModelLayout.fullBuildModels[0]
+$nano.minimumBytes.'model.safetensors' = 3
+$ExistingInstallation = $true
+$InstalledHandoff = $true
+function Add-Result($label, $passed, $detail) {{ if (-not $passed) {{ $script:failed = $true }} }}
+function Check-Layout($expectFailure) {{
+    $script:failed = $false
+    {layout_check}
+    if ($script:failed -ne $expectFailure) {{ throw "Unexpected layout result: $script:failed" }}
+}}
+function Write-Fixture($model) {{
+    foreach ($marker in $model.requiredMarkers) {{
+        $path = Join-Path (Join-Path $modelsDir $model.portableDir) $marker
+        New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
+        [IO.File]::WriteAllText($path, "data")
+    }}
+}}
+Write-Fixture ($ModelLayout.models | Where-Object role -eq 'diarization')
+Check-Layout $true
+Write-Fixture $nano
+Check-Layout $false
+$InstalledHandoff = $false
+Check-Layout $true
+$InstalledHandoff = $true
+[IO.File]::WriteAllText((Join-Path (Join-Path $modelsDir $nano.portableDir) 'model.safetensors'), "x")
+Check-Layout $true
+Write-Fixture $nano
+New-Item -ItemType Directory -Path (Join-Path $modelsDir 'faster-whisper-large-v3') | Out-Null
+Check-Layout $true
+""")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_verify_portable_has_handoff_mode_for_slim_packages(self):
         script = (ROOT / "scripts" / "verify_portable.ps1").read_text(encoding="utf-8")
 
@@ -647,6 +695,7 @@ if ($actual -notlike "18777|{temp_path}|real*") {{
         self.assertIn("[string]$_.role -eq \"default_stt\"", script)
         self.assertIn("excluded from handoff", script)
         self.assertIn("required handoff models ready", script)
+        self.assertIn("Nano ready", script)
 
     def test_release_and_diagnose_scripts_fallback_when_cim_is_unavailable(self):
         release_script = (ROOT / "scripts" / "release_portable.ps1").read_text(encoding="utf-8")
@@ -1183,6 +1232,7 @@ Test-ManifestDrift '{portable}' '{manifest}' | ConvertTo-Json -Depth 3
                 "binaries/sidecar.exe": "new sidecar", "backend/main.py": "new code",
                 "backend/config.json": '{"default":true}', "runtime/ffmpeg/ffmpeg.exe": "ffmpeg",
                 "models/default/model.bin": "default model",
+                "models/cohere-transcribe-2.0-nano/model.safetensors": "new Nano",
             }
             preserved = {
                 "backend/config.json": '{"custom":true}', "backend/outputs/result.json": "meeting",
@@ -1190,6 +1240,7 @@ Test-ManifestDrift '{portable}' '{manifest}' | ConvertTo-Json -Depth 3
                 "backend/database/records": "database", "backend/history.db": "db",
                 "backend/history.db-wal": "wal", "backend/history.sqlite3-shm": "shm",
                 "models/downloaded/model.bin": "downloaded model",
+                "models/cohere-transcribe-2.0-nano/model.safetensors": "local Nano",
                 "runtime/ollama/ollama.exe": "downloaded runtime", "personal-backup.json": "backup",
             }
             for base, entries in ((source, packaged), (destination, preserved)):
@@ -1236,6 +1287,7 @@ Test-ManifestDrift '{portable}' '{manifest}' | ConvertTo-Json -Depth 3
             completed = _run_powershell(f'''
 $ErrorActionPreference = "Stop"
 $PortableAppExeName = "lmo_audio.exe"
+$ModelLayout = Get-Content '{MODEL_LAYOUT_PATH}' -Raw | ConvertFrom-Json
 . '{ROOT / 'scripts/portable_data_safety.ps1'}'
 {sync.group(0)}
 Sync-PortableToDeploy '{source}' '{destination}'
@@ -1254,7 +1306,7 @@ exit 0
             self.assertEqual((legacy / "backend/obsolete.py").read_text(encoding="utf-8"), "obsolete")
             for relative, content in packaged.items():
                 self.assertEqual((fresh / relative).read_text(encoding="utf-8"), content)
-                if relative != "backend/config.json":
+                if relative not in ("backend/config.json", "models/cohere-transcribe-2.0-nano/model.safetensors"):
                     self.assertEqual((destination / relative).read_text(encoding="utf-8"), content)
             for relative in ("backend/obsolete.py", "binaries/obsolete.dll"):
                 self.assertFalse((destination / relative).exists())

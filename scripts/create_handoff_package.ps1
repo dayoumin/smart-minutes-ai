@@ -358,7 +358,7 @@ function Write-HandoffReadmes([string]$PortableRoot, [object[]]$IncludedModels, 
 
     $includedLines = @($IncludedModels | ForEach-Object { "- models\$($_.portableDir)" }) -join "`r`n"
     $excludedLines = @($ExcludedModels | ForEach-Object { "- models\$($_.portableDir)" }) -join "`r`n"
-    $modelsReadme = (ConvertFrom-Utf8Base64 "TE1PIO2ajOydmCDsnbjsgqzsnbTtirgg66qo6424IOyViOuCtAoK7J20IOyghOuLrOyaqSDtjIzsnbzsl5Ag7Y+s7ZWo65CcIOuqqOuNuDoKe3tJTkNMVURFRF9MSU5FU319CgrsnbQg7KCE64us7JqpIO2MjOydvOyXkCDtj6ztlajrkJjsp4Ag7JWK7J2AIOuqqOuNuDoKe3tFWENMVURFRF9MSU5FU319Cgrtj6ztlajrkJjsp4Ag7JWK7J2AIOuqqOuNuOydgCDrjIDtmZTroZ0g7J6R7ISx7JeQIO2VhOyalO2VqeuLiOuLpC4K7Iuk7KCcIOydjOyEsS/smIHsg4Eg67aE7ISd7J2EIO2VmOugpOuptCDrsLDtj6wg64u064u57J6Q6rCAIO2VtOuLuSDrqqjrjbgg7Y+0642U66W8IOykgOu5hO2VtOyVvCDtlanri4jri6QuCgrsmpTslb0g6riw64ql7J2AIOuzhOuPhOyeheuLiOuLpC4K7KCE7LK0IOyalOyVvSwg7KO87KCc67OEIOygleumrCwg7LC47ISd7J6Q67OEIOygleumrOulvCDsgqzsmqntlZjroKTrqbQg7JWxIOyEpOyglSA+IOuqqOuNuOyXkOyEnCAi7JqU7JW9IO2UhOuhnOq3uOueqCLqs7wgIu2ajOydmCDsmpTslb0g66qo6424IuydhCDspIDruYTtlZjshLjsmpQuCgrtmozsgqwg67O07JWIIOuYkOuKlCDsnbjthLDrhLcg7LCo64uo7Jy866GcIOuqqOuNuCDspIDruYTqsIAg7Iuk7Yyo7ZWY66m0IOq0gOumrOyekOyXkOqyjCDrqqjrjbgg7KSA67mE66W8IOyalOyyre2VmOyEuOyalC4K7Jew65297LKYOiAyMDI3LTAzLTMx6rmM7KeAIGVjb21hcmluZUBrb3JlYS5rciwgMjAyNy0wNC0wMeu2gO2EsCBlY29tYXJpbkBuYXZlci5jb20K").Replace("{{INCLUDED_LINES}}", $includedLines).Replace("{{EXCLUDED_LINES}}", $excludedLines) -replace '(?m)^.*ecomarine@korea\.kr.*\r?\n?', ''
+    $modelsReadme = (ConvertFrom-Utf8Base64 "TE1PIO2ajOydmCDsnbjsgqzsnbTtirgg66qo6424IOyViOuCtAoK7J20IOyghOuLrOyaqSDtjIzsnbzsl5Ag7Y+s7ZWo65CcIOuqqOuNuDoKe3tJTkNMVURFRF9MSU5FU319CgrsnbQg7KCE64us7JqpIO2MjOydvOyXkCDtj6ztlajrkJjsp4Ag7JWK7J2AIOuqqOuNuDoKe3tFWENMVURFRF9MSU5FU319Cgrsg4gg7ZqM7J2Y66Gd7JeQ7IScIOuqqOuNuCDrsJvquLDrpbwg64iE66W066m0IE5hbm/rpbwg67Cb7Iq164uI64ukLgrsnYzshLEg7J247Iud7J2AIE5hbm/smYAgV2hpc3BlciDspJEg7ZWY64KY66eMIOyeiOyWtOuPhCDrkKnri4jri6QuCgrsmpTslb0g6riw64ql7J2AIOuzhOuPhOyeheuLiOuLpC4K7KCE7LK0IOyalOyVvSwg7KO87KCc67OEIOygleumrCwg7LC47ISd7J6Q67OEIOygleumrOulvCDsgqzsmqntlZjroKTrqbQg7JWxIOyEpOyglSA+IOuqqOuNuOyXkOyEnCAi7JqU7JW9IO2UhOuhnOq3uOueqCLqs7wgIu2ajOydmCDsmpTslb0g66qo6424IuydhCDspIDruYTtlZjshLjsmpQuCgrtmozsgqwg67O07JWIIOuYkOuKlCDsnbjthLDrhLcg7LCo64uo7Jy866GcIOuqqOuNuCDspIDruYTqsIAg7Iuk7Yyo7ZWY66m0IOq0gOumrOyekOyXkOqyjCDrqqjrjbgg7KSA67mE66W8IOyalOyyre2VmOyEuOyalC4K7Jew65297LKYOiAyMDI3LTAzLTMx6rmM7KeAIGVjb21hcmluZUBrb3JlYS5rciwgMjAyNy0wNC0wMeu2gO2EsCBlY29tYXJpbkBuYXZlci5jb20K").Replace("{{INCLUDED_LINES}}", $includedLines).Replace("{{EXCLUDED_LINES}}", $excludedLines) -replace '(?m)^.*ecomarine@korea\.kr.*\r?\n?', ''
     [System.IO.File]::WriteAllText(
         (Join-Path $modelsDir "README.txt"),
         $modelsReadme,
@@ -503,7 +503,7 @@ Assert-PortableDataLayout $portablePath
 $outputPath = Assert-SafeOutputPath (Resolve-InRepoPath $OutputRoot)
 $modelLayout = Get-Content -LiteralPath $ModelLayoutFile -Raw | ConvertFrom-Json
 $includedModels = @($modelLayout.models | Where-Object { [string]$_.role -eq "diarization" })
-$excludedModels = @($modelLayout.models | Where-Object { [string]$_.role -eq "default_stt" })
+$excludedModels = @($modelLayout.models | Where-Object { [string]$_.role -eq "default_stt" }) + @($modelLayout.fullBuildModels)
 if ($includedModels.Count -eq 0) {
     throw "No included models were found. Expected the speaker diarization model to remain in the handoff package."
 }

@@ -39,8 +39,9 @@ def nano_transcriber(model_path: str, language: str):
         if rate != 16_000 or audio.ndim != 1:
             raise ValueError("Nano requires a 16 kHz mono WAV")
         inputs = processor.apply_transcription_request(audio, language=language).to(model.device, dtype=model.dtype)
-        with torch.inference_mode():
-            outputs = model.generate(**inputs, return_alignment_logits=True)
+
+        def decode(**options):
+            outputs = model.generate(**inputs, return_alignment_logits=True, **options)
             transcripts = processor.decode(outputs.sequences, skip_special_tokens=True)
             if not any(text.strip() for text in transcripts):
                 return []
@@ -48,12 +49,24 @@ def nano_transcriber(model_path: str, language: str):
                 transcripts, outputs.alignment_logits, inputs["attention_mask"],
                 language=language, audio_chunk_index=inputs["audio_chunk_index"],
             )
-        segments = nano_segments(aligned[0]["chunks"], len(audio) / rate)
-        if not segments:
-            raise RuntimeError("Nano에서 대화록의 발화 시각을 확인하지 못했습니다.")
-        return segments
+            return nano_segments(aligned[0]["chunks"], len(audio) / rate) or None
+
+        with torch.inference_mode():
+            return _decode_with_alignment_retry(decode)
 
     return transcribe
+
+
+def _decode_with_alignment_retry(decode):
+    # Silence ([]) is valid. A nonempty transcript with no usable timestamps
+    # can be a decoding loop. Retry this chunk once without inventing times.
+    segments = decode()
+    if segments is not None:
+        return segments
+    segments = decode(no_repeat_ngram_size=5)
+    if not segments:
+        raise RuntimeError("Nano에서 대화록의 발화 시각을 확인하지 못했습니다.")
+    return segments
 
 
 def nano_segments(chunks: list[dict], duration: float) -> list[dict]:

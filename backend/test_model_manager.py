@@ -1,4 +1,5 @@
 import json
+import re
 import tempfile
 import unittest
 from io import BytesIO
@@ -9,6 +10,20 @@ import model_manager
 
 
 class DiarizationModelPathTest(unittest.TestCase):
+    def test_portable_nano_files_match_runtime(self):
+        layout_path = Path(__file__).resolve().parents[1] / "scripts" / "portable_model_layout.json"
+        layout = json.loads(layout_path.read_text(encoding="utf-8"))
+        nano = next(item for item in layout["fullBuildModels"] if item["key"] == model_manager.NANO_STT_KEY)
+        self.assertEqual(nano["minimumBytes"], model_manager.MODEL_MARKER_MIN_BYTES[nano["key"]])
+        spec = model_manager.get_model_spec(nano["key"])
+        self.assertEqual(nano["portableDir"], Path(spec.local_dir).name)
+        self.assertCountEqual(nano["requiredMarkers"], spec.marker_files)
+        ci = (layout_path.parent / "prepare_portable_ci_models.ps1").read_text(encoding="utf-8")
+        block = ci.split(f"Repository = '{spec.repo_id}'", 1)[1].split("}", 1)[0]
+        self.assertIn(f"Revision = '{model_manager.NANO_STT_REVISION}'", block)
+        self.assertIn(f"Folder = '{nano['portableDir']}'", block)
+        self.assertCountEqual(re.findall(r"'([^']+)' = '[a-f0-9]{64}'", block), spec.marker_files)
+
     def test_portable_layout_contains_every_diarization_runtime_marker(self):
         layout_path = Path(__file__).resolve().parents[1] / "scripts" / "portable_model_layout.json"
         layout = json.loads(layout_path.read_text(encoding="utf-8"))

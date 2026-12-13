@@ -327,7 +327,7 @@ function Write-ReleaseManifest([string]$PortableDir, [datetimeoffset]$BuildTime 
     $guideName = Get-PortableGuideFileName $PortableDir
     $startHere = Join-Path $PortableDir $guideName
     $modelMarkers = @(
-        foreach ($model in @($ModelLayout.models)) {
+        foreach ($model in (@($ModelLayout.models) + @($ModelLayout.fullBuildModels))) {
             foreach ($marker in @($model.requiredMarkers)) {
                 (Join-Path (Join-Path ([string]$ModelLayout.canonical) ([string]$model.portableDir)) ([string]$marker)).Replace("/", "\")
             }
@@ -444,7 +444,13 @@ function Sync-PortableToDeploy([string]$SourceDir, [string]$DestinationDir) {
 
     $destinationModels = Join-Path $DestinationDir "models"
     New-Item -ItemType Directory -Force -Path $destinationModels | Out-Null
-    robocopy (Join-Path $SourceDir "models") $destinationModels /E /XD .git .cache /XF *.lock /NFL /NDL /NP | Out-Host
+    $excludedModelDirectories = @('.git', '.cache')
+    foreach ($model in $ModelLayout.fullBuildModels) {
+        if (Test-Path -LiteralPath (Join-Path $destinationModels $model.portableDir)) {
+            $excludedModelDirectories += [string]$model.portableDir
+        }
+    }
+    robocopy (Join-Path $SourceDir "models") $destinationModels /E /XD @excludedModelDirectories /XF *.lock /NFL /NDL /NP | Out-Host
     if ($LASTEXITCODE -gt 7) {
         throw "robocopy failed while syncing models with exit code $LASTEXITCODE"
     }

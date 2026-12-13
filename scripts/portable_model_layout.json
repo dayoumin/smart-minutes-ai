@@ -1,5 +1,25 @@
 {
   "canonical": "models",
+  "fullBuildModels": [
+    {
+      "key": "stt_cohere_nano",
+      "label": "Transcribe 2 Nano",
+      "minimumBytes": { "model.safetensors": 900000000 },
+      "portableDir": "cohere-transcribe-2.0-nano",
+      "requiredMarkers": [
+        "model.safetensors",
+        "config.json",
+        "processor_config.json",
+        "generation_config.json",
+        "chat_template.jinja",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "special_tokens_map.json",
+        "alignment_tokenizer/tokenizer.json",
+        "alignment_tokenizer/tokenizer_config.json"
+      ]
+    }
+  ],
   "models": [
     {
       "key": "stt_faster_whisper",

@@ -22,6 +22,8 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         self.assertIn('Join-Path $RepoRoot "configs\\brand.json"', script)
         self.assertIn('--add-data "${BrandConfigPath}:configs"', script)
         self.assertIn('"_internal\\configs\\brand.json"', script)
+        self.assertIn('--collect-data "kernels"', script)
+        self.assertIn('"_internals\\python_depends.json"', script)
 
         completed = subprocess.run(
             [

@@ -2,11 +2,14 @@ import type { ReactNode } from 'react';
 import { Edit3, Plus, Trash2 } from 'lucide-react';
 import { StatusBanner } from './components/common';
 import { MeetingDetailMenu } from './MeetingDetailMenu';
+import { MeetingActionList } from './MeetingActionList';
 import { DEFAULT_REPORT_TEMPLATE_ID, MAX_CUSTOM_REPORT_TEMPLATES, type ReportTemplate } from './meetingKnowledge';
 import type { MeetingRecord } from './meetingRepository';
 
 interface ReportPanelProps {
     meetingId: string;
+    query: string;
+    topicSections?: MeetingRecord['topicSections'];
     detailLocked: boolean;
     report?: MeetingRecord['meetingReport'];
     hasResult: boolean;
@@ -29,11 +32,32 @@ interface ReportPanelProps {
 }
 
 export function MeetingReportPanel({
-    meetingId, detailLocked, report, hasResult, meetingReportIsStoredButNotCurrent, meetingReportIsGenerating,
+    meetingId, query, topicSections, detailLocked, report, hasResult, meetingReportIsStoredButNotCurrent, meetingReportIsGenerating,
     meetingReportTemplateName, reportOutputTemplate, availableReportTemplates, canCreateReportTemplate,
     canEditActiveReportTemplate, menuDisabled, reportTemplateError, onSelectTemplate, onAddTemplate,
     onEditTemplate, onDeleteTemplate, renderSearchText, actions, status,
 }: ReportPanelProps) {
+    function sectionBody(title: string, content: string) {
+        if (report?.templateId === DEFAULT_REPORT_TEMPLATE_ID) {
+            if (title === '후속 조치') {
+                return <MeetingActionList actions={content.split(/\r?\n/).filter(line => line.trim())}
+                    query={query} renderText={renderSearchText} />;
+            }
+            if (title === '주요 논의' && topicSections?.length) {
+                return content.split(/\r?\n\r?\n/).map((block, index) => {
+                    const [heading, ...lines] = block.split(/\r?\n/);
+                    return lines.length && topicSections.some(item => item.topic === heading) ? (
+                        <div className="report-discussion" key={index}>
+                            <h4>{renderSearchText(heading)}</h4>
+                            <p>{renderSearchText(lines.join('\n'))}</p>
+                        </div>
+                    ) : <p key={index}>{renderSearchText(block)}</p>;
+                });
+            }
+        }
+        return <p>{renderSearchText(content)}</p>;
+    }
+
     return (
         <section
             id="meeting-detail-panel-report"
@@ -85,7 +109,7 @@ export function MeetingReportPanel({
                             report.sections?.map(section => (
                                 <section key={section.title} className="detail-report-result-section">
                                     <h3 className="detail-section-heading">{section.title}</h3>
-                                    <p>{renderSearchText(section.content)}</p>
+                                    {sectionBody(section.title, section.content)}
                                 </section>
                             ))
                         ) : (

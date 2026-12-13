@@ -212,7 +212,8 @@ try {
       }
       await setLayout(1280);
       await update.click();
-      await guide.getByText(`설치 버전 ${engineVersion} → 새 버전 ${latestVersion}`, { exact: true }).waitFor();
+      await guide.getByText(engineVersion, { exact: true }).waitFor();
+      await guide.getByText(latestVersion, { exact: true }).waitFor();
       await installerWarning.waitFor();
       assert.deepEqual(await installerClicks(), [], 'opening the guide never starts a download');
       await page.screenshot({ path: join(outputDir, 'update-guide-1280.png'), fullPage: true });
@@ -481,7 +482,8 @@ try {
           await page.keyboard.press('Escape');
           await updateGuide.waitFor({ state: 'hidden' });
         } else {
-          await settings.getByRole('button', { name: '설치 파일 문의', exact: true }).waitFor();
+          await settings.getByRole('button', { name: '문의 연락처 보기', exact: true }).waitFor();
+          assert.equal(await settings.getByRole('button', { name: '설치 파일 문의' }).count(), 0);
           assert.equal(await settings.getByRole('button', { name: '업데이트 안내', exact: true }).count(), 0);
           assert.deepEqual(await installerClicks(), []);
         }

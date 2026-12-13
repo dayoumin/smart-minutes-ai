@@ -1310,7 +1310,7 @@ const runDetailContinuityScenario = async (browser, fixture, background = false,
     // Keyboard focus can scroll the workspace in a short window. Compare the layout inside that workspace.
     const scrollTop = document.querySelector('.barorok-workspace').scrollTop;
     return Object.fromEntries(
-      ['.meeting-detail-title', '.detail-main-nav', '.detail-search-field', '.detail-command-bar-script'].map(selector => {
+      ['.meeting-detail-title', '.detail-main-nav', '.detail-search-trigger', '.detail-command-bar-script'].map(selector => {
         const element = document.querySelector(selector);
         if (!element) throw new Error(`Missing continuity anchor ${selector}; title=${document.querySelector('.meeting-detail-title')?.textContent}`);
         const box = element.getBoundingClientRect();
@@ -1474,10 +1474,15 @@ const runDetailContinuityScenario = async (browser, fixture, background = false,
       await page.locator('.meeting-analysis-duration').waitFor();
       await workspace.evaluate(el => { el.scrollTop = 0; });
       assert.equal(await page.locator('.meeting-analysis-duration').innerText(), elapsedText);
-      await page.getByRole('button', { name: '참석자 12명 전체 보기' }).click();
-      assert.equal(await page.locator('.meeting-participant-popover li').count(), 12);
-      await page.keyboard.press('Escape');
-      assert.equal(await page.locator('.meeting-participant-popover').count(), 0);
+      const namesClipped = await page.locator('.meeting-participant-preview').evaluate(el => el.scrollWidth > el.parentElement.clientWidth);
+      const roster = page.getByRole('button', { name: '참석자 12명 전체 보기' });
+      assert.equal(await roster.count(), namesClipped ? 1 : 0);
+      if (namesClipped) {
+        await roster.click();
+        assert.equal(await page.locator('.meeting-participant-popover li').count(), 12);
+        await page.keyboard.press('Escape');
+        assert.equal(await page.locator('.meeting-participant-popover').count(), 0);
+      }
     }
     for (const width of [1280, 760]) {
       await page.setViewportSize({ width, height: 720 });
@@ -1522,7 +1527,7 @@ const runDiarizationContinuityScenario = async (browser, width, stopAction = nul
   audio.writeUInt32LE(16, 16); audio.writeUInt16LE(1, 20); audio.writeUInt16LE(1, 22);
   audio.writeUInt32LE(8000, 24); audio.writeUInt32LE(16000, 28); audio.writeUInt16LE(2, 32); audio.writeUInt16LE(16, 34);
   audio.write('data', 36); audio.writeUInt32LE(16000, 40);
-  const anchors = () => page.evaluate(() => Object.fromEntries(['.meeting-detail-title', '.detail-main-nav', '.detail-search-field', '.detail-command-bar-script'].map(selector => {
+  const anchors = () => page.evaluate(() => Object.fromEntries(['.meeting-detail-title', '.detail-main-nav', '.detail-search-trigger', '.detail-command-bar-script'].map(selector => {
     const { x, y } = document.querySelector(selector).getBoundingClientRect();
     return [selector, { x, y }];
   })));
@@ -1780,7 +1785,8 @@ const runNanoModelInventory = async (browser, fixture) => {
     } }));
     await page.route('**/api/models/download-status?*', route => {
       const key = new URL(route.request().url()).searchParams.get('key');
-      const status = key === modelKey ? installed ? 'completed' : 'cancelled' : 'idle';
+      const status = key === modelKey && installed ? 'completed'
+        : key === modelKey && whisperInstalled ? 'cancelled' : 'idle';
       return route.fulfill({ json: { key, status, active: false, can_resume: false } });
     });
     await page.route('**/api/models/download', route => {
@@ -1796,9 +1802,13 @@ const runNanoModelInventory = async (browser, fixture) => {
     const start = page.getByRole('button', { name: '분석 시작', exact: true });
     assert.equal(await start.count(), 0);
     assert.equal(await page.locator('.writer-model-picker').count(), 0);
-    await page.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).waitFor();
-
     const refreshModels = () => page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
+    // A fresh install downloads Nano through the main action, without visiting settings.
+    await page.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).click();
+    await page.locator('.writer-model-current').getByText('Nano', { exact: true }).waitFor();
+    assert.ok(installed);
+    assert.equal(whisperInstalled, false);
+    installed = false;
     whisperInstalled = true;
     await refreshModels();
     await page.locator('.writer-model-current').getByText('Whisper', { exact: true }).waitFor();

@@ -32,13 +32,29 @@ export const Ready: Story = {
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
         const backup = within(await canvas.findByRole('group', { name: '회의록 백업' }));
-        await expect(backup.getByRole('button', { name: '내보내기' })).toBeEnabled();
-        await expect(backup.getByRole('button', { name: '가져오기' })).toBeEnabled();
+        await expect(backup.getByRole('button', { name: '회의록 백업 내보내기' })).toBeEnabled();
+        await expect(backup.getByRole('button', { name: '회의록 백업 가져오기' })).toBeEnabled();
         await expect(await canvas.findByRole('checkbox', { name: '음량 자동 보정' })).toBeChecked();
         await waitFor(() => expect(canvas.getByRole('checkbox', { name: '음량 자동 보정' })).toBeEnabled());
         await expect(canvas.queryByText('음량을 보정하지 않고 분석합니다.')).not.toBeInTheDocument();
         await expect(await canvas.findByRole('radio', { name: 'gemma4:e2b 요약 모델로 선택' })).toBeChecked();
         await expect(canvas.getByRole('button', { name: 'gemma4:e2b 삭제 옵션' })).toBeDisabled();
+    },
+};
+export const SlowSelection: Story = {
+    name: '모델 선택 저장 중 닫기와 다시 열기',
+    parameters: { settingsScenario: 'slow-selection' },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        const choice = () => canvas.getByRole('radio', { name: 'gemma4:e4b 요약 모델로 선택' });
+        await waitFor(() => expect(choice()).toBeEnabled());
+        await userEvent.click(choice());
+        await userEvent.click(canvas.getByRole('button', { name: '설정 닫기' }));
+        await userEvent.click(canvas.getByRole('button', { name: '설정 열기' }));
+        await waitFor(() => {
+            expect(choice()).toBeEnabled();
+            expect(choice()).toBeChecked();
+        }, { timeout: 5000 });
     },
 };
 const showModelSearch = (query: string, message: string): NonNullable<Story['play']> => async ({ canvasElement }) => {
@@ -114,7 +130,16 @@ export const Paused: Story = {
 };
 export const Failed: Story = { name: '실패 · 복구 안내', parameters: { settingsScenario: 'failed' } };
 export const RuntimeMissing: Story = { name: '실행 도구 준비 필요', parameters: { settingsScenario: 'runtime-missing' } };
-export const Loading: Story = { name: '상태 확인 중 · 모델 목록 자리 유지', parameters: { settingsScenario: 'loading' } };
+export const Loading: Story = {
+    name: '상태 확인 중 · 요약 모델 먼저 표시',
+    parameters: { settingsScenario: 'loading' },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(await canvas.findByRole('status', { name: '요약 모델 확인 중' })).toBeVisible();
+        await expect(canvas.getByText('gemma4:e2b')).toBeVisible();
+        await expect(canvas.getByRole('radio', { name: 'gemma4:e2b 요약 모델로 선택' })).toBeDisabled();
+    },
+};
 export const Paginated: Story = { name: '모델 여러 개 · 페이지 전환', parameters: { settingsScenario: 'many-models' } };
 export const NormalizationOff: Story = {
     name: '음량 보정 끄기 · 인접 안내',

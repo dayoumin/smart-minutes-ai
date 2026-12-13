@@ -143,6 +143,9 @@ export function createModelAvailabilityObserver() {
     let baseline: ModelsPayload | null = null;
     let readFailed = false;
     return {
+        summaryOptions() {
+            return baseline?.models.find(model => model.key === 'llm')?.install_options;
+        },
         seed(payload: ModelsPayload) {
             if (!baseline && payload.models.length > 0) baseline = payload;
         },

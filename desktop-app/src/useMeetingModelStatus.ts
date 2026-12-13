@@ -77,6 +77,7 @@ export function useMeetingModelStatus(
         initialModelStatusPending,
         recheckDiarizationModel,
         summaryModelReady: summary ? Boolean(summary.summary_ready) : null,
+        summaryModelReason: summary?.summary_reason,
         summaryModelMessage: summary?.summary_message || '',
         summaryRuntimeCanAutoStart: Boolean(summary && !summary.summary_ready && (
             summary.summary_reason === 'runtime_preparing' || (

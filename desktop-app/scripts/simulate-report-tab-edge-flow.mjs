@@ -146,6 +146,7 @@ const installRoutes = async (page) => {
     body: JSON.stringify({
       ready: true,
       summary_ready: summaryReady,
+      summary_reason: summaryReady ? undefined : 'model_missing',
       summary_status: summaryReady ? 'ready' : 'skipped',
       summary_message: summaryReady ? '' : '요약 모델이 준비되지 않아 대화록만 생성했습니다. 요약을 사용하려면 모델 상태를 확인해 주세요.',
       models: [
@@ -379,9 +380,12 @@ const run = async () => {
     await page.getByRole('tab', { name: '보고서', exact: true }).click();
 
     const reportButton = page.getByRole('button', { name: /^회의록 보고서 (?:다시 )?생성$/ });
-    await page.getByText('요약 모델이 준비되지 않아 대화록만 생성했습니다. 요약을 사용하려면 모델 상태를 확인해 주세요.', { exact: true }).waitFor({ timeout: 10000 });
-    assert.equal(await reportButton.isDisabled(), true);
-    await page.locator('#meeting-detail-panel-report .detail-report-status').getByRole('button', { name: '모델 준비' }).click();
+    await page.getByText('요약 모델을 받아 주세요. ‘생성’을 누르면 설정이 열립니다.', { exact: true }).waitFor({ timeout: 10000 });
+    assert.equal(await reportButton.isEnabled(), true);
+    assert.equal(await page.locator('#meeting-detail-panel-report .detail-report-status button').count(), 0);
+    await reportButton.click();
+    await page.locator('#settings-summary-models:focus').waitFor({ timeout: 10000 });
+    assert.equal(reportAttemptCount, 0);
     await page.getByRole('dialog', { name: '설정' }).getByRole('heading', { name: '요약 모델', exact: true }).waitFor();
 
     summaryReady = true;
@@ -397,7 +401,7 @@ const run = async () => {
     // One sentence in the report line, not a second copy in a banner above the meeting (DT-8).
     assert.equal(await page.locator('.meeting-detail-shell > .status-banner').count(), 0, 'generation failures stay in the report line');
     assert.equal(
-      await page.locator('.detail-report-status').getByRole('button', { name: '모델 준비', exact: true }).count(),
+      await page.locator('.detail-report-status').getByRole('button', { name: '모델 설정', exact: true }).count(),
       0,
       'a generic failure should not point at model setup',
     );
@@ -459,9 +463,9 @@ const run = async () => {
       ).count(),
       0,
     );
-    // The model-setup failure keeps its own sentence and 모델 준비 in the report line (DT-8).
+    // Only a confirmed model failure needs a separate shortcut while retry remains available.
     const modelSetupError = page.locator('.detail-report-status').filter({ hasText: '사용할 요약 모델을 찾지 못했습니다.' });
-    await modelSetupError.getByRole('button', { name: '모델 준비', exact: true }).waitFor({ timeout: 10000 });
+    await modelSetupError.getByRole('button', { name: '모델 설정', exact: true }).waitFor({ timeout: 10000 });
     record = await readMeeting(page);
     assert.equal(record.generationStatus.meetingReport, 'failed');
     assert.equal(record.selectedReportTemplateId, 'custom-report-edge');

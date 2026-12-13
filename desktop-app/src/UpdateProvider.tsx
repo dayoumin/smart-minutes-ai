@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, ChevronRight, Download, Loader2, RefreshCw, X, XCircle } from 'lucide-react';
-import { AppToast, Button, IconButton, ProgressBar, StatusBanner, getAppToastHost, type AppToastMessage } from './components/common';
+import { UpdateSummary } from './UpdateSummary';
+import { AppToast, Button, TooltipIconButton, ProgressBar, StatusBanner, getAppToastHost, type AppToastMessage } from './components/common';
 import { UpdateContext, type SetupProgress, type UpdateControls } from './UpdateContext';
 import type { WriterStatusAction, WriterStatusRow } from './writerStatusRow';
 import { useLocalEngineConnection } from './LocalEngineConnectionContext';
@@ -140,6 +141,23 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
     const downloadRequestRef = useRef<AbortController | null>(null);
     const guideEpochRef = useRef(0);
     const dialogRef = useRef<HTMLDivElement>(null);
+    const guideBodyRef = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        const body = guideBodyRef.current;
+        if (!body || !open || purpose !== 'update') return;
+        const sync = () => {
+            if (body.scrollHeight > body.clientHeight) body.tabIndex = 0;
+            else body.removeAttribute('tabindex');
+        };
+        sync();
+        const observer = new ResizeObserver(sync);
+        observer.observe(body);
+        if (body.firstElementChild) observer.observe(body.firstElementChild);
+        return () => {
+            observer.disconnect();
+            body.removeAttribute('tabindex');
+        };
+    }, [open, purpose]);
     const openerRef = useRef<HTMLElement | null>(null);
     const openerScopeRef = useRef<Element | null>(null);
     const requestRef = useRef<AbortController | null>(null);
@@ -260,7 +278,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
     const [settingsOpen, setSettingsOpen] = useState(false);
     useEffect(() => {
         if (!toast) return undefined;
-        const check = () => setSettingsOpen(Boolean(document.getElementById('settings-dialog-title')));
+        const check = () => setSettingsOpen(Boolean(document.querySelector('#settings-dialog-title, #meeting-cleanup-title')));
         check();
         const observer = new MutationObserver(check);
         observer.observe(document.body, { childList: true, subtree: true });
@@ -312,7 +330,10 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
 
     const setupConnected = Boolean(setup && setup.stage !== 'connection');
     const updateFinished = !desktop && purpose === 'update' && !available && Boolean(lastUpdate && lastUpdate.to === snapshot.engineVersion);
-    const showFileDownload = !(firstInstallDetected || (firstEngineInstall && setupConnected)) && !updateFinished;
+    // A required API upgrade does not make a stale published package safe to install.
+    const noNewerPackage = engineUpdateRequired && Boolean(snapshot.engineVersion && latestRelease
+        && !isNewerEngineVersion(latestRelease.version, snapshot.engineVersion));
+    const showFileDownload = purpose === 'install' ? !(firstInstallDetected || (firstEngineInstall && setupConnected)) : available && !noNewerPackage;
     const installerUrl = latestRelease?.downloadUrl
         ?? getDistributionUrl(import.meta.env.VITE_LOCAL_ENGINE_INSTALLER_URL);
     const engineUpdateUrl = latestRelease?.downloadUrl
@@ -413,7 +434,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
                 setUpdateInstall({ from: snapshot.engineVersion, at: Date.now() });
             }
             setMessage(desktop
-                ? '다운로드를 요청했습니다. 아래 순서로 적용해 주세요.'
+                ? '다운로드한 패키지를 안내에 따라 적용해 주세요.'
                 : firstEngineInstall ? ''
                     : '다운로드를 요청했습니다. 받은 설치 파일을 실행해 주세요.');
         } catch {
@@ -493,6 +514,11 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
     const controls = useMemo(() => ({ available, openGuide, guideOpen: open, setupGuideOpen: guideShowsSetup, updateInstalling: Boolean(updateInstall), reportSetup }),
         [available, guideShowsSetup, open, openGuide, reportSetup, updateInstall]);
     const title = desktop ? '데스크톱 앱 업데이트' : purpose === 'install' ? '연결 프로그램 설치' : `${LOCAL_ENGINE_NAME} 업데이트`;
+    const summaryState = checking || (desktop && !checked) ? 'checking' : engineUpdateRequired ? 'required' : available ? 'available'
+        : updateFinished ? 'finished'
+        : (desktop ? installed && release : snapshot.engineVersion && latestRelease &&
+            (snapshot.engineVersion === latestRelease.version || isNewerEngineVersion(snapshot.engineVersion, latestRelease.version)))
+            ? 'current' : 'unknown';
     const downloadButton = showFileDownload && <Button variant={downloadStarted ? 'outline' : 'primary'} disabled={blocked || !downloadUrl || checking || activityChecking || requestingDownload
         || (!firstEngineInstall && !activity.verified && !manuallyChecked)} onClick={() => void download()}>
         <Download size={15} />{requestingDownload ? '확인 중' : downloadStarted ? '다시 받기' : desktop ? '업데이트 받기' : '설치 파일 받기'}
@@ -505,15 +531,19 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
         {open && createPortal(<div className="local-engine-pairing-backdrop" onMouseDown={event => {
             if (event.target === event.currentTarget) close();
         }}>
-            <div ref={dialogRef} className={showModelSetup ? "local-engine-pairing-dialog max-h-[85vh] max-w-xl overflow-y-auto" : "local-engine-pairing-dialog max-h-[85vh] overflow-y-auto"} role="dialog" aria-modal="true"
+            <div ref={dialogRef} className={`local-engine-pairing-dialog max-h-[85vh] ${purpose === 'update' ? 'flex flex-col' : showModelSetup ? 'max-w-xl overflow-y-auto' : 'overflow-y-auto'}`} role="dialog" aria-modal="true"
                 aria-labelledby="update-guide-title" aria-describedby={firstEngineInstall ? undefined : 'update-guide-description'} tabIndex={-1}>
-                <div className="local-engine-pairing-header">
+                <div className="local-engine-pairing-header shrink-0 items-center">
                     <h3 id="update-guide-title">{title}</h3>
-                    <IconButton aria-label={purpose === 'install' ? '설치 안내 닫기' : '업데이트 안내 닫기'} icon={<X size={18} />} onClick={close} />
+                    <TooltipIconButton variant="ghost" tooltip="닫기" allowEscapeThrough aria-label={purpose === 'install' ? '설치 안내 닫기' : '업데이트 안내 닫기'} icon={<X size={18} aria-hidden="true" />} onClick={close} />
                 </div>
-                <div className="mt-4 space-y-3 text-sm leading-6">
-                    {!firstEngineInstall && <p id="update-guide-description">{desktop ? '받은 업데이트 패키지는 직접 적용해 주세요.'
-                        : '기존 회의록·설정·모델은 유지됩니다.'}</p>}
+                <div ref={guideBodyRef} className={`mt-3 text-sm leading-6 ${purpose === 'update' ? 'min-h-0 overflow-y-auto custom-scrollbar' : ''}`}>
+                <div className="space-y-3">
+                    {purpose === 'update' && <UpdateSummary state={summaryState} desktop={desktop}
+                        installed={desktop ? (installed ? new Date(installed.generatedAt).toLocaleString('ko-KR') : undefined) : snapshot.engineVersion}
+                        latest={desktop ? (release ? new Date(release.generatedAt).toLocaleString('ko-KR') : undefined) : showEngineVersions ? latestRelease.version : undefined} />}
+                    {purpose === 'install' && !firstEngineInstall && <p id="update-guide-description">기존 회의록·설정·모델은 유지됩니다.</p>}
+                    {purpose === 'update' && noNewerPackage && <p>설치된 버전보다 새로운 파일이 없습니다. 관리자에게 문의해 주세요.</p>}
                     {firstEngineInstall && <>
                         {downloadInFirstStep ? <>
                             <ol className="flex flex-wrap items-center gap-2 border-b border-border pb-3 text-muted-foreground" aria-label="처음 준비 단계">
@@ -586,30 +616,17 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
                         </section>}
                         <p role="status" aria-atomic="true" className="sr-only">{setupLiveText}</p>
                     </>}
-                    {desktop ? <>
-                        {available && installed && release ? <p>설치본: {new Date(installed.generatedAt).toLocaleString('ko-KR')}<br />새 버전: {new Date(release.generatedAt).toLocaleString('ko-KR')}</p>
-                            : <p>{checking ? '새 버전을 확인하고 있습니다.' : !installed && checked
-                                ? '이 실행 파일의 빌드 정보를 확인할 수 없습니다. 자동으로 업데이트 파일을 선택하지 않습니다.'
-                                : !release && checked ? '지금은 공개된 업데이트 정보를 확인할 수 없습니다. 현재 앱은 계속 사용할 수 있습니다.'
-                                : '새로 받을 업데이트가 없습니다.'}</p>}
+                    {desktop && available && <>
                         <ol className="list-decimal space-y-1 pl-5">
                             <li>업데이트 패키지(ZIP)를 받고 별도 폴더에 압축을 풉니다.</li>
                             <li>작업을 저장하고 이 PC의 모든 LMO 회의록 창을 종료합니다.</li>
                             <li>패키지의 안내에 따라 기존 설치 폴더에 적용한 뒤 다시 실행합니다.</li>
                         </ol>
-                        <p>기존 회의록·설정·모델을 유지하는 업데이트 패키지를 사용합니다. 다른 PC에서 처음 시작할 때는 신규 설치 패키지가 필요합니다.</p>
-                    </> : !firstEngineInstall && <>
-                        {purpose === 'update' && <p>{engineUpdateRequired
-                            ? '새 분석을 시작하려면 업데이트가 필요합니다.'
-                            : available ? '새 버전이 있습니다. 현재 작업을 마친 뒤 업데이트할 수 있습니다.'
-                            : updateFinished && lastUpdate
-                                ? `업데이트가 끝났습니다 (${shortVersions(lastUpdate.from, lastUpdate.to)}). 이 창을 닫아도 됩니다.`
-                            : '새 업데이트가 확인되지 않았습니다. 웹 화면은 작업을 마친 뒤 직접 새로고침하면 최신 버전으로 열립니다.'}</p>}
-                        {showEngineVersions && <p>설치 버전 {snapshot.engineVersion} → 새 버전 {latestRelease.version}</p>}
+                    </>}
+                    {!desktop && !firstEngineInstall && showFileDownload && <>
                         <ol className="list-decimal space-y-1 pl-5">
-                            <li>작업을 저장하고 이 PC의 모든 {LOCAL_ENGINE_NAME} 창을 종료한 뒤 설치 파일을 실행합니다.</li>
-                            {/* The installer starts the engine itself; the page reconnects on its own. */}
-                            <li>설치가 끝나면 자동으로 다시 연결합니다. 웹 페이지는 닫지 않아도 됩니다.</li>
+                            <li>작업을 저장하고 이 PC의 모든 {LOCAL_ENGINE_NAME} 창을 닫습니다.</li>
+                            <li>설치 파일을 실행합니다. 설치 후 자동으로 다시 연결됩니다.</li>
                         </ol>
                         <details>
                             <summary>Windows 보안 경고</summary>
@@ -630,14 +647,15 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
                     </StatusBanner>}
                     {/* In the checklist the ticked first step says the same once the engine is connected. */}
                     {message && !(firstEngineInstall && setupConnected) && !updateFinished && <p role="status">{message}</p>}
-                    {!showModelSetup && !downloadUrl && !checking && <p>받을 파일이 확인되면 다운로드 버튼이 활성화됩니다.</p>}
+                    {showFileDownload && !showModelSetup && !downloadUrl && !checking && <p>받을 파일이 확인되면 다운로드 버튼이 활성화됩니다.</p>}
                     {!showModelSetup && !downloadInFirstStep && downloadNotice}
                 </div>
-                {!showModelSetup && !downloadInFirstStep && <div className="local-engine-pairing-actions flex-wrap">
+                </div>
+                {!showModelSetup && !downloadInFirstStep && (showFileDownload || desktop) && <div className="local-engine-pairing-actions shrink-0 flex-wrap">
                     {desktop && <Button variant="ghost" disabled={checking} onClick={() => void checkDesktop(true)}><RefreshCw size={15} />다시 확인</Button>}
                     {/* The downloaded file is the next step outside the first-install checklist. */}
                     <Button variant={!firstEngineInstall && downloadStarted ? 'primary' : 'outline'} onClick={close}>
-                        {(firstEngineInstall ? downloadDone : downloadStarted) ? '닫기' : '나중에'}
+                        {!showFileDownload || (firstEngineInstall ? downloadDone : downloadStarted) ? '닫기' : '나중에'}
                     </Button>
                     {downloadButton}
                 </div>}

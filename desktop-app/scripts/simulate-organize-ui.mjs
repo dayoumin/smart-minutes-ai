@@ -123,7 +123,12 @@ const run = async (browser, width) => {
     generationStatus: { summary: 'completed', topicSections: 'completed', speakerContextSummaries: 'not_started' },
   });
   const speakerExisting = meeting('speaker-existing', {
-    summary: '조사 일정을 확인했습니다.', topicSections: topicOnly.topicSections,
+    summary: '조사 일정을 확인했습니다.',
+    // A specific topic filter is available when there are more than three topics.
+    topicSections: [...topicOnly.topicSections,
+      { topic: '예산 검토', summary: '예산을 논의했습니다.', actions: ['견적서 취합'] },
+      { topic: '현장 준비', summary: '장비를 점검합니다.' },
+      { topic: '일정 공유', summary: '작업반에 자료를 전달합니다.' }],
     speakerContextSummaries: [{ speaker: 'SPEAKER_00', display_name: '김연구', summary: '기존 참석자별 설명입니다.', key_points: ['기존 핵심 발언'] }],
     generationStatus: { summary: 'completed', topicSections: 'completed', speakerContextSummaries: 'completed' },
   });
@@ -163,7 +168,7 @@ const run = async (browser, width) => {
 
   try {
     await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    await page.locator('.barorok-navigation').waitFor();
+    await page.locator('.barorok-navigation').waitFor({ timeout: 60000 });
     await putMeetings(page, [fresh, existing, refresh, failure, topicOnly, legacySpeaker, topicNew, speakerNew, speakerExisting, skipped, disconnected]);
     await openOrganize(page, skipped);
     assert.equal(await page.getByRole('button', { name: /^정리 저장/ }).count(), 0);
@@ -202,9 +207,11 @@ const run = async (browser, width) => {
     assert.equal(await panel.getByText('정리를 실행해 주세요.', { exact: false }).count(), 0, 'preparation must not also look like an untouched first run');
     assert.deepEqual(await anchors(page), before, 'preparation keeps tab and toolbar anchors stable');
     assert.equal(await runButton.isEnabled(), true, 'manual retry remains available');
+    assert.equal(await runButton.locator('svg.lucide-play').count(), 1);
     await screenshot(page, width, 'preparing');
     await runButton.click();
     await status.getByText('전체 요약을 정리하는 중입니다.').waitFor();
+    assert.equal(await panel.getByRole('button', { name: '전체 요약 정리 중' }).locator('svg.animate-spin').count(), 1);
     await selectOrganizeView(page, 'speakers');
     finishSummary();
     await page.getByText('전체 요약을 정리했습니다.', { exact: true }).waitFor();
@@ -239,6 +246,7 @@ const run = async (browser, width) => {
       }
       const action = panel.getByRole('button', { name: actionName, exact: true });
       assert.equal(await action.isEnabled(), true, `${record.id} satisfies ${actionName} prerequisites`);
+      assert.equal(await action.locator('svg.lucide-play').count(), 1, `${actionName} keeps its run icon`);
       await action.click();
       await status.getByText(preparationMessage, { exact: true }).waitFor();
       assert.match(await status.getAttribute('class'), /detail-report-status-warning/);
@@ -261,6 +269,25 @@ const run = async (browser, width) => {
     await response;
     await status.getByText(preparationMessage, { exact: true }).waitFor({ state: 'hidden' });
     assert.ok(modelReads > readsBefore, 'readiness refresh reached the model-status endpoint');
+
+    await openOrganize(page, speakerExisting);
+    await selectOrganizeView(page, 'topics');
+    await panel.getByRole('button', { name: '조사 일정', exact: true }).click();
+    await panel.getByRole('button', { name: '현재 회의에서 검색' }).click();
+    const query = panel.getByRole('textbox', { name: '현재 회의에서 검색' });
+    await query.fill('견적서');
+    await panel.locator('article mark').filter({ hasText: '견적서' }).waitFor();
+    await query.press('Escape');
+    await query.press('Escape');
+    const confirm = page.getByRole('alertdialog');
+    await panel.getByRole('button', { name: '주제별 정리', exact: true }).click();
+    await confirm.getByText(/기존 참석자별 정리가 삭제됩니다/).waitFor();
+    await page.keyboard.press('Escape');
+    await panel.getByRole('textbox', { name: '추가로 정리할 주제 제목' }).fill('예산 검토');
+    await panel.getByRole('button', { name: '주제 추가 정리' }).click();
+    await confirm.getByText(/같은 제목의 주제/).waitFor();
+    await page.keyboard.press('Escape');
+    assert.deepEqual((await readMeeting(page, speakerExisting.id)).speakerContextSummaries, speakerExisting.speakerContextSummaries);
 
     await openOrganize(page, failure);
     await runButton.click();

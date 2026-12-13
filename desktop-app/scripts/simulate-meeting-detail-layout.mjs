@@ -127,10 +127,20 @@ const baseMeeting = {
 const topicMeeting = {
   ...baseMeeting,
   id: 'layout-topic-meeting',
-  title: '주제 칩 이동 확인',
+  title: '논의 내용 펼치기 확인',
+  actions: [
+    '김연구 수락 · “결과가 나오면 자료 공유를 부탁드립니다.”',
+    '김연구 씨는 금요일까지 어린이실 안내문을 작성해 주세요.',
+    '박조사: 목요일까지 열람실 안내문 작성',
+    '김연구: 다음 주 금요일까지 안내문 작성',
+    '김연구: 금요일까지 박조사가 안내문 작성',
+    '김연구: 토요일까지는 안내문 작성',
+    '담당자: 금요일까지 안내문 작성',
+    '김연구: 결과가 나오면 운영팀에 공유',
+  ],
   topics: ['어획량 감소', '장비 교정', '어획량 감소와 수온', '음향 장비 교정'],
   topicSections: [
-    { topic: '어획량 감소와 수온', summary: '수온 상승으로 어군이 북상했다.' },
+    { topic: '어획량 감소와 수온', summary: '수온 상승으로 어군이 북상했다.', evidence: ['3분기 자원조사 결과를 정리하겠습니다.'] },
     { topic: '음향 장비 교정', summary: '10월 말까지 교정을 마친다.' },
   ],
 };
@@ -161,7 +171,7 @@ const openMeeting = async (page, title) => {
   await page.locator('.meeting-detail-shell').getByRole('heading', { name: title }).waitFor({ timeout: 10000 });
 };
 
-const runTopicChipScenario = async (browser, width) => {
+const runTopicDisclosureScenario = async (browser, width) => {
   const context = await browser.newContext({ viewport: { width, height: 720 } });
   const page = await context.newPage();
   await installBaseRoutes(page);
@@ -174,15 +184,47 @@ const runTopicChipScenario = async (browser, width) => {
     await openMeeting(page, topicMeeting.title);
     await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
 
-    const chips = page.locator('.summary-topic-list .topic-chip');
-    await chips.first().waitFor({ timeout: 10000 });
-    assert.deepEqual(await chips.allTextContents(), ['어획량 감소와 수온', '음향 장비 교정'], 'summary chips should use deduplicated topic section titles');
+    const rows = page.locator('.summary-topic > summary');
+    await rows.first().waitFor({ timeout: 10000 });
+    assert.deepEqual(await rows.allTextContents(), ['어획량 감소와 수온', '음향 장비 교정']);
+    const list = page.locator('#organize-mode-panel-summary .meeting-actions').first();
+    const action = list.locator('.summary-action > summary').filter({ hasText: '결과가 나오면 자료 공유' });
+    assert.deepEqual(await list.locator('.action-owner').allTextContents(), ['김연구', '김연구', '박조사']);
+    assert.deepEqual(await list.locator('.action-due').allTextContents(), ['금요일까지', '목요일까지']);
+    assert.deepEqual(await list.locator('.meeting-action-text').allTextContents(), topicMeeting.actions.slice(3));
+    assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    assert.equal(await action.textContent(), '김연구 · 결과가 나오면 자료 공유');
+    await action.press('Enter');
+    await page.locator('.summary-action[open] blockquote').waitFor();
+    await action.press('Space');
+    await page.getByRole('button', { name: '현재 회의에서 검색', exact: true }).click();
+    const query = page.getByRole('textbox', { name: '현재 회의에서 검색', exact: true });
+    await query.fill('어린이실 안내문 작성');
+    await list.locator('.action-task mark').waitFor();
+    await query.fill('씨는 금요일');
+    await list.locator('.summary-action[open] blockquote mark').waitFor();
+    await query.fill('김연구 · 결과가 나오면 자료 공유');
+    await action.waitFor({ timeout: 5000 });
+    await query.fill('부탁드립니다');
+    await page.locator('.summary-action[open] blockquote').waitFor({ timeout: 5000 });
+    await query.fill('자원조사');
+    await page.locator('.summary-topic[open] .topic-evidence[open] blockquote').waitFor({ timeout: 5000 });
+    assert.equal(await rows.count(), 1);
+    await query.fill('');
+    await query.press('Escape');
+    await rows.first().press('Enter');
+    await page.locator('.summary-topic[open] .topic-body').waitFor({ timeout: 5000 });
+    assert.equal(await page.locator('.topic-evidence[open]').count(), 0);
+    await rows.first().press('Space');
+    assert.equal(await page.locator('.summary-topic[open]').count(), 0);
 
-    // Visit the topic sections once so their nodes unmount before the chip is used.
+    // Re-enter the summary after the previous topic headings have unmounted.
     await selectOrganizeView(page, 'topics');
     await page.locator('#organize-mode-panel-topics').waitFor();
     await selectOrganizeView(page, 'summary');
-    await page.locator('.summary-topic-list').getByRole('button', { name: '음향 장비 교정' }).click();
+    await rows.last().click();
+    assert.equal(await page.locator('#organize-view-title').textContent(), '전체 요약');
+    await page.getByRole('button', { name: '주제별 정리에서 열기' }).click();
 
     await page.waitForFunction(() => document.activeElement?.classList.contains('topic-section-heading'));
     assert.equal(await page.locator('#organize-view-title').textContent(), '주제별 정리');
@@ -200,7 +242,7 @@ const runTopicChipScenario = async (browser, width) => {
       const nav = document.querySelector('.detail-main-nav')?.getBoundingClientRect();
       return heading && nav && heading.top >= nav.bottom + 8 && heading.bottom <= innerHeight;
     });
-    console.log(`ok - summary topic chip opens a long topic below the sticky navigation (${width}px)`);
+    console.log(`ok - inline topics, evidence search, keyboard and focused view (${width}px)`);
   } finally {
     await context.close();
   }
@@ -905,6 +947,7 @@ const runProductionDetailScenario = async (browser, width) => {
       assert.equal(await page.getByRole('button', { name: '전체 요약 다시 정리', exact: true }).isEnabled(), true, 'managed auto-start must allow summary without visiting settings');
       assert.equal(await page.getByText('모델 필요', { exact: true }).count(), 0, 'a stopped managed runtime must not be presented as a missing model');
       await page.getByRole('tab', { name: '대화록', exact: true }).click();
+      await page.getByRole('button', { name: '현재 회의에서 검색', exact: true }).click();
       await page.getByRole('textbox', { name: '현재 회의에서 검색', exact: true }).fill('no-matching-speech');
       await page.getByText('검색과 일치하는 대화록이 없습니다. 검색어를 바꾸거나 지워 주세요.', { exact: true }).waitFor();
     }
@@ -913,10 +956,12 @@ const runProductionDetailScenario = async (browser, width) => {
 };
 
 const server = await startServer();
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || undefined });
 try {
   if (process.argv.includes('production')) {
     for (const width of [1440, 1024, 860]) await runProductionDetailScenario(browser, width);
+  } else if (process.argv.includes('topics')) {
+    for (const width of [1280, 760]) await runTopicDisclosureScenario(browser, width);
   } else if (process.argv.includes('columns')) {
     for (const size of [{ width: 1280, height: 720 }, { width: 1440, height: 900 }]) await runColumnsScenario(browser, size);
   } else if (process.argv.includes('meta')) {
@@ -929,7 +974,7 @@ try {
   } else if (process.argv.includes('review')) {
     for (const width of [1280, 760]) await runTranscriptReviewScenario(browser, width);
   } else {
-  for (const width of [1280, 760]) await runTopicChipScenario(browser, width);
+  for (const width of [1280, 760]) await runTopicDisclosureScenario(browser, width);
   await runNarrowMetaScenario(browser);
   await runTranscriptRowScenario(browser);
   await runAudioRowScenario(browser);

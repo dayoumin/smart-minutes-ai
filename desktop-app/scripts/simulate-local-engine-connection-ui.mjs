@@ -815,7 +815,7 @@ const verifyPermissionPromptWaitsForUser = async browser => {
       pairing_available: true, pairing_mode: 'browser-connection', update_required: false });
     if (path === '/api/pair/start') return json({ mode: 'browser-connection', pairing_id: 'permission-prompt-challenge', expires_in_seconds: 120 });
     if (path === '/api/pair/complete' || path === '/api/pair/restore') return json(grant);
-    if (path === '/api/models/status') return json({ ready: true, models: [], errors: [] });
+    if (path === '/api/models/status') return json({ ready: true, models: [{ key: 'stt_faster_whisper', installed: true, required: true }], errors: [] });
     if (path === '/api/health') return json({ ok: true });
     if (path === '/api/settings') return json({});
     if (path === '/api/analyze/draft-statuses') return json({ drafts: [] });
@@ -1504,7 +1504,7 @@ const run = async () => {
     await page.route('**/api/models/status', route => route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ ready: true, models: [], errors: [] }),
+      body: JSON.stringify({ ready: true, models: [{ key: 'stt_faster_whisper', installed: true, required: true }], errors: [] }),
     }));
 
     await page.goto(APP_URL, { waitUntil: 'networkidle', timeout: PAGE_GOTO_TIMEOUT_MS });
@@ -1594,7 +1594,7 @@ const run = async () => {
     probeMode = 'reachable';
     await rail.getByRole('button', { name: '연결 문제 해결', exact: true }).click();
     const recoverySettings = page.getByRole('dialog', { name: '설정', exact: true });
-    await recoverySettings.locator('#settings-troubleshooting').getByRole('button', { name: '다시 확인', exact: true }).click();
+    await recoverySettings.locator('#settings-troubleshooting').getByRole('button', { name: '연결 다시 확인', exact: true }).click();
     await recoverySettings.getByRole('button', { name: '연결 시작', exact: true }).waitFor();
     await recoverySettings.getByRole('button', { name: '설정 닫기', exact: true }).click();
     await status.getByText('이 브라우저를 연결해 주세요').waitFor({ state: 'visible' });

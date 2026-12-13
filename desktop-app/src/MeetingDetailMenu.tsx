@@ -39,7 +39,9 @@ export function MeetingDetailMenu<T extends string>({ id, label, choices, value,
     const menu = useRef<HTMLDivElement>(null);
     const firstFocus = useRef<'current' | 'last' | 'manage'>('current');
     const expanded = page !== null && !disabled;
-    const currentLabel = choices.find(choice => choice.value === value)?.label ?? label;
+    const managementOnly = management && choices.length === 1;
+    const rootPage = managementOnly ? 'management' : 'choices';
+    const currentLabel = managementOnly ? '양식 관리' : choices.find(choice => choice.value === value)?.label ?? label;
     const availableItems = () => Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
 
     const dismiss = (returnFocus = false) => {
@@ -116,26 +118,27 @@ export function MeetingDetailMenu<T extends string>({ id, label, choices, value,
                 disabled={disabled}
                 onClick={() => {
                     firstFocus.current = 'current';
-                    setPage(current => current ? null : 'choices');
+                    setPage(current => current ? null : rootPage);
                 }} onKeyDown={event => {
                     if (expanded || !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
                     event.preventDefault();
                     firstFocus.current = event.key === 'ArrowUp' ? 'last' : 'current';
-                    setPage('choices');
+                    setPage(rootPage);
                 }}>
+                {managementOnly && <Settings2 size={15} aria-hidden="true" />}
                 <span className="truncate">{currentLabel}</span>
-                <ChevronDown size={15} aria-hidden="true" className="shrink-0" />
+                {!managementOnly && <ChevronDown size={15} aria-hidden="true" className="shrink-0" />}
             </Button>
             {expanded && (
                 <div ref={menu} id={`${id}-menu`} className="detail-context-menu detail-choice-options" role="menu"
                     aria-label={page === 'management' ? '양식 관리' : label} onKeyDown={handleMenuKeys}>
                     {page === 'management' && management ? (
                         <>
-                            <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
+                            {!managementOnly && <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
                                 firstFocus.current = 'manage';
                                 setPage('choices');
-                            }}><ChevronLeft size={15} aria-hidden="true" /> 양식 목록</button>
-                            <div className="detail-choice-divider" role="separator" />
+                            }}><ChevronLeft size={15} aria-hidden="true" /> 양식 목록</button>}
+                            {!managementOnly && <div className="detail-choice-divider" role="separator" />}
                             {management.actions.map((action, index) => (
                                 <button key={action.label} type="button" role="menuitem" tabIndex={-1}
                                     data-menu-first-action={index === 0 ? '' : undefined} disabled={action.disabled}

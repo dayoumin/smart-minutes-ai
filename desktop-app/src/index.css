@@ -430,6 +430,19 @@
 
   .btn-ghost:hover { background-color: var(--surface-action-hover-bg); }
 
+  .btn.btn-run {
+    @apply border font-medium shadow-none;
+    background-color: color-mix(in srgb, var(--brand-primary-soft) 65%, var(--bg-page));
+    color: color-mix(in srgb, var(--brand-primary) 85%, var(--text-default));
+    border-color: color-mix(in srgb, var(--brand-primary) 24%, transparent);
+  }
+
+  .btn.btn-run:hover:not(:disabled):not([aria-disabled="true"]) {
+    color: color-mix(in srgb, var(--brand-primary) 80%, var(--text-default));
+    background-color: var(--brand-primary-soft);
+    border-color: var(--brand-primary);
+  }
+
   /* Disabled but still focusable (aria-disabled), so pressing it can point to the reason. */
   .btn[aria-disabled="true"],
   .btn[aria-disabled="true"]:hover {
@@ -474,7 +487,8 @@
     --settings-column-gap: 32px;
     --settings-content-inset: 20px;
     --settings-field-width: 16rem;
-    height: 700px;
+    --settings-height: 700px;
+    height: var(--settings-height);
     max-width: calc(48rem + 3rem + 2px);
     max-height: min(760px, calc(100vh - var(--settings-top-inset) - 16px));
     max-height: min(760px, calc(100dvh - var(--settings-top-inset) - 16px));
@@ -489,11 +503,21 @@
     scrollbar-gutter: stable;
   }
 
+  /* Keep the top anchor and scroll cap. A short catalog needs neither a
+     second row nor paging, but extra speech models may still need the room. */
+  .settings-dialog:has(.settings-summary-model-list[data-model-capacity="2"]) {
+    height: auto;
+    min-height: min(calc(var(--settings-height) - 100px), calc(100dvh - var(--settings-top-inset) - 16px));
+    max-height: min(var(--settings-height), calc(100dvh - var(--settings-top-inset) - 16px));
+  }
+  .settings-dialog:has(.settings-summary-model-list[data-model-capacity="2"]) .settings-content { flex-basis: auto; }
+
   .settings-page {
     @apply mx-auto flex w-full max-w-3xl flex-col gap-3;
   }
 
   #settings-general-panel, .meeting-cleanup { gap: 20px; }
+  #settings-general-panel:has(#settings-troubleshooting) { gap: 12px; }
   .settings-search-overlay {
     position: absolute;
     inset: 0;
@@ -595,6 +619,7 @@
 
   .settings-group-heading { display: flex; align-items: center; gap: 6px; }
   .settings-storage .settings-group-heading { margin-bottom: 3px; }
+  .settings-checking { @apply ml-1 inline-flex items-center gap-1 text-xs text-muted-foreground; }
   .settings-summary-model-list { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--settings-column-gap); margin-inline: calc(-1 * var(--settings-content-inset)); min-height: var(--settings-model-row-height); align-content: start; }
   .settings-summary-model-list[data-model-capacity="4"] { min-height: calc(2 * var(--settings-model-row-height)); }
   .settings-summary-model-list > .settings-model-row { min-width: 0; min-height: var(--settings-model-row-height); padding: 8px var(--settings-content-inset); border: 0; }
@@ -642,21 +667,17 @@
   #settings-additional-models { margin-top: 8px; }
   .settings-summary-panel {
     padding: var(--summary-padding) var(--settings-content-inset);
+    padding-bottom: calc(var(--summary-padding) - 4px);
     --summary-padding: 16px;
-    --summary-rows: 2;
     --settings-model-row-height: 68px;
-    /* Border, padding, search, gap, model rows and connection/pagination controls. */
-    min-height: calc(2px + 2 * var(--summary-padding) + 36px + 8px + var(--summary-rows) * var(--settings-model-row-height) + 32px);
   }
-  .settings-model-skeleton { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--settings-column-gap); grid-auto-rows: var(--settings-model-row-height); }
-  .settings-model-skeleton span { margin-top: 16px; width: 45%; height: 14px; border-radius: var(--radius-control); background: var(--border-default); }
-  #settings-additional-models > .settings-model-note { min-height: 68px; }
-  .settings-model-footer { display: flex; align-items: center; gap: 12px; min-height: 32px; }
+  /* Share the heading's surrounding gaps with its action without moving the list. */
+  .settings-summary-heading { min-height: 32px; margin-block: -8px -4px; }
+  .settings-summary-connection { display: flex; align-items: center; margin-left: auto; gap: 8px; min-width: 0; }
+  .settings-model-footer { display: flex; align-items: center; gap: 12px; }
   .settings-model-footer:empty { display: none; }
-  .settings-model-footer > .settings-summary-recovery { flex: 1; margin-top: 0; justify-content: flex-end; }
-  .settings-model-footer > .settings-summary-recovery p { min-width: 0; }
   .settings-model-footer > .settings-model-pagination { flex: 1; }
-  .settings-model-footer > .settings-summary-recovery + .settings-model-pagination { flex: 0 0 auto; }
+  .settings-model-footer > .settings-model-pagination:not(:first-child) { flex: 0 0 auto; }
   .settings-model-pagination { height: 32px; margin-top: 0; display: flex; align-items: center; justify-content: center; gap: 12px; font-size: 12px; color: var(--text-muted); }
   .settings-model-delete-menu { position: fixed; z-index: 80; width: 208px; }
   .settings-model-delete-menu .menu-item { min-height: 36px; font-size: 12px; gap: 8px; }
@@ -730,6 +751,14 @@
   }
 
   /* Target emphasis paints inside the existing box without moving surrounding controls. */
+  .settings-dialog #settings-summary-models:focus-visible {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 4px;
+    border-radius: var(--radius-card);
+    box-shadow: none;
+    animation: none;
+  }
+
   .settings-dialog [data-settings-highlighted="true"] {
     border-radius: var(--radius-card);
     animation: settings-target-highlight 1.8s ease-out both;
@@ -915,8 +944,10 @@
   @media (max-width: 600px) {
     .settings-dialog { --settings-field-width: 100%; --settings-content-inset: 14px; }
     .settings-paired-row > .settings-row { align-items: center; }
-    .settings-summary-model-list, .settings-model-skeleton { grid-template-columns: minmax(0, 1fr); }
-    .settings-summary-panel { --summary-rows: 4; }
+    .settings-summary-model-list { grid-template-columns: minmax(0, 1fr); }
+    .settings-save-state:empty { display: none; }
+    /* Only paged lists need four slots when the last page is short. */
+    #settings-additional-models:has(.settings-model-pagination) .settings-summary-model-list { min-height: calc(4 * var(--settings-model-row-height)); }
     .settings-summary-model-list > .settings-model-row:nth-child(even) { border-left: 0; }
     .settings-paired-row {
       @apply grid-cols-1;
@@ -929,7 +960,7 @@
 
   /* Short windows (860×720) need about 25px more for a full four-model page; trim the vertical gaps only. */
   @media (max-height: 760px) {
-    .settings-dialog { height: 668px; }
+    .settings-dialog { --settings-height: 668px; }
     .settings-content { padding-block: 16px; }
     #settings-general-panel, .meeting-cleanup { gap: 12px; }
     .settings-summary-panel { --summary-padding: 12px; }
@@ -1874,7 +1905,6 @@
 
   .meeting-skeleton-line,
   .meeting-skeleton-pill,
-  .meeting-skeleton-search,
   .meeting-skeleton-row {
     @apply animate-pulse rounded-[var(--radius-card)];
     background: linear-gradient(90deg, var(--color-neutral-100), var(--color-neutral-200), var(--color-neutral-100));
@@ -1883,7 +1913,6 @@
 
   .dark .meeting-skeleton-line,
   .dark .meeting-skeleton-pill,
-  .dark .meeting-skeleton-search,
   .dark .meeting-skeleton-row {
     background: linear-gradient(90deg, var(--color-neutral-800), var(--color-neutral-700), var(--color-neutral-800));
     background-size: 180% 100%;
@@ -1907,10 +1936,6 @@
 
   .meeting-skeleton-pill {
     @apply h-8 w-20 rounded-full;
-  }
-
-  .meeting-skeleton-search {
-    @apply h-10 w-full rounded-full sm:max-w-[15rem];
   }
 
   .meeting-skeleton-actions {
@@ -1942,33 +1967,44 @@
   }
 
   .detail-main-nav {
-    @apply sticky top-0 z-10 flex flex-col gap-2 border-b border-border bg-background;
+    @apply sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-border bg-background;
   }
 
   .detail-main-nav .tab-list {
     @apply shrink-0 whitespace-nowrap border-b-0;
   }
 
-  .detail-main-nav .detail-search-field {
-    @apply mb-2 min-w-0 max-w-none;
-  }
-
-  @container meeting-detail (min-width: 32rem) {
-    .detail-main-nav {
-      @apply flex-row items-end justify-between gap-3;
-    }
-
-    .detail-main-nav .detail-search-field {
-      @apply max-w-[15rem] flex-1;
-    }
+  .detail-search-anchor {
+    @apply relative inline-flex shrink-0;
   }
 
   .detail-search-field {
-    @apply relative w-full lg:max-w-sm;
+    @apply absolute right-0 bottom-full z-10 mb-1 w-52 rounded-[var(--radius-btn)] bg-background;
+    box-shadow: var(--shadow-overlay);
+  }
+
+  /* Use the free space before the first tool. Extra controls keep the popover above it. */
+  @container meeting-detail (min-width: 32rem) and (width < 41rem) {
+    .detail-command-bar-script .detail-search-anchor:first-child .detail-search-field {
+      @apply bottom-0 right-full mb-0 mr-2;
+      width: min(13rem, 100cqi - 23rem);
+      box-shadow: var(--shadow-control);
+    }
+  }
+
+  @container meeting-detail (min-width: 41rem) {
+    .detail-search-anchor:first-child .detail-search-field {
+      @apply bottom-0 right-full mb-0 mr-2;
+      box-shadow: var(--shadow-control);
+    }
+  }
+
+  .detail-search-trigger[aria-expanded="true"] {
+    @apply bg-accent text-primary;
   }
 
   .detail-search-clear {
-    @apply absolute right-2 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-[var(--radius-btn)] text-muted-foreground transition-colors;
+    @apply absolute right-1 top-1/2 h-7 w-7 -translate-y-1/2 text-muted-foreground;
   }
 
   .detail-search-clear:hover {
@@ -2457,7 +2493,7 @@
   }
 
   .writer-start-button {
-    @apply min-w-28 px-5 font-semibold;
+    @apply min-w-28 px-5;
   }
 
   .writer-analysis-blocked-note {
@@ -3331,6 +3367,20 @@
     @apply flex min-w-0 max-w-full flex-wrap items-center gap-2;
   }
 
+  .detail-view-switch {
+    @apply flex max-w-full flex-wrap items-center gap-0.5;
+  }
+
+  .detail-view-switch button {
+    @apply h-9 px-2 text-[13px];
+  }
+
+  .detail-view-switch button[aria-pressed="true"] {
+    color: var(--brand-primary);
+    background: var(--brand-primary-soft);
+    font-weight: 600;
+  }
+
   .detail-output-actions {
     display: flex;
     flex-shrink: 0;
@@ -3621,7 +3671,7 @@
   }
 
   .detail-report-document {
-    @apply grid gap-5;
+    @apply grid min-w-0 gap-4;
   }
 
   .detail-report-meta {
@@ -3633,7 +3683,17 @@
   }
 
   .detail-report-result-section + .detail-report-result-section {
-    @apply border-t border-border pt-5;
+    @apply border-t border-border pt-4;
+  }
+
+  .report-discussion h4 {
+    @apply text-sm font-semibold;
+    color: var(--brand-primary);
+    overflow-wrap: anywhere;
+  }
+
+  .detail-report-result-section > :is(.report-discussion, p) + :is(.report-discussion, p) {
+    @apply mt-3;
   }
 
   .detail-report-result-section .detail-section-heading {
@@ -3842,11 +3902,7 @@
   }
 
   .detail-action-button-primary {
-    @apply h-10 border-primary bg-primary text-primary-foreground shadow-sm hover:text-primary-foreground;
-  }
-
-  .detail-action-button-primary:hover {
-    background-color: var(--brand-primary-hover);
+    @apply h-10;
   }
 
   .detail-help-button {
@@ -4147,7 +4203,120 @@
   }
 
   .summary-topic-list {
-    @apply m-0 flex list-none flex-wrap gap-2 p-0;
+    @apply m-0 list-none p-0;
+  }
+
+  .summary-topic-list > li + li {
+    @apply border-t border-border;
+  }
+
+  .summary-topic {
+    @apply relative;
+  }
+
+  .summary-topic > summary,
+  .summary-topic-text {
+    @apply flex min-h-10 items-center gap-2 py-2 text-sm leading-6;
+    overflow-wrap: anywhere;
+  }
+
+  .summary-topic > summary,
+  .summary-action > summary,
+  .topic-evidence > summary {
+    @apply flex cursor-pointer list-none items-center rounded-md;
+  }
+
+  :is(.summary-topic, .summary-action, .topic-evidence) > summary > svg {
+    @apply shrink-0 text-muted-foreground;
+  }
+
+  :is(.summary-topic, .summary-action, .topic-evidence)[open] > summary > svg {
+    transform: rotate(90deg);
+  }
+
+  :is(.summary-topic, .summary-action, .topic-evidence) > summary:hover,
+  .summary-topic[open] > summary {
+    color: var(--brand-primary);
+  }
+
+  .summary-topic[open] > summary {
+    @apply pr-11 font-semibold;
+  }
+
+  .summary-topic > span {
+    @apply absolute right-0 top-0.5;
+  }
+
+  .topic-body {
+    @apply mt-2 space-y-2;
+    overflow-wrap: anywhere;
+  }
+
+  .summary-topic > .topic-body {
+    @apply mt-0 pb-3 pl-6;
+  }
+
+  .summary-action > summary,
+  .topic-evidence > summary {
+    @apply min-h-8 gap-1;
+  }
+
+  .topic-evidence > summary {
+    @apply w-fit pr-2 text-sm text-muted-foreground;
+  }
+
+  .meeting-actions {
+    @apply m-0 list-none p-0 text-[15px] leading-6;
+    container-type: inline-size;
+    overflow-wrap: anywhere;
+  }
+
+  .meeting-actions > li + li {
+    @apply border-t border-border/70;
+  }
+
+  .meeting-actions .summary-action > summary {
+    @apply min-h-10 gap-3 px-1 py-1.5;
+  }
+
+  .meeting-actions .summary-action > summary:hover {
+    @apply bg-muted/50;
+  }
+
+  .action-owner {
+    @apply w-20 shrink-0 text-sm font-semibold;
+    word-break: keep-all;
+  }
+
+  .action-task {
+    @apply min-w-0 flex-1;
+    word-break: keep-all;
+  }
+
+  .action-due {
+    @apply shrink-0 rounded-md px-2 py-0.5 text-xs font-medium;
+    background: color-mix(in srgb, var(--brand-primary) 8%, transparent);
+    color: var(--brand-primary);
+  }
+
+  .meeting-action-text {
+    @apply py-1;
+    white-space: pre-line;
+  }
+
+  @container (max-width: 25rem) {
+    .meeting-actions .summary-action > summary {
+      @apply grid gap-x-2 gap-y-1;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+    }
+    .action-owner { @apply w-auto; }
+    .action-task { grid-area: 2 / 1 / 3 / -1; }
+    .summary-action > summary > svg { grid-column: 3; }
+  }
+
+  :is(.summary-action, .topic-evidence) blockquote {
+    @apply my-1 ml-1 border-l-2 border-border pl-3 text-sm leading-6 text-muted-foreground;
+    overflow-wrap: anywhere;
   }
 
   .topic-chip {
@@ -4182,12 +4351,6 @@
     background-color: var(--topic-chip-active-bg);
     border-color: var(--topic-chip-active-border);
     color: var(--topic-chip-active-fg);
-  }
-
-  .topic-chip.topic-chip-static {
-    @apply inline-block cursor-default shadow-none;
-    border-color: var(--topic-chip-border);
-    color: var(--topic-chip-fg);
   }
 
   .speaker-turn {

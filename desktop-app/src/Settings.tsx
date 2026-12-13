@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MeetingBackupControls } from './MeetingBackupControls';
 import { MeetingCleanupPanel } from './MeetingCleanupPanel';
-import { Plus, Check, ChevronLeft, ChevronRight, Download, Loader2, Mail, Play, RefreshCw, Square, Trash2, X } from 'lucide-react';
+import { Plus, Check, ChevronLeft, ChevronRight, Download, Loader2, Mail, Minus, Play, RefreshCw, Square, Trash2, X } from 'lucide-react';
 import { AppToast, Button, ProgressBar, StatusBanner, TooltipIconButton } from './components/common';
 import {
     DEFAULT_DOWNLOAD_FORMAT,
@@ -29,11 +29,25 @@ const SETTINGS_FETCH_TIMEOUT_MS = 20_000;
 const SETTINGS_RETRY_BASE_MS = 5000;
 const SETTINGS_RETRY_MAX_MS = 30_000;
 const SETTINGS_NOTICE_AUTO_DISMISS_MS = 7000;
-// A newly opened dialog must not read or overwrite a previous dialog's flush.
-const pendingGeneralSettingsSaves = new Map<string, Promise<void>>();
-const waitForGeneralSettingsSaves = async (base: string): Promise<void> => {
-    while (pendingGeneralSettingsSaves.has(base)) {
-        await pendingGeneralSettingsSaves.get(base);
+// A newly opened dialog must not read ahead of a model choice or a close-time flush.
+const pendingSettingsSaves = new Map<string, Promise<void>>();
+// A dialog reopened before the engine accepts a pull must not restore an idle snapshot.
+const pendingPullStarts = new Map<string, Promise<Response>>();
+const pullStartKey = (base: string, model: string) => JSON.stringify([base, model]);
+const queueSettingsSave = (base: string) => {
+    const previousSave = pendingSettingsSaves.get(base);
+    let resolve!: () => void;
+    const queuedSave = new Promise<void>(done => { resolve = done; });
+    pendingSettingsSaves.set(base, queuedSave);
+    const finishQueuedSave = () => {
+        if (pendingSettingsSaves.get(base) === queuedSave) pendingSettingsSaves.delete(base);
+        resolve();
+    };
+    return { previousSave, queuedSave, finishQueuedSave };
+};
+const waitForSettingsSaves = async (base: string): Promise<void> => {
+    while (pendingSettingsSaves.has(base)) {
+        await pendingSettingsSaves.get(base);
     }
 };
 const OLLAMA_INSTALL_URL = 'https://ollama.com/download/windows';
@@ -179,6 +193,7 @@ const isOllamaMissingPullStatus = (status?: { error?: string; model?: string }):
 
 interface SettingsProps {
     onClose: () => void;
+    initialSummaryOptions?: SummaryModelOption[];
     onModelStatusRead?: (payload: ModelsPayload | null) => void;
     onEngineRestarted?: () => void;
     analysisActive?: boolean;
@@ -322,7 +337,7 @@ const fetchWithTimeout = (url: string, init: RequestInit = {}): Promise<Response
 
 export const Settings: React.FC<SettingsProps> = ({
     onClose, onModelStatusRead, onEngineRestarted = notifyModelAvailabilityUpdated,
-    analysisActive = false, initialTab = 'general', initialSection,
+    analysisActive = false, initialTab = 'general', initialSection, initialSummaryOptions,
 }) => {
     const summaryDownloadRequested = useRef(initialSection === 'summary-model-download');
     const [settings, setSettings] = useState<SettingsPayload | null>(null);
@@ -382,6 +397,7 @@ export const Settings: React.FC<SettingsProps> = ({
     const [menuPosition, setMenuPosition] = useState({ left: 0, top: 0 });
     const customSearchRequestRef = useRef(0);
     const [ollamaPulls, setOllamaPulls] = useState<Record<string, OllamaPullStatus>>({});
+    const [startingPulls, setStartingPulls] = useState<string[]>([]);
     const [ollamaRuntimeDownload, setOllamaRuntimeDownload] = useState<OllamaRuntimeDownloadStatus | null>(null);
     const [modelDownloads, setModelDownloads] = useState<Record<string, ModelDownloadStatus>>({});
     const [deletingOllamaModels, setDeletingOllamaModels] = useState<Record<string, boolean>>({});
@@ -581,7 +597,8 @@ export const Settings: React.FC<SettingsProps> = ({
             ...DEFAULT_SUMMARY_MODEL_OPTIONS,
             ...(settings?.summary?.model_options || []),
             ...(settings?.summary?.user_models || []),
-            ...(summaryModelStatus?.install_options || []),
+            // Only preview names until this opening's settings arrive. Never reuse readiness or selection.
+            ...(summaryModelStatus?.install_options ?? (!settings ? initialSummaryOptions : undefined) ?? []),
         ];
         const configuredOption: SummaryModelOption[] = configuredModel && !baseOptions.some(option => option.model === configuredModel)
             ? [{
@@ -603,7 +620,7 @@ export const Settings: React.FC<SettingsProps> = ({
         });
         // Selection and readiness only change row controls, never catalog order.
         return filtered;
-    }, [settings, summaryModelStatus]);
+    }, [settings, summaryModelStatus, initialSummaryOptions]);
 
     const inventoryConfirmed = Boolean(summaryModelStatus && summaryModelStatus.inventory_checked !== false
         && (summaryModelStatus.inventory_checked === true || summaryModelStatus.installed || summaryModelStatus.installed_models?.length));
@@ -1106,6 +1123,8 @@ export const Settings: React.FC<SettingsProps> = ({
             return;
         }
 
+        if (startingPulls.includes(targetModel)) return;
+        setStartingPulls(current => [...current, targetModel]);
         const finishUpdateActivity = beginSettingsUpdateActivity();
         setErrorMessage('');
         setMessage('');
@@ -1117,11 +1136,15 @@ export const Settings: React.FC<SettingsProps> = ({
             const base = apiBase || await getApiBase();
             if (!isCurrentPullRequest(targetModel, requestId)) return;
             setApiBase(base);
-            const response = await fetchWithTimeout(`${base}/api/models/ollama/pull`, {
+            const key = pullStartKey(base, targetModel);
+            if (pendingPullStarts.has(key)) return;
+            const start = fetchWithTimeout(`${base}/api/models/ollama/pull`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ model: targetModel }),
             });
+            pendingPullStarts.set(key, start);
+            const response = await start.finally(() => pendingPullStarts.delete(key));
             if (!isCurrentPullRequest(targetModel, requestId)) return;
             if (!response.ok) {
                 throw new Error(await readApiErrorMessage(response, '요약 모델 받기를 시작하지 못했습니다. 모델 이름과 Ollama 상태를 확인해 주세요.'));
@@ -1155,9 +1178,10 @@ export const Settings: React.FC<SettingsProps> = ({
             setMessage('');
             setDownloadErrorMessage(getDownloadFailureMessage(error instanceof Error ? error.message : ''));
         } finally {
+            setStartingPulls(current => current.filter(model => model !== targetModel));
             finishUpdateActivity();
         }
-    }, [apiBase, isCurrentPullRequest, loadModelsStatus, pollOllamaPullStatus, summaryModelInput, updateOllamaPullStatus]);
+    }, [apiBase, isCurrentPullRequest, loadModelsStatus, pollOllamaPullStatus, startingPulls, summaryModelInput, updateOllamaPullStatus]);
 
     const handleStopOllamaModelDownload = useCallback(async (modelName: string) => {
         const targetModel = normalizeSummaryModelName(modelName);
@@ -1313,7 +1337,7 @@ export const Settings: React.FC<SettingsProps> = ({
         try {
             const base = await getApiBase();
             if (superseded()) return false;
-            await waitForGeneralSettingsSaves(base);
+            await waitForSettingsSaves(base);
             if (superseded()) return false;
             setApiBase(base);
             const settingsResponse = await fetchWithTimeout(`${base}/api/settings`);
@@ -1458,7 +1482,14 @@ export const Settings: React.FC<SettingsProps> = ({
             if (!isOllamaSummaryModel(modelName) || ollamaPulls[modelName]?.active || restoredOllamaPullsRef.current[modelName]) return;
             restoredOllamaPullsRef.current[modelName] = Date.now();
             const observedRequestId = pullRequestIdsRef.current[modelName];
+            const start = pendingPullStarts.get(pullStartKey(apiBase, modelName));
             void (async () => {
+                if (start) {
+                    setStartingPulls(current => current.includes(modelName) ? current : [...current, modelName]);
+                    // A lost response can still mean the engine started the job.
+                    await start.catch(() => undefined);
+                    if (!mountedRef.current) return;
+                }
                 const response = await fetchWithTimeout(`${apiBase}/api/models/ollama/pull-status?model=${encodeURIComponent(modelName)}`);
                 if (!response.ok) return;
                 const status = await response.json() as OllamaPullStatus;
@@ -1482,6 +1513,8 @@ export const Settings: React.FC<SettingsProps> = ({
                 });
             })().catch(() => {
                 // Status refresh is best-effort; the normal model status refresh still runs.
+            }).finally(() => {
+                if (start && mountedRef.current) setStartingPulls(current => current.filter(model => model !== modelName));
             });
         });
     }, [
@@ -1739,11 +1772,8 @@ export const Settings: React.FC<SettingsProps> = ({
         };
         const requestKey = generalSettingsKey(requestValues);
         const noticeGeneration = normalizationNoticeGenerationRef.current;
-        const previousSave = pendingGeneralSettingsSaves.get(apiBase) || generalSaveQueueRef.current;
-        let finishQueuedSave!: () => void;
-        const queuedSave = new Promise<void>(resolve => { finishQueuedSave = resolve; });
+        const { previousSave, queuedSave, finishQueuedSave } = queueSettingsSave(apiBase);
         generalSaveQueueRef.current = queuedSave;
-        pendingGeneralSettingsSaves.set(apiBase, queuedSave);
         pendingGeneralKeyRef.current = requestKey;
         // A close-time flush must follow the earlier write, including when the
         // user returned to the previously saved value while that write was pending.
@@ -1806,9 +1836,6 @@ export const Settings: React.FC<SettingsProps> = ({
                 pendingGeneralKeyRef.current = '';
                 setIsSaving(false);
             }
-            if (pendingGeneralSettingsSaves.get(apiBase) === queuedSave) {
-                pendingGeneralSettingsSaves.delete(apiBase);
-            }
             finishQueuedSave();
         }
     }, [
@@ -1845,16 +1872,19 @@ export const Settings: React.FC<SettingsProps> = ({
                 throw new Error('요약 모델명을 입력하거나 권장 모델을 선택해 주세요.');
             }
             const base = apiBase || await getApiBase();
-            const response = await fetchWithTimeout(`${base}/api/settings`, {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    summary: {
-                        provider: 'ollama',
-                        model: summaryModel,
-                    },
-                }),
-            });
+            const { previousSave, finishQueuedSave } = queueSettingsSave(base);
+            let response: Response;
+            try {
+                await previousSave;
+                response = await fetchWithTimeout(`${base}/api/settings`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ summary: { provider: 'ollama', model: summaryModel } }),
+                });
+            } finally {
+                // A reopen needs the committed choice, but should not wait for the slower inventory check.
+                finishQueuedSave();
+            }
 
             if (!response.ok) {
                 throw new Error(await readApiErrorMessage(response, '사용할 요약 모델을 저장하지 못했습니다. 다시 시도해 주세요.'));
@@ -1866,6 +1896,7 @@ export const Settings: React.FC<SettingsProps> = ({
                 provider: nextSettings.summary?.provider, model: nextSettings.summary?.model } } : current);
             setSummaryModelInput(normalizeSummaryModelName(nextSettings.summary?.model));
             notifyAnalysisSettingsUpdated();
+            if (!mountedRef.current) return;
             await loadModelsStatus({ surfaceErrors: false });
             if (!mountedRef.current) return;
             const active = document.activeElement;
@@ -2012,7 +2043,6 @@ export const Settings: React.FC<SettingsProps> = ({
         return undefined;
     }, [canRestartBackend, isRestartingBackend]);
     const gpuUsable = Boolean(models?.stt_device_status?.gpu_usable);
-    const gpuReason = models?.stt_device_status?.gpu_reason || 'CPU를 기본으로 사용합니다.';
     const installedSummaryModels = new Set(
         (summaryModelStatus?.installed_models?.length
             ? summaryModelStatus.installed_models
@@ -2059,7 +2089,6 @@ export const Settings: React.FC<SettingsProps> = ({
         if (canStartRequestedSummaryDownload) void handleDownloadOllamaModel(summaryDownloadModel);
     }, [apiBase, canStartRequestedSummaryDownload, handleDownloadOllamaModel, initialSection, models, settings, summaryDownloadModel]);
     const isSummaryOptionInstalled = (modelName?: string) => Boolean(modelName && installedSummaryModels.has(modelName));
-    const gpuStatusText = gpuUsable ? '음성 인식에 GPU 가속을 사용할 수 있습니다.' : gpuReason;
     const showCpuChoiceHelp = sttDevice === 'cuda' && models?.stt_device_status?.gpu_usable === false;
     const modelStatusCanAutoRetry = Boolean(modelStatusErrorMessage && isModelStatusCheckFailure(modelStatusErrorMessage));
     const summaryModelOllamaHelp = ollamaRuntimePreparing ? 'AI 모델 사용을 준비하고 있습니다.'
@@ -2089,7 +2118,7 @@ export const Settings: React.FC<SettingsProps> = ({
     const errorHeading = ollamaMissing && errorMessage.includes('Ollama') ? 'Ollama 설치 필요' : '설정 확인 실패';
     const connectionRecoveryActive = !isTauriRuntime() && initialSection === 'troubleshooting';
     const settingsReadError = !settings && errorMessage.includes('설정을 불러오') ? errorMessage : '';
-    // Connection failures are warnings: a popup explains them once, and each row shows a one-line state.
+    // Explain a connection failure once. Unavailable controls keep their place.
     const showGlobalErrorMessage = Boolean(errorMessage && !ollamaInstallNotice && !settingsReadError);
     const modelStatusWarning = modelStatusCanAutoRetry && !isLoading
         ? `${modelStatusErrorMessage} 자동으로 다시 확인합니다. ${getEngineRecoveryStep()}` : '';
@@ -2123,11 +2152,11 @@ export const Settings: React.FC<SettingsProps> = ({
     const generalSettingsReady = Boolean(settings) && !isRestartingBackend;
     // Only the first read shows 불러오는 중; after a failure, retries keep the failure line so rows do not flicker.
     const engineSettingsPending = isRestartingBackend || (isLoading && !settingsReadError);
+    const checkingSummaryModels = (!models && engineSettingsPending) || isCheckingModels;
+    const unavailableSetting = <span role="img" aria-label="불러오지 못함" className="inline-flex shrink-0 text-muted-foreground"><Minus size={16} aria-hidden="true" /></span>;
     const renderEngineSetting = (control: React.ReactNode) => (generalSettingsReady ? control : engineSettingsPending ? (
         <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">불러오는 중</span>
-    ) : (
-        <span className="shrink-0 whitespace-nowrap text-xs text-[var(--status-error-fg)]">불러오지 못함</span>
-    ));
+    ) : unavailableSetting);
     const renderAnalysisModelAction = (model: ModelStatus) => {
         const status = modelDownloads[model.key];
         const active = Boolean(status?.active);
@@ -2260,7 +2289,7 @@ export const Settings: React.FC<SettingsProps> = ({
             >
                 <div inert={searchView} className="settings-dialog-header flex items-center justify-between border-b border-border px-6 py-3">
                     <div className="flex items-center gap-3">
-                        <h2 id="settings-dialog-title" className="text-lg font-semibold text-foreground">설정</h2>
+                        <h2 id="settings-dialog-title" className="sr-only">설정</h2>
                         <span className="settings-save-state min-w-10" role="status" aria-live="polite">
                             {saveState === 'saving' ? '저장 중' : ''}
                         </span>
@@ -2371,7 +2400,7 @@ export const Settings: React.FC<SettingsProps> = ({
                     <section className="settings-page settings-search-results" aria-label="요약 모델 검색 결과">
                         <div className="flex items-center gap-3">
                             <h3 className="text-sm font-semibold">요약 모델 검색</h3>
-                            <SettingsHint label="검색 결과" text="Ollama 공식 라이브러리의 로컬 요약 모델을 검색합니다. 목록에 추가한 뒤 설정에서 받기를 눌러야 다운로드됩니다." />
+                            <SettingsHint label="검색 결과" text="Ollama 검색 결과에서 모델을 목록에 추가한 뒤 ‘AI 모델 받기’를 누르세요." />
                             <div className="ml-auto">
                                 <TooltipIconButton tooltipSide="left" variant="ghost" aria-label="검색 결과 닫기" tooltip="닫기" allowEscapeThrough onClick={returnFromSearch} icon={<X size={16} />} />
                             </div>
@@ -2382,13 +2411,15 @@ export const Settings: React.FC<SettingsProps> = ({
                             {customSummarySearching ? <p role="status" className="settings-model-note"><Loader2 size={16} className="animate-spin" />검색 중</p>
                                 : searchResults.length ? searchResults.slice(searchPage * 4, searchPage * 4 + 4).map(result => {
                                     const name = result.model || '';
-                                    const added = summaryModelOptions.some(item => normalizeSummaryModelName(item.model) === normalizeSummaryModelName(name));
+                                    const added = settings && summaryModelOptions.some(item => normalizeSummaryModelName(item.model) === normalizeSummaryModelName(name));
                                     return <div key={name} className="settings-catalog-row">
                                         <div className="min-w-0">
                                             <div className="settings-catalog-title"><h4 className="truncate text-sm font-medium" title={name}>{name}</h4></div>
                                             {result.description && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{result.description}</p>}
                                         </div>
-                                        {added ? <TooltipIconButton tooltipSide="left" variant="outline" aria-label={`${name} 목록에서 보기`} disabled={Boolean(addingModel)} onClick={() => {
+                                        {!settings ? <span className="settings-checking shrink-0">
+                                            {engineSettingsPending ? <><Loader2 size={14} className="animate-spin" aria-hidden="true" />목록 확인 중</> : '설정 확인 필요'}
+                                        </span> : added ? <TooltipIconButton tooltipSide="left" variant="outline" aria-label={`${name} 목록에서 보기`} disabled={Boolean(addingModel)} onClick={() => {
                                             lastAddedModelRef.current = normalizeSummaryModelName(name);
                                             returnFromSearch();
                                         }} tooltip="목록에서 보기" icon={<Check size={16} />} /> : <TooltipIconButton tooltipSide="left" variant="outline" aria-label={`${name} 목록에 추가`} disabled={Boolean(addingModel)} onClick={() => void addSummaryModel(name)} tooltip="목록에 추가" icon={addingModel === name ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />} />}
@@ -2457,10 +2488,6 @@ export const Settings: React.FC<SettingsProps> = ({
                         {!isTauriRuntime() && initialSection === 'troubleshooting' && <div className="settings-group" id="settings-troubleshooting" ref={connectionHelpRef} tabIndex={-1} data-settings-highlighted={highlightedSetting === 'settings-troubleshooting'}>
                             <LocalEngineConnectionHelp
                                 onReturnToWriter={backupBusy ? undefined : onClose}
-                                onRequestSupport={() => {
-                                    supportReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-                                    setSupportContactVisible(true);
-                                }}
                                 preparationReady={models?.ready === true}
                                 remainingIssue={remainingPreparationIssue}
                                 requiresReinstall={requiresModelRepair && !hasDownloadableAnalysisModel && !canSkipMissingDiarization}
@@ -2475,7 +2502,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                 <div className="settings-paired-row">
                                 <label id="settings-analysis-device" className="settings-row" data-settings-highlighted={highlightedSetting === 'settings-analysis-device'}>
                                     <span className="settings-row-copy">
-                                        <span className="settings-row-title settings-title-with-hint"><span id="settings-analysis-device-label">분석 장치</span><SettingsHint label="분석 장치" text={gpuStatusText} /></span>
+                                        <span className="settings-row-title" id="settings-analysis-device-label">분석 장치</span>
                                         {showCpuChoiceHelp && <span id="settings-analysis-device-help" className="text-xs text-muted-foreground">
                                             GPU 가속을 사용할 수 없습니다. CPU를 선택해 주세요.
                                         </span>}
@@ -2505,20 +2532,11 @@ export const Settings: React.FC<SettingsProps> = ({
                                                 <Loader2 size={14} className="animate-spin" aria-hidden="true" />확인 중
                                             </span>
                                         ) : modelStatusWarning || (!models && settingsReadError) ? (
-                                            <span className="settings-analysis-readiness text-[var(--status-error-fg)]">
-                                                {/* The popup explains the failure; the row keeps one line and its own retry. */}
-                                                <span>확인하지 못함</span>
-                                                {modelStatusWarning && (
-                                                    <Button
-                                                        variant="outline"
-                                                        className="h-7 shrink-0 px-2 text-xs"
-                                                        onClick={() => void handleRefreshModelsStatus()}
-                                                        disabled={isCheckingModels}
-                                                    >
-                                                        다시 확인
-                                                    </Button>
-                                                )}
-                                            </span>
+                                            modelStatusWarning && !connectionRecoveryActive
+                                                ? <TooltipIconButton aria-label="음성 인식 모델 다시 확인" tooltip="음성 인식 모델 다시 확인"
+                                                    className="h-8 w-8" icon={<RefreshCw size={16} aria-hidden="true" />}
+                                                    onClick={() => void handleRefreshModelsStatus()} />
+                                                : unavailableSetting
                                         ) : headerSpeechModel?.installed ? (
                                             <span role="status" aria-label={`${getUserModelLabel(headerSpeechModel)} 있음`} className="settings-analysis-readiness text-[var(--status-success-fg)]">
                                                 <Check size={14} aria-hidden="true" />준비됨
@@ -2530,14 +2548,12 @@ export const Settings: React.FC<SettingsProps> = ({
                                             tone="info"
                                             className="mt-3 py-2 text-xs shadow-none"
                                             action={(
-                                                <Button
-                                                    variant="outline"
-                                                    className="h-8 shrink-0 px-3 text-xs"
+                                                <TooltipIconButton
+                                                    aria-label="음성 인식 모델 다시 확인" tooltip="음성 인식 모델 다시 확인"
+                                                    className="h-8 w-8 shrink-0" icon={<RefreshCw size={16} aria-hidden="true" />}
                                                     onClick={() => void handleRefreshModelsStatus()}
                                                     disabled={isCheckingModels}
-                                                >
-                                                    다시 확인
-                                                </Button>
+                                                />
                                             )}
                                         >
                                             {modelStatusErrorMessage}
@@ -2588,7 +2604,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                 <div className="settings-paired-row">
                                 <label className="settings-row">
                                     <span className="settings-row-copy">
-                                        <span className="settings-row-title settings-title-with-hint">음량 자동 보정<SettingsHint label="음량 자동 보정" text="음성 인식 전에 작은 소리의 음량을 보정합니다." /></span>
+                                        <span className="settings-row-title">음량 자동 보정</span>
                                     </span>
                                     {renderEngineSetting(<input ref={normalizationSwitchRef} aria-label="음량 자동 보정" type="checkbox" className="settings-switch"
                                         checked={normalizeAudio} onChange={event => {
@@ -2606,10 +2622,9 @@ export const Settings: React.FC<SettingsProps> = ({
                                     id="settings-analysis-diarization"
                                     data-settings-highlighted={highlightedSetting === 'settings-analysis-diarization'}
                                     className="settings-row"
-                                    title="끄면 대화록만 만들고, 참석자 구분은 나중에 실행할 수 있습니다."
                                 >
                                     <span className="settings-row-copy">
-                                        <span className="settings-row-title settings-title-with-hint">참석자 구분<SettingsHint label="참석자 구분" text="끄면 음성 파일이 보관된 경우 나중에 실행할 수 있습니다." /></span>
+                                        <span className="settings-row-title settings-title-with-hint">참석자 구분<SettingsHint label="참석자 구분" text="목소리를 구별해 발언자별로 대화록을 표시합니다." /></span>
                                     </span>
                                     {renderEngineSetting(
                                         <input aria-label="참석자 구분"
@@ -2626,8 +2641,24 @@ export const Settings: React.FC<SettingsProps> = ({
                         </section>
 
                         <section className="settings-group" id="settings-summary-models" aria-labelledby="settings-summary-title" tabIndex={-1} data-settings-highlighted={highlightedSetting === 'settings-summary-models'}>
-                            <div className="settings-group-heading">
-                                <h4 id="settings-summary-title">요약 모델</h4>
+                            <div className="settings-group-heading settings-summary-heading">
+                                <h4 className="shrink-0" id="settings-summary-title">요약 모델</h4>
+                                {initialSection === 'summary-model' && !checkingSummaryModels && canStartRequestedSummaryDownload && (
+                                    <span role="status" className="text-xs text-muted-foreground">모델 옆의 받기 버튼을 눌러 주세요.</span>
+                                )}
+                                {checkingSummaryModels && !showSummaryConnectionNotice && <span role="status" aria-label="요약 모델 확인 중" className="settings-checking">
+                                    <Loader2 size={14} className="animate-spin" aria-hidden="true" />확인 중
+                                </span>}
+                                {!ollamaRuntimeNeedsUpdate && showSummaryConnectionNotice && <div className="settings-summary-connection">
+                                    <p role="status" className="text-xs text-muted-foreground">{summaryModelOllamaHelp}</p>
+                                    {showSummaryConnectAction && <Button variant="outline" className="h-8 shrink-0 px-3 text-xs"
+                                        aria-label={summaryConnectActionLabel} disabled={isConnectingSummary}
+                                        onClick={() => void handleConnectSummaryModels()}>
+                                        {isConnectingSummary ? <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                                            : summaryConnectActionLabel === 'Ollama 실행' ? <Play size={14} aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
+                                        {isConnectingSummary ? '연결 중' : summaryConnectActionLabel === 'Ollama 실행' ? '실행' : '다시 확인'}
+                                    </Button>}
+                                </div>}
                             </div>
                             <div className="settings-panel settings-summary-panel">
                                 <div id="settings-model-search">{renderModelSearch(summaryModelSearchRef)}</div>
@@ -2722,21 +2753,12 @@ export const Settings: React.FC<SettingsProps> = ({
                                 )}
 
                                 <div id="settings-additional-models">
-                                {!models && engineSettingsPending && (
-                                    <div className="settings-model-skeleton" role="status" aria-label="요약 모델 확인 중">
-                                        <span /><span /><span /><span />
-                                    </div>
-                                )}
-                                {!models && !engineSettingsPending && (settingsReadError || modelStatusWarning) && (
-                                    <div className="settings-model-note text-[var(--status-error-fg)]">
-                                        모델 상태를 불러오지 못했습니다.
-                                    </div>
-                                )}
-                                    {models && summaryModelOptions.length > 0 && <div className="settings-model-list settings-summary-model-list" data-model-capacity={summaryModelOptions.length > 2 ? 4 : 2} role="radiogroup" aria-label="요약 모델 선택">
+                                    <div className="settings-model-list settings-summary-model-list" data-model-capacity={summaryModelOptions.length > 2 ? 4 : 2} role="radiogroup" aria-label="요약 모델 선택" aria-busy={checkingSummaryModels}>
                                         {visibleSummaryModels.map((option, index) => {
                                             const optionModel = normalizeSummaryModelName(option.model);
                                             const pullStatus = ollamaPulls[optionModel];
                                             const pullActive = Boolean(pullStatus?.active);
+                                            const pullStarting = startingPulls.includes(optionModel);
                                             const pullStopping = pullStatus?.status === 'cancelling';
                                             const installed = isSummaryOptionInstalled(optionModel);
                                             const selected = optionModel === configuredSummaryModel;
@@ -2744,7 +2766,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                             const canPull = isOllamaSummaryModel(optionModel) && ollamaModelActionsReady;
                                             const canRemove = option.source === 'user' && !selected;
                                             const canDeleteFiles = installed && canPull && !summaryModelInventoryUnknown;
-                                            const deleteDisabled = backupBusy || ollamaRuntimeActive || selected || pullActive || deleting || isSaving || (!canRemove && !canDeleteFiles);
+                                            const deleteDisabled = backupBusy || !models || checkingSummaryModels || ollamaRuntimeActive || selected || pullStarting || pullActive || deleting || isSaving || (!canRemove && !canDeleteFiles);
                                             const deleteReason = selected ? '사용 중인 모델입니다. 다른 모델을 선택한 뒤 삭제할 수 있습니다.'
                                                 : pullActive ? '받기를 중지한 뒤 삭제할 수 있습니다.' : deleteDisabled ? '현재 삭제할 수 없는 모델입니다.' : '삭제 옵션';
                                             const menuId = `summary-model-menu-${index}`;
@@ -2756,16 +2778,18 @@ export const Settings: React.FC<SettingsProps> = ({
                                                         {choiceId ? <label className="settings-model-choice" title={summaryModelInventoryUnknown ? (selected ? '선택한 요약 모델 · 준비 확인 필요' : '준비 상태를 확인한 뒤 선택할 수 있습니다.') : selected ? '현재 사용 중인 요약 모델' : '요약 모델로 선택'}>
                                                                     <input id={choiceId} type="radio" name="settings-summary-model" aria-label={`${optionModel} 요약 모델로 선택`} checked={selected}
                                                                         aria-description={summaryModelInventoryUnknown ? '저장된 선택을 표시합니다. 준비 상태는 아직 확인하지 못했습니다.' : undefined}
-                                                                        disabled={ollamaRuntimeActive || summaryModelInventoryUnknown || isSaving || deleting} onChange={() => { if (!selected) void handleSaveSummaryModel(optionModel); }} />
+                                                                        disabled={checkingSummaryModels || ollamaRuntimeActive || summaryModelInventoryUnknown || isSaving || deleting} onChange={() => { if (!selected) void handleSaveSummaryModel(optionModel); }} />
                                                                 </label>
                                                                     : <TooltipIconButton className="settings-model-icon"
                                                                         aria-label={`${optionModel} ${pullActive ? '중지' : pullStatus?.can_resume ? '이어받기' : 'AI 모델 받기'}`}
-                                                                        tooltip={pullActive ? (pullStopping ? '중지 중' : '받기 중지') : pullStatus?.can_resume ? '이어받기' : 'AI 모델 받기'}
-                                                                        icon={pullActive ? (pullStopping ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <Square size={16} aria-hidden="true" />)
+                                                                        tooltip={pullStarting ? '받기 준비 중' : pullActive ? (pullStopping ? '중지 중' : '받기 중지') : pullStatus?.can_resume ? '이어받기' : 'AI 모델 받기'}
+                                                                        icon={pullStarting || pullStopping ? <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+                                                                            : pullActive ? <Square size={16} aria-hidden="true" />
                                                                             : pullStatus?.can_resume ? <Play size={16} aria-hidden="true" /> : <Download size={16} aria-hidden="true" />}
-                                                                        disabled={!pullActive && (!canPull || deleting)}
-                                                                        aria-disabled={pullStopping || undefined}
-                                                                        onClick={() => { if (!pullStopping) void (pullActive ? handleStopOllamaModelDownload(optionModel) : handleDownloadOllamaModel(optionModel)); }} />}
+                                                                        disabled={!pullActive && (checkingSummaryModels || !canPull || deleting)}
+                                                                        aria-busy={pullStarting || pullStopping || undefined}
+                                                                        aria-disabled={pullStarting || pullStopping || undefined}
+                                                                        onClick={() => { if (!pullStarting && !pullStopping) void (pullActive ? handleStopOllamaModelDownload(optionModel) : handleDownloadOllamaModel(optionModel)); }} />}
                                                         <div data-summary-model-menu-root>
                                                             <button type="button" className="settings-model-icon settings-model-delete" aria-label={`${optionModel} 삭제 옵션`} aria-haspopup="menu"
                                                                 aria-expanded={openSummaryModelMenu === optionModel} aria-controls={menuId} disabled={deleteDisabled} title={deleteReason}
@@ -2786,9 +2810,9 @@ export const Settings: React.FC<SettingsProps> = ({
                                                 </div>
                                             </div>;
                                         })}
-                                    </div>}
+                                    </div>
                                     <div className="settings-model-footer">
-                                        {ollamaRuntimeNeedsUpdate ? <div className="w-full">
+                                        {ollamaRuntimeNeedsUpdate && <div className="w-full">
                                             <div className="settings-summary-recovery">
                                                 <p role="status" className="text-xs text-muted-foreground">
                                                     {ollamaRuntimeActive ? ollamaRuntimeStatus?.message || 'Ollama를 업데이트하고 있습니다.'
@@ -2809,14 +2833,6 @@ export const Settings: React.FC<SettingsProps> = ({
                                                 </Button>
                                             </div>
                                             {ollamaRuntimeActive && <ProgressBar value={ollamaRuntimeProgressPercent} size="sm" label="Ollama 업데이트 진행률" />}
-                                        </div> : showSummaryConnectionNotice && <div className="settings-summary-recovery">
-                                            <p role="status" className="text-xs text-muted-foreground">{summaryModelOllamaHelp}</p>
-                                            {showSummaryConnectAction && <Button variant="outline" className="h-8 shrink-0 px-3 text-xs"
-                                                aria-label={summaryConnectActionLabel} disabled={isConnectingSummary}
-                                                onClick={() => void handleConnectSummaryModels()}>
-                                                {isConnectingSummary && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
-                                                {isConnectingSummary ? '연결 중' : summaryConnectActionLabel === 'Ollama 실행' ? '실행' : summaryConnectActionLabel}
-                                            </Button>}
                                         </div>}
                                     {modelPageCount > 1 && <div className="settings-model-pagination">
                                         {modelPageCount > 1 && <><button type="button" className="icon-button h-6 w-6" aria-label="이전 모델" disabled={visibleModelPage === 0} onClick={() => { setOpenSummaryModelMenu(''); setModelPage(visibleModelPage - 1); }}><ChevronLeft size={14} /></button>
@@ -2851,7 +2867,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                     </label>
                                     <label className="settings-row">
                                         <span className="settings-row-copy">
-                                            <span className="settings-row-title settings-title-with-hint">회의록 HWPX 자동 저장<SettingsHint label="회의록 HWPX 자동 저장" text="분석이 끝나면 대화록이 포함된 HWPX 파일을 다운로드 폴더에 저장합니다." /></span>
+                                            <span className="settings-row-title settings-title-with-hint">회의록 HWPX 자동 저장<SettingsHint label="회의록 HWPX 자동 저장" text="분석이 끝나면 회의록을 다운로드 폴더에 HWPX로 저장합니다." /></span>
                                         </span>
                                         {renderEngineSetting(
                                             <input aria-label="회의록 HWPX 자동 저장"
@@ -2866,7 +2882,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                 <div className="settings-paired-row">
                                     <label className="settings-row">
                                         <span className="settings-row-copy">
-                                            <span className="settings-row-title settings-title-with-hint">재생용 음성 보관<SettingsHint label="재생용 음성 보관" text="다시 듣기와 나중에 참석자 구분에 사용합니다." /></span>
+                                            <span className="settings-row-title settings-title-with-hint">재생용 음성 보관<SettingsHint label="재생용 음성 보관" text="음성을 보관하면 회의록에서 다시 듣거나 나중에 참석자를 구분할 수 있습니다." /></span>
                                         </span>
                                         {renderEngineSetting(
                                             <input aria-label="재생용 음성 보관"
@@ -2879,7 +2895,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                     </label>
                                     <label className="settings-row">
                                         <span className="settings-row-copy">
-                                            <span className="settings-row-title settings-title-with-hint">음성 파일 자동 저장<SettingsHint label="음성 파일 자동 저장" text={preserveExtractedAudio ? '보관한 음성을 다운로드 폴더에도 저장합니다.' : '재생용 음성 보관을 켜면 사용할 수 있습니다.'} /></span>
+                                            <span className="settings-row-title settings-title-with-hint">음성 파일 자동 저장<SettingsHint label="음성 파일 자동 저장" text={preserveExtractedAudio ? '다운로드 폴더에 음성 사본을 WAV로 저장합니다.' : '재생용 음성 보관을 켜면 사용할 수 있습니다.'} /></span>
                                         </span>
                                         {renderEngineSetting(
                                             <input aria-label="음성 파일 자동 저장"

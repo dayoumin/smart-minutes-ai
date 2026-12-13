@@ -117,20 +117,22 @@ try {
     await page.locator('#meeting-title').fill('입력 보존 확인');
     await page.locator('#meeting-purpose').fill('길이 확인 오류 후 원래 입력 유지');
     await page.setInputFiles('#meeting-file-input', { name: 'over.wav', mimeType: 'audio/wav', buffer: Buffer.alloc(64) });
-    // The status row beside 분석 시작 names the length limit; no banner under the form repeats it.
+    // A blocked input replaces the start action with one status and a file picker.
     const status = page.locator('#writer-local-engine-requirement');
     await page.locator('.writer-action-row[data-state="file-too-long"]').waitFor();
     assert.equal(await status.locator('.writer-status-title').innerText(), '파일이 2시간을 넘습니다');
-    assert.equal(await status.locator('.writer-status-message').innerText(), limitMessage);
-    assert.equal(await page.locator('.writer-action-row').getByRole('button', { name: '다른 파일 선택', exact: true }).count(), 1);
+    assert.equal(await status.locator('.writer-status-message').count(), 0);
+    const changeFile = page.locator('.writer-action-row').getByRole('button', { name: '문제해결', exact: true });
     assert.equal(await page.locator('.status-banner').count(), 0, 'no banner repeats the length limit');
     assert.equal(await page.locator('#writer-form-error').count(), 0);
-    assert.equal(await page.locator('.writer-start-button').getAttribute('aria-disabled'), 'true');
+    assert.equal(await page.locator('.writer-start-button').count(), 0);
     await expectSelectedFile(page, 'over.wav');
     assert.equal(requests.length, 0);
 
-    await page.setInputFiles('#meeting-file-input', { name: 'boundary.wav', mimeType: 'audio/wav', buffer: boundaryBytes });
+    const [picker] = await Promise.all([page.waitForEvent('filechooser'), changeFile.click()]);
+    await picker.setFiles({ name: 'boundary.wav', mimeType: 'audio/wav', buffer: boundaryBytes });
     await waitEnabled(page);
+    assert.equal(await page.locator('.writer-start-button.btn-run').count(), 1);
     assert.equal(await page.getByText('선택한 파일은 약', { exact: false }).count(), 0);
     await page.locator('.writer-start-button').click();
     await page.getByRole('alert').filter({ hasText: limitMessage }).waitFor();

@@ -103,6 +103,8 @@ try {
         assert.equal(await page.title(), 'LMO 업데이트 안내 검증');
         const entry = page.getByRole('button', { name: '새 업데이트 안내', exact: true });
         await entry.waitFor({ timeout: 60_000 });
+        assert.equal((await entry.innerText()).trim(), '업데이트');
+        assert.equal(await entry.locator('.sidebar-rail-dot').count(), 1);
         const entryBox = await entry.boundingBox();
         // The deliberate repeat download below is excluded so the later counts keep their meaning.
         let repeatedDownloads = 0;
@@ -173,6 +175,10 @@ try {
             await page.evaluate(() => window.setUpdateAuthorization('authenticated'));
             await dialog.getByText('작업이 끝난 뒤 다운로드할 수 있습니다', { exact: true }).waitFor();
             assert.equal(await receive.isDisabled(), true, 'reconnection still blocks a known active backend');
+            await page.setViewportSize({ width: 760, height: 540 });
+            assert.ok(await receive.evaluate(button => button.getBoundingClientRect().bottom <=
+                button.closest('[role="dialog"]').getBoundingClientRect().bottom), 'download action stays inside the guide');
+            await page.setViewportSize({ width: 1100, height: 850 });
             await page.keyboard.press('Escape');
             backendBusy = false;
             await entry.click();
@@ -182,6 +188,14 @@ try {
         await page.evaluate(() => window.setUpdateBusy(true));
         await until(() => receive.isDisabled());
         await dialog.getByText('작업이 끝난 뒤 다운로드할 수 있습니다', { exact: true }).waitFor();
+        await page.setViewportSize({ width: 760, height: 540 });
+        await closeGuide.focus();
+        const later = dialog.getByRole('button', { name: '나중에', exact: true });
+        for (let step = 0; step < 4 && !await later.evaluate(el => document.activeElement === el); step++) {
+            await page.keyboard.press('Tab');
+        }
+        assert.ok(await later.evaluate(el => document.activeElement === el), 'Tab reaches actions in a short dialog');
+        await page.setViewportSize({ width: 1100, height: 850 });
         await page.evaluate(() => window.setUpdateBusy(false));
         await until(() => receive.isEnabled());
         assert.equal(await countDownloads(), 0);
@@ -421,7 +435,8 @@ try {
             await page.getByRole('button', { name: '설치 안내', exact: true }).click();
             await dialog.getByRole('checkbox').waitFor();
             assert.equal(await receive.isDisabled(), true, 'unknown activity still needs confirmation before repair');
-            await dialog.getByText(/작업을 저장하고 이 PC의 모든 .+ 창을 종료한 뒤 설치 파일을 실행합니다\./).waitFor();
+            await dialog.getByText(/작업을 저장하고 이 PC의 모든 .+ 창을 닫습니다\./).waitFor();
+            await dialog.getByText(/설치 파일을 실행합니다\. 설치 후 자동으로 다시 연결됩니다\./).waitFor();
             assert.equal(await countDownloads(), 3);
             await page.keyboard.press('Escape');
             // The exemption is for unknown activity only: connected installs still block real work.
@@ -499,12 +514,33 @@ try {
                 await settings.waitFor({ state: 'hidden' });
             }
             console.log('ok - optional summary model: configured download, installed badge, runtime preparation and unconfirmed inventory');
+            await page.reload({ waitUntil: 'domcontentloaded' });
+            await entry.waitFor();
+            await page.evaluate(() => window.setUpdateEngineVersion('0.1.12-beta-20261026'));
+            const idleEntry = page.getByRole('button', { name: '업데이트', exact: true });
+            await idleEntry.click();
+            await dialog.getByText('새로 받을 업데이트가 없습니다.', { exact: true }).waitFor();
+            assert.equal(await idleEntry.locator('.sidebar-rail-dot').count(), 0);
+            assert.equal(await receive.count(), 0);
+            assert.equal(await dialog.locator('ol').count(), 0);
+            await page.evaluate(() => window.setTestEngineRelease(null));
+            await dialog.getByText('새 버전 정보를 확인할 수 없습니다.', { exact: true }).waitFor();
+            assert.equal(await receive.count(), 0);
+            for (const version of ['0.1.12-beta-20261026', '0.1.10']) {
+                await page.evaluate(version => {
+                    window.setUpdateRequired(true);
+                    window.setTestEngineRelease({ version, downloadUrl: location.origin + '/downloads/engine-test.exe' });
+                }, version);
+                await dialog.getByText(/설치된 버전보다 새로운 파일이 없습니다/).waitFor();
+                assert.equal(await receive.count(), 0, 'required update cannot offer an equal or older release');
+            }
         } else {
             unavailable = true;
             await entry.click();
             await dialog.getByRole('button', { name: '다시 확인', exact: true }).click();
-            await dialog.getByText('지금은 공개된 업데이트 정보를 확인할 수 없습니다. 현재 앱은 계속 사용할 수 있습니다.', { exact: true }).waitFor();
-            assert.equal(await dialog.getByRole('button', { name: '업데이트 받기', exact: true }).isDisabled(), true);
+            await dialog.getByText('새 버전 정보를 확인할 수 없습니다.', { exact: true }).waitFor();
+            assert.equal(await dialog.getByRole('button', { name: '업데이트 받기', exact: true }).count(), 0);
+            assert.equal(await dialog.locator('ol').count(), 0);
         }
         assert.deepEqual(errors, []);
         await page.close();

@@ -1,6 +1,6 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AudioLines, CalendarDays, CheckCircle2, Copy, Edit3, FileAudio, ListChecks, Loader2, Pause, Play, Save, Search, Square, Tags, Target, Trash2, Users, X } from 'lucide-react';
+import { ArrowRight, AudioLines, CalendarDays, CheckCircle2, Copy, Edit3, FileAudio, ListChecks, Loader2, Pause, Play, Save, Search, Settings, Square, Tags, Target, Trash2, Users, X } from 'lucide-react';
 import type { LeaveGuard } from './appView';
 import { getMeetingGenerationAvailability, organizeViewLabels, type GenerationBlock, type OrganizeView } from './meetingGenerationAvailability';
 import { Button, IconButton, Input, StatusBanner, ProgressBar, AppToast, AppToastMessage, AppToastTone, getAppToastHost, TooltipIconButton, useAppDialog } from './components/common';
@@ -91,6 +91,7 @@ interface MeetingHistoryProps {
     onSelectMeetingId?: (id: string | null) => void;
     onRegisterLeaveGuard?: (guard: LeaveGuard | null) => void;
     onOpenSettings?: () => void;
+    onOpenDiarizationSettings?: () => void;
 }
 
 // Keep engine codes available when deciding which generation state to persist.
@@ -394,7 +395,7 @@ interface OrganizeRunButtonProps {
     icon: React.ReactNode;
     label: string;
     className?: string;
-    variant?: 'primary' | 'outline';
+    variant?: 'run' | 'outline';
     onClick: () => void | Promise<void>;
 }
 
@@ -405,14 +406,15 @@ const OrganizeRunButton = ({
     icon,
     label,
     className = '',
-    variant = 'primary',
+    variant = 'run',
     onClick,
 }: OrganizeRunButtonProps) => (
     <Button
         variant={variant}
         // Fixed minimum width: 정리 → 정리 중 → 다시 정리 must not push the controls beside it.
-        className={`detail-action-button min-w-[6.5rem] ${variant === 'primary' ? 'detail-action-button-primary' : ''} ${className}`}
+        className={`detail-action-button min-w-[6.5rem] ${variant === 'run' ? 'detail-action-button-primary' : ''} ${className}`}
         aria-label={ariaLabel}
+        aria-description={title !== ariaLabel ? title : undefined}
         disabled={disabled}
         onClick={() => { void onClick(); }}
         title={title}
@@ -903,6 +905,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     onSelectMeetingId,
     onRegisterLeaveGuard,
     onOpenSettings,
+    onOpenDiarizationSettings = onOpenSettings,
 }) => {
     const localEngineAuthorization = useLocalEngineConnection().snapshot.authorization;
     const detailSurfaceRef = useRef<HTMLDivElement>(null);
@@ -944,6 +947,12 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const [isTranscriptEditing, setIsTranscriptEditing] = useState(false);
     const [transcriptSegmentDrafts, setTranscriptSegmentDrafts] = useState<MeetingSegment[]>([]);
     const [searchQuery, setSearchQuery] = useState('');
+    const [searchOpen, setSearchOpen] = useState(false);
+    const searchButtonRef = useRef<HTMLButtonElement>(null);
+    const searchFieldRef = useRef<HTMLInputElement>(null);
+    useEffect(() => {
+        if (searchOpen) searchFieldRef.current?.focus({ preventScroll: true });
+    }, [searchOpen]);
     const [isDownloading, setIsDownloading] = useState(false);
     const {
         sourceUrl: audioSourceUrl, availability: audioAvailability, error: audioPlaybackError,
@@ -1195,6 +1204,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         setTranscriptSegmentDrafts([]);
         setNoticeMessage('');
         setSearchQuery('');
+        setSearchOpen(false);
         setSelectedTopicKey(null);
         setSelectedSpeakerSummaryKey('all');
         setCollapsedSpeakerSummaryKeys({});
@@ -1223,7 +1233,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         setDetailError(current => current?.reason === 'runtime_preparing' ? null : current);
     }, []);
     const { diarizationModelInstalled, diarizationRecheck, initialModelStatusPending, recheckDiarizationModel,
-        summaryModelReady, summaryModelMessage, summaryRuntimeCanAutoStart } = useMeetingModelStatus(
+        summaryModelReady, summaryModelReason, summaryModelMessage, summaryRuntimeCanAutoStart } = useMeetingModelStatus(
         localEngineAuthorization, selectedMeeting?.jobId, analysisRunning, clearSummaryStartupError,
     );
 
@@ -2293,18 +2303,18 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         : '';
     const organizeModelGuidanceMessage = summaryModelMessage || '요약 모델이 준비되면 전체 요약과 주제별 정리를 실행할 수 있습니다.';
     // A failure on a missing model or summary program says "설정에서 … 준비"; its status line gets the way there.
-    // The 기록 정리 tab already shows 모델 준비 on its own banner while the summary model is unavailable.
+    // If the main button already opens settings, don't repeat that action in the status line.
     const detailErrorNeedsModelSetup = (place: DetailErrorPlace): boolean => Boolean(
         onOpenSettings && detailError?.place === place
         && detailError.message.includes('설정에서') && /모델|요약 프로그램/.test(detailError.message)
-        && !(place === 'summary' && summaryModelUnavailable),
+        && !((place === 'summary' || place === 'report') && summaryModelUnavailable),
     );
     const placedDetailError = (place: DetailErrorPlace): DetailStatus | null => (
         detailError?.place === place ? { tone: detailError.tone, text: detailError.message } : null
     );
     const renderModelSetupAction = (place: DetailErrorPlace) => (detailErrorNeedsModelSetup(place) ? (
-        <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={onOpenSettings}>
-            모델 준비
+        <Button variant="outline" className="ml-2 h-6 px-2 text-xs" onClick={onOpenSettings}>
+            <Settings size={14} aria-hidden="true" /> 모델 설정
         </Button>
     ) : undefined);
     const hasGeneratedSummary = summaryGenerationStatus === 'completed' && Boolean(selectedMeeting?.summary?.trim());
@@ -2323,13 +2333,32 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         selectedMeeting?.topicSections?.length
         || selectedMeeting?.speakerContextSummaries?.length
         || selectedMeeting?.participantSummaries?.length
-        || selectedMeeting?.meetingReport?.content?.trim(),
+        || hasMeetingReportContent(selectedMeeting?.meetingReport),
     );
 
     useEffect(() => {
         if (detailTab === 'script' || canOpenOrganizeTab) return;
         setDetailTab('script');
     }, [canOpenOrganizeTab, detailTab]);
+
+    const confirmTopicChange = async (meeting: MeetingRecord, topicTitle?: string) => {
+        const effects: string[] = [];
+        if (topicTitle && meeting.topicSections?.some(section => section.topic?.trim().toLowerCase() === topicTitle.toLowerCase())) {
+            effects.push('같은 제목의 주제가 새 내용으로 바뀝니다.');
+        }
+        if (meeting.speakerContextSummaries?.length || meeting.participantSummaries?.length) {
+            effects.push('기존 참석자별 정리가 삭제됩니다.');
+        }
+        if (hasMeetingReportContent(meeting.meetingReport)) effects.push('기존 보고서는 이전 기준으로 표시됩니다.');
+        if (!effects.length) return true;
+        const confirmed = await appDialog.confirm({
+            title: topicTitle ? '주제를 추가로 정리할까요?' : '주제별 정리를 실행할까요?',
+            description: effects.join(' '),
+            confirmLabel: topicTitle ? '추가 정리' : '정리',
+            tone: 'danger',
+        });
+        return confirmed && currentSelectedMeetingIdRef.current === meeting.id;
+    };
 
     const handleGenerateTopicSections = async () => {
         if (generatingKind !== null || topicGenerationStatus === 'generating') return;
@@ -2340,6 +2369,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             return;
         }
 
+        if (!await confirmTopicChange(selectedMeeting)) return;
         const targetMeeting = selectedMeeting;
         const targetJobId = selectedMeeting.jobId;
         const inputFingerprint = buildGenerationInputFingerprint(targetMeeting);
@@ -2428,6 +2458,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             return;
         }
 
+        if (!await confirmTopicChange(selectedMeeting, topicTitle)) return;
         const targetMeeting = selectedMeeting;
         const targetJobId = selectedMeeting.jobId;
         const inputFingerprint = buildGenerationInputFingerprint(targetMeeting);
@@ -2884,6 +2915,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         clearDetailError();
         setNoticeMessage('');
         setSearchQuery('');
+        setSearchOpen(false);
         setTranscriptSegmentDrafts(displaySegments.map(segment => ({ ...segment })));
         setIsTranscriptEditing(true);
         window.requestAnimationFrame(() => {
@@ -3002,9 +3034,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
 
     useEffect(() => {
         if (!selectedTopicKey) return;
-        if (topicSectionKeySet.has(selectedTopicKey)) return;
+        if (visibleTopicSections.some(section => normalizeTopicKey(section.topic ?? '') === selectedTopicKey)) return;
         setSelectedTopicKey(null);
-    }, [selectedTopicKey, topicSectionKeySet]);
+    }, [selectedTopicKey, visibleTopicSections]);
 
     useEffect(() => {
         if (selectedSpeakerSummaryKey === 'all') return;
@@ -3068,23 +3100,27 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         selectedMeeting?.topicSections?.some(section => section.topic?.trim() || section.summary?.trim()),
     );
     const canShowCompletedCustomTopicInput = topicGenerationStatus === 'completed' && !topicSectionsOutdated && hasTopicSectionResults;
-    const reportActionBlockedMessage = availability.report?.message;
     const organizeBlock = availability[organizeTab];
-    const showOrganizeBlock = organizeBlock && !(summaryModelUnavailable && organizeBlock.nextStep === 'settings');
+    const openModelSetup = organizeBlock?.nextStep === 'settings' ? onOpenSettings : undefined;
+    const openReportModelSetup = availability.report?.nextStep === 'settings' ? onOpenSettings : undefined;
+    const modelSetupTitle = openModelSetup ? '요약 모델 설정 열기' : undefined;
+    const modelSetupHint = (label: string) => {
+        const reason = summaryModelReason === 'model_missing' ? '요약 모델을 받아 주세요.'
+            : summaryModelReason === 'server_unreachable' ? '요약 프로그램을 실행해 주세요.'
+            : summaryModelReason === 'runtime_missing' ? '요약 프로그램을 준비해 주세요.'
+            : '요약 모델을 확인해 주세요.';
+        return `${reason} ‘${label}’${label.endsWith('리') ? '를' : '을'} 누르면 설정이 열립니다.`;
+    };
     const nextStepAction = (block: GenerationBlock | null) => {
         const target = block?.nextStep;
-        if (!target || (target === 'settings' && !onOpenSettings)) return undefined;
+        if (!target || target === 'settings') return undefined;
         const open = () => {
-            if (target === 'settings') {
-                onOpenSettings?.();
-                return;
-            }
             setDetailTab('summary');
             setOrganizeTab(target);
             window.requestAnimationFrame(() => document.getElementById('organize-view-title')?.focus());
         };
-        return <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={open}>
-            {target === 'settings' ? '모델 준비' : `${organizeViewLabels[target]} 열기`}
+        return <Button variant="outline" className="ml-2 h-6 px-2 text-xs" onClick={open}>
+            {organizeViewLabels[target]} 열기 <ArrowRight size={14} aria-hidden="true" />
         </Button>;
     };
     const isCurrentTopicGenerationRequest = Boolean(
@@ -3105,6 +3141,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         topicGenerationIntent: selectedTopicGenerationIntent,
     });
     const shouldShowCustomTopicInput = canShowCompletedCustomTopicInput || isCustomTopicGenerationRunning;
+    const customTopicDisabled = !customTopicTitle.trim() || (!canRunTopicGeneration && !openModelSetup)
+        || generatingKind !== null || topicGenerationStatus === 'generating';
+    const runCustomTopic = openModelSetup ?? handleGenerateCustomTopicSection;
     const customTopicButtonLabel = isCustomTopicGenerationRunning ? '정리 중' : '추가 정리';
     const customTopicButtonTitle = isCustomTopicGenerationRunning ? '추가 주제를 정리 중입니다.'
         : isTopicGenerationRunning || isOtherMeetingGenerating ? '다른 정리가 진행 중입니다.'
@@ -3130,7 +3169,10 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         : hasGeneratedMeetingReport || meetingReportGenerationFailed
             ? '다시 생성'
             : '생성';
-    const reportActionButtonTitle = reportActionBlockedMessage ?? `회의록 보고서 ${reportActionButtonLabel}`;
+    const reportActionBlockedMessage = openReportModelSetup ? modelSetupHint(reportActionButtonLabel) : availability.report?.message;
+    const reportActionButtonTitle = openReportModelSetup ? '요약 모델 설정 열기' : reportActionBlockedMessage ?? `회의록 보고서 ${reportActionButtonLabel}`;
+    const organizeLabel = organizeTab === 'summary' ? summaryActionButtonLabel
+        : organizeTab === 'topics' ? topicActionButtonLabel : speakerActionButtonLabel;
 
     const generationClockFor = (kind: GenerationKind): number | null => (
         generationStartedAt?.meetingId === selectedMeeting?.id && generationStartedAt?.kind === kind
@@ -3173,7 +3215,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             startedAt: generationClockFor(organizeGeneratingKind),
         }
         : placedDetailError('summary')
-            ?? (showOrganizeBlock ? { tone: 'warning', text: organizeBlock.message } : null)
+            ?? (organizeBlock ? { tone: 'warning', text: openModelSetup
+                ? modelSetupHint(organizeLabel) : organizeBlock.message } : null)
             // After the moment has passed (another action, another meeting), a failed run still says so.
             ?? (summaryGenerationStatus === 'failed'
                 ? { tone: 'error', text: '전체 요약을 만들지 못했습니다. 잠시 뒤 다시 정리해 주세요.' }
@@ -3331,7 +3374,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                         <div className="meeting-skeleton-pill" />
                         <div className="meeting-skeleton-pill" />
                     </div>
-                    <div className="meeting-skeleton-search" />
                 </div>
                 <div className="meeting-detail-body">
                     <section className="detail-work-surface">
@@ -3389,6 +3431,46 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             </div>
         );
     }
+
+    const closeSearch = () => {
+        setSearchQuery('');
+        setSearchOpen(false);
+        searchButtonRef.current?.focus({ preventScroll: true });
+    };
+    const clearOrCloseSearch = () => {
+        if (!searchQuery) return closeSearch();
+        setSearchQuery('');
+        searchFieldRef.current?.focus();
+    };
+    const searchButton = (
+        <div className="detail-search-anchor" onBlur={event => {
+            if (!searchQuery && !event.currentTarget.contains(event.relatedTarget)) setSearchOpen(false);
+        }} onKeyDown={event => {
+            if (!searchOpen || event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            event.stopPropagation();
+            clearOrCloseSearch();
+        }}>
+            <TooltipIconButton ref={searchButtonRef} className="detail-search-trigger h-9 w-9"
+                aria-label="현재 회의에서 검색" tooltip="현재 회의에서 검색"
+                aria-expanded={searchOpen} aria-controls={searchOpen ? 'meeting-detail-search' : undefined}
+                icon={<Search size={16} aria-hidden="true" />}
+                onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)} />
+            {searchOpen && (
+                <div className="detail-search-field" role="search" id="meeting-detail-search">
+                    <Input ref={searchFieldRef} value={searchQuery}
+                        onChange={event => setSearchQuery(event.target.value)}
+                        placeholder="현재 회의에서 검색" aria-label="현재 회의에서 검색"
+                        className="h-9 pr-10" />
+                    <IconButton variant="ghost" className="detail-search-clear"
+                        aria-label={searchQuery ? '검색어 지우기' : '검색 닫기'}
+                        title={searchQuery ? '검색어 지우기' : '검색 닫기'}
+                        icon={<X size={15} aria-hidden="true" />}
+                        onClick={clearOrCloseSearch} />
+                </div>
+            )}
+        </div>
+    );
 
     return (
         <>
@@ -3700,7 +3782,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                 <div className="status-note meeting-diarization-guidance" role="status">
                                                     <span id={diarizationRunUnavailable ? diarizationNoticeId : undefined}>{diarizationStatusTitle}</span>
                                                     {diarizationRunUnavailable && diarizationRecheck !== 'checking' && <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={recheckDiarizationModel}>다시 확인</Button>}
-                                                    {canGenerateDiarization && !diarizationRecheck && selectedMeeting.diarizationSkipReason === 'model_not_ready' && diarizationModelInstalled === null && onOpenSettings && <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={onOpenSettings}>모델 준비</Button>}
+                                                    {canGenerateDiarization && !diarizationRecheck && selectedMeeting.diarizationSkipReason === 'model_not_ready' && diarizationModelInstalled === null && onOpenDiarizationSettings && <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={onOpenDiarizationSettings}>모델 준비</Button>}
                                                 </div>
                                             )}
                                             {/* Its own row after the 참석자 구분 note, so neither is read as the other's explanation. */}
@@ -3770,33 +3852,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                     보고서
                                 </DetailTabButton>
                             </div>
-                            <label className="detail-search-field">
-                                <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                                <Input
-                                    value={searchQuery}
-                                    onChange={event => setSearchQuery(event.target.value)}
-                                    onKeyDown={event => {
-                                        if (event.key === 'Escape' && searchQuery) {
-                                            event.preventDefault();
-                                            setSearchQuery('');
-                                        }
-                                    }}
-                                    placeholder="현재 회의에서 검색"
-                                    className="pl-9 pr-10"
-                                    aria-label="현재 회의에서 검색"
-                                />
-                                {searchQuery && (
-                                    <button
-                                        type="button"
-                                        className="detail-search-clear"
-                                        aria-label="검색어 지우기"
-                                        title="검색어 지우기"
-                                        onClick={() => setSearchQuery('')}
-                                    >
-                                        <X size={15} aria-hidden="true" />
-                                    </button>
-                                )}
-                            </label>
                         </div>
 
                         <div className="meeting-detail-body space-y-6">
@@ -3805,8 +3860,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                     meeting={selectedMeeting} detailLocked={detailLocked} organizeTab={organizeTab} setOrganizeTab={setOrganizeTab}
                                     results={organizeResults} summaryOutdated={summaryOutdated} topicSectionsOutdated={topicSectionsOutdated}
                                     speakerContextOutdated={speakerContextOutdated} hasGeneratedSummary={hasDisplayableSummary}
-                                    summaryModelUnavailable={availability.summary?.nextStep === 'settings'} organizeModelGuidanceMessage={organizeModelGuidanceMessage}
-                                    onOpenSettings={onOpenSettings} isFiltering={isFiltering} topicsBlocked={!!availability.topics} speakersBlocked={!!availability.speakers}
+                                    summaryModelUnavailable={availability.summary?.nextStep === 'settings'}
+                                    isFiltering={isFiltering} topicsBlocked={!!availability.topics} speakersBlocked={!!availability.speakers}
                                     surfaceHidden={surfaceHidden} renderSearchText={renderSearchText} openSpeakerLabelEditor={openSpeakerLabelEditor}
                                     settings={{
                                         activeContextTemplate, contextTemplates, shouldShowContextPreview, organizeSettingsOpen,
@@ -3820,9 +3875,10 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                     speakers={{ selectedSpeakerSummaryKey, setSelectedSpeakerSummaryKey, collapsedSpeakerSummaryKeys, setCollapsedSpeakerSummaryKeys }}
                                     status={<>
                                         <DetailStatusLine status={organizeStatus} action={organizeGeneratingKind ? undefined
-                                            : placedDetailError('summary') ? renderModelSetupAction('summary') : nextStepAction(showOrganizeBlock ? organizeBlock : null)} />
+                                            : placedDetailError('summary') ? renderModelSetupAction('summary') : nextStepAction(organizeBlock)} />
                                         <DetailStatusLine status={placedDetailError('summarySave')} reserve={false} />
                                     </>}
+                                    searchButton={searchButton}
                                     actions={<>
                                         {hasOrganizedContent && (
                                             <MeetingDownloadControl meeting={selectedMeeting} scope="organized" presentation="icon-with-filename"
@@ -3837,9 +3893,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                             <OrganizeRunButton
                                                 className="detail-context-button"
                                                 ariaLabel={`전체 요약 ${summaryActionButtonLabel}`}
-                                                disabled={!canRunSummaryGeneration || generatingKind !== null || summaryGenerationStatus === 'generating'}
-                                                onClick={handleGenerateSummary}
-                                                title={availability.summary?.message ?? summaryActionButtonTitle}
+                                                disabled={(!canRunSummaryGeneration && !openModelSetup) || generatingKind !== null || summaryGenerationStatus === 'generating'}
+                                                onClick={openModelSetup ?? handleGenerateSummary}
+                                                title={modelSetupTitle ?? availability.summary?.message ?? summaryActionButtonTitle}
                                                 icon={renderRunIcon('summary', summaryGenerationStatus)}
                                                 label={summaryActionButtonLabel}
                                             />
@@ -3848,9 +3904,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                             <OrganizeRunButton
                                                 className="detail-context-button"
                                                 ariaLabel={topicActionButtonAriaLabel}
-                                                disabled={!canRunTopicGeneration || generatingKind !== null || topicGenerationStatus === 'generating'}
-                                                onClick={handleGenerateTopicSections}
-                                                title={initialModelStatusPending ? MODEL_STATUS_PENDING_NOTE : topicActionButtonTitle}
+                                                disabled={(!canRunTopicGeneration && !openModelSetup) || generatingKind !== null || topicGenerationStatus === 'generating'}
+                                                onClick={openModelSetup ?? handleGenerateTopicSections}
+                                                title={modelSetupTitle ?? (initialModelStatusPending ? MODEL_STATUS_PENDING_NOTE : topicActionButtonTitle)}
                                                 icon={renderRunIcon('topicSections', topicGenerationStatus, isMainTopicGenerationRunning)}
                                                 label={topicActionButtonLabel}
                                             />
@@ -3859,9 +3915,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                             <OrganizeRunButton
                                                 className="detail-context-button"
                                                 ariaLabel="참석자별 정리"
-                                                disabled={!canRunSpeakerContextGeneration || generatingKind !== null || speakerGenerationStatus === 'generating'}
-                                                onClick={handleGenerateSpeakerContext}
-                                                title={initialModelStatusPending ? MODEL_STATUS_PENDING_NOTE : speakerActionButtonTitle}
+                                                disabled={(!canRunSpeakerContextGeneration && !openModelSetup) || generatingKind !== null || speakerGenerationStatus === 'generating'}
+                                                onClick={openModelSetup ?? handleGenerateSpeakerContext}
+                                                title={modelSetupTitle ?? (initialModelStatusPending ? MODEL_STATUS_PENDING_NOTE : speakerActionButtonTitle)}
                                                 icon={renderRunIcon('speakerContextSummaries', speakerGenerationStatus)}
                                                 label={speakerActionButtonLabel}
                                             />
@@ -3875,7 +3931,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                 onKeyDown={event => {
                                                     if (event.key === 'Enter') {
                                                         event.preventDefault();
-                                                        void handleGenerateCustomTopicSection();
+                                                        if (!customTopicDisabled) void runCustomTopic();
                                                     }
                                                 }}
                                                 placeholder="추가로 정리할 주제 제목"
@@ -3886,9 +3942,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                 className="h-10 sm:w-24"
                                                 variant="outline"
                                                 ariaLabel={customTopicButtonAriaLabel}
-                                                disabled={!customTopicTitle.trim() || !canRunTopicGeneration || generatingKind !== null || topicGenerationStatus === 'generating'}
-                                                onClick={handleGenerateCustomTopicSection}
-                                                title={customTopicButtonTitle}
+                                                disabled={customTopicDisabled}
+                                                onClick={runCustomTopic}
+                                                title={modelSetupTitle ?? customTopicButtonTitle}
                                                 icon={renderRunIcon('topicSections', topicGenerationStatus, isCustomTopicGenerationRunning)}
                                                 label={customTopicButtonLabel}
                                             />
@@ -3900,6 +3956,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                             {detailTab === 'report' && (
                                 <MeetingReportPanel
                                     meetingId={selectedMeeting.id} detailLocked={detailLocked} report={selectedMeeting.meetingReport}
+                                    query={contentQuery} topicSections={selectedMeeting.topicSections}
                                     hasResult={hasGeneratedMeetingReport} meetingReportIsStoredButNotCurrent={meetingReportIsStoredButNotCurrent}
                                     meetingReportIsGenerating={meetingReportIsGenerating} meetingReportTemplateName={meetingReportTemplateName}
                                     reportOutputTemplate={reportOutputTemplate} availableReportTemplates={availableReportTemplates}
@@ -3913,6 +3970,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                             : placedDetailError('report') ? renderModelSetupAction('report') : nextStepAction(availability.report)} />
                                     )}
                                     actions={<>
+                                        {searchButton}
                                         {hasGeneratedMeetingReport && (
                                             <MeetingDownloadControl
                                                 meeting={selectedMeeting}
@@ -3930,8 +3988,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                         )}
                                         <OrganizeRunButton
                                             ariaLabel={`회의록 보고서 ${reportActionButtonLabel}`}
-                                            disabled={!canRunMeetingReportGeneration || generatingKind !== null || meetingReportGenerationStatus === 'generating'}
-                                            onClick={handleGenerateMeetingReport}
+                                            disabled={(!canRunMeetingReportGeneration && !openReportModelSetup) || generatingKind !== null || meetingReportGenerationStatus === 'generating'}
+                                            onClick={openReportModelSetup ?? handleGenerateMeetingReport}
                                             title={initialModelStatusPending ? MODEL_STATUS_PENDING_NOTE : reportActionButtonTitle}
                                             icon={renderRunIcon('meetingReport', meetingReportGenerationStatus)}
                                             label={reportActionButtonLabel}
@@ -3975,6 +4033,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                         원본 복원
                                                     </Button>
                                                 )}
+                                                {!isTranscriptEditing && searchButton}
                                                 {isTranscriptEditing ? (
                                                     <>
                                                         <Button onClick={handleSaveTranscriptEdit}>

@@ -5,9 +5,9 @@ export const completedAnalysis = page => page.getByLabel('분석 상태', { exac
   .getByRole('img', { name: '완료', exact: true });
 
 export async function selectOrganizeView(page, view) {
-  await page.getByRole('button', { name: /^정리 보기 · / }).click();
-  await page.getByRole('menu', { name: '정리 보기', exact: true })
-    .getByRole('menuitemradio', { name: organizeViewNames[view], exact: true }).click();
+  const name = `정리 보기 · ${organizeViewNames[view]}`;
+  await page.getByRole('button', { name, exact: true }).click();
+  await page.getByRole('button', { name, exact: true, pressed: true }).waitFor();
 }
 
 export const reportTemplateTrigger = page => page.getByRole('button', { name: /^보고 양식 · / });
@@ -19,6 +19,8 @@ export async function selectReportTemplate(page, name) {
 
 export async function openReportTemplateManagement(page) {
   await reportTemplateTrigger(page).click();
-  await page.getByRole('menuitem', { name: '양식 관리', exact: true }).click();
+  if (await page.getByRole('menu', { name: '보고 양식', exact: true }).isVisible()) {
+    await page.getByRole('menuitem', { name: '양식 관리', exact: true }).click();
+  }
   return page.getByRole('menu', { name: '양식 관리', exact: true });
 }

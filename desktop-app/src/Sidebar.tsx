@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, AudioLines, BarChart3, ChevronDown, ChevronRight, ChevronUp, Clock3, Folder, FolderPlus, Loader2, Menu, MoreVertical, Pencil, Pin, PinOff, Plus, Search, Settings, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, AudioLines, BarChart3, ChevronDown, ChevronUp, Clock3, Folder, FolderOpen, FolderPlus, Loader2, Menu, MoreVertical, Pencil, Pin, PinOff, Plus, Search, Settings, Trash2, X } from 'lucide-react';
 import { AnalysisResumeDraft } from './analysisResumeDrafts';
 import type { AppView } from './appView';
 import { selectVisibleRecoveryDrafts, useAnalysisResumeSnapshot } from './analysisResumeState';
@@ -1131,10 +1131,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                                                 setOpenFolderMenuId(null);
                                             }}
                                         >
-                                            <Folder size={15} aria-hidden="true" />
+                                            {isExpanded ? <FolderOpen size={15} aria-hidden="true" /> : <Folder size={15} aria-hidden="true" />}
                                             <span>{folder.name}</span>
                                             {folder.pinned && <Pin size={11} className="sidebar-folder-pin" aria-hidden="true" />}
-                                            {isExpanded ? <ChevronDown size={12} className="ml-auto" aria-hidden="true" /> : <ChevronRight size={12} className="ml-auto" aria-hidden="true" />}
                                         </button>
                                         <button
                                             ref={element => {

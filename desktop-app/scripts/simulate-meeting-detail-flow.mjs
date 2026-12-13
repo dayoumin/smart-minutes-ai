@@ -810,6 +810,7 @@ const installRoutes = async (page) => {
     body: JSON.stringify({
       ready: true,
       summary_ready: summaryReady,
+      summary_reason: summaryReady ? undefined : 'model_missing',
       summary_status: summaryReady ? 'ready' : 'skipped',
       summary_message: summaryReady ? '' : '요약 모델이 준비되지 않아 대화록만 생성했습니다. 요약을 사용하려면 모델 상태를 확인해 주세요.',
       models: [
@@ -1115,6 +1116,70 @@ const verifyKeyTermsSync = async page => {
   console.log('ok - key terms and stale summary state reach the recoverable result, including explicit clearing');
 };
 
+const verifyModelSetup = async page => {
+  await page.getByText('요약 AI 미준비 회의록').first().click();
+  await page.getByText('요약 AI가 없어도 대화록은 확인할 수 있습니다.').waitFor({ timeout: 10000 });
+  // The finished transcript is where the summary model is first mentioned, without opening 기록 정리.
+  const summaryModelHint = page.locator('.meeting-summary-model-hint');
+  await summaryModelHint.getByText('모델 필요', { exact: true }).waitFor({ timeout: 10000 });
+  assert.equal(await summaryModelHint.locator('.meeting-status-title').textContent(), '요약');
+  if (process.env.QA_OUTPUT_DIR) {
+    await mkdir(process.env.QA_OUTPUT_DIR, { recursive: true });
+    await page.screenshot({ path: resolve(process.env.QA_OUTPUT_DIR, 'meeting-summary-model-hint.png') });
+  }
+  await summaryModelHint.getByRole('button', { name: '요약 모델 준비', exact: true }).click();
+  await page.getByRole('dialog', { name: '설정' }).locator('#settings-summary-models')
+    .getByRole('heading', { name: '요약 모델', exact: true }).waitFor({ timeout: 10000 });
+  await page.getByRole('button', { name: '설정 닫기' }).click();
+  const skippedOrganizeTab = page.locator('.tab-list').getByRole('tab', { name: '기록 정리' });
+  assert.equal(await skippedOrganizeTab.isDisabled(), false);
+  await skippedOrganizeTab.click();
+  const modelHint = page.getByText(/요약 모델을 받아 주세요\. ‘(다시 )?정리’를 누르면 설정이 열립니다\./);
+  await modelHint.waitFor({ timeout: 10000 });
+  assert.equal(await summaryModelHint.count(), 0);
+  await page.getByRole('button', { name: '전체 요약 정리', exact: true }).click();
+  await page.locator('#settings-summary-models:focus').waitFor({ timeout: 10000 });
+  // Since 4578583 (10-27) Settings is one page: the 요약 모델 group lists the offered models as radio choices.
+  const summaryModels = page.getByRole('dialog', { name: '설정' }).locator('#settings-summary-models');
+  await summaryModels.getByRole('heading', { name: '요약 모델', exact: true }).waitFor({ timeout: 10000 });
+  await summaryModels.getByRole('textbox', { name: '요약 모델 검색', exact: true }).waitFor({ timeout: 10000 });
+  await summaryModels.getByRole('radio', { name: 'gemma4:e2b 요약 모델로 선택', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+  await summaryModels.getByRole('radio', { name: 'gemma4:e4b 요약 모델로 선택', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+  await page.getByRole('button', { name: '설정 닫기' }).click();
+  assert.equal(await page.getByRole('button', { name: '전체 요약 정리' }).isEnabled(), true);
+
+  await page.getByText('기존 정리 모델 미준비 회의록').first().click();
+  await page.getByText('기존 정리 결과가 있는 대화록입니다.').waitFor({ timeout: 10000 });
+  assert.equal(await page.locator('.meeting-summary-model-hint').count(), 0, 'a meeting already organized needs no model hint');
+  await page.locator('.tab-list').getByRole('tab', { name: '기록 정리' }).click();
+  await page.getByText('이미 저장된 전체 요약입니다.').waitFor({ timeout: 10000 });
+  await modelHint.waitFor({ timeout: 10000 });
+  await page.getByRole('button', { name: '전체 요약 다시 정리', exact: true }).click();
+  await page.locator('#settings-summary-models:focus').waitFor({ timeout: 10000 });
+  await page.getByRole('button', { name: '설정 닫기' }).click();
+  await selectOrganizeView(page, 'topics');
+  await page.getByText('이미 저장된 주제별 정리입니다.').waitFor({ timeout: 10000 });
+  await page.locator('button.detail-action-button[aria-label="주제별 정리"]').click();
+  await page.locator('#settings-summary-models:focus').waitFor({ timeout: 10000 });
+  await page.getByRole('button', { name: '설정 닫기' }).click();
+  await selectOrganizeView(page, 'speakers');
+  await page.getByText('이미 저장된 참석자별 정리입니다.').waitFor({ timeout: 10000 });
+  summaryReady = true;
+  await page.locator('button.detail-action-button[aria-label="참석자별 정리"]').click();
+  await page.locator('#settings-summary-models:focus').waitFor({ timeout: 10000 });
+  await page.getByRole('button', { name: '설정 닫기' }).click();
+  await modelHint.waitFor({ state: 'hidden', timeout: 12000 });
+  await page.getByRole('complementary').getByRole('button', { name: '설정' }).click();
+  // Single-page Settings (was a 모델 tab note before 4578583): the configured model stays chosen and, once the
+  // status reports an installed model, the other offered model gets its own 받기 action.
+  const readySummaryModels = page.getByRole('dialog', { name: '설정' }).locator('#settings-summary-models');
+  await page.waitForFunction(() => document.querySelector('#settings-summary-models input[aria-label="gemma4:e2b 요약 모델로 선택"]')?.checked === true, undefined, { timeout: 12000 });
+  await readySummaryModels.getByRole('button', { name: 'gemma4:e4b AI 모델 받기', exact: true }).waitFor({ timeout: 12000 });
+  await page.getByRole('button', { name: '설정 닫기' }).click();
+  await selectOrganizeView(page, 'summary');
+  console.log('ok - organize opens summary model settings and retains existing results');
+};
+
 const run = async () => {
   let server = null;
   let browser = null;
@@ -1240,6 +1305,11 @@ const run = async () => {
     }
     await seedSkippedSummaryMeeting(page);
     await seedExistingContentModelMissingMeeting(page);
+    if (process.argv.includes('model-setup')) {
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await verifyModelSetup(page);
+      return;
+    }
     await seedOtherMeeting(page);
     await seedDiarizationCancelMeeting(page);
     await seedInitialAnalysisMeeting(page);
@@ -1777,6 +1847,10 @@ const run = async () => {
     }, skippedMeetingId);
     await page.getByRole('heading', { name: '요약 AI 미준비 회의록' }).waitFor({ timeout: 10000 });
     const meetingSearchInput = page.getByRole('textbox', { name: '현재 회의에서 검색' });
+    const searchButton = page.getByRole('button', { name: '현재 회의에서 검색', exact: true });
+    assert.equal(await meetingSearchInput.count(), 0);
+    await searchButton.click();
+    assert.ok(await meetingSearchInput.evaluate(el => el === document.activeElement));
     await meetingSearchInput.fill('확인');
     await page.getByText('요약 AI가 없어도 대화록은 확인할 수 있습니다.').waitFor({ state: 'visible' });
     const clearMeetingSearchButton = page.getByRole('button', { name: '검색어 지우기' });
@@ -1790,6 +1864,9 @@ const run = async () => {
     assert.equal(await meetingSearchInput.inputValue(), '');
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), '현재 회의에서 검색');
     assert.equal(await clearMeetingSearchButton.count(), 0);
+    await meetingSearchInput.press('Escape');
+    await meetingSearchInput.waitFor({ state: 'hidden' });
+    assert.ok(await searchButton.evaluate(el => el === document.activeElement));
     if (designCaptureDir) {
       await mkdir(designCaptureDir, { recursive: true });
       for (const width of [1024, 1280, 1440, 1920]) {
@@ -1857,63 +1934,7 @@ const run = async () => {
 
 
 
-    await page.getByText('요약 AI 미준비 회의록').first().click();
-    await page.getByText('요약 AI가 없어도 대화록은 확인할 수 있습니다.').waitFor({ timeout: 10000 });
-    // The finished transcript is where the summary model is first mentioned, without opening 기록 정리.
-    const summaryModelHint = page.locator('.meeting-summary-model-hint');
-    await summaryModelHint.getByText('모델 필요', { exact: true }).waitFor({ timeout: 10000 });
-    assert.equal(await summaryModelHint.locator('.meeting-status-title').textContent(), '요약');
-    if (process.env.QA_OUTPUT_DIR) {
-      await mkdir(process.env.QA_OUTPUT_DIR, { recursive: true });
-      await page.screenshot({ path: resolve(process.env.QA_OUTPUT_DIR, 'meeting-summary-model-hint.png') });
-    }
-    await summaryModelHint.getByRole('button', { name: '요약 모델 준비', exact: true }).click();
-    await page.getByRole('dialog', { name: '설정' }).locator('#settings-summary-models')
-      .getByRole('heading', { name: '요약 모델', exact: true }).waitFor({ timeout: 10000 });
-    await page.getByRole('button', { name: '설정 닫기' }).click();
-    const skippedOrganizeTab = page.locator('.tab-list').getByRole('tab', { name: '기록 정리' });
-    assert.equal(await skippedOrganizeTab.isDisabled(), false);
-    await skippedOrganizeTab.click();
-    await page.getByText('모델 필요').waitFor({ timeout: 10000 });
-    assert.equal(await summaryModelHint.count(), 0, 'the 기록 정리 banner replaces the hint on its own tab');
-    await page.getByText('요약 모델이 준비되지 않아 대화록만 생성했습니다. 요약을 사용하려면 모델 상태를 확인해 주세요.').waitFor({ timeout: 10000 });
-    await page.getByRole('button', { name: '모델 준비', exact: true }).click();
-    // Since 4578583 (10-27) Settings is one page: the 요약 모델 group lists the offered models as radio choices.
-    const summaryModels = page.getByRole('dialog', { name: '설정' }).locator('#settings-summary-models');
-    await summaryModels.getByRole('heading', { name: '요약 모델', exact: true }).waitFor({ timeout: 10000 });
-    await summaryModels.getByRole('textbox', { name: '요약 모델 검색', exact: true }).waitFor({ timeout: 10000 });
-    await summaryModels.getByRole('radio', { name: 'gemma4:e2b 요약 모델로 선택', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
-    await summaryModels.getByRole('radio', { name: 'gemma4:e4b 요약 모델로 선택', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
-    await page.getByRole('button', { name: '설정 닫기' }).click();
-    assert.equal(await page.getByRole('button', { name: '전체 요약 정리' }).isDisabled(), true);
-
-    await page.getByText('기존 정리 모델 미준비 회의록').first().click();
-    await page.getByText('기존 정리 결과가 있는 대화록입니다.').waitFor({ timeout: 10000 });
-    assert.equal(await page.locator('.meeting-summary-model-hint').count(), 0, 'a meeting already organized needs no model hint');
-    await page.locator('.tab-list').getByRole('tab', { name: '기록 정리' }).click();
-    await page.getByText('이미 저장된 전체 요약입니다.').waitFor({ timeout: 10000 });
-    await page.getByText('모델 필요').waitFor({ timeout: 10000 });
-    assert.equal(await page.getByRole('button', { name: '전체 요약 다시 정리', exact: true }).isDisabled(), true);
-    await selectOrganizeView(page, 'topics');
-    await page.getByText('이미 저장된 주제별 정리입니다.').waitFor({ timeout: 10000 });
-    assert.equal(await page.locator('button.detail-action-button[aria-label="주제별 정리"]').isDisabled(), true);
-    await selectOrganizeView(page, 'speakers');
-    await page.getByText('이미 저장된 참석자별 정리입니다.').waitFor({ timeout: 10000 });
-    assert.equal(await page.locator('button.detail-action-button[aria-label="참석자별 정리"]').isDisabled(), true);
-    summaryReady = true;
-    await page.getByRole('button', { name: '모델 준비', exact: true }).click();
-    await page.getByRole('button', { name: '설정 닫기' }).click();
-    // Settings re-read the now-ready status, so the detail screen drops its 모델 준비 shortcut;
-    // check the ready guidance through the sidebar instead of racing that refresh.
-    await page.getByRole('button', { name: '모델 준비', exact: true }).waitFor({ state: 'hidden', timeout: 12000 });
-    await page.getByRole('complementary').getByRole('button', { name: '설정' }).click();
-    // Single-page Settings (was a 모델 tab note before 4578583): the configured model stays chosen and, once the
-    // status reports an installed model, the other offered model gets its own 받기 action.
-    const readySummaryModels = page.getByRole('dialog', { name: '설정' }).locator('#settings-summary-models');
-    await page.waitForFunction(() => document.querySelector('#settings-summary-models input[aria-label="gemma4:e2b 요약 모델로 선택"]')?.checked === true, undefined, { timeout: 12000 });
-    await readySummaryModels.getByRole('button', { name: 'gemma4:e4b AI 모델 받기', exact: true }).waitFor({ timeout: 12000 });
-    await page.getByRole('button', { name: '설정 닫기' }).click();
-    await selectOrganizeView(page, 'summary');
+    await verifyModelSetup(page);
 
     await page.getByText('원본 음성 누락 회의록').first().click();
     // Exact: the summary callout also contains this phrase once the record's summary renders.
@@ -2169,6 +2190,7 @@ const run = async () => {
     // clearing B's search or changing B's selected organization mode.
     await selectOrganizeView(page, 'speakers');
     const otherSearch = page.getByRole('textbox', { name: '현재 회의에서 검색' });
+    await searchButton.click();
     await otherSearch.fill('다른');
     const readStoredMeeting = id => page.evaluate(async targetId => {
       const request = indexedDB.open('MeetingHistoryDB', 2);

@@ -261,7 +261,7 @@ const verifyWebSettingsRecovery = async (browser) => {
     releaseSettings();
     holdSettings = null;
     await dialog.getByText('설정을 불러오지 못했습니다.', { exact: false }).waitFor({ state: 'hidden', timeout: 10000 });
-    assert.equal(await dialog.getByText('불러오지 못함', { exact: true }).count(), 0, 'settings load after the automatic retry succeeds');
+    assert.equal(await dialog.getByRole('img', { name: '불러오지 못함', exact: true }).count(), 0, 'settings load after the automatic retry succeeds');
     console.log(`ok - web settings failure points at ${LOCAL_ENGINE_NAME}, stays stable during retries, and clears after recovery`);
   } finally {
     releaseSettings?.();
@@ -816,22 +816,23 @@ const verifyConnectedReinstall = async browser => {
     assert.match(await recovery.innerText(), /다시 설치해 주세요/);
     assert.equal(await recovery.getByRole('button', { name: '모델 설정 열기' }).count(), 0, 'a non-downloadable missing model must not loop back to model settings');
     assert.equal(await recovery.getByRole('link').count(), 0, 'this repair fixture requires no configured installer or update URL');
-    await recovery.getByRole('button', { name: '설치 파일 문의', exact: true }).click();
+    assert.equal(await recovery.getByRole('button', { name: '설치 파일 문의' }).count(), 0);
+    await dialog.getByRole('button', { name: '문의 연락처 보기', exact: true }).click();
     await dialog.getByText('문의사항은 아래 이메일로 연락주세요.', { exact: true }).waitFor();
     assert.equal(await dialog.getByRole('button', { name: '문의 연락처 보기', exact: true }).getAttribute('aria-expanded'), 'true', 'repair support opens the existing contact panel');
     assert.equal(await dialog.locator('a[href^="mailto:"]').count(), 1, 'installation support exposes the real contact email action');
     await dialog.getByRole('button', { name: '문의 연락처 닫기', exact: true }).click();
-    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '설치 파일 문의');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '문의 연락처 보기');
     assert.equal(await rowOf(page).locator('.writer-status-message, .writer-status-help-toggle').count(), 0);
     modelRecoveryGate = new Promise(resolve => { releaseModelRecovery = resolve; });
     failModelStatus = true;
     await refreshModelsOnFocus(page);
-    await dialog.getByText('모델 상태를 확인하지 못했습니다.', { exact: false }).first().waitFor();
+    await dialog.locator('#settings-analysis-models').getByRole('img', { name: '불러오지 못함', exact: true }).waitFor();
     failModelStatus = false;
     await recovery.getByText('필수 모델 파일 복구', { exact: true }).waitFor();
     assert.match(await recovery.innerText(), /다시 설치해 주세요/, 'a temporary model-status failure must retain the last confirmed repair guidance');
     assert.equal(await recovery.getByRole('button', { name: '모델 설정 열기' }).count(), 0, 'a failed refresh must not revive the model-settings loop');
-    await recovery.getByRole('button', { name: '설치 파일 문의', exact: true }).click();
+    await dialog.getByRole('button', { name: '문의 연락처 보기', exact: true }).click();
     await dialog.getByRole('button', { name: '문의 연락처 닫기', exact: true }).waitFor();
     modelInstalled = true;
     modelRecoveryGate = null;
@@ -839,10 +840,10 @@ const verifyConnectedReinstall = async browser => {
     await waitForRowState(page, 'ready', 20000);
     await recovery.getByText('연결이 확인되었습니다', { exact: true }).waitFor({ timeout: 15000 });
     assert.equal(await recovery.getByText('필수 모델 파일 복구', { exact: true }).count(), 0, 'a successful installed-model response clears the repair requirement');
-    assert.equal(await recovery.getByRole('button', { name: '설치 파일 문의', exact: true }).count(), 0, 'successful recovery removes the original contact opener');
+    assert.equal(await recovery.getByRole('button', { name: '설치 파일 문의', exact: true }).count(), 0, 'the recovery card has no duplicate mail action');
     await dialog.getByRole('button', { name: '문의 연락처 닫기', exact: true }).click();
-    await page.waitForFunction(() => document.activeElement?.id === 'settings-troubleshooting');
-    assert.equal(await dialog.getByRole('button', { name: '문의 연락처 보기', exact: true }).getAttribute('aria-expanded'), 'false', 'closing contact after its opener disappeared restores focus to connection recovery');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '문의 연락처 보기');
+    assert.equal(await dialog.getByRole('button', { name: '문의 연락처 보기', exact: true }).getAttribute('aria-expanded'), 'false', 'closing contact restores focus to the persistent header button');
     await recovery.getByRole('button', { name: '작성 화면으로 돌아가기', exact: true }).click();
     await dialog.waitFor({ state: 'detached' });
     assert.equal(await startButtonOf(page).count(), 0, 'returning without a selected file does not expose analysis start');
@@ -919,12 +920,12 @@ const verifyRecoveryCompletion = async browser => {
       await recovery.waitFor();
       if (scenario === 'update') {
         assert.equal(await recovery.getByRole('link').count(), 0, 'this update fixture requires no configured installer or update URL');
-        await recovery.getByRole('button', { name: '설치 파일 문의', exact: true }).click();
+        await dialog.getByRole('button', { name: '문의 연락처 보기', exact: true }).click();
         await dialog.getByText('문의사항은 아래 이메일로 연락주세요.', { exact: true }).waitFor();
         assert.equal(await dialog.getByRole('button', { name: '문의 연락처 보기', exact: true }).getAttribute('aria-expanded'), 'true', 'missing update URLs lead to the existing contact panel');
         assert.equal(await dialog.locator('a[href^="mailto:"]').count(), 1, 'missing update URLs expose a real contact email action');
         await page.keyboard.press('Escape');
-        await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '설치 파일 문의');
+        await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '문의 연락처 보기');
         assert.equal(await dialog.isVisible(), true, 'Escape closes contact without leaving the recovery page');
       } else {
         await recovery.getByText('필수 모델 파일 복구', { exact: true }).waitFor();
@@ -966,7 +967,7 @@ const verifyRecoveryCompletion = async browser => {
           assert.equal(await recovery.getByText('연결이 확인되었습니다', { exact: true }).count(), 0, 'remaining readiness problems are not presented as complete recovery');
           await recovery.getByRole('button', { name: '모델 설정 열기', exact: true }).click();
           await dialog.locator('#settings-analysis-models[data-settings-highlighted="true"]').waitFor();
-          assert.equal(await dialog.getByRole('tab').count(), 0, 'model recovery uses the integrated settings without a tab switch');
+          assert.ok(await dialog.locator('#settings-general-panel').isVisible(), 'model recovery opens in general settings');
           await dialog.locator('#settings-general-panel').waitFor();
           await page.waitForFunction(() => document.activeElement?.closest('#settings-analysis-models') !== null);
           state.mode = 'ready';

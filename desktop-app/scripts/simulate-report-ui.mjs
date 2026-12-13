@@ -15,7 +15,8 @@ const segments = [
 const report = {
   templateId: 'standard-minutes', templateName: '기본 보고서', generatedAt: '2026-10-22T01:00:00.000Z',
   content: '조사 진행 상황과 다음 주 계획을 공유했습니다.',
-  sections: [{ title: '보고 개요', content: '조사 진행 상황과 다음 주 계획을 공유했습니다.' }, { title: '후속 조치', content: '금요일까지 자료를 취합하고 담당자가 다음 일정을 확인합니다.' }],
+  sections: [{ title: '보고 개요', content: '조사 진행 상황과 다음 주 계획을 공유했습니다.' },
+    { title: '후속 조치', content: '김연구 씨는 금요일까지 조사 자료를 취합해 주세요.\n박조사: 목요일까지 현장 점검표 작성' }],
 };
 const record = (id, extra = {}) => ({
   id, jobId: id, title: `보고서 검증 ${id}`, date: '2026-10-22 10:00', participants: '',
@@ -219,6 +220,7 @@ const run = async (browser, width) => {
     assert.deepEqual(await anchors(page), initialAnchors, 'preparation keeps navigation anchors');
     await shot(page, width, 'preparing');
     const search = page.getByRole('textbox', { name: '현재 회의에서 검색' });
+    await page.getByRole('button', { name: '현재 회의에서 검색', exact: true }).click();
     await search.fill('금요일');
     await generate.click();
     await page.waitForFunction(() => document.querySelector('#meeting-detail-panel-report .detail-report-status')?.textContent.includes('보고서를 생성 중'));
@@ -247,6 +249,12 @@ const run = async (browser, width) => {
     assert.deepEqual(generationBodies.at(-1).segments, fresh.segments, 'generation includes the canonical transcript');
     await assertTypography(page);
     await shot(page, width, 'completed');
+    const tasks = page.locator('.detail-report-document .meeting-actions');
+    assert.deepEqual(await tasks.locator('.action-owner').allTextContents(), ['김연구', '박조사']);
+    assert.deepEqual(await tasks.locator('.action-due').allTextContents(), ['금요일까지', '목요일까지']);
+    await tasks.locator('summary').first().press('Enter');
+    assert.equal(await tasks.locator('[open] blockquote').innerText(), '김연구 씨는 금요일까지 조사 자료를 취합해 주세요.');
+    await tasks.locator('summary').first().press('Space');
 
     await openReport(page, existing);
     await generate.click();

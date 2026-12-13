@@ -1,4 +1,4 @@
-/** 기본 버튼: primary/secondary/outline/ghost 변형 (모든 화면의 동작 버튼) */
+/** 기본 버튼: primary/secondary/outline/ghost 및 반복 실행용 run */
 export { Button } from './Button';
 export type { ButtonProps } from './Button';
 

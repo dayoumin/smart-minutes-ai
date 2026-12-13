@@ -469,7 +469,8 @@ export const App: React.FC = () => {
                         analysisToastRef={activeTab === 'minutes' && analysisMeetingView ? setAnalysisToastTarget : undefined}
                         surfaceHidden={!(activeTab === 'history' || activeTab === 'minutes' && Boolean(analysisMeetingView))}
                         detailOpenRequest={activeTab === 'history' ? meetingDetailOpenRequest : null}
-                        onOpenSettings={() => openSettings('models')}
+                        onOpenSettings={() => openSettings('general', 'summary-model')}
+                        onOpenDiarizationSettings={() => openSettings('general', 'diarization')}
                         onCreateMeeting={handleCreateMeeting}
                         newMeetingBlocked={analysisStartBlocked}
                         newMeetingBlockedReason={newMeetingBlockedReason}
@@ -503,6 +504,7 @@ export const App: React.FC = () => {
                 <Settings
                     onClose={() => setIsSettingsOpen(false)}
                     onModelStatusRead={modelAvailability.observe}
+                    initialSummaryOptions={modelAvailability.summaryOptions()}
                     onEngineRestarted={modelAvailability.engineRestarted}
                     initialTab={settingsInitialTab}
                     initialSection={settingsInitialSection}

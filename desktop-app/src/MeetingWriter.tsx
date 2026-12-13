@@ -90,6 +90,9 @@ import { getMeetingStorageNotice, type MeetingStorageSettings } from './meetingS
 import { getRuntimeEnvironment } from './runtimeEnvironment';
 
 const ANALYSIS_MODE = import.meta.env.VITE_ANALYSIS_MODE ?? 'real';
+const sampleJobId = import.meta.env.VITE_SAMPLE_JOB_ID;
+// Match the local WAV's file identity so a paused analysis can resume via file selection.
+const sampleModified = Number(import.meta.env.VITE_SAMPLE_LAST_MODIFIED);
 const BACKEND_READY_TIMEOUT_MS = 45_000;
 const BACKEND_READY_INTERVAL_MS = 1_000;
 // After the first 45s the writer keeps checking slowly so the not-connected hint clears once the engine starts.
@@ -691,6 +694,12 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const fileInputRef = useRef<HTMLInputElement | null>(null);
 
     const autoDerivedTitleRef = useRef<string | null>(null);
+    const samplePurpose = useRef(false);
+    const clearSamplePurpose = useCallback(() => {
+        if (!samplePurpose.current) return;
+        samplePurpose.current = false;
+        setMeetingPurpose('');
+    }, []);
     const fileDragDepthRef = useRef(0);
     const fileMetadataRequestRef = useRef(0);
     const fileMetadataCleanupRef = useRef<(() => void) | null>(null);
@@ -721,6 +730,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         fileMetadataCleanupRef.current = null;
     }, []);
     const clearSelectedFileState = React.useCallback(() => {
+        clearSamplePurpose();
         invalidateFileMetadata();
         startFreshFileKeyRef.current = null;
         setFile(null);
@@ -729,7 +739,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         if (fileInputRef.current) {
             fileInputRef.current.value = '';
         }
-    }, [invalidateFileMetadata]);
+    }, [clearSamplePurpose, invalidateFileMetadata]);
 
     useEffect(() => () => {
         invalidateFileMetadata();
@@ -1106,9 +1116,10 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         && !sameSttHotwords(submittedKeyTerms, getMeetingKeyTerms(selectedResumeDraft.termGlossaries));
     const whisperInstalled = Boolean(modelsPayload?.models.some(model => model.key === 'stt_faster_whisper' && model.installed));
     const nanoInstalled = Boolean(nanoModelStatus?.installed);
+    const preferNano = nanoInstalled || (!whisperInstalled && nanoModelStatus?.downloadable);
     const selectedSttModel = selectedResumeDraft
         ? selectedResumeDraft.sttModel ?? 'faster-whisper-large-v3'
-        : sttModelChoice ?? (nanoInstalled ? 'cohere-transcribe-2.0-nano' : 'faster-whisper-large-v3');
+        : sttModelChoice ?? (preferNano ? 'cohere-transcribe-2.0-nano' : 'faster-whisper-large-v3');
     const selectedSpeechModelInstalled = selectedSttModel === 'cohere-transcribe-2.0-nano' ? nanoInstalled : whisperInstalled;
     const canStartWithSelectedModel = ANALYSIS_MODE !== 'real' || selectedSpeechModelInstalled;
     const nanoResumeNeedsModel = Boolean(selectedResumeDraft && selectedSttModel === 'cohere-transcribe-2.0-nano'
@@ -1215,7 +1226,10 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         },
     });
     const speechModelSetup = writerStatusRow.actions.some(action => action.kind === 'speech-model');
-    const speechDownload = useWriterSpeechModelDownload(speechModelSetup, notifyModelAvailabilityUpdated);
+    const speechDownload = useWriterSpeechModelDownload(
+        speechModelSetup, notifyModelAvailabilityUpdated,
+        selectedSttModel === 'cohere-transcribe-2.0-nano' ? 'stt_cohere_nano' : 'stt_faster_whisper',
+    );
     const reportSpeechDownload = speechModelSetup || speechDownload.pending || speechDownload.status?.active;
     const speechInstalled = whisperInstalled || nanoInstalled;
     const summaryModel = modelsPayload?.models?.find(model => model.key === 'llm');
@@ -1632,6 +1646,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             startFreshFileKeyRef.current = null;
         }
         const metadataRequestId = fileMetadataRequestRef.current;
+        clearSamplePurpose();
         setStoppedTranscript(null);
         setFile(selectedFile);
         if (desktopApp && diarizationModelMissing) restartReadinessLoop();
@@ -1665,6 +1680,41 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         };
         media.onerror = cleanupMetadata;
         media.src = objectUrl;
+    };
+
+    const [sampleLoading, setSampleLoading] = useState(false);
+    const sampleRequest = useRef<AbortController | null>(null);
+    const showSample = Boolean(sampleJobId && Number.isSafeInteger(sampleModified) && sampleModified > 0
+        && !file && !resumeSelectionActive && !isAnalyzing && !isExtractingAudio);
+    useLayoutEffect(() => () => sampleRequest.current?.abort(), [showSample, title, meetingPurpose]);
+
+    const loadSample = async () => {
+        if (!showSample || sampleRequest.current) return;
+        const request = new AbortController();
+        sampleRequest.current = request;
+        setSampleLoading(true);
+        try {
+            const response = await localEngineClient.request(`/api/outputs/${encodeURIComponent(sampleJobId)}/audio`, {
+                signal: request.signal, timeoutMs: 15000, cache: 'no-store',
+            });
+            if (!response.ok) throw new Error('Sample unavailable');
+            const audio = await response.blob();
+            if (!audio.size || !audio.type.startsWith('audio/')) throw new Error('Invalid sample');
+            if (!request.signal.aborted) {
+                selectMeetingFile(new File([audio], '3분 테스트 - AI 기술 대담.wav', {
+                    type: audio.type, lastModified: sampleModified,
+                }));
+                if (!meetingPurpose.trim()) {
+                    samplePurpose.current = true;
+                    setMeetingPurpose('AI 기술 동향과 DeepSeek V4의 특징을 정리합니다.');
+                }
+            }
+        } catch {
+            if (!request.signal.aborted) setErrorMessage('앱 폴더에서 ‘3분 테스트 - AI 기술 대담.wav’를 선택해 주세요.');
+        } finally {
+            sampleRequest.current = null;
+            setSampleLoading(false);
+        }
     };
 
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -3098,6 +3148,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             speechDownload={speechDownload}
         >
             {showStartAction && <Button
+                variant="run"
                 className="writer-start-button"
                 onFocus={() => { startActionFocusedRef.current = true; }}
                 onBlur={() => { startActionFocusedRef.current = false; }}
@@ -3171,7 +3222,10 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                         </div>
                         <div className="writer-field">
                             <label htmlFor="meeting-purpose">회의 목적<sup className="writer-required-mark" aria-hidden="true">*</sup></label>
-                            <textarea rows={3} className="input-field writer-purpose-input" id="meeting-purpose" aria-label="회의 목적" value={meetingPurpose} onChange={e => setMeetingPurpose(e.target.value)} placeholder="예: 월간 현황 점검, 후속 조치 중심" required aria-required="true" aria-invalid={hasAttemptedStart && !meetingPurpose.trim()} aria-describedby={requiredFieldsDescribed && !meetingPurpose.trim() ? 'writer-form-error' : undefined} disabled={isAnalyzing} />
+                            <textarea rows={3} className="input-field writer-purpose-input" id="meeting-purpose" aria-label="회의 목적" value={meetingPurpose} onChange={e => {
+                                samplePurpose.current = false;
+                                setMeetingPurpose(e.target.value);
+                            }} placeholder="예: 월간 현황 점검, 후속 조치 중심" required aria-required="true" aria-invalid={hasAttemptedStart && !meetingPurpose.trim()} aria-describedby={requiredFieldsDescribed && !meetingPurpose.trim() ? 'writer-form-error' : undefined} disabled={isAnalyzing} />
                             <p className="m-0 text-xs text-muted-foreground"><span aria-hidden="true">*</span> 필수 입력</p>
                         </div>
                     </div>
@@ -3194,8 +3248,14 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                 >
                     {/* Resuming: the status row says what to do (choose the same file, or why it cannot continue), so
                         the heading line only carries the two ways out, small enough not to push the form down. */}
-                    <div className={`writer-section-heading ${selectedResumeDraft ? 'writer-section-heading-split' : ''}`}>
+                    <div className={`writer-section-heading ${selectedResumeDraft || showSample ? 'writer-section-heading-split' : ''}`}>
                         <h3>{resumeSelectionActive ? '같은 영상·음성 파일 선택' : '영상·음성 파일'}<sup className="writer-required-mark" aria-hidden="true">*</sup></h3>
+                        {showSample && (
+                            <Button variant="ghost" className="writer-heading-action" disabled={sampleLoading} onClick={loadSample}>
+                                {sampleLoading ? <Loader2 className="animate-spin" size={15} /> : <FileAudio size={15} />}
+                                3분 예시 불러오기
+                            </Button>
+                        )}
                         {selectedResumeDraft && (
                             <div className="writer-resume-actions">
                                 {!selectedResumeDraftActive && (

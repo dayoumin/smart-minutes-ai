@@ -1,13 +1,13 @@
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react';
-import { ChevronDown, ChevronRight, Edit3, Plus, SlidersHorizontal } from 'lucide-react';
-import { Button, IconButton, StatusBanner, TooltipIconButton } from './components/common';
-import type { MeetingRecord } from './meetingRepository';
+import { ArrowUpRight, ChevronDown, ChevronRight, Edit3, Plus, SlidersHorizontal } from 'lucide-react';
+import { Button, IconButton, TooltipIconButton } from './components/common';
+import type { MeetingRecord, MeetingTopicSection } from './meetingRepository';
 import type { ContextTemplate } from './meetingKnowledge';
 import { organizeViewLabels, type OrganizeView } from './meetingGenerationAvailability';
 import { normalizeTopicKey, type useOrganizeResults } from './useOrganizeResults';
+import { MeetingActionList } from './MeetingActionList';
 import { toParticipantCopy } from './meetingDetailText';
 import { DetailHelpButton, InlineStateNote } from './MeetingDetailFeedback';
-import { MeetingDetailMenu } from './MeetingDetailMenu';
 import { MeetingDecisionList } from './MeetingDecisionList';
 
 const organizeViewChoices = (Object.keys(organizeViewLabels) as OrganizeView[]).map(value => ({
@@ -58,8 +58,6 @@ interface OrganizePanelProps {
     speakerContextOutdated: boolean;
     hasGeneratedSummary: boolean;
     summaryModelUnavailable: boolean;
-    organizeModelGuidanceMessage: string;
-    onOpenSettings?: () => void;
     isFiltering: boolean;
     topicsBlocked: boolean;
     speakersBlocked: boolean;
@@ -69,19 +67,45 @@ interface OrganizePanelProps {
     settings: OrganizeSettings;
     topics: TopicNavigation;
     speakers: SpeakerNavigation;
+    searchButton: ReactNode;
     actions: ReactNode;
     customTopicInput: ReactNode;
     status: ReactNode;
 }
 
+function TopicBody({ section, query, renderText }: {
+    section: MeetingTopicSection;
+    query: string;
+    renderText: (text: string) => ReactNode;
+}) {
+    const evidence = section.evidence ?? [];
+    return (
+        <div className="topic-body">
+            {section.summary && <p className="detail-result-copy">{renderText(section.summary)}</p>}
+            {!!section.actions?.length && (
+                <div>
+                    <h5 className="detail-section-heading">할 일</h5>
+                    <MeetingActionList actions={section.actions} query={query} renderText={renderText} />
+                </div>
+            )}
+            {!!evidence.length && (
+                <details className="topic-evidence" key={query} open={!!query && evidence.some(item => toParticipantCopy(item).toLowerCase().includes(query))}>
+                    <summary><ChevronRight size={14} aria-hidden="true" />근거</summary>
+                    {evidence.map((item, i) => <blockquote key={i}>{renderText(item)}</blockquote>)}
+                </details>
+            )}
+        </div>
+    );
+}
+
 export function MeetingOrganizePanel({
     meeting, detailLocked, organizeTab, setOrganizeTab, results, summaryOutdated, topicSectionsOutdated, speakerContextOutdated,
-    hasGeneratedSummary, summaryModelUnavailable, organizeModelGuidanceMessage, onOpenSettings, isFiltering,
+    hasGeneratedSummary, summaryModelUnavailable, isFiltering,
     topicsBlocked, speakersBlocked, surfaceHidden, renderSearchText, openSpeakerLabelEditor, settings, topics, speakers,
-    actions, customTopicInput, status,
+    searchButton, actions, customTopicInput, status,
 }: OrganizePanelProps) {
     const {
-        visibleTopics, topicSectionKeySet, visibleTopicSections, visibleTopicSectionTopics, displayedTopicSections,
+        visibleTopics, sectionsByTopic, contentQuery, visibleTopicSections, visibleTopicSectionTopics, displayedTopicSections,
         visibleDecisions, decisionExcerpts, visibleActions, hasResultHighlights, hasNeedsCheckContent, visibleNeedsCheck,
         summaryMatches, hasCompletedEmptyTopicSections, hasCompletedEmptySpeakerContext, filteredSpeakerSummaries,
         getSpeakerSummaryChipLabel, visibleSpeakerSummaries,
@@ -93,6 +117,7 @@ export function MeetingOrganizePanel({
         canEditActiveContextTemplate, settingsDisabled, termEditingDisabled, contextTemplateError, termCount,
         handleSelectContextTemplate, handleOpenNewContextTemplate, handleOpenEditContextTemplate, handleDeleteContextTemplate, onEditTerms,
     } = settings;
+    const renderText = (text: string) => renderSearchText(toParticipantCopy(text));
     return (
         <section
             id="meeting-detail-panel-summary"
@@ -100,28 +125,21 @@ export function MeetingOrganizePanel({
             aria-labelledby="meeting-detail-tab-summary"
             className="space-y-6"
         >
-            {/* Only when the user must act. A runtime that starts itself on 정리 needs no standing notice. */}
-            {summaryModelUnavailable && (
-                <StatusBanner
-                    tone="warning"
-                    heading="모델 필요"
-                    className="mb-4"
-                    action={onOpenSettings ? (
-                        <Button variant="outline" onClick={onOpenSettings}>
-                            모델 준비
-                        </Button>
-                    ) : undefined}
-                >
-                    {organizeModelGuidanceMessage}
-                </StatusBanner>
-            )}
             <section className="detail-work-surface">
                 <div className="detail-command-bar detail-command-bar-organize" inert={detailLocked || undefined}>
                     <div className="detail-result-toolbar">
                         <div className="detail-result-leading">
                             <h3 className="sr-only">{organizeViewLabels[organizeTab]}</h3>
-                            <MeetingDetailMenu key={meeting.id} id="organize-view-title" label="정리 보기"
-                                choices={organizeViewChoices} value={organizeTab} onSelect={setOrganizeTab} />
+                            <div className="detail-view-switch" role="group" aria-label="정리 보기">
+                                {organizeViewChoices.map(({ value, label }) => (
+                                    <Button key={value} variant="ghost"
+                                        id={value === organizeTab ? 'organize-view-title' : undefined}
+                                        aria-label={`정리 보기 · ${label}`} aria-pressed={value === organizeTab}
+                                        onClick={() => setOrganizeTab(value)}>
+                                        {label}
+                                    </Button>
+                                ))}
+                            </div>
                             {organizeTab === 'speakers' && (
                                 <div className="detail-command-inline-tools">
                                     <DetailHelpButton
@@ -147,6 +165,7 @@ export function MeetingOrganizePanel({
                                     적용 기준 <strong>{activeContextTemplate.name}</strong>
                                 </span>
                             )}
+                            {searchButton}
                             <TooltipIconButton
                                 id="context-template-menu-button"
                                 aria-label="정리 설정"
@@ -252,7 +271,7 @@ export function MeetingOrganizePanel({
                         {hasGeneratedSummary ? (
                             summaryMatches ? (
                                 <div className="detail-callout">{renderSearchText(toParticipantCopy(meeting.summary))}</div>
-                            ) : (
+                            ) : hasResultHighlights || hasNeedsCheckContent ? null : (
                                 <InlineStateNote>검색과 일치하는 전체 요약이 없습니다.</InlineStateNote>
                             )
                         ) : summaryModelUnavailable ? null : (
@@ -263,29 +282,6 @@ export function MeetingOrganizePanel({
                         )}
                         {hasResultHighlights && (
                             <div className="grid gap-6">
-                                {!!visibleTopics.length && (
-                                    <div className="summary-topic-row">
-                                        <h3 className="detail-section-heading">주요 주제</h3>
-                                        <ul className="summary-topic-list">
-                                            {visibleTopics.map((topic, index) => (
-                                                <li key={`${topic}-${index}`}>
-                                                    {topicSectionKeySet.has(normalizeTopicKey(topic)) ? (
-                                                        <button
-                                                            type="button"
-                                                            className="topic-chip"
-                                                            title={toParticipantCopy(topic)}
-                                                            onClick={() => handleOpenTopicSection(topic)}
-                                                        >
-                                                            {renderSearchText(toParticipantCopy(topic))}
-                                                        </button>
-                                                    ) : (
-                                                        <span className="topic-chip topic-chip-static" title={toParticipantCopy(topic)}>{renderSearchText(toParticipantCopy(topic))}</span>
-                                                    )}
-                                                </li>
-                                            ))}
-                                        </ul>
-                                    </div>
-                                )}
                                 {!!visibleDecisions.length && (
                                     <div className="detail-subtle-card">
                                         <h3 className="mb-2 detail-section-heading">결정사항</h3>
@@ -297,8 +293,48 @@ export function MeetingOrganizePanel({
                                 {!!visibleActions.length && (
                                     <div className="detail-subtle-card">
                                         <h3 className="mb-2 detail-section-heading">할 일</h3>
-                                        <ul className="detail-list">
-                                            {visibleActions.map((action, index) => <li key={`${action}-${index}`}>{renderSearchText(toParticipantCopy(action))}</li>)}
+                                        <MeetingActionList actions={visibleActions} query={contentQuery} renderText={renderText} />
+                                    </div>
+                                )}
+                                {!!visibleTopics.length && (
+                                    <div className="summary-topic-row">
+                                        <h3 className="detail-section-heading">주요 논의</h3>
+                                        {topicSectionsOutdated && sectionsByTopic.size > 0 && (
+                                            <InlineStateNote>주제별 정리 후 회의 내용이나 정리 기준이 바뀌었습니다.</InlineStateNote>
+                                        )}
+                                        <ul className="summary-topic-list">
+                                            {visibleTopics.map(topic => {
+                                                const key = normalizeTopicKey(topic);
+                                                const sections = sectionsByTopic.get(key);
+                                                const divider = topic.indexOf(': ');
+                                                const preview = divider > 0 && divider <= 100 ? divider : 96;
+                                                return (
+                                                    <li key={JSON.stringify([meeting.id, key, contentQuery])}>
+                                                        {sections?.some(s => s.summary || s.actions?.length || s.evidence?.length) ? (
+                                                            <details className="summary-topic" open={isFiltering}>
+                                                                <summary>
+                                                                    <ChevronRight size={16} aria-hidden="true" />
+                                                                    <span>{renderText(topic)}</span>
+                                                                </summary>
+                                                                {sections.map((section, i) => (
+                                                                    <TopicBody key={i} section={section} query={contentQuery} renderText={renderText} />
+                                                                ))}
+                                                                <TooltipIconButton
+                                                                    variant="ghost"
+                                                                    aria-label="주제별 정리에서 열기" tooltip="주제별 정리에서 열기"
+                                                                    icon={<ArrowUpRight size={16} aria-hidden="true" />}
+                                                                    onClick={() => handleOpenTopicSection(topic)}
+                                                                />
+                                                            </details>
+                                                        ) : topic.length > 120 ? (
+                                                            <details className="summary-topic" open={isFiltering}>
+                                                                <summary><ChevronRight size={16} aria-hidden="true" /><span>{renderText(topic.slice(0, preview))}…</span></summary>
+                                                                <p className="topic-body detail-result-copy">{renderText(topic)}</p>
+                                                            </details>
+                                                        ) : <span className="summary-topic-text">{renderText(topic)}</span>}
+                                                    </li>
+                                                );
+                                            })}
                                         </ul>
                                     </div>
                                 )}
@@ -327,7 +363,7 @@ export function MeetingOrganizePanel({
                         )}
                         {visibleTopicSections.length ? (
                             <>
-                                {!!visibleTopicSectionTopics.length && (
+                                {(visibleTopicSectionTopics.length > 3 || selectedTopicKey !== null) && (
                                     <div className="flex flex-wrap gap-2">
                                         <button
                                             type="button"
@@ -367,17 +403,12 @@ export function MeetingOrganizePanel({
                                             className={`detail-subtle-card ${selectedTopicKey === normalizeTopicKey(section.topic ?? '') ? 'topic-chip-active' : ''}`}
                                         >
                                             <h4 className="topic-section-heading detail-section-heading" tabIndex={-1}>{renderSearchText(toParticipantCopy(section.topic))}</h4>
-                                            <p className="mt-2 detail-result-copy">{renderSearchText(toParticipantCopy(section.summary))}</p>
-                                            {!!section.evidence?.length && (
-                                                <ul className="detail-list mt-3">
-                                                    {section.evidence.map((item, itemIndex) => <li key={`${item}-${itemIndex}`}>{renderSearchText(toParticipantCopy(item))}</li>)}
-                                                </ul>
-                                            )}
+                                            <TopicBody section={section} query={contentQuery} renderText={renderText} />
                                         </article>
                                     ))}
                                 </div>
                             </>
-                        ) : !topicsBlocked ? (
+                        ) : !topicsBlocked || (isFiltering && !!meeting.topicSections?.length) ? (
                             <InlineStateNote>
                                 {isFiltering
                                     ? '검색과 일치하는 주제별 정리가 없습니다.'
@@ -480,7 +511,7 @@ export function MeetingOrganizePanel({
                                     ))}
                                 </div>
                             </>
-                        ) : !speakersBlocked ? (
+                        ) : !speakersBlocked || (isFiltering && !!(meeting.speakerContextSummaries?.length || meeting.participantSummaries?.length)) ? (
                             <InlineStateNote>
                                 {isFiltering
                                     ? '검색과 일치하는 참석자별 정리가 없습니다.'

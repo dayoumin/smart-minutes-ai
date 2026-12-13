@@ -45,7 +45,7 @@ try {
         'common-feedback--transient', 'common-feedback--failed-action', 'common-feedback--repeated-failure',
         'common-icon-action--selection', 'meeting-archive--selection',
         'meeting-archive--meeting-management', 'meeting-archive--full-archive', 'meeting-archive--read-failure',
-        ...['ready', 'missing', 'downloading', 'paused', 'failed', 'runtime-missing', 'loading', 'normalization-off', 'paginated'].map(name => `settings-screen--${name}`)];
+        ...['ready', 'slow-selection', 'missing', 'downloading', 'paused', 'failed', 'runtime-missing', 'loading', 'normalization-off', 'paginated'].map(name => `settings-screen--${name}`)];
     for (const id of required) assert.ok(index.entries[id], `registered story: ${id}`);
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
@@ -195,7 +195,7 @@ try {
             return { x: box.x, y: box.y, width: box.width, height: box.height, right: box.right, bottom: box.bottom };
         };
         return {
-            dialog: rect('.settings-dialog'), header: rect('#settings-dialog-title'),
+            dialog: rect('.settings-dialog'), header: rect('.settings-save-state'),
             close: rect('[aria-label="설정 닫기"]'), analysis: rect('#settings-analysis-title'),
             device: rect('#settings-analysis-device .settings-row-title'), speech: rect('.settings-analysis-model-status .settings-row-title'),
             summary: rect('#settings-summary-title'), search: rect('#settings-model-search'), storage: rect('#settings-storage-title'),
@@ -471,6 +471,9 @@ try {
         results.push({ story: id, passed: true });
     }
     if (includes('settings')) {
+    await visit('settings-screen--slow-selection');
+    await page.locator('input[aria-label="gemma4:e4b 요약 모델로 선택"]:enabled:checked').waitFor();
+    results.push({ story: 'settings-screen--slow-selection', passed: true });
     for (const name of ['ready', 'missing', 'downloading', 'paused', 'failed', 'runtime-missing', 'loading']) {
         await visit(`settings-screen--${name}`);
         await page.getByRole('dialog', { name: '설정', exact: true }).waitFor();
@@ -481,11 +484,11 @@ try {
             const hint = page.getByRole('img', { name: '재생용 음성 보관 도움말' });
             await page.evaluate(() => document.fonts.ready);
             await hint.focus();
-            const tip = page.getByRole('tooltip', { name: /다시 듣기/ });
+            const tip = page.getByRole('tooltip', { name: /다시 듣거나 나중에 참석자를 구분/ });
             await tip.waitFor();
             const trigger = await hint.boundingBox();
             const bubble = await tip.boundingBox();
-            assert.ok(bubble.y >= trigger.y + trigger.height, 'storage help opens below its own row when space allows');
+            assert.ok(bubble.y + bubble.height <= trigger.y, 'storage help opens above its own row when space allows');
             assert.ok(Math.abs(bubble.x + bubble.width / 2 - trigger.x - trigger.width / 2) <= 1,
                 'storage help points to its own icon ' + JSON.stringify({ bubble, trigger }));
             await page.keyboard.press('Escape');

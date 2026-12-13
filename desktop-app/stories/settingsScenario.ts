@@ -1,4 +1,4 @@
-export type SettingsScenario = 'ready' | 'missing' | 'downloading' | 'paused' | 'failed' | 'runtime-missing' | 'loading' | 'many-models' | 'nano' | 'stale-inventory';
+export type SettingsScenario = 'ready' | 'missing' | 'downloading' | 'paused' | 'failed' | 'runtime-missing' | 'loading' | 'many-models' | 'nano' | 'stale-inventory' | 'slow-selection';
 
 type ApiHandler = (url: URL, init: RequestInit) => Promise<Response>;
 let activeHandler: ApiHandler | undefined;
@@ -83,11 +83,15 @@ export const configureSettingsScenario = (scenario?: SettingsScenario) => {
         },
     };
     if (scenario === 'many-models') settings.summary.user_models = ['example:one', 'example:two', 'example:three'].map(model => ({ model, source: 'user' }));
-    let sttInstalled = scenario === 'ready' || scenario === 'runtime-missing' || scenario === 'many-models' || scenario === 'nano';
+    let sttInstalled = scenario === 'ready' || scenario === 'runtime-missing' || scenario === 'many-models' || scenario === 'nano' || scenario === 'slow-selection';
     let inventoryOffline = false;
     const simulateReturnOffline = () => { inventoryOffline = true; };
     if (scenario === 'stale-inventory') document.addEventListener('visibilitychange', simulateReturnOffline);
     const installed = new Set(scenario === 'ready' || scenario === 'many-models' ? ['gemma4:e2b'] : []);
+    if (scenario === 'slow-selection') {
+        installed.add('gemma4:e2b');
+        installed.add('gemma4:e4b');
+    }
     let runtimeAvailable = scenario !== 'runtime-missing';
     const initialStatus = scenario === 'downloading' ? 'running'
         : scenario === 'paused' ? 'cancelled' : scenario === 'failed' ? 'failed' : 'idle';
@@ -134,6 +138,7 @@ export const configureSettingsScenario = (scenario?: SettingsScenario) => {
                 });
             }
             if (method === 'PATCH') {
+                if (scenario === 'slow-selection' && body.summary) await new Promise(resolve => setTimeout(resolve, 500));
                 for (const key of Object.keys(body) as (keyof typeof settings)[]) {
                     Object.assign(settings[key], body[key]);
                 }
@@ -143,6 +148,7 @@ export const configureSettingsScenario = (scenario?: SettingsScenario) => {
         if (path === '/api/models/status' && inventoryOffline) return json({ detail: '모델 상태 조회 실패' }, 503);
         if (path === '/api/models/status') return json({
             ready: sttInstalled, summary_ready: installed.has(settings.summary.model), errors: [],
+            summary_reason: scenario === 'missing' ? 'model_missing' : undefined,
             ollama_connection: { status: runtimeAvailable ? 'managed_ready' : 'missing', source: runtimeAvailable ? 'managed' : 'none', executable_available: runtimeAvailable, server_ready: runtimeAvailable, can_auto_start: runtimeAvailable },
             ollama_runtime_status: runtime(),
             models: [
@@ -175,6 +181,7 @@ export const configureSettingsScenario = (scenario?: SettingsScenario) => {
         }
         if (path === '/api/models/ollama/pull' || path === '/api/models/ollama/pull/stop') {
             const stopping = path.endsWith('/stop');
+            if (!stopping && scenario === 'ready') await new Promise(resolve => setTimeout(resolve, 500));
             // The real engine returns active/cancelling before the worker exits.
             const next = status(body.model, stopping ? 'cancelling' : 'running');
             if (stopping) cancellationReadyAt.set(body.model, Date.now() + 1200);

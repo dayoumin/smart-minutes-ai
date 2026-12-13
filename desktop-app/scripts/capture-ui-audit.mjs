@@ -681,7 +681,13 @@ const captures = [
   },
   {
     id: 'D5', note: '현재 회의에서 검색',
-    steps: async page => { await seedAndReload(page); await openMeeting(page, completeMeeting.title); await page.getByLabel('현재 회의에서 검색').fill('교정'); await page.waitForTimeout(500); },
+    steps: async page => {
+      await seedAndReload(page);
+      await openMeeting(page, completeMeeting.title);
+      await page.getByRole('button', { name: '현재 회의에서 검색' }).click();
+      await page.getByRole('textbox', { name: '현재 회의에서 검색' }).fill('교정');
+      await page.waitForTimeout(500);
+    },
   },
   { id: 'D6', note: '참석자 구분 실패·긴 목적·긴 파일명', steps: async page => { await seedAndReload(page); await openMeeting(page, failedDiarizationMeeting.title); } },
   { id: 'D7', note: '참석자 10명', steps: async page => { await seedAndReload(page); await openMeeting(page, manySpeakersMeeting.title); } },

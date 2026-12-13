@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { expect, userEvent, waitFor, within } from 'storybook/test';
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 import { AppDialogProvider } from '../src/components/common';
 import { LocalEngineConnectionProvider } from '../src/LocalEngineConnectionProvider';
 import { MeetingHistory } from '../src/MeetingHistory';
@@ -94,6 +94,25 @@ export const Transcript: Story = {
         const script = await canvas.findByRole('tab', { name: '대화록' });
         const copy = canvas.getByRole('button', { name: '대화록 복사' });
         await expect(copy).toBeEnabled();
+        await expect(canvas.queryByRole('button', { name: '참석자 2명 전체 보기' })).not.toBeInTheDocument();
+        const search = canvas.getByRole('button', { name: '현재 회의에서 검색' });
+        await expect(search).toHaveAttribute('aria-expanded', 'false');
+        const copyLeft = copy.getBoundingClientRect().left;
+        await userEvent.click(search);
+        const query = canvas.getByRole('textbox', { name: '현재 회의에서 검색' });
+        await expect(query).toHaveFocus();
+        const anchor = search.getBoundingClientRect();
+        const field = query.getBoundingClientRect();
+        const beside = Math.abs(anchor.top - field.top) < 2 && Math.abs(anchor.left - field.right) <= 10;
+        const above = Math.abs(anchor.right - field.right) < 2 && Math.abs(anchor.top - field.bottom) <= 10;
+        await expect(beside || above).toBe(true);
+        await expect(copy.getBoundingClientRect().left).toBe(copyLeft);
+        await userEvent.type(query, '없는검색어');
+        await expect(canvas.getByText(/검색과 일치하는 대화록이 없습니다/)).toBeVisible();
+        await userEvent.keyboard('{Escape}');
+        await expect(query).toHaveValue('');
+        await userEvent.keyboard('{Escape}');
+        await expect(search).toHaveFocus();
         await expect(copy).toHaveTextContent(/^$/);
         await expect(canvas.getByRole('button', { name: '대화록 TXT 저장' })).toHaveTextContent(/^$/);
         await expect(canvas.getByText('소요 1:45')).toBeVisible();
@@ -117,13 +136,60 @@ export const Transcript: Story = {
     },
 };
 
+export const MissingSummaryModel: Story = {
+    name: '기록 정리 · 요약 모델 받기',
+    args: { ...detailArgs('missing-summary-model', 'summary'), onOpenSettings: fn() },
+    parameters: { settingsScenario: 'missing' },
+    play: async ({ canvasElement, args }) => {
+        const canvas = within(canvasElement);
+        await expect(await canvas.findByText('요약 모델을 받아 주세요. ‘다시 정리’를 누르면 설정이 열립니다.')).toBeVisible();
+        await expect(canvas.getByRole('heading', { name: '결정사항' })).toBeVisible();
+        const organize = canvas.getByRole('button', { name: '전체 요약 다시 정리' });
+        await expect(organize.querySelector('svg.lucide-play')).toBeVisible();
+        await expect(organize).toHaveAccessibleDescription('요약 모델 설정 열기');
+        await userEvent.click(organize);
+        await expect(args.onOpenSettings).toHaveBeenCalledTimes(1);
+        await userEvent.click(canvas.getByRole('tab', { name: '보고서' }));
+        await expect(await canvas.findByText('요약 모델을 받아 주세요. ‘다시 생성’을 누르면 설정이 열립니다.')).toBeVisible();
+        await expect(canvas.getByRole('article', { name: '생성된 보고서' })).toBeVisible();
+        const generate = canvas.getByRole('button', { name: '회의록 보고서 다시 생성' });
+        await expect(generate.querySelector('svg.lucide-play')).toBeVisible();
+        await expect(generate).toHaveAccessibleDescription('요약 모델 설정 열기');
+        await userEvent.click(generate);
+        await expect(args.onOpenSettings).toHaveBeenCalledTimes(2);
+    },
+};
+
+const assignedActions = [
+    '김지현 씨는 금요일까지 장비 목록을 작성해 주세요.',
+    '박서준: 목요일까지 예비 장비 확인',
+    '김지현 수락 · “점검 결과가 나오면 작업반에 공유를 부탁드립니다.”',
+];
+
 export const Organized: Story = {
     name: '기록 정리 · 전체 요약',
-    args: detailArgs('summary', 'summary', { selectedContextTemplateId: siteCriteria.id, contextTemplate: siteCriteria }),
+    args: detailArgs('summary', 'summary', {
+        selectedContextTemplateId: siteCriteria.id, contextTemplate: siteCriteria,
+        actions: assignedActions,
+        generationStatus: { ...meeting.generationStatus, topicSections: 'completed' },
+        topicSections: [{
+            topic: '예비 장비 배치', summary: '점검 중에도 현장 운영을 이어갑니다.',
+            evidence: ['교체가 필요한 장비 두 대는 창고에서 준비하겠습니다.'],
+        }],
+    }),
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
         await expect(await canvas.findByRole('heading', { name: '전체 요약' })).toBeVisible();
         await expect(await canvas.findByRole('heading', { name: '결정사항' })).toBeVisible();
+        await userEvent.click(canvas.getByText('금요일까지', { exact: true }));
+        await expect(canvas.getByText(assignedActions[0])).toBeVisible();
+        await userEvent.click(canvas.getByText('금요일까지', { exact: true }));
+        const topic = canvas.getByText('예비 장비 배치', { exact: true });
+        await userEvent.click(topic);
+        await expect(canvas.getByText('점검 중에도 현장 운영을 이어갑니다.')).toBeVisible();
+        await userEvent.click(canvas.getByText('근거', { exact: true }));
+        await expect(canvas.getByText('교체가 필요한 장비 두 대는 창고에서 준비하겠습니다.', { exact: true })).toBeVisible();
+        await userEvent.click(topic);
         await expect(canvas.getByRole('button', { name: '전체 요약 다시 정리' })).toHaveTextContent('다시 정리');
         const save = canvas.getByRole('button', { name: '정리 저장 · 기록 정리 전체 HWPX' });
         await expect(save).toHaveTextContent(/^$/);
@@ -147,11 +213,10 @@ export const Organized: Story = {
         await expect(canvas.getByText(siteCriteria.name, { exact: true })).toBeVisible();
         await expect(canvas.queryByRole('combobox', { name: '이번 정리 기준 선택' })).not.toBeInTheDocument();
         await expect(canvas.queryByRole('button', { name: '주요 용어 편집' })).not.toBeInTheDocument();
-        const view = canvas.getByRole('button', { name: /^정리 보기 · / });
         for (const choice of ['주제별 정리', '참석자별 정리', '전체 요약']) {
+            const view = canvas.getByRole('button', { name: `정리 보기 · ${choice}` });
             await userEvent.click(view);
-            await userEvent.click(within(canvas.getByRole('menu', { name: '정리 보기' })).getByRole('menuitemradio', { name: choice }));
-            await expect(view).toHaveTextContent(choice);
+            await expect(view).toHaveAttribute('aria-pressed', 'true');
             await expect(view).toHaveFocus();
         }
         await userEvent.click(options);
@@ -177,10 +242,19 @@ export const Organized: Story = {
 
 export const Report: Story = {
     name: '보고서 · 생성 결과',
-    args: detailArgs('report', 'report'),
+    args: detailArgs('report', 'report', {
+        meetingReport: {
+            ...meeting.meetingReport!,
+            sections: [
+                ...(meeting.meetingReport?.sections ?? []).filter(s => s.title !== '후속 조치'),
+                { title: '후속 조치', content: assignedActions.join('\n') },
+            ],
+        },
+    }),
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
         await expect(await canvas.findByRole('article', { name: '생성된 보고서' })).toBeVisible();
+        await expect(canvas.getByText('목요일까지', { exact: true })).toBeVisible();
         const select = canvas.getByRole('button', { name: '보고 양식 · 기본 보고서' });
         await expect(canvas.getByRole('button', { name: '보고서 저장 · HWPX' })).toBeVisible();
         await userEvent.click(select);

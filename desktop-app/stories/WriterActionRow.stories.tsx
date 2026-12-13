@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fn, userEvent, within } from 'storybook/test';
 import { WriterActionRow } from '../src/WriterActionRow';
+import { Button } from '../src/components/common';
 import { createInitialLocalEngineConnection } from '../src/localEngineConnection';
 import { getLocalEngineConnectionView, type LocalEngineConnectionViewModel } from '../src/localEngineConnectionView';
 import { selectWriterStatusRow, type WriterStatusAction } from '../src/writerStatusRow';
@@ -36,7 +37,9 @@ function WriterActionPreview({ speechModelInstalled, nanoResumeUnsupported, miss
     });
     return <div className="writer-upload-main max-w-xl"><div className={row.stage === 'connection' ? 'writer-file-panel' : undefined}>
         <WriterActionRow row={row} statusRef={statusRef} onAction={onAction} installerUrl={installerUrl} updateUrl={updateUrl}
-            speechDownload={speechStatus ? { status: speechStatus, error: '', pending: false } : undefined}>{null}</WriterActionRow>
+            speechDownload={speechStatus ? { status: speechStatus, error: '', pending: false } : undefined}>
+            {row.state === 'ready' && <Button variant="run" className="writer-start-button">분석 시작</Button>}
+        </WriterActionRow>
     </div></div>;
 }
 
@@ -65,6 +68,7 @@ export const Ready: Story = {
     args: { speechModelInstalled: true },
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
+        await expect(canvas.getByRole('button', { name: '분석 시작' })).toHaveClass('btn-run');
         await expect(canvas.queryByRole('button', { name: '음성 인식 모델 받기' })).not.toBeInTheDocument();
     },
 };

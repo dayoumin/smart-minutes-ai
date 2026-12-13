@@ -54,8 +54,7 @@ export const SettingsHint: React.FC<{ label: string; text: string }> = ({ label,
             ref={node => {
                 if (!node) return;
                 const space = node.offsetHeight + 16;
-                const lastRow = triggerRef.current?.closest('.settings-paired-row:last-child');
-                const below = anchor.top < space || (Boolean(lastRow) && anchor.height - anchor.bottom >= space);
+                const below = anchor.top < space;
                 node.dataset.below = String(below);
                 node.style.top = (below ? anchor.bottom + 8 : anchor.top - node.offsetHeight - 8) + 'px';
                 const left = Math.max(8, Math.min(anchor.left - node.offsetWidth / 2, anchor.width - node.offsetWidth - 8));

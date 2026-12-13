@@ -1,8 +1,8 @@
 {
-  "version": "0.1.19-beta-20261209",
-  "engineVersion": "0.1.19-beta-20261209",
+  "version": "0.1.20-beta-20261214",
+  "engineVersion": "0.1.20-beta-20261214",
   "origin": "https://barorok.ecomarin.workers.dev",
-  "downloadPath": "/downloads/Barorok-Local-Engine-Setup-0.1.19-beta-20261209.exe",
+  "downloadPath": "/downloads/Barorok-Local-Engine-Setup-0.1.20-beta-20261214.exe",
   "previousDownloadPath": "/downloads/Barorok-Local-Engine-Setup-0.1.5-beta-20261018.exe",
   "previousDownloadPaths": [
     "/downloads/Barorok-Local-Engine-Setup-0.1.5-beta-20261018.exe",
@@ -14,10 +14,11 @@
     "/downloads/Barorok-Local-Engine-Setup-0.1.12-beta-20261026.exe",
     "/downloads/Barorok-Local-Engine-Setup-0.1.13-beta-20261027.exe",
     "/downloads/Barorok-Local-Engine-Setup-0.1.13-beta-20261108-diagnostic.exe",
-    "/downloads/Barorok-Local-Engine-Setup-0.1.14-beta-20261206.exe"
+    "/downloads/Barorok-Local-Engine-Setup-0.1.14-beta-20261206.exe",
+    "/downloads/Barorok-Local-Engine-Setup-0.1.19-beta-20261209.exe"
   ],
-  "bytes": 440129679,
-  "sha256": "db83647707190334a212e823adcbd9c88eca4fc15fef6e6c67317c3aefced3fe",
+  "bytes": 441969306,
+  "sha256": "becdb7412a930c6103eab403222b7265a57761c321a74d729bb75a577d5d5ff3",
   "signed": false,
   "testRelease": true
 }

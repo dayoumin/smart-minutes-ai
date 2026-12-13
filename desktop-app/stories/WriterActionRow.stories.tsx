@@ -85,7 +85,7 @@ export const UnsupportedNanoResume: Story = {
 };
 
 export const Downloading: Story = {
-    name: '메인 설명 영역에서 받는 중',
+    name: '모델 받는 중 · 진행률과 중지',
     args: {
         speechModelInstalled: false,
         speechStatus: { key: 'stt_faster_whisper', active: true, status: 'running', message: '', progress_percent: 42 },
@@ -93,6 +93,20 @@ export const Downloading: Story = {
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
         await expect(canvas.getByRole('progressbar', { name: '음성 인식 모델 받기 진행률' })).toHaveAttribute('aria-valuenow', '42');
+        await expect(canvas.getByText('42%')).toBeVisible();
+        await expect(canvas.getByRole('button', { name: '음성 인식 모델 중지' })).toHaveClass('writer-download-stop');
+    },
+};
+
+export const DownloadStarting: Story = {
+    name: '모델 받는 중 · 진행률 확인 전',
+    args: {
+        speechModelInstalled: false,
+        speechStatus: { key: 'stt_cohere_nano', active: true, status: 'running', message: '', progress_percent: 0 },
+    },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow');
         await expect(canvas.getByRole('button', { name: '음성 인식 모델 중지' })).toBeVisible();
     },
 };

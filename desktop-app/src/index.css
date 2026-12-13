@@ -2984,15 +2984,40 @@
     max-width:100%;
   }
 
-  .writer-action-row-model-setup {
-    @apply min-h-[13.75rem] content-center border px-4 py-6;
-    border-color: var(--border-default);
-    border-radius: var(--radius-card);
-    background: var(--color-neutral-0);
+  .writer-upload-main .writer-action-row-model-setup {
+    @apply min-w-0 content-start;
+    grid-template-areas: "status" "progress" "actions";
+    row-gap: 0;
   }
 
   .writer-action-row-model-setup .writer-issue-row {
-    @apply flex-col justify-center gap-3;
+    @apply justify-between gap-2;
+    min-height: 2.5rem;
+  }
+
+  .writer-action-row-model-setup .writer-status-actions {
+    margin-left: auto;
+  }
+
+  .writer-action-row-model-setup .progress-track {
+    grid-area: progress;
+    margin-top: .625rem;
+  }
+
+  .writer-action-row-model-setup .btn {
+    @apply h-9 px-3 text-[13px];
+  }
+
+  .btn.writer-download-stop {
+    color: var(--status-error-fg);
+    background: var(--status-error-bg);
+    border-color: var(--status-error-border);
+    box-shadow: none;
+  }
+
+  .btn.writer-download-stop:hover:not(:disabled) {
+    color: var(--status-error-fg);
+    border-color: currentColor;
   }
 
   .writer-upload-main .writer-action-row-model-setup .writer-status-line {

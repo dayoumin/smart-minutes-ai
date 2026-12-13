@@ -201,8 +201,10 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
         synchronizeExpiration();
         return () => window.clearInterval(interval);
     }, [coordinator, environment.kind, snapshot.authorization]);
+    const rememberedBrowser = environment.kind === 'web-local-engine' && coordinator.shouldRestoreBrowser();
     const value = useMemo(() => ({
         snapshot,
+        rememberedBrowser,
         latestRelease,
         beginTransportCheck,
         reportTransport,
@@ -223,6 +225,7 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
         renewSession,
         revokeSession,
         snapshot,
+        rememberedBrowser,
         latestRelease,
         startPairing,
     ]);

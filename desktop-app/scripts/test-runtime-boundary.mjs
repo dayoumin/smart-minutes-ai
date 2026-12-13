@@ -121,6 +121,23 @@ assert.equal(requiresLocalEngineUpdate(applyLocalEngineProbe(connection, parsedP
 assert.equal(parseLocalEngineProbe({ ...parsedProbe, product_id: 'other-engine' }), null);
 
 const viewSnapshot = createInitialLocalEngineConnection('web-local-engine');
+const rememberedOffline = {
+  snapshot: { ...viewSnapshot, transport: 'unreachable' },
+  rememberedBrowser: true, connectionStarted: false, pairingPhase: 'idle', installerAvailable: true,
+};
+const reconnect = getLocalEngineConnectionView(rememberedOffline);
+assert.match(reconnect.message, /Windows 시작 메뉴/);
+assert.equal(reconnect.primaryAction, 'probe');
+assert.equal(reconnect.secondaryAction, null);
+assert.equal(reconnect.analysisReady, false);
+assert.equal(getLocalEngineConnectionView({ ...rememberedOffline, connectionStarted: true }).offerFirstInstallHelp, true);
+for (const blockedBy of ['browser-permission', 'permission-prompt']) {
+  const blocked = getLocalEngineConnectionView({
+    ...rememberedOffline, snapshot: { ...rememberedOffline.snapshot, blockedBy },
+  });
+  assert.match(blocked.message, /허용/);
+  assert.equal(blocked.secondaryAction, null);
+}
 const introView = getLocalEngineConnectionView({
   snapshot: viewSnapshot,
   pairingPhase: 'idle',

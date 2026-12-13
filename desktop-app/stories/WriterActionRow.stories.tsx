@@ -165,6 +165,24 @@ export const Install: Story = {
     },
 };
 
+export const Reconnect: Story = {
+    name: '이전에 연결한 브라우저 · 프로그램 실행 안내',
+    args: {
+        ...Install.args,
+        connection: getLocalEngineConnectionView({
+            snapshot: offlineEngine, connectionStarted: false, pairingPhase: 'idle',
+            rememberedBrowser: true, installerAvailable: true,
+        }),
+    },
+    play: async ({ args, canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByText(/Windows 시작 메뉴/)).toBeVisible();
+        await expect(canvas.queryByRole('button', { name: '연결 프로그램 설치' })).not.toBeInTheDocument();
+        await userEvent.click(canvas.getByRole('button', { name: '연결 확인' }));
+        await expect(args.onAction).toHaveBeenCalledWith(expect.objectContaining({ kind: 'probe' }));
+    },
+};
+
 export const RetryConnection: Story = {
     name: '연결 실패 · 작성 화면에서 다시 확인',
     args: {

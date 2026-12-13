@@ -45,6 +45,7 @@ export const useLocalEngineConnectionControls = ({
 }: LocalEngineConnectionControlsOptions = {}): LocalEngineConnectionControls => {
     const {
         snapshot,
+        rememberedBrowser,
         latestRelease,
         pairingState,
         probeLocalEngine,
@@ -75,6 +76,7 @@ export const useLocalEngineConnectionControls = ({
                 ? { ...snapshot, transport: settledTransport }
                 : snapshot,
         pairingPhase: pairingState.phase,
+        rememberedBrowser,
         connectionStarted: connectionStarted || connectionRequested,
         installerAvailable: Boolean(installerUrl),
         updateAvailable: Boolean(updateUrl),
@@ -82,7 +84,7 @@ export const useLocalEngineConnectionControls = ({
         // The cause survives the 'checking' state, so it tells whether the prompt may be up now.
         permissionPromptPending: userCheckPending && snapshot.blockedBy === 'permission-prompt',
         pairingErrorReason: pairingState.phase === 'error' ? pairingState.reason : undefined,
-    }), [connectionRequested, connectionStarted, installerUrl, latestRelease, pairingState.phase, pairingState.reason, settledTransport, snapshot, updateUrl, userCheckPending]);
+    }), [connectionRequested, connectionStarted, installerUrl, latestRelease, pairingState.phase, pairingState.reason, rememberedBrowser, settledTransport, snapshot, updateUrl, userCheckPending]);
 
     useEffect(() => {
         if (pairingState.phase !== 'awaiting-code') return;

@@ -8,6 +8,7 @@ import type { LocalEngineRelease } from './localEngineRelease';
 
 export interface LocalEngineConnectionContextValue {
     snapshot: LocalEngineConnectionSnapshot;
+    rememberedBrowser?: boolean;
     latestRelease: LocalEngineRelease | null;
     beginTransportCheck: () => number;
     reportTransport: (checkId: number, transport: LocalEngineTransportState) => void;

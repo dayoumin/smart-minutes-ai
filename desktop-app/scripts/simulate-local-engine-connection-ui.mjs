@@ -875,12 +875,14 @@ const verifyAutomaticEngineConnection = async browser => {
   let starts = 0;
   let restores = 0;
   let browserToken;
+  let engineStopped = false;
   const grant = { session_token: 'automatic-connection-test-session-token',
     expires_at: Math.floor(Date.now() / 1000) + 300,
     capabilities: ['analysis', 'model-management', 'meeting-storage', 'export'] };
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    if (engineStopped) return route.abort('connectionrefused');
     if (path === '/api/probe') return json({ product_id: 'barorok-local-engine', engine_version: 'test',
       api_contract_version: 1, capabilities: grant.capabilities, auth_state: 'pairing-required',
       pairing_available: true, pairing_mode: 'browser-connection', update_required: false });
@@ -923,6 +925,21 @@ const verifyAutomaticEngineConnection = async browser => {
     assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'BODY', 'a connection the page made itself does not move focus');
     assert.equal(starts, 1, 'reload restores the same browser instead of creating another connection');
     assert.ok(restores > 0);
+    const previousRestores = restores;
+    // A stopped engine and a pending browser permission have different recovery paths.
+    await page.context().grantPermissions(['local-network-access'], { origin: new URL(APP_URL).origin });
+    engineStopped = true;
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+    const returning = statusRowOf(page);
+    await returning.getByText(/Windows 시작 메뉴/).waitFor().catch(async error => {
+      throw new Error(`Expected restart guidance, got: ${await returning.innerText()}`, { cause: error });
+    });
+    assert.equal(await returning.getByRole('button', { name: '연결 프로그램 설치' }).count(), 0);
+    engineStopped = false;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expectQuietReady(page);
+    assert.ok(restores > previousRestores, 'restarting the engine restores the saved browser');
+    assert.equal(starts, 1, 'restarting does not create another approval');
     await page.setInputFiles('#meeting-file-input', { name: 'first-visit.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('installed model fixture') });
     const start = statusRowOf(page).getByRole('button', { name: '분석 시작', exact: true });
     await start.waitFor();

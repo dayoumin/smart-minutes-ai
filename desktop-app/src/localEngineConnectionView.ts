@@ -51,6 +51,7 @@ export interface GetLocalEngineConnectionViewInput {
     snapshot: LocalEngineConnectionSnapshot;
     pairingPhase: LocalEnginePairingPhase;
     connectionStarted: boolean;
+    rememberedBrowser?: boolean;
     installerAvailable?: boolean;
     updateAvailable?: boolean;
     latestRelease?: LocalEngineRelease | null;
@@ -80,6 +81,7 @@ export const getLocalEngineConnectionView = ({
     snapshot,
     pairingPhase,
     connectionStarted,
+    rememberedBrowser = false,
     installerAvailable = false,
     updateAvailable = false,
     latestRelease,
@@ -267,6 +269,17 @@ export const getLocalEngineConnectionView = ({
     }
 
     if (!connectionStarted && !snapshot.engineVersion) {
+        // A previous browser approval is a hint, not proof that the engine is still installed.
+        if (rememberedBrowser && snapshot.transport === 'unreachable' && !snapshot.blockedBy) {
+            return view({
+                scene: 'intro',
+                tone: 'info',
+                title: '이 PC에 다시 연결해 주세요',
+                message: `Windows 시작 메뉴에서 ‘${LOCAL_ENGINE_NAME}’을 실행해 주세요.`,
+                primaryAction: 'probe',
+                primaryLabel: '연결 확인',
+            });
+        }
         // Before any check the page cannot know whether the engine is installed, so it never
         // promises an automatic connection; an undecided permission says what the prompt is for.
         return view({
@@ -278,7 +291,7 @@ export const getLocalEngineConnectionView = ({
                 : installerAvailable ? '프로그램을 이미 설치했다면 바로 연결할 수 있습니다.' : '설치했다면 연결 확인을 눌러 주세요.',
             primaryAction: 'probe',
             primaryLabel: '연결 확인',
-            ...installer,
+            ...(!rememberedBrowser && installer),
         });
     }
 

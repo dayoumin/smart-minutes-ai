@@ -613,7 +613,9 @@ const run = async () => {
     routeState.settingsGetGate = null;
     releaseSettingsGet();
     await settingsDialog.getByText('설정을 불러오지 못했습니다', { exact: false }).waitFor({ state: 'visible', timeout: 10000 });
-    assert.equal(await settingsDialog.getByRole('img', { name: '불러오지 못함', exact: true }).count(), 6, 'each engine-backed control, including the 음량 자동 보정 switch, should show a failure symbol');
+    const failedSettings = settingsDialog.getByRole('img', { name: '불러오지 못함', exact: true });
+    assert.equal(await failedSettings.count(), 7, 'six engine settings and the unavailable speech model show failure symbols');
+    assert.equal(await settingsDialog.locator('#settings-analysis-models').getByRole('img', { name: '불러오지 못함', exact: true }).count(), 1);
     const restartCallsBeforeRecovery = await page.evaluate(() => window.__restartCalls);
     await expectDisabled(page.getByRole('button', { name: '재시작' }), false, 'restart should be offered once the settings read fails');
     await page.getByRole('button', { name: '재시작' }).click();

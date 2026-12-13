@@ -1383,6 +1383,12 @@ const runResumeDraftScenario = async (browser, fixtureUpload, blockStart = false
 };
 
 const runActiveDraftBackendSyncScenario = async (browser, fixtureUpload) => {
+  for (const hasExactRecord of [false, true]) {
+    await checkActiveDraftRecovery(browser, fixtureUpload, hasExactRecord);
+  }
+};
+
+const checkActiveDraftRecovery = async (browser, fixtureUpload, hasExactRecord) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 960 } });
   const page = await context.newPage();
   let recoveryEnabled = false;
@@ -1444,7 +1450,7 @@ const runActiveDraftBackendSyncScenario = async (browser, fixtureUpload) => {
     await waitForApp(APP_URL);
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(500);
-    await page.evaluate(() => new Promise((resolve, reject) => {
+    await page.evaluate(seedExactRecord => new Promise((resolve, reject) => {
       const request = indexedDB.open('MeetingHistoryDB', 2);
       request.onerror = () => reject(request.error);
       request.onupgradeneeded = () => {
@@ -1481,7 +1487,7 @@ const runActiveDraftBackendSyncScenario = async (browser, fixtureUpload) => {
           createdAt: '2026-05-13T09:10:00.000Z',
           updatedAt: '2026-05-13T09:20:00.000Z',
         });
-        transaction.objectStore('meetings').put({
+        if (seedExactRecord) transaction.objectStore('meetings').put({
           id: 'active-draft-job-001',
           jobId: 'active-draft-job-001',
           date: '2026-05-13 09:00',
@@ -1504,7 +1510,7 @@ const runActiveDraftBackendSyncScenario = async (browser, fixtureUpload) => {
         };
         transaction.onerror = () => reject(transaction.error);
       };
-    }));
+    }), hasExactRecord);
     // The edited record sits in a collapsed sidebar folder (saved meetings live only in the sidebar since 8efa82d).
     const sidebar = page.locator('.barorok-navigation');
     await sidebar.getByRole('button', { name: '사용자 폴더', exact: true }).click();
@@ -1512,60 +1518,48 @@ const runActiveDraftBackendSyncScenario = async (browser, fixtureUpload) => {
     await page.getByText('사용자가 수정한 대화록', { exact: true }).waitFor({ timeout: 10000 });
 
     recoveryEnabled = true;
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => {
-      const stored = window.localStorage.getItem('analysisResumeDrafts');
-      const parsed = JSON.parse(stored ?? '[]');
-      return parsed[0]?.status === 'completed';
-    }, undefined, { timeout: 10000 });
-    const storedDrafts = await page.evaluate(() => window.localStorage.getItem('analysisResumeDrafts'));
-    const parsedDrafts = JSON.parse(storedDrafts ?? '[]');
-    assert.equal(parsedDrafts.length, 1);
-    assert.equal(parsedDrafts[0].status, 'completed');
-    assert.equal(parsedDrafts[0].resumeUnavailableReason, 'completed');
-    const recoveredMeetings = await page.evaluate(() => new Promise((resolve, reject) => {
-      const request = indexedDB.open('MeetingHistoryDB');
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const db = request.result;
-        const getAllRequest = db.transaction('meetings', 'readonly').objectStore('meetings').getAll();
-        getAllRequest.onerror = () => reject(getAllRequest.error);
-        getAllRequest.onsuccess = () => resolve(getAllRequest.result);
-      };
-    }));
-    assert.equal(recoveredMeetings.length, 1);
-    assert.equal(recoveredMeetings[0].id, 'existing-local-meeting-001');
-    assert.equal(recoveredMeetings[0].jobId, 'active-draft-job-001');
-    assert.equal(recoveredMeetings[0].analysisStatus, 'completed');
-    assert.equal(recoveredMeetings[0].title, '사용자가 수정한 제목');
-    assert.equal(recoveredMeetings[0].meetingPurpose, '사용자가 수정한 회의 목적');
-    assert.equal(recoveredMeetings[0].folderId, 'edited-folder-001');
-    assert.equal(recoveredMeetings[0].pinned, true);
-    assert.equal(recoveredMeetings[0].sourceFile, 'resume-draft-target.mp4');
-    assert.equal(recoveredMeetings[0].editedDisplaySegments[0].text, '사용자가 수정한 대화록');
-    assert.equal(recoveredMeetings[0].transcriptEditMeta.updatedBy, 'user');
-    assert.equal(recoveredMeetings[0].summary, '복구된 회의록');
+    // A lone legacy record owns the result. With both IDs present, only the exact owner changes.
+    for (let reload = 0; reload < 2; reload += 1) {
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => {
+        const stored = window.localStorage.getItem('analysisResumeDrafts');
+        const parsed = JSON.parse(stored ?? '[]');
+        return parsed[0]?.status === 'completed';
+      }, undefined, { timeout: 10000 });
+      const storedDrafts = await page.evaluate(() => window.localStorage.getItem('analysisResumeDrafts'));
+      const parsedDrafts = JSON.parse(storedDrafts ?? '[]');
+      assert.equal(parsedDrafts.length, 1);
+      assert.equal(parsedDrafts[0].status, 'completed');
+      assert.equal(parsedDrafts[0].resumeUnavailableReason, 'completed');
 
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(500);
-    const meetingsAfterSecondReload = await page.evaluate(() => new Promise((resolve, reject) => {
-      const request = indexedDB.open('MeetingHistoryDB');
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const db = request.result;
-        const getAllRequest = db.transaction('meetings', 'readonly').objectStore('meetings').getAll();
-        getAllRequest.onerror = () => reject(getAllRequest.error);
-        getAllRequest.onsuccess = () => resolve(getAllRequest.result);
-      };
-    }));
-    assert.equal(meetingsAfterSecondReload.length, 1);
-    assert.equal(meetingsAfterSecondReload[0].id, 'existing-local-meeting-001');
-    assert.equal(meetingsAfterSecondReload[0].analysisStatus, 'completed');
-    assert.equal(meetingsAfterSecondReload[0].title, '사용자가 수정한 제목');
-    assert.equal(meetingsAfterSecondReload[0].meetingPurpose, '사용자가 수정한 회의 목적');
-    assert.equal(meetingsAfterSecondReload[0].folderId, 'edited-folder-001');
-    assert.equal(meetingsAfterSecondReload[0].pinned, true);
-    await expectNoText(page, '진행 중이던 분석 기록');
+      const records = await readMeetings(page);
+      assert.equal(records.length, hasExactRecord ? 2 : 1);
+      const edited = records.find(record => record.id === 'existing-local-meeting-001');
+      assert.ok(edited);
+      assert.equal(edited.jobId, 'active-draft-job-001');
+      assert.equal(edited.title, '사용자가 수정한 제목');
+      assert.equal(edited.meetingPurpose, '사용자가 수정한 회의 목적');
+      assert.equal(edited.folderId, 'edited-folder-001');
+      assert.equal(edited.pinned, true);
+      assert.equal(edited.sourceFile, 'resume-draft-target.mp4');
+      assert.equal(edited.editedDisplaySegments[0].text, '사용자가 수정한 대화록');
+      assert.equal(edited.transcriptEditMeta.updatedBy, 'user');
+
+      const owner = hasExactRecord ? records.find(record => record.id === 'active-draft-job-001') : edited;
+      assert.ok(owner);
+      assert.equal(owner.jobId, 'active-draft-job-001');
+      assert.equal(owner.analysisStatus, 'completed');
+      assert.equal(owner.summary, '복구된 회의록');
+      assert.equal(owner.segments[0].text, '복구된 대화록입니다.');
+      if (hasExactRecord) {
+        assert.equal(owner.title, '중복된 이전 제목');
+        assert.equal(owner.meetingPurpose, '중복된 이전 목적');
+        assert.equal(edited.analysisStatus, 'diarization_in_progress');
+        assert.equal(edited.segments[0].text, '중간 저장 대화록');
+        assert.equal(edited.summary, '대화록을 저장했습니다. 참석자 구분을 진행하고 있습니다.');
+      }
+      await expectNoText(page, '진행 중이던 분석 기록');
+    }
     console.log('ok - active draft backend sync scenario');
   } finally {
     await context.close();

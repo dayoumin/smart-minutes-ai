@@ -199,8 +199,10 @@ const run = async () => {
         horizontalOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       };
     });
-    // The contextual file guidance stays collapsed until a file is selected.
-    assert.equal(desktopLayout.supportShown, false, 'the file guidance slot stays collapsed until there is guidance to show');
+    // The model picker and the local processing notice are visible before file selection.
+    assert.equal(desktopLayout.supportShown, true);
+    assert.ok(desktopLayout.supportLeft > desktopLayout.dropZoneLeft, 'desktop support sits beside the drop zone');
+    await page.locator('.writer-file-support').getByText('이 PC에서 분석', { exact: true }).waitFor();
     assert.ok(desktopLayout.dropZoneLeft > 0, 'the upload control must be laid out on desktop');
     assert.ok(desktopLayout.horizontalOverflow <= 2, 'desktop writer should not overflow horizontally');
 

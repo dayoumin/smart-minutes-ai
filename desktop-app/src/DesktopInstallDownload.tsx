@@ -7,6 +7,24 @@ import { LocalProcessingNotice } from './LocalProcessingNotice';
 
 type LoadRelease = typeof fetchDesktopInstallRelease;
 
+function ReviewTrialDownload() {
+    return <details className="mt-3 border-t border-border pt-3 text-xs text-muted-foreground">
+        <summary className="cursor-pointer">LMO 심사 지원 시스템 · 테스트용</summary>
+        <form method="post" action="/downloads/review-test" target="_blank" rel="noopener" autoComplete="off"
+            className="mt-2 flex flex-wrap items-center gap-2" onSubmit={event => {
+                const form = event.currentTarget;
+                setTimeout(() => form.reset(), 0);
+            }}>
+            <input type="password" name="password" aria-label="테스트 다운로드 비밀번호" required maxLength={64}
+                className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1.5 text-foreground"
+                placeholder="다운로드 비밀번호" />
+            <button type="submit" className="rounded border border-border px-3 py-1.5 text-foreground hover:bg-muted">
+                Windows 설치 파일 받기
+            </button>
+        </form>
+    </details>;
+}
+
 function DesktopInstallGuide({ loadRelease, onClose }: { loadRelease: LoadRelease; onClose: () => void }) {
     const dialogRef = useRef<HTMLDialogElement>(null);
     const titleRef = useRef<HTMLHeadingElement>(null);
@@ -66,6 +84,7 @@ function DesktopInstallGuide({ loadRelease, onClose }: { loadRelease: LoadReleas
                     setAttempt(current => current + 1);
                 }}>다시 확인</Button>}
             </div>
+            {lookup?.status === 'available' && lookup.reviewTrial && <ReviewTrialDownload />}
         </dialog>, document.body,
     );
 }

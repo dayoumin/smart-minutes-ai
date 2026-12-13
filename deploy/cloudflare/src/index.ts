@@ -1,3 +1,4 @@
+import { serveTrial } from './reviewTrial.ts';
 import release from '../release.json' with { type: 'json' };
 import desktopPublication from '../desktop-release.json' with { type: 'json' };
 import desktopInstallPublication from '../desktop-install-release.json' with { type: 'json' };
@@ -119,9 +120,18 @@ async function serveArtifact(request: Request, env: Env, release: { bytes: numbe
 export default {
     async fetch(request, env): Promise<Response> {
         const pathname = new URL(request.url).pathname;
+        if (pathname === '/downloads/review-test') return serveTrial(request, env);
         if (!pathname.startsWith('/downloads/')) return env.ASSETS.fetch(request);
         if (pathname === '/downloads/desktop-install-beta.json' || pathname.startsWith('/downloads/lmo_audio_install_')) {
-            return serveDesktopInstallDownload(request, env, desktopInstallPublication);
+            if (pathname !== '/downloads/desktop-install-beta.json' || request.method !== 'GET') {
+                return serveDesktopInstallDownload(request, env, desktopInstallPublication);
+            }
+            const [response, trial] = await Promise.all([
+                serveDesktopInstallDownload(request, env, desktopInstallPublication),
+                serveTrial(new Request(new URL('/downloads/review-test', request.url), { method: 'HEAD' }), env),
+            ]);
+            if (response.ok && trial.status === 204) response.headers.set('X-Review-Trial', 'available');
+            return response;
         }
         if (pathname === '/downloads/desktop-beta.json' || pathname.startsWith('/downloads/lmo_audio_update_')) {
             return serveDesktopDownload(request, env, desktopPublication);

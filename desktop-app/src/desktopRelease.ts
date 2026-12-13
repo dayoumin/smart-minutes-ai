@@ -74,7 +74,7 @@ export const parseDesktopInstallRelease = (value: unknown): DesktopRelease | nul
 };
 
 export type DesktopInstallLookup =
-    | { status: 'available'; release: DesktopRelease }
+    | { status: 'available'; release: DesktopRelease; reviewTrial?: boolean }
     | { status: 'unpublished' | 'error' };
 
 /** Read public metadata only; the archive is requested by the user's separate download click. */
@@ -92,6 +92,7 @@ export const fetchDesktopInstallRelease = async (signal?: AbortSignal): Promise<
         if (response.status === 404) return { status: 'unpublished' };
         if (!response.ok) return { status: 'error' };
         const release = parseDesktopInstallRelease(await response.json());
+        if (release && response.headers?.get('X-Review-Trial') === 'available') return { status: 'available', release, reviewTrial: true };
         return release ? { status: 'available', release } : { status: 'error' };
     } catch {
         return { status: 'error' };

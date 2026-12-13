@@ -21,6 +21,7 @@ _CONDITIONAL = re.compile(r"만약|조건부|(?:되면|라면|경우에|가능�
 _DENIES_CONFIRMATION = re.compile(r"\s*(?:으로|로|은|는|이|가)?\s*(?:아직\s*)?(?:확정(?:하지|되지)\s*않|미정입|미확정입|취소됐|취소되었)")
 _CLAIMS_CONFIRMATION = re.compile(r"\s*(?:으로|로)\s*확정(?:했|합니|됐|되었|됩니|$|[.!。\s])")
 _NEXT_MEETING = re.compile(r"(?:다음|차기)\s*.{0,18}(?:회의|회기|대면\s*검토)")
+_DAY = re.compile(r"(?<!\d)(?:\d{4}\s*(?:년|[./-])\s*)?([01]?\d)\s*(?:월|[./-])\s*([0-3]?\d)(?!\d)")
 _MORNING = {"오전", "아침", "새벽", "am"}
 
 
@@ -79,6 +80,11 @@ class ScheduleEvidence:
     """Check explicit date/time pairs without interpreting relative dates or implied times."""
 
     def __init__(self, transcript: str, meeting_date: str = ""):
+        next_meeting = [s for s in _SENTENCE_END.split(transcript) if _NEXT_MEETING.search(s)]
+        self.weekday_only = (any(re.search(r"[월화수목금토일]요일", s) for s in next_meeting)
+                             and not any(_DAY.search(s) for s in next_meeting))
+        self.days = {(int(m[1]), int(m[2])) for m in _DAY.finditer(transcript)}
+        self.has_weekdays = bool(re.search(r"[월화수목금토일]요일", transcript))
         mentions = list(_dated_times(transcript))
         self.times = {time for _, time in mentions}
         self.allowed_times = self.times | {time for _, time in _dated_times(meeting_date)}
@@ -112,6 +118,16 @@ class ScheduleEvidence:
         )
 
     def contradicts(self, *texts: str) -> bool:
+        if self.has_weekdays:
+            for text in texts:
+                for sentence in _SENTENCE_END.split(text):
+                    for match in _DAY.finditer(sentence):
+                        if self.weekday_only and _NEXT_MEETING.search(sentence):
+                            return True
+                        if (int(match[1]), int(match[2])) not in self.days and re.search(
+                            r"[월화수목금토일]요일|까지|마감|기한", sentence
+                        ):
+                            return True
         if not self.times:
             return False
         for text in texts:

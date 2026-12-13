@@ -3486,6 +3486,11 @@ def _load_or_rebuild_job_result(job_id: str, payload: dict | None = None, *, per
         if exc.status_code != 404 or not payload:
             raise
         result_data = _meeting_record_to_export_result({**payload, "jobId": job_id})
+        # Export fills missing legacy lists for rendering. In a rebuilt
+        # generation input, absence must not override newly inferred outcomes.
+        for field in ("actions", "decisions"):
+            if field not in payload:
+                result_data["summary"].pop(field, None)
         if _payload_segments(payload, "editedDisplaySegments", "edited_display_segments"):
             result_data["display_segments"] = result_data.get("segments", [])
         existed = False
@@ -3507,6 +3512,9 @@ def _clear_recovery_edit_flags(result_data: dict, *fields: str) -> None:
     if isinstance(edit_meta, dict):
         for field in fields:
             edit_meta[field] = False
+            alias = re.sub(r"(?<!^)(?=[A-Z])", "_", field).lower()
+            if alias in edit_meta:
+                edit_meta[alias] = False
 
 
 def _configured_summary_model(config: dict) -> str:
@@ -5328,6 +5336,8 @@ async def generate_output_meeting_report(job_id: str, payload: dict | None = Bod
             segments = get_transcript_segments(result_data)
             if not segments:
                 raise HTTPException(status_code=400, detail="Transcript segments are required")
+            if _organized_record_outdated(result_data.get("transcript_edit_meta")):
+                raise HTTPException(status_code=409, detail=DETAIL_REPORT_INPUT_CHANGED)
             input_fingerprint = _report_generation_fingerprint(result_data, segments)
 
             summary = result_data.setdefault("summary", {})
@@ -5918,13 +5928,7 @@ def _export_record_to_path(kind: str, payload: dict, output_path: str) -> dict:
     report = result_data["meeting_report"]
     saved_template_id = (report.get("templateId") or report.get("template_id")) if isinstance(report, dict) else None
     edit_meta = payload.get("transcriptEditMeta") or payload.get("transcript_edit_meta")
-    organized_record_outdated = isinstance(edit_meta, dict) and any(
-        edit_meta.get(key) is True for key in (
-            "summaryOutdated", "topicSectionsOutdated", "speakerContextOutdated",
-            "summary_outdated", "topic_sections_outdated", "speaker_context_outdated",
-        )
-    )
-    if payload.get("reportArchived") is True or organized_record_outdated or (
+    if payload.get("reportArchived") is True or _organized_record_outdated(edit_meta) or (
         isinstance(selection, str) and selection and saved_template_id and saved_template_id != selection
     ):
         result_data["report_archived"] = True
@@ -6312,8 +6316,8 @@ def _summary_generation_fingerprint(summary: dict) -> str:
     normalized = {
         "overview": summary.get("overview", ""),
         "topics": summary.get("topics", []),
-        "actions": summary.get("actions", []),
-        "decisions": summary.get("decisions", []),
+        "actions": summary.get("actions"),
+        "decisions": summary.get("decisions"),
         "needs_check": summary.get("needs_check", []),
         "topic_sections": summary.get("topic_sections", []),
     }
@@ -6325,6 +6329,7 @@ def _generation_input_fingerprint(result_data: dict, segments: list[dict]) -> st
     normalized = {
         "segments": _segment_fingerprint(segments),
         "title": summary.get("title", ""),
+        "participants": result_data.get("participants", ""),
         "created_at": result_data.get("created_at", ""),
         "meeting_purpose": result_data.get("meeting_purpose", ""),
         "selected_context_template_id": result_data.get("selected_context_template_id", "general"),
@@ -6335,10 +6340,20 @@ def _generation_input_fingerprint(result_data: dict, segments: list[dict]) -> st
     return _stable_json_fingerprint(normalized)
 
 
+def _organized_record_outdated(edit_meta) -> bool:
+    return isinstance(edit_meta, dict) and any(
+        edit_meta.get(key) is True for key in (
+            "summaryOutdated", "topicSectionsOutdated", "speakerContextOutdated",
+            "summary_outdated", "topic_sections_outdated", "speaker_context_outdated",
+        )
+    )
+
+
 def _report_generation_fingerprint(result_data: dict, segments: list[dict]) -> str:
     summary = result_data.get("summary") or {}
     normalized = {
         "input": _generation_input_fingerprint(result_data, segments),
+        "organized_record_outdated": _organized_record_outdated(result_data.get("transcript_edit_meta")),
         "selected_report_template_id": result_data.get("selected_report_template_id", "standard-minutes"),
         "report_template": result_data.get("report_template", {}),
         "overview": summary.get("overview", ""),
@@ -6346,8 +6361,8 @@ def _report_generation_fingerprint(result_data: dict, segments: list[dict]) -> s
         "topic_sections": summary.get("topic_sections", []),
         "speaker_context_summaries": summary.get("speaker_context_summaries", []),
         "participant_summaries": summary.get("participant_summaries", []),
-        "actions": summary.get("actions", []),
-        "decisions": summary.get("decisions", []),
+        "actions": summary.get("actions"),
+        "decisions": summary.get("decisions"),
         "needs_check": summary.get("needs_check", []),
     }
     return _stable_json_fingerprint(normalized)
@@ -7429,8 +7444,10 @@ def resolve_config_path(path_value: str) -> str:
     return os.path.normpath(os.path.join(BASE_DIR, path_value))
 
 
-def seconds_to_timestamp(seconds: float) -> str:
-    seconds = max(0, int(float(seconds)))
+def seconds_to_timestamp(seconds: float | str) -> str:
+    # Recovered transcripts can already contain display timestamps.
+    value = timestamp_to_seconds(seconds)
+    seconds = max(0, int(value)) if math.isfinite(value) else 0
     h = seconds // 3600
     m = (seconds % 3600) // 60
     s = seconds % 60

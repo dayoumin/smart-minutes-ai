@@ -5990,6 +5990,27 @@ class AnalyzeApiTest(unittest.TestCase):
                     self.assertEqual(recovered.json()["stage_elapsed_ms"], expected_times)
                     self.assertEqual(recovered.json()["diarization_applied"], applied)
 
+    def test_recovery_accepts_clock_and_numeric_segment_times_without_rewriting_file(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as work_dir,
+            patch("main.load_config", return_value={"paths": {"output_dir": work_dir, "temp_dir": work_dir}}),
+        ):
+            job_id = "recover_clock_times"
+            path = Path(work_dir) / f"{job_id}_result.json"
+            original = json.dumps({
+                "job_id": job_id,
+                "segments": [{"start": "00:00:00", "end": 65.5, "text": "첫 구간"}],
+                "display_segments": [{"start": "01:05.5", "end": "01:02:03", "text": "다음 구간"}],
+                "summary": {"title": "복구 테스트"},
+            })
+            path.write_text(original, encoding="utf-8")
+            recovered = self.client.get(f"/api/outputs/{job_id}/json?for_recovery=true")
+            self.assertEqual(recovered.status_code, 200, recovered.text)
+            for key, start, end in (("segments", "00:00:00", "00:01:05"), ("display_segments", "00:01:05", "01:02:03")):
+                segment = recovered.json()[key][0]
+                self.assertEqual((segment["start"], segment["end"]), (start, end))
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+
     def test_recoverable_result_falls_back_when_final_json_is_corrupt(self) -> None:
         with tempfile.TemporaryDirectory() as work_dir:
             job_id = "unit_corrupt_final_result"
@@ -7280,6 +7301,63 @@ class AnalyzeApiTest(unittest.TestCase):
         finally:
             if os.path.exists(output_path):
                 os.remove(output_path)
+
+    def test_common_minutes_legacy_rebuild_and_report_fingerprint(self) -> None:
+        payload = {"summary": "계획 검토", "participants": "김하늘",
+                   "segments": [{"start": "00:00:00", "end": "00:00:04", "text": "검사를 연기하기로 했습니다."}]}
+        with tempfile.TemporaryDirectory() as root, patch.object(main, "_get_output_dir", return_value=root):
+            def rebuild(data):
+                return main._load_or_rebuild_job_result("unit_legacy_minutes", data, persist_rebuilt=False)[0]
+            record = rebuild(payload)
+            self.assertNotIn("decisions", record["summary"])
+            self.assertNotIn("actions", record["summary"])
+            cleared = rebuild({**payload, "actions": [], "decisions": []})
+            self.assertEqual(cleared["summary"]["decisions"], [])
+            fingerprint = main._report_generation_fingerprint(record, record["segments"])
+            for changed in (cleared, rebuild({**payload, "participants": "다른 참석자"})):
+                self.assertNotEqual(fingerprint, main._report_generation_fingerprint(changed, changed["segments"]))
+
+    def test_common_minutes_report_rebuild_sync_export_and_stale_edit(self) -> None:
+        job_id = "unit_common_minutes"
+        path = f"/api/outputs/{job_id}"
+        payload = {
+            "jobId": job_id, "title": "장비 회의", "summary": "현장 점검 계획",
+            "segments": [{"start": "00:00:01", "end": "00:00:04", "speaker": "참석자01",
+                          "text": "김하늘 씨는 금요일까지 안내문을 작성해 주세요."}],
+            "topicSections": [{"topic": "현장 안내", "summary": "공사장 안내문을 준비합니다."}],
+            "generationStatus": {"summary": "completed", "topicSections": "completed"},
+            "actions": [], "decisions": [], "speakerLabels": {},
+            "selectedReportTemplateId": "standard-minutes",
+            "reportTemplate": {"id": "standard-minutes", "name": "기본 보고서", "builtIn": True,
+                               "tone": "report", "detailLevel": "standard",
+                               "sections": ["보고 개요", "주요 논의", "결정사항", "후속 조치", "확인 필요"]},
+        }
+        with tempfile.TemporaryDirectory() as root, \
+                patch.object(main, "_get_output_dir", return_value=root), \
+                patch.object(main, "_summary_model_readiness", return_value={"ready": True}), \
+                patch.object(main, "_refresh_transcript_and_summary_exports", return_value={}), \
+                patch("pipeline.summarize._generate_json_once", side_effect=AssertionError("unexpected model")):
+            response = self.client.post(path + "/generate-report", json=payload)
+            self.assertEqual(response.status_code, 200, response.text)
+            report = response.json()["meeting_report"]
+            self.assertIn("금요일까지", report["content"])
+            self.assertNotIn("결정사항", report["content"])
+            payload["meetingReport"] = report
+            with patch.object(main, "_refresh_summary_exports", return_value={}):
+                synced = self.client.post(path + "/sync-record", json=payload)
+            self.assertEqual(synced.status_code, 200, synced.text)
+            saved = Path(root, f"{job_id}_result.json")
+            self.assertEqual(json.loads(saved.read_text(encoding="utf-8"))["meeting_report"]["sections"],
+                             report["sections"])
+            download = self.client.post("/api/export-record/txt", json={**payload, "exportScope": "report"})
+            self.assertEqual(download.status_code, 200, download.text)
+            self.assertIn("금요일까지", download.content.decode("utf-8-sig"))
+            snapshot = saved.read_bytes()
+            for key in ("summaryOutdated", "topic_sections_outdated", "speakerContextOutdated"):
+                response = self.client.post(path + "/generate-report",
+                                            json={**payload, "transcriptEditMeta": {key: True}})
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertEqual(saved.read_bytes(), snapshot)
 
     def test_sync_record_updates_speaker_summary_labels(self) -> None:
         output_dir = os.path.join(BACKEND_DIR, "outputs")

@@ -209,7 +209,10 @@ class TypedParticipantNameGuardTest(unittest.TestCase):
     def test_user_label_that_matches_a_typed_name_is_kept(self):
         segments = [{**segment, "speaker_name": "김수산" if segment["speaker"] == "SPEAKER_00" else segment["speaker_name"]} for segment in SEGMENTS]
         guarded = _speaker_summaries({"speaker_context_summaries": [_speaker_item("김수산", "김수산", actions=["김수산: 결과표 배포"])]}, segments)
-        self.assertEqual(guarded, [_speaker_item("김수산", "김수산", actions=["김수산: 결과표 배포"])])
+        self.assertEqual(guarded, [
+            _speaker_item("김수산", "김수산", actions=["김수산: 결과표 배포"]),
+            *summarize._fallback_speaker_context_from_segments(segments[1:]),
+        ])
 
     def test_no_typed_participants_keeps_model_output(self):
         raw = summarize._speaker_context_summaries_from_response(_typed_name_response())
@@ -220,7 +223,10 @@ class TypedParticipantNameGuardTest(unittest.TestCase):
 
     def test_typed_name_used_as_speaker_is_relabelled(self):
         swapped = _speaker_summaries({"speaker_context_summaries": [_speaker_item("김수산", "참석자01", summary="김수산이 발표했다.")]})
-        self.assertEqual(swapped, [_speaker_item("참석자01", "참석자01", summary="참석자01이 발표했다.")])
+        self.assertEqual(swapped, [
+            _speaker_item("참석자01", "참석자01", summary="참석자01이 발표했다."),
+            *summarize._fallback_speaker_context_from_segments(SEGMENTS[1:]),
+        ])
 
         guessed = _speaker_summaries({"speaker_context_summaries": [
             _speaker_item("참석자01", "참석자01"),

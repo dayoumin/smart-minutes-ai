@@ -31,6 +31,43 @@ def source_unit(prompt):
 
 
 class SummaryGenerationLimitsTest(unittest.TestCase):
+    def test_discussion_does_not_require_followups_and_explicit_requests_survive(self):
+        response = json.dumps({"overview": "기술 동향을 소개했다.", "actions": [], "decisions": []})
+        with patch.object(summarize, "generate_ollama_text", return_value=response) as generate:
+            talk = [{"speaker": "참석자01", "text": "오늘은 새 모델과 논문을 함께 살펴보죠."}]
+            summary = summarize.summarize_meeting(talk, "qwen3.5:4b")
+            self.assertEqual(summary["actions"], [])
+            self.assertIn("소개·해설·대담만", generate.call_args.args[1])
+            request = "김하늘 씨는 금요일까지 발표 자료를 정리해 주세요."
+            assigned = summarize.summarize_meeting([*talk, {"text": request}], "qwen3.5:4b")
+            self.assertEqual(assigned["actions"], [request])
+            self.assertNotIn("소개·해설·대담만", generate.call_args.args[1])
+            pledge = [{"speaker": "김수산", "text": "다음 주까지 제가 자료를 정리하겠습니다."}]
+            summarize.summarize_meeting(pledge, "qwen3.5:4b")
+            self.assertNotIn("소개·해설·대담만", generate.call_args.args[1])
+
+    def test_each_partial_and_merge_can_only_generate_current_input_references(self):
+        events = []
+
+        def generate(_model, prompt):
+            if "Notes:\n" in prompt:
+                return json.dumps(grouping_plan(prompt))
+            return json.dumps(evidence_notes(source_unit(prompt)))
+
+        with patch.object(summarize, "MAX_DIRECT_SUMMARY_CHARS", 1), \
+                patch.object(summarize, "_split_text_for_summary", return_value=["첫 발언. 다음 발언.", "마지막 발언."]), \
+                patch.object(summarize, "generate_ollama_text", side_effect=generate):
+            result = summarize.summarize_meeting([{"text": "원문"}], "model", diagnostic_callback=events.append)
+        self.assertNotIn("generation_error", result)
+        first, second, merge = [e["response_schema"]["properties"] for e in events if e["event"] == "request"]
+        for schema, ids in [(first, ["s1", "s2"]), (second, ["s1"])]:
+            note = schema["notes"]["items"]["properties"]
+            for field in [note, *(note[k]["items"]["properties"] for k in ("problems", "goals", "opposing", "conditions"))]:
+                self.assertEqual(field["evidence_ids"]["items"]["enum"], ids)
+                self.assertEqual(field["evidence_ids"]["minItems"], 1)
+        self.assertEqual(merge["groups"]["items"]["properties"]["ids"]["items"]["enum"], ["u1-n1", "u2-n1"])
+        self.assertNotIn("enum", summary_evidence.STRING)
+
     def assert_invalid(self, result):
         self.assertEqual(result.get("generation_status", {}).get("summary"), "failed")
         self.assertEqual(result.get("generation_error_detail"), "invalid_model_response")
@@ -582,6 +619,27 @@ class SummaryGenerationLimitsTest(unittest.TestCase):
             self.assert_invalid(result)
             self.assertEqual(generate.call_count, 4)
             self.assertFalse(any(event["event"] == "deterministic_grouping" for event in events))
+
+    def test_oversized_group_restores_subtopics_and_transition_is_not_a_decision(self):
+        transition = "정치·외교·안보 논의 종료 후 다음으로 이동합니다."
+        mixed = "예산안을 가결하고 논의를 마치고 다음 안건으로 넘어갑니다."
+        sources = ["가" * 350, "나" * 350, transition, "예산 승인", mixed, "한번 오시죠."]
+        def generate(_model, prompt):
+            if "Notes:\n" in prompt:
+                return json.dumps({**grouping_plan(prompt), "overview": "원문 텍스트를 그대로 유지한 결과입니다."})
+            source = source_unit(prompt)
+            data = evidence_notes(source, kind="decision" if source in sources[2:] else "discussion")
+            if source == sources[-1]:
+                data["notes"][0]["text"] = "방문 제안을 수락했습니다."
+            data["notes"][0]["topic"] = f"논점 {sources.index(source)}"
+            return json.dumps(data)
+        with patch.object(summarize, "MAX_DIRECT_SUMMARY_CHARS", 1), \
+                patch.object(summarize, "_split_text_for_summary", return_value=sources), \
+                patch.object(summarize, "generate_ollama_text", side_effect=generate):
+            result = summarize.summarize_meeting([{"text": "source"}], "model")
+        self.assertEqual(result["topics"], [f"논점 {index}: {text}" for index, text in enumerate(sources)])
+        self.assertEqual(result["decisions"], ["예산 승인", mixed])
+        self.assertEqual(result["overview"], "논점 0 · 논점 2 · 논점 3 · 논점 5")
 
     def test_one_to_one_groups_are_valid_and_later_rounds_preserve_all_notes(self):
         sources = [f"SOURCE_{index:02}" for index in range(9)]

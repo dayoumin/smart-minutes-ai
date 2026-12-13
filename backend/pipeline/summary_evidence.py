@@ -4,6 +4,7 @@ Anchors and ID coverage are structural checks, not a semantic quality score.
 Only the caller's explicit diagnostic callback may persist these intermediate data.
 """
 
+import copy
 import json
 import re
 
@@ -15,6 +16,7 @@ MAX_NOTES_PER_UNIT = 12
 MAX_TEXT_CHARS = 600
 MAX_QUOTE_CHARS = 500
 MAX_GROUPING_ITEMS = 12
+_INLINE_SOURCE_IDS = re.compile(r"\bu\d+:s\d+(?:,\s*s\d+)*\b")
 
 
 def _object(properties):
@@ -50,6 +52,32 @@ class InvalidNotes(ValueError):
     pass
 
 
+def _notes_schema(spans):
+    # Constrain decoding without sharing the previous meeting's references.
+    # The validator remains mandatory for providers that ignore the schema.
+    schema = copy.deepcopy(NOTES_SCHEMA)
+    notes = schema["properties"]["notes"]
+    notes["minItems"] = 1
+    fields = notes["items"]["properties"]
+    refs = {"type": "array", "minItems": 1,
+            "items": {"type": "string", "enum": [span["id"] for span in spans]}}
+    fields["evidence_ids"] = refs
+    for category in ("problems", "goals", "opposing", "conditions"):
+        fields[category]["items"]["properties"]["evidence_ids"] = refs
+    return schema
+
+
+def _plan_schema(nodes):
+    schema = copy.deepcopy(PLAN_SCHEMA)
+    groups = schema["properties"]["groups"]
+    groups["minItems"] = 1
+    groups["items"]["properties"]["ids"] = {
+        "type": "array", "minItems": 1,
+        "items": {"type": "string", "enum": [node["id"] for node in nodes]},
+    }
+    return schema
+
+
 def _json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
@@ -81,6 +109,12 @@ def _anchored(value, spans):
     text = _text(value.get("text"))
     refs = value.get("evidence_ids")
     by_id = {span["id"]: span["quote"] for span in spans}
+    if _INLINE_SOURCE_IDS.search(text):
+        # Some small models also copy internal references into the prose.
+        # Preserve literal product codes when they are in the original speech.
+        text = _text(_INLINE_SOURCE_IDS.sub(
+            lambda m: m[0] if any(m[0] in quote for quote in by_id.values()) else "", text
+        ).strip(" ;,"))
     if not isinstance(refs, list) or not refs or any(not isinstance(ref, str) for ref in refs):
         raise InvalidNotes("missing_evidence_ids")
     if len(set(refs)) != len(refs) or any(ref not in by_id for ref in refs):
@@ -88,6 +122,13 @@ def _anchored(value, spans):
     # The model selects references, never rewrites quotations. Every anchor is
     # copied from a known source span, without fuzzy correction or inference.
     return {"text": text, "evidence": [{"id": ref, "quote": by_id[ref]} for ref in refs]}
+
+
+_DECISION_LANGUAGE = re.compile(r"확정|결정|가결|부결|폐기|의결|합의|승인|약속|채택|수락|수용|하기로|취소|보류|철회")
+_TRANSITION = re.compile(
+    r"[^.!?。]{0,100}(?:논의|토론|질의)\s*(?:종료\s*후|를?\s*마치고)\s*"
+    r"다음(?:\s*(?:순서|주제|안건))?(?:으)?로\s*(?:이동|넘어갑니다|넘어가겠습니다|진행)(?:합니다)?[.!。]?"
+)
 
 
 def validate_notes(data, source, unit_id, spans=None):
@@ -106,8 +147,22 @@ def validate_notes(data, source, unit_id, spans=None):
         kind = value.get("kind")
         if kind not in ("discussion", "decision", "action"):
             raise InvalidNotes("invalid_kind")
+        topic = _text(value.get("topic"), 100)
+        if kind == "decision":
+            text = anchored["text"]
+            quotes = [item["quote"] for item in anchored["evidence"]]
+            if _TRANSITION.fullmatch(text) and not _DECISION_LANGUAGE.search(text):
+                kind = "discussion"
+            elif (re.search(r"초대|초청|제안|권유", text)
+                  and re.search(r"(?:시죠|실까요|할까요|주시겠어요)[.?!？]?$", quotes[-1])
+                  and not any(_DECISION_LANGUAGE.search(quote) for quote in quotes)):
+                # An invitation alone does not establish that anyone accepted.
+                kind = "discussion"
+                anchored["text"] = quotes[-1]
+                if _DECISION_LANGUAGE.search(topic):
+                    topic = "제안"
         note = {"id": f"{unit_id}-n{index}", "unit_id": unit_id, "kind": kind,
-                "topic": _text(value.get("topic"), 100), **anchored}
+                "topic": topic, **anchored}
         for field in ("problems", "goals", "opposing", "conditions"):
             values = value.get(field)
             if not isinstance(values, list) or len(values) > MAX_NOTES_PER_UNIT:
@@ -144,6 +199,9 @@ conditions의 각 text는 무엇이 어떤 경우에 해당하는지 적용 대�
 kind는 discussion(논의/제안/개인 의견), decision(명시적 합의·승인·확정된 결론만), action(구체적 후속 할 일)입니다.
 논의됐다는 사실, 개인의 요구/제안은 decision이 아닙니다. 합의 근거가 없으면 discussion으로 두세요.
 조건부 할 일은 조건을 지우지 마세요. 미확정 제안을 확정된 과제로 바꾸지 마세요.
+취소·번복·보류와 새 결론은 구별하고 금액, 대상, 담당자, 기한은 원문대로 남기세요. 완료된 일은 action이 아닙니다.
+질문, 답변, 현황 보고, 단순 제안은 합의가 아니며 discussion으로 분류합니다. 명시적으로 맡긴 업무와 수락한 후속 요청은 action으로 적으세요.
+이미 진행 중인 사업의 현황은 discussion입니다. 개발 중·준비 중인 기능을 개발 완료나 서비스 개시로 쓰지 마세요.
 각 text와 problems/goals/opposing/conditions의 text마다 그 내용을 뒷받침하는 원문 구간의 id를 evidence_ids에 선택하세요.
 원문 인용을 다시 작성하거나 존재하지 않는 id를 만들지 마세요. 원문 밖의 사실을 추가하지 마세요.
 노트 최대 {MAX_NOTES_PER_UNIT}개, 각 범주 배열 최대 {MAX_NOTES_PER_UNIT}개, 각 text 최대 {MAX_TEXT_CHARS}자. 빈 목록은 []로 씁니다.
@@ -190,7 +248,21 @@ def _separate_plan(data, nodes):
             "needs_check": ["주제를 합쳐 정리하지 못한 부분은 개별 논의와 후속 항목을 유지했습니다."]}
 
 
-def summarize_with_evidence(source, *, split_text, request, context, merge_chars, max_rounds, diagnostic):
+def _meeting_overview(overview, notes, source):
+    # Some models describe their grouping instructions in place of a summary.
+    meta = re.compile(r"그룹화|원문 (?:텍스트|그대로)|입력 id|근거 노트|JSON 형식", re.I)
+    if not meta.search(overview) or meta.search(source):
+        return overview
+    sentences = [s for s in re.split(r"(?<=[.!?。])\s+", overview) if not meta.search(s)]
+    if sentences:
+        return " ".join(sentences)
+    topics = list(dict.fromkeys(note["topic"] for note in notes if note["topic"] != "제안"))
+    if len(topics) > 4:
+        topics = [topics[round(i * (len(topics) - 1) / 3)] for i in range(4)]
+    return " · ".join(topics) or notes[0]["text"]
+
+
+def summarize_with_evidence(source, *, split_text, request, context, merge_chars, max_rounds, diagnostic, final_context=""):
     """Extract grounded records, then group references without rewriting the records."""
     notes = []
     concerns = []
@@ -198,7 +270,7 @@ def summarize_with_evidence(source, *, split_text, request, context, merge_chars
         unit_id = f"u{index}"
         spans = source_spans(unit)
         partial = request(
-            _extract_prompt(spans, unit_id, context), stage=f"partial-{index}", source=unit, schema=NOTES_SCHEMA,
+            _extract_prompt(spans, unit_id, context), stage=f"partial-{index}", source=unit, schema=_notes_schema(spans),
             validate=lambda data, unit=unit, unit_id=unit_id, spans=spans: validate_notes(data, unit, unit_id, spans),
         )
         notes.extend(partial["notes"])
@@ -248,12 +320,14 @@ def summarize_with_evidence(source, *, split_text, request, context, merge_chars
 모든 입력 id를 groups의 ids에 정확히 한 번씩 포함하세요. 관련 있는 논점은 묶고 다른 논점은 구분하세요.
 반대 근거나 조건·결정·할 일을 중요하지 않다고 버리지 마세요. 원문 내용을 다시 쓰거나 재분류하지 마세요.
 groups.topic은 구체적인 주제 이름입니다. overview는 논의 범위를 설명하며 개인 의견을 합의로 바꾸지 마세요.
+시간이 떨어져도 같은 안건은 묶고 취소·보류된 결정을 현재 결론으로 쓰지 마세요.
+{final_context if len(batches) == 1 else ""}
 반환 형식: {{"title":"회의 제목","overview":"개요","groups":[{{"topic":"주제","ids":["입력 id"]}}]}}
 {context}
 Notes:
 {body}
 """
-            plan = request(prompt, stage=f"merge-{round_index + 1}-{batch_index}", source=body, schema=PLAN_SCHEMA,
+            plan = request(prompt, stage=f"merge-{round_index + 1}-{batch_index}", source=body, schema=_plan_schema(batch),
                            validate=lambda data, batch=batch: _validate_plan(data, batch),
                            recover=lambda data, batch=batch: _separate_plan(data, batch))
             for concern in plan.get("needs_check", []):
@@ -283,9 +357,17 @@ Notes:
             break
     else:
         raise failure_for_code("invalid_model_response")
-    topics = [node["topic"] + ": " + " / ".join(_render(by_note[ref]) for ref in node["leaves"])
-              for node in nodes]
-    result = {"title": title, "overview": overview, "topics": topics,
+    topics = []
+    for node in nodes:
+        records = [by_note[ref] for ref in node["leaves"]]
+        body = " / ".join(_render(note) for note in records)
+        if len(body) > MAX_TEXT_CHARS and len(records) > 1:
+            # A broad final grouping can hide an entire debate under one
+            # heading. Restore the original topics without cutting evidence.
+            topics.extend(f"{note['topic']}: {_render(note)}" for note in records)
+        else:
+            topics.append(f"{node['topic']}: {body}")
+    result = {"title": title, "overview": _meeting_overview(overview, notes, source), "topics": topics,
               "decisions": list(dict.fromkeys(_render(note) for note in notes if note["kind"] == "decision")),
               "actions": list(dict.fromkeys(_render(note) for note in notes if note["kind"] == "action")),
               "needs_check": concerns}

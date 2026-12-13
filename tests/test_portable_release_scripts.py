@@ -1453,6 +1453,49 @@ if ($script:Failed) {{
 
 
 class HandoffDataSafetyTest(unittest.TestCase):
+    def test_handoff_excludes_only_reviewed_matching_dll_pairs(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            portable = self._make_portable(root, ollama_installed=False)
+            manifest_path = portable / "release-manifest.json"
+            manifest = json.loads(manifest_path.read_text())
+            prefix = "binaries/_internal/"
+            for name in ("torch_cpu.dll", "uv.dll", "shm.dll", "unknown.dll"):
+                for subdir in ("", "torch/lib/"):
+                    if subdir and name == "shm.dll":
+                        continue
+                    relative = prefix + subdir + name
+                    path = portable / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(b"changed" if name == "uv.dll" and not subdir else b"fixture")
+                    manifest["portablePayloadFiles"].append(_payload_entry(portable, relative.replace("/", "\\")))
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            scripts = root / "scripts"
+            scripts.mkdir()
+            for name in ("create_handoff_package.ps1", "portable_data_safety.ps1", "portable_model_layout.json",
+                         "portable_usage_guide.txt"):
+                shutil.copy(ROOT / "scripts" / name, scripts)
+            known = json.loads((ROOT / "scripts/handoff_dll_copies.json").read_text())
+            (scripts / "handoff_dll_copies.json").write_text(json.dumps({
+                key: hashlib.sha256(b"fixture").hexdigest() for key in known
+            }), encoding="utf-8")
+            git_dir = subprocess.check_output(["git", "rev-parse", "--absolute-git-dir"], cwd=ROOT, text=True).strip()
+            result = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                str(scripts / "create_handoff_package.ps1"), "-PortableDir", str(portable),
+                "-PackageName", "fixture", "-AllowStale"],
+                cwd=root, env={**os.environ, "GIT_DIR": git_dir}, capture_output=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            with zipfile.ZipFile(root / "releases/handoff/fixture.zip") as archive:
+                entries = json.loads(archive.read("lmo_audio/release-manifest.json"))["portablePayloadFiles"]
+                paths = {entry["path"].replace("\\", "/") for entry in entries}
+                for entry in manifest["portablePayloadFiles"]:
+                    path = entry["path"].replace("\\", "/")
+                    if path.startswith(prefix):
+                        expected = path != prefix + "torch_cpu.dll"
+                        self.assertEqual(path in paths, expected)
+                        self.assertEqual("lmo_audio/" + path in archive.namelist(), expected)
+                        self.assertTrue((portable / path).is_file())
+
     def _make_portable(self, root: Path, ollama_installed: bool, embedded_ollama: bool = False) -> Path:
         portable = root / "lmo_audio"
         files = {

@@ -179,6 +179,23 @@ function Write-HandoffOllamaReadme([string]$Path) {
 # archive carries the verified build rather than whatever else the installation
 # holds (records, user copies or alias model folders inside backend).
 function Copy-HandoffPackageFiles([string]$PortableRoot, [string]$StagingRoot, $Entries) {
+    # Only omit reviewed root copies when the retained library is also in
+    # this manifest. Both sources still pass the normal hash checks below.
+    $prefix = 'binaries\_internal\'
+    $known = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $PSScriptRoot 'handoff_dll_copies.json') | ConvertFrom-Json
+    $hashes = @{}
+    foreach ($entry in $Entries) {
+        $hashes[([string]$entry.path -replace '/', '\')] = [string]$entry.sha256
+    }
+    $omit = @{}
+    foreach ($pair in $known.PSObject.Properties) {
+        $nested = $prefix + $pair.Name.Replace('/', '\')
+        $rootCopy = $prefix + [IO.Path]::GetFileName($nested)
+        if ($hashes[$nested] -eq $pair.Value -and $hashes[$rootCopy] -eq $pair.Value) {
+            $omit[$rootCopy] = $pair.Value
+        }
+    }
+    Write-Host "Reviewed duplicate DLLs excluded from new installation: $($omit.Count)"
     $ollamaReadme = "runtime\ollama\README.txt"
     $copied = @()
     foreach ($entry in @($Entries)) {
@@ -215,6 +232,9 @@ function Copy-HandoffPackageFiles([string]$PortableRoot, [string]$StagingRoot, $
         }
         elseif ($sourceHash -ne [string]$entry.sha256) {
             throw "Installation file differs from its build manifest: $relativePath. Rebuild before making a handoff."
+        }
+        elseif ($omit[$relativePath] -eq $sourceHash) {
+            continue
         }
         else {
             Copy-Item -LiteralPath $sourceFile -Destination $targetFile -Force

@@ -200,3 +200,40 @@ for (const [publication, parse, path] of [
     assert.deepEqual(await response.json(), publication.release);
 }
 console.log('Download HTTP/range/metadata checks passed (engine, desktop update and first install)');
+
+// The trial is separate from all public feeds. A failed request never reads the EXE.
+const trialUrl = 'https://barorok.ecomarin.workers.dev/downloads/review-test';
+const pass = 'example-only-not-a-token';
+const trialGrant = {
+    sha256: 'a'.repeat(64), bytes: 4, etag: 'f'.repeat(32),
+    passwordHash: Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pass))).toString('hex'),
+};
+const reads = [];
+const trialEnv = { RELEASES: { async head() { return { size: 4, etag: 'f'.repeat(32) }; }, async get(key) {
+    reads.push(key);
+    if (key === 'private/review-test/grant.json') return { size: 210, json: async () => trialGrant };
+    assert.equal(key, 'private/review-test/' + trialGrant.sha256 + '.exe');
+    return { body: new Response('test').body, size: 4, etag: 'f'.repeat(32) };
+} } };
+function trialPost(password, origin = new URL(trialUrl).origin) {
+    const body = new URLSearchParams({password}).toString();
+    return new Request(trialUrl, { method: 'POST', body,
+        headers: { origin, 'content-type': 'application/x-www-form-urlencoded', 'content-length': String(body.length) } });
+}
+assert.equal((await handler.fetch(new Request(trialUrl), trialEnv)).status, 404);
+assert.equal((await handler.fetch(new Request(trialUrl, {method:'HEAD'}), trialEnv)).status, 204);
+assert.equal((await handler.fetch(trialPost(pass, 'https://example.org'), trialEnv)).status, 404);
+assert.equal((await handler.fetch(trialPost('wrong'), trialEnv)).status, 403);
+assert.equal((await handler.fetch(trialPost(pass), {RELEASES:{get:async()=>null}})).status, 404);
+assert.ok(reads.every(key => key.endsWith('grant.json')));
+const trialResult = await handler.fetch(trialPost(pass), trialEnv);
+assert.equal(trialResult.status, 200);
+assert.equal(trialResult.headers.get('cache-control'), 'private, no-store');
+assert.equal(await trialResult.text(), 'test');
+trialGrant.etag = 'e'.repeat(32);
+assert.equal((await handler.fetch(new Request(trialUrl, {method:'HEAD'}), trialEnv)).status, 404);
+assert.equal((await handler.fetch(trialPost(pass), trialEnv)).status, 404);
+trialGrant.etag = 'f'.repeat(32);
+trialGrant.bytes++;
+assert.equal((await handler.fetch(trialPost(pass), trialEnv)).status, 404);
+console.log('Password-protected review download passed');

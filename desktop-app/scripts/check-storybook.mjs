@@ -151,23 +151,22 @@ try {
         if (includes('writer') || iconActionsOnly) {
         await page.setViewportSize({ width: 760, height: 420 });
         await visit('writer-help--close-actions');
-        const help = page.getByRole('button', { name: '도움말', exact: true });
-        await assertIconAction(help, '도움말');
-        for (const [entry, dialogName, closeName] of [['처리·보관 방식', '처리·보관 방식', '처리·보관 방식 닫기'], ['데스크톱 앱 받기', '데스크톱 앱 받기', '데스크톱 앱 안내 닫기']]) {
-            await help.click();
-            await page.getByRole('button', { name: entry, exact: true }).click();
+        assert.equal(await page.getByRole('button', { name: '처리·보관 방식 자세히' }).innerText(), '자세히');
+        for (const [entry, dialogName, closeName] of [['처리·보관 방식 자세히', '처리·보관 방식', '처리·보관 방식 닫기'], ['PC 버전 받기', 'PC 버전 받기', 'PC 버전 안내 닫기']]) {
+            const trigger = page.getByRole('button', { name: entry, exact: true });
+            await trigger.click();
             const dialog = page.getByRole('dialog', { name: dialogName, exact: true });
             const close = dialog.getByRole('button', { name: closeName, exact: true });
             await assertIconAction(close, closeName);
             assert.equal(await dialog.getByRole('button', { name: '닫기', exact: true }).count(), 0, 'no duplicate text close action');
-            const readingStart = entry === '처리·보관 방식' ? dialog.getByRole('region', {name: '처리 방식 안내 내용'}) : dialog.getByRole('heading', {name: dialogName, exact: true});
+            const readingStart = dialogName === '처리·보관 방식' ? dialog.getByRole('region', {name: '처리 방식 안내 내용'}) : dialog.getByRole('heading', {name: dialogName, exact: true});
             await readingStart.and(page.locator(':focus')).waitFor();
             assert.equal(await page.getByRole('tooltip').count(), 0, 'opening help puts focus on the contents without showing a tooltip');
             await close.focus();
             await page.getByRole('tooltip', { name: '닫기', exact: true }).waitFor();
             await page.keyboard.press('Escape');
             await dialog.waitFor({ state: 'hidden' });
-            await help.and(page.locator(':focus')).waitFor();
+            await trigger.and(page.locator(':focus')).waitFor();
         }
 
         }

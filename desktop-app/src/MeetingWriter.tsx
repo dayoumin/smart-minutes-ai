@@ -37,7 +37,7 @@ import {
 } from './analysisResumeDrafts';
 import type { LeaveGuard } from './appView';
 import { Button, IconButton, Input, ProgressBar, StatusBanner, AppToast, AppToastMessage, AppToastTone, getAppToastHost, useAppDialog } from './components/common';
-import { WriterHelpMenu } from './DesktopInstallDownload';
+import { ProcessingInfoButton } from './DesktopInstallDownload';
 import type { MeetingRecord } from './meetingRepository';
 import { getApiBase, isTauriRuntime, openSavedFileLocation, writeFrontendLog } from './apiBase';
 import { BRAND_NAME, LOCAL_ENGINE_NAME, withJosa } from './brand';
@@ -3178,7 +3178,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             )}
             <div className="writer-header">
                 <h2 className="page-title" tabIndex={-1}>{writerHeading}</h2>
-                {showInputForm && !desktopApp && <WriterHelpMenu storageMessage={filePrivacyMessage} />}
             </div>
 
             <div className="writer-panel">
@@ -3405,7 +3404,10 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                     )}
                     <div className="writer-privacy" role="note" id="writer-file-privacy">
                         <ShieldCheck size={22} aria-hidden="true" />
-                        <p className="writer-local-promise">이 PC에서 분석</p>
+                        <div className="writer-local-promise flex items-center gap-1">
+                            이 PC에서 분석
+                            {!desktopApp && <ProcessingInfoButton storageMessage={filePrivacyMessage} />}
+                        </div>
                         <p>회의 파일은 외부 AI 서버로 보내지 않습니다.</p>
                     </div>
                     {selectedFileGuidance && (

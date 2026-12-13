@@ -1,14 +1,17 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, within } from 'storybook/test';
-import { WriterHelpMenu } from '../src/DesktopInstallDownload';
+import { DesktopDownloadButton, ProcessingInfoButton } from '../src/DesktopInstallDownload';
 import { getMeetingStorageNotice } from '../src/meetingStorageNotice';
 
 const meta = {
     id: 'writer-help',
-    title: 'Writer/도움말',
-    component: WriterHelpMenu,
-    args: { storageMessage: getMeetingStorageNotice({ preserve_extracted_audio: true, auto_save_hwpx_copy: true }) },
-} satisfies Meta<typeof WriterHelpMenu>;
+    title: 'Writer/데스크톱 다운로드와 처리 안내',
+    component: DesktopDownloadButton,
+    render: args => <>
+        <DesktopDownloadButton {...args} />
+        <ProcessingInfoButton storageMessage={getMeetingStorageNotice({ preserve_extracted_audio: true, auto_save_hwpx_copy: true })} />
+    </>,
+} satisfies Meta<typeof DesktopDownloadButton>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -27,16 +30,13 @@ export const Available: Story = {
     },
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
-        const trigger = canvas.getByRole('button', { name: '도움말' });
-        await userEvent.click(trigger);
-        await userEvent.click(canvas.getByRole('button', { name: '처리·보관 방식' }));
+        await userEvent.click(canvas.getByRole('button', { name: '처리·보관 방식 자세히' }));
         const dialog = within(document.body).getByRole('dialog', { name: '처리·보관 방식' });
         await expect(dialog).toHaveAccessibleDescription('음성 인식, 참석자 구분, 요약까지 모두 이 PC에서 합니다.');
         await expect(within(dialog).getByText(/다운로드 폴더에 회의 요약 HWPX 사본/)).toBeVisible();
         await expect(within(dialog).queryByText('삭제', { exact: true })).not.toBeInTheDocument();
         await userEvent.click(within(dialog).getByRole('button', { name: '처리·보관 방식 닫기' }));
-        await userEvent.click(trigger);
-        await expect(canvas.getByRole('button', { name: '데스크톱 앱 받기' })).toBeVisible();
+        await expect(canvas.getByRole('button', { name: 'PC 버전 받기' })).toBeVisible();
     },
 };
 

@@ -123,14 +123,12 @@ async function checkBrowser() {
         const indexHash = createHash('sha256').update(base64 + 'html').digest('hex').slice(0, 32);
         if (expectedWebIndex) assert.equal(indexHash, expectedWebIndex, 'The browser loaded a different web index.');
         const header = page.locator('.writer-header');
-        const help = header.getByRole('button', { name: '도움말', exact: true });
-        await help.waitFor();
+        await header.waitFor();
         if (await page.locator('.local-processing-dialog').isVisible()) await page.keyboard.press('Escape');
         await page.locator('#meeting-purpose + p').getByText('* 필수 입력', { exact: true }).waitFor();
         assert.equal(await header.getByText('* 필수 입력', { exact: true }).count(), 0);
-        await help.click();
-        await header.getByRole('button', { name: '데스크톱 앱 받기', exact: true }).click();
-        const dialog = page.getByRole('dialog', { name: '데스크톱 앱 받기' });
+        await page.getByRole('button', { name: 'PC 버전 받기', exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: 'PC 버전 받기' });
         if (install) {
             const link = dialog.getByRole('link', { name: 'Windows용 ZIP 받기', exact: true });
             await link.waitFor();

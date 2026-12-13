@@ -27,6 +27,7 @@ import { AppToast, IconButton, ProgressBar, TooltipIconButton, getAppToastHost, 
 import { SidebarRecordMoveMenu } from './SidebarRecordMoveMenu';
 import { formatAnalysisDuration, formatTranscriptReadyEstimate, getTranscriptReadyProgressPercent } from './analysisTimeEstimate';
 import type { SidebarMode } from './useSidebarCollapse';
+import { DesktopDownloadButton } from './DesktopInstallDownload';
 import { UpdateEntry } from './UpdateEntry';
 
 export interface SidebarProps {
@@ -1016,6 +1017,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                 </button>
                 {!webWriter && <UpdateEntry compact />}
                 {onOpenSettings && <button type="button" data-settings-focus-fallback className="sidebar-rail-button sidebar-rail-settings" aria-label="설정" title="설정" onClick={onOpenSettings}><Settings size={18} aria-hidden="true" /></button>}
+                {!isTauriRuntime() && <DesktopDownloadButton compact />}
             </div> : <>
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 <div className="sidebar-brand-row">
@@ -1437,6 +1439,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                                 설정
                             </button>
                         )}
+                        {!isTauriRuntime() && <DesktopDownloadButton />}
                         {!webWriter && <UpdateEntry />}
                         {onOpenAsrBenchmark && (
                         <button

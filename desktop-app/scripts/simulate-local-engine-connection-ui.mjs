@@ -112,10 +112,10 @@ const isAriaDisabled = async locator => (await locator.getAttribute('aria-disabl
 const whisperSetupAction = page => page.getByRole('button', { name: '음성 인식 모델 받기', exact: true });
 const assertWebWriterFirstScreen = async page => {
   const header = page.locator('.writer-header');
-  await header.getByRole('button', { name: '도움말', exact: true }).waitFor();
+  await page.locator('.writer-privacy').getByRole('button', { name: '처리·보관 방식 자세히', exact: true }).waitFor();
   await page.locator('#meeting-purpose + p').getByText('* 필수 입력', { exact: true }).waitFor();
-  assert.equal(await header.getByRole('button', { name: '데스크톱 앱 받기', exact: true }).count(), 0);
-  assert.equal(await header.getByRole('link', { name: '데스크톱 앱 받기', exact: true }).count(), 0);
+  assert.equal(await header.getByRole('button', { name: 'PC 버전 받기', exact: true }).count(), 0);
+  assert.equal(await header.getByRole('link', { name: 'PC 버전 받기', exact: true }).count(), 0);
   assert.deepEqual(await page.locator('.writer-panel sup.writer-required-mark').allTextContents(), ['*', '*', '*', '*']);
   assert.equal(await page.locator('#meeting-participants, #meeting-key-terms').count(), 0);
   assert.equal(await page.getByRole('button', { name: /참석자·주요 용어/ }).count(), 0);
@@ -1330,8 +1330,7 @@ const verifyIntroDismissals = async browser => {
     assert.equal(await seen(), '1', 'a backdrop click counts as having read the notice');
     await page.reload({ waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
     assert.equal(await intro.count(), 0, 'the first-visit notice does not repeat after reload');
-    await page.getByRole('button', { name: '도움말', exact: true }).click();
-    await page.getByRole('button', { name: '처리·보관 방식', exact: true }).click();
+    await page.getByRole('button', { name: '처리·보관 방식 자세히', exact: true }).click();
     const privacy = page.getByRole('dialog', { name: '처리·보관 방식' });
     await privacy.getByRole('button', { name: '처리·보관 방식 닫기', exact: true }).click();
     assert.equal(await seen(), '1', 'consulting help preserves the first-visit preference');

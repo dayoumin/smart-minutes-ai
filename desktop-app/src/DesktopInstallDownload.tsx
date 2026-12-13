@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CircleHelp, Download, MonitorDown, ShieldCheck, X } from 'lucide-react';
+import { ChevronRight, Download, MonitorDown, X } from 'lucide-react';
 import { Button, StatusBanner, TooltipIconButton } from './components/common';
 import { fetchDesktopInstallRelease, type DesktopInstallLookup } from './desktopRelease';
 import { LocalProcessingNotice } from './LocalProcessingNotice';
@@ -36,8 +36,8 @@ function DesktopInstallGuide({ loadRelease, onClose }: { loadRelease: LoadReleas
                 if (event.key === 'Tab' || event.key === 'Escape') event.stopPropagation();
             }}>
             <div className="local-engine-pairing-header">
-                <h3 id="desktop-install-title" ref={titleRef} tabIndex={-1} className="outline-none">데스크톱 앱 받기</h3>
-                <TooltipIconButton aria-label="데스크톱 앱 안내 닫기" tooltip="닫기" variant="ghost" className="h-9 w-9"
+                <h3 id="desktop-install-title" ref={titleRef} tabIndex={-1} className="outline-none">PC 버전 받기</h3>
+                <TooltipIconButton aria-label="PC 버전 안내 닫기" tooltip="닫기" variant="ghost" className="h-9 w-9"
                     icon={<X size={18} aria-hidden="true" />} allowEscapeThrough onClick={onClose} />
             </div>
             <div className="mt-4 space-y-4 text-sm leading-6">
@@ -70,56 +70,34 @@ function DesktopInstallGuide({ loadRelease, onClose }: { loadRelease: LoadReleas
     );
 }
 
-export function WriterHelpMenu({ storageMessage, loadRelease = fetchDesktopInstallRelease }: { storageMessage: string; loadRelease?: LoadRelease }) {
-    const [expanded, setExpanded] = useState(false);
-    const [dialog, setDialog] = useState<'privacy' | 'download' | null>(null);
-    const triggerRef = useRef<HTMLButtonElement>(null);
-    const wrapperRef = useRef<HTMLDivElement>(null);
+export function DesktopDownloadButton({ compact = false, loadRelease = fetchDesktopInstallRelease }: { compact?: boolean; loadRelease?: LoadRelease }) {
+    const [open, setOpen] = useState(false);
+    const trigger = useRef<HTMLButtonElement>(null);
+    return <>
+        <button type="button" ref={trigger} className={compact ? 'sidebar-rail-button' : 'sidebar-utility-button'}
+            aria-label="PC 버전 받기" title={compact ? 'PC 버전 받기' : undefined}
+            aria-haspopup="dialog" onClick={() => setOpen(true)}>
+            <MonitorDown size={compact ? 18 : 15} aria-hidden="true" />{!compact && 'PC 버전 받기'}
+        </button>
+        {open && <DesktopInstallGuide loadRelease={loadRelease} onClose={() => {
+            setOpen(false);
+            requestAnimationFrame(() => trigger.current?.focus());
+        }} />}
+    </>;
+}
 
-    useEffect(() => {
-        if (!expanded) return;
-        const outside = (event: PointerEvent) => {
-            if (event.target instanceof Node && !wrapperRef.current?.contains(event.target)) setExpanded(false);
-        };
-        document.addEventListener('pointerdown', outside);
-        return () => document.removeEventListener('pointerdown', outside);
-    }, [expanded]);
-
-    const openDialog = (next: 'privacy' | 'download') => {
-        triggerRef.current?.focus();
-        setExpanded(false);
-        setDialog(next);
-    };
-    const closeDialog = () => {
-        setDialog(null);
-        requestAnimationFrame(() => triggerRef.current?.focus());
-    };
-
-    return <><div className="relative shrink-0" ref={wrapperRef}
-        onBlur={event => {
-            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
-        }}
-        onKeyDown={event => {
-            if (event.key !== 'Escape' || !expanded) return;
-            event.stopPropagation();
-            setExpanded(false);
-            triggerRef.current?.focus();
-        }}>
-        <TooltipIconButton ref={triggerRef} variant="ghost" className="h-9 w-9" aria-label="도움말"
-            tooltip="도움말" tooltipSide="left" allowEscapeThrough icon={<CircleHelp size={20} aria-hidden="true" />}
-            aria-expanded={expanded} aria-controls={expanded ? 'writer-help-options' : undefined}
-            onClick={() => setExpanded(current => !current)} />
-        {expanded && <div className="menu-panel absolute right-0 top-full z-20 mt-1 w-48" id="writer-help-options">
-            <button type="button" className="menu-item" aria-haspopup="dialog" onClick={() => openDialog('privacy')}>
-                <ShieldCheck size={16} aria-hidden="true" />처리·보관 방식
-            </button>
-            <button type="button" className="menu-item" aria-haspopup="dialog" onClick={() => openDialog('download')}>
-                <MonitorDown size={16} aria-hidden="true" />데스크톱 앱 받기
-            </button>
-        </div>}
-    </div>
-        {dialog === 'download' && <DesktopInstallGuide loadRelease={loadRelease} onClose={closeDialog} />}
-        {dialog === 'privacy' && createPortal(<LocalProcessingNotice runtime="web-local-engine" mode="help"
-            storageMessage={storageMessage} onClose={closeDialog} />, document.body)}
+export function ProcessingInfoButton({ storageMessage }: { storageMessage: string }) {
+    const [open, setOpen] = useState(false);
+    const trigger = useRef<HTMLButtonElement>(null);
+    return <>
+        <Button ref={trigger} variant="ghost" className="ml-auto -mr-1 h-7 shrink-0 gap-0.5 px-1 py-0 text-[13px] text-primary"
+            aria-label="처리·보관 방식 자세히" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+            자세히<ChevronRight size={15} aria-hidden="true" />
+        </Button>
+        {open && createPortal(<LocalProcessingNotice runtime="web-local-engine" mode="help"
+            storageMessage={storageMessage} onClose={() => {
+                setOpen(false);
+                requestAnimationFrame(() => trigger.current?.focus());
+            }} />, document.body)}
     </>;
 }

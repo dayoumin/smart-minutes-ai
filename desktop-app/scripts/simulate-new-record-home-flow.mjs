@@ -223,10 +223,8 @@ const runEmptyHomeScene = async browser => {
     assert.equal(await page.getByRole('button', { name: `${BRAND_NAME} 첫 화면` }).getAttribute('aria-current'), 'page');
     await page.locator('#meeting-purpose + p').getByText('* 필수 입력', { exact: true }).waitFor();
     assert.equal(await page.locator('.writer-header').getByText('* 필수 입력', { exact: true }).count(), 0);
-    const header = page.locator('.writer-header');
-    const help = header.getByRole('button', { name: '도움말', exact: true });
+    const help = page.locator('.writer-privacy').getByRole('button', { name: '처리·보관 방식 자세히', exact: true });
     await help.click();
-    await header.getByRole('button', { name: '처리·보관 방식', exact: true }).click();
     const privacy = page.getByRole('dialog', { name: '처리·보관 방식' });
     await privacy.getByText('음성 인식, 참석자 구분, 요약까지 모두 이 PC에서 합니다.').waitFor();
     const privacyClose = privacy.getByRole('button', { name: '처리·보관 방식 닫기', exact: true });
@@ -238,14 +236,13 @@ const runEmptyHomeScene = async browser => {
     await page.keyboard.press('Escape');
     await privacy.waitFor({ state: 'hidden' });
     await help.and(page.locator(':focus')).waitFor();
-    await help.click();
-    const desktopDownload = header.getByRole('button', { name: '데스크톱 앱 받기', exact: true });
+    const desktopDownload = page.getByRole('button', { name: 'PC 버전 받기', exact: true });
     assert.equal(desktopMetadataRequests, 0, 'opening the writer does not fetch desktop release metadata');
     await desktopDownload.click();
-    const desktopGuide = page.getByRole('dialog', { name: '데스크톱 앱 받기' });
+    const desktopGuide = page.getByRole('dialog', { name: 'PC 버전 받기' });
     const zipLink = desktopGuide.getByRole('link', { name: 'Windows용 ZIP 받기' });
     await zipLink.waitFor();
-    const guideClose = desktopGuide.getByRole('button', { name: '데스크톱 앱 안내 닫기', exact: true });
+    const guideClose = desktopGuide.getByRole('button', { name: 'PC 버전 안내 닫기', exact: true });
     assert.equal((await guideClose.innerText()).trim(), '');
     assert.equal(await desktopGuide.getByRole('button', { name: '닫기', exact: true }).count(), 0, 'the guide has one close action');
     assert.ok(desktopMetadataRequests > 0, 'opening the guide fetches desktop release metadata');
@@ -255,7 +252,7 @@ const runEmptyHomeScene = async browser => {
     assert.equal(desktopArchiveRequests, 1);
     await page.keyboard.press('Escape');
     await desktopGuide.waitFor({ state: 'hidden' });
-    await help.and(page.locator(':focus')).waitFor();
+    await desktopDownload.and(page.locator(':focus')).waitFor();
     // Saved records are listed only in the sidebar, even when the work area is empty.
     assert.equal(await page.getByRole('region', { name: '최근 회의록' }).count(), 0);
     assert.equal(await page.locator('.recent-meeting-row, .writer-recovery').count(), 0);
@@ -283,7 +280,7 @@ const runEmptyHomeScene = async browser => {
         assert.ok(Math.abs(midpoint - viewport.height / 2) < viewport.height * 0.12, 'tall windows balance the writer around the middle');
       }
       assert.ok(helpBounds && helpBounds.x + helpBounds.width <= viewport.width,
-        `help stays inside the header at ${viewport.width}px`);
+        `processing details stay visible at ${viewport.width}px`);
       await assertManualFieldsAbsent(page);
       assert.equal(await glossaryDisclosureOf(page).count(), 0, 'the prior open preference does not put glossary controls on the first screen');
     }
@@ -748,7 +745,7 @@ const runPrivacyNoteWithoutEngineScene = async browser => {
     // The first-visit notice belongs to the web connection build; the default dev UI opens straight to the writer.
     assert.equal(await page.getByRole('dialog', { name: helpTitle }).count(), 0, 'first-visit notice must not open without the connection build flag');
 
-    assert.equal(await privacyNote.getByRole('button', { name: '처리·보관 방식 자세히', exact: true }).count(), 0);
+    assert.equal(await privacyNote.getByRole('button', { name: '처리·보관 방식 자세히', exact: true }).count(), 1);
     // The stacked fallback keeps privacy guidance readable without horizontal scrolling.
     await page.setViewportSize({ width: 800, height: 720 });
     assert.equal(await privacyNote.isVisible(), true, 'the promise line stays in a narrow window');

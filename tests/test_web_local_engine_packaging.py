@@ -479,6 +479,8 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         self.assertNotIn('RMDir /r', legacy_macro)
 
         install_shortcuts = installer.split('\nshortcuts:\n', 1)[1].split('Goto install_done', 1)[0]
+        self.assertLess(install_shortcuts.index('SetOutPath "$INSTDIR"'), install_shortcuts.index('CreateShortcut "'))
+        self.assertIn('CreateShortcut "$SMPROGRAMS\\${START_MENU_DIR}\\${BRAND_NAME} 연결.lnk" "$EngineExe" "--pair"', install_shortcuts)
         # The old folder goes only after every new shortcut exists.
         new_uninstall_shortcut = (
             'CreateShortcut "$SMPROGRAMS\\${START_MENU_DIR}\\음성 분석 제거.lnk" "$INSTDIR\\Uninstall.exe"'

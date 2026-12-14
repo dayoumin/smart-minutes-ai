@@ -48,6 +48,31 @@ function Invoke-InstallerCheckProcess {
     }
 }
 
+function Assert-ConnectionShortcut {
+    param([string]$Shortcut, [string]$Engine, [string]$WorkingDirectory)
+    # Open the existing item through the Unicode Shell namespace. CreateShortcut
+    # can return an empty new link if WSH cannot open the supplied path.
+    $shell = New-Object -ComObject Shell.Application
+    $folder = $shell.NameSpace([IO.Path]::GetDirectoryName($Shortcut))
+    if (!$folder) { throw 'Cannot open the connection shortcut folder.' }
+    $item = $folder.ParseName([IO.Path]::GetFileName($Shortcut))
+    if (!$item -or !$item.IsLink -or $item.Path -ine $Shortcut) {
+        throw 'Could not read the registered connection shortcut.'
+    }
+    $link = $item.GetLink
+    if (!$link.Path) { throw 'The connection shortcut has an empty target.' }
+    $target = [IO.Path]::GetFullPath($link.Path)
+    if ($target -ine $Engine) {
+        throw "Unexpected connection shortcut target. Expected [$Engine], got [$target]."
+    }
+    if ($link.Arguments -cne '--pair') {
+        throw "Unexpected connection shortcut arguments (length $($link.Arguments.Length)). Expected --pair."
+    }
+    if ($WorkingDirectory -and (!$link.WorkingDirectory -or [IO.Path]::GetFullPath($link.WorkingDirectory) -ine $WorkingDirectory)) {
+        throw "Unexpected connection shortcut working directory [$($link.WorkingDirectory)]."
+    }
+}
+
 function Assert-InstalledEngine {
     param([string]$ExpectedVersion, [switch]$PassThru)
     $manifestPath = Join-Path $install 'poc-manifest.json'
@@ -72,11 +97,9 @@ function Assert-InstalledEngine {
     }
     $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) ('음성 분석/' + $shortcutName)
     if (!(Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw 'The engine connection shortcut is missing.' }
-    $shell = New-Object -ComObject WScript.Shell
-    $link = $shell.CreateShortcut($shortcut)
-    if (!$link.TargetPath -or [IO.Path]::GetFullPath($link.TargetPath) -ine $engine -or $link.Arguments -cne '--pair') {
-        throw 'The engine connection shortcut targets the wrong executable or mode.'
-    }
+    # Earlier public installers used a temporary working directory.
+    $workingDirectory = if ($ExpectedVersion -ceq $EngineVersion) { $install } else { $null }
+    Assert-ConnectionShortcut -Shortcut $shortcut -Engine $engine -WorkingDirectory $workingDirectory
 
     $helper = Join-Path $install 'installer/barorok-installer-preflight.exe'
     Invoke-InstallerCheckProcess $helper @('--probe-running-engine', '--manifest', ('"{0}"' -f $manifestPath)) 30000 'Engine startup probe'

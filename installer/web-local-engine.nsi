@@ -676,6 +676,8 @@ rollback_cleanup_warning:
   Goto shortcuts
 
 shortcuts:
+  ; CreateShortcut inherits OUTDIR. The installer plug-in directory disappears on exit.
+  SetOutPath "$INSTDIR"
   CreateDirectory "$SMPROGRAMS\${START_MENU_DIR}"
   ; The web app tells users to run "<brand> 연결" from the Start menu.
   !insertmacro RemoveRecordedConnectShortcut

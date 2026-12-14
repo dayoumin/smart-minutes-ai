@@ -90,17 +90,7 @@ function Get-FileHashValue([string]$Path) {
 }
 
 function Test-RequiredModels([string]$TargetRoot, $Manifest) {
-    $missing = @()
-    $modelsDir = Join-Path $TargetRoot "models"
-    foreach ($model in @($Manifest.requiredModels)) {
-        $modelDir = Join-Path $modelsDir ([string]$model.portableDir)
-        foreach ($marker in @($model.requiredMarkers)) {
-            $markerPath = Join-Path $modelDir ([string]$marker)
-            if (-not (Test-Path -LiteralPath $markerPath)) {
-                $missing += "models\$($model.portableDir)\$marker"
-            }
-        }
-    }
+    $missing = @(Get-UpdateModelProblems $TargetRoot $Manifest)
     Add-Result "required model markers" ($missing.Count -eq 0) ($missing -join "; ")
 }
 

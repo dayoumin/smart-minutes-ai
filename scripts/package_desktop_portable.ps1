@@ -103,24 +103,10 @@ $ModelReadme = (ConvertFrom-Utf8Base64 "TE1PIO2ajOydmCDsnbjsgqzsnbTtirgg66qo6424
     [System.Text.UTF8Encoding]::new($false)
 )
 
-function Test-RequiredMarkers {
-    param(
-        [string]$Root,
-        [string[]]$Markers,
-        [string]$Label,
-        $MinimumBytes = $null
-    )
-
-    $missing = @()
-    foreach ($marker in $Markers) {
-        $path = Join-Path $Root $marker
-        $minimum = [Math]::Max([long]1, [long]$MinimumBytes.$marker)
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -lt $minimum) {
-            $missing += $marker
-        }
-    }
+function Test-RequiredMarkers([string]$Root, $Model) {
+    $missing = @(Get-MissingModelMarkers $Root $Model)
     if ($missing.Count -gt 0) {
-        throw "$Label model is incomplete at $Root. Missing: $($missing -join ', ')"
+        throw "$($Model.label) model is incomplete at $Root. Missing: $($missing -join ', ')"
     }
 }
 
@@ -128,9 +114,9 @@ function Copy-ModelDirectory {
     param(
         [string]$Source,
         [string]$Destination,
-        [string]$Label,
-        [string[]]$RequiredMarkers
+        $Model
     )
+    $Label = $Model.label
 
     if (-not (Test-Path -LiteralPath $Source)) {
         $modelName = Split-Path -Leaf $Source
@@ -148,20 +134,20 @@ Do not use the old root lmo_audio folder as the release target.
 "@
     }
 
-    Test-RequiredMarkers $Source $RequiredMarkers $Label
+    Test-RequiredMarkers $Source $Model
 
     robocopy $Source $Destination /E /XD .git .cache /XF *.lock /NFL /NDL /NP | Out-Host
     if ($LASTEXITCODE -gt 7) {
         throw "robocopy failed while copying model with exit code $LASTEXITCODE`: $Source"
     }
 
-    Test-RequiredMarkers $Destination $RequiredMarkers $Label
+    Test-RequiredMarkers $Destination $Model
 }
 
 foreach ($model in @($ModelLayout.models)) {
     $source = Join-Path $ModelSourceRoot ([string]$model.source)
     $destination = Join-Path $PortableModelsDir ([string]$model.portableDir)
-    Copy-ModelDirectory $source $destination ([string]$model.label) @($model.requiredMarkers)
+    Copy-ModelDirectory $source $destination $model
 }
 
 # The full local build can start offline with Nano. Do not include download
@@ -169,13 +155,13 @@ foreach ($model in @($ModelLayout.models)) {
 foreach ($model in $extraModels) {
     $source = Join-Path $ModelSourceRoot $model.portableDir
     $destination = Join-Path $PortableModelsDir $model.portableDir
-    Test-RequiredMarkers $source $model.requiredMarkers $model.key $model.minimumBytes
+    Test-RequiredMarkers $source $model
     foreach ($marker in $model.requiredMarkers) {
         $target = Join-Path $destination $marker
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
         Copy-Item -LiteralPath (Join-Path $source $marker) -Destination $target -ErrorAction Stop
     }
-    Test-RequiredMarkers $destination $model.requiredMarkers $model.key $model.minimumBytes
+    Test-RequiredMarkers $destination $model
 }
 
 Write-PortableUsageGuide (Join-Path $PortableDir $PortableGuideName) $BuildTime

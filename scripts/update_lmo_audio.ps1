@@ -96,15 +96,8 @@ function Assert-RequiredModels([string]$TargetRoot, $Manifest) {
         throw "Existing models folder is missing: $modelsDir"
     }
 
-    foreach ($model in @($Manifest.requiredModels)) {
-        $modelDir = Join-Path $modelsDir ([string]$model.portableDir)
-        foreach ($marker in @($model.requiredMarkers)) {
-            $markerPath = Join-Path $modelDir ([string]$marker)
-            if (-not (Test-Path -LiteralPath $markerPath)) {
-                throw "Required model marker missing: $markerPath"
-            }
-        }
-    }
+    $missing = @(Get-UpdateModelProblems $TargetRoot $Manifest)
+    if ($missing.Count) { throw "Required model marker missing: $($missing -join '; ')" }
 }
 
 function Assert-UpdatePackageIntegrity([string]$PackageRoot, [string]$PayloadRoot, $Manifest) {
@@ -281,7 +274,8 @@ function Update-TargetReleaseManifest([string]$TargetRoot, $UpdateManifest, $Pre
     }) -Force
 
     $modelMarkers = @()
-    foreach ($model in @($UpdateManifest.requiredModels) + @($UpdateManifest.optionalModels | Where-Object { $_ })) {
+    $installed = @(Get-InstalledModelChecks (Join-Path $TargetRoot 'models') $UpdateManifest.requiredModels $UpdateManifest.speechAlternatives)
+    foreach ($model in $installed + @($UpdateManifest.optionalModels | Where-Object { $_ })) {
         foreach ($marker in @($model.requiredMarkers)) {
             $relativePath = "models\$($model.portableDir)\$marker".Replace("/", "\")
             $markerPath = Join-Path $TargetRoot $relativePath

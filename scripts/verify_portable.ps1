@@ -153,6 +153,7 @@ function Test-ReleaseManifest([string]$PortableRoot, [string]$ManifestPath, [boo
     try {
         $manifest = Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
         $script:InstalledHandoff = $ExistingInstallation -and $manifest.handoff.packageFormat -eq "lmo-audio-slim-handoff-v1"
+        $script:InstalledUpdate = $ExistingInstallation -and $manifest.update.packageFormat -eq "lmo-audio-manual-update-v1"
     }
     catch {
         Add-Result "manifest hash check" $false "manifest parse failed: $($_.Exception.Message)"
@@ -425,34 +426,24 @@ Add-Result "ffmpeg exists" (Test-Path -LiteralPath $ffmpegExe) $ffmpegExe
 Add-Result "release manifest exists" (Test-Path -LiteralPath $manifestFile) $manifestFile
 if (-not $ExistingInstallation) { Test-CleanPortableSurface $portablePath }
 Test-ReleaseManifest $portablePath $manifestFile ([bool]$AllowDirty)
-$installedExtras = @($ModelLayout.fullBuildModels | Where-Object {
-    Test-Path -LiteralPath (Join-Path $modelsDir $_.portableDir)
-})
 $modelsToVerify = if ($Handoff) {
     @($ModelLayout.models | Where-Object { [string]$_.role -eq "diarization" })
 }
 elseif ($ExistingInstallation) {
-    # A slim installation needs one complete speech model. Check every
-    # additional model folder present so partial downloads are still flagged.
-    @($ModelLayout.models | Where-Object {
-        $_.role -ne "default_stt" -or -not $InstalledHandoff -or $installedExtras.Count -eq 0 -or
-            (Test-Path -LiteralPath (Join-Path $modelsDir $_.portableDir))
-    }) + $installedExtras
+    if ($InstalledHandoff -or $InstalledUpdate) {
+        Get-InstalledModelChecks $modelsDir $ModelLayout.models $ModelLayout.fullBuildModels
+    } else {
+        @($ModelLayout.models) + @($ModelLayout.fullBuildModels | Where-Object {
+            Test-Path -LiteralPath (Join-Path $modelsDir $_.portableDir)
+        })
+    }
 }
 else {
     @($ModelLayout.models) + @($ModelLayout.fullBuildModels)
 }
 foreach ($model in @($modelsToVerify)) {
     $modelDir = Join-Path $modelsDir ([string]$model.portableDir)
-    $missingMarkers = @(
-        foreach ($marker in @($model.requiredMarkers)) {
-            $markerPath = Join-Path $modelDir ([string]$marker)
-            $minimum = [Math]::Max([long]1, [long]$model.minimumBytes.$marker)
-            if (-not (Test-Path -LiteralPath $markerPath -PathType Leaf) -or (Get-Item -LiteralPath $markerPath).Length -lt $minimum) {
-                [string]$marker
-            }
-        }
-    )
+    $missingMarkers = @(Get-MissingModelMarkers $modelDir $model)
     Add-Result "$($model.label) model layout" ($missingMarkers.Count -eq 0) $(if ($missingMarkers.Count -eq 0) { $modelDir } else { "missing=$($missingMarkers -join ', ')" })
 }
 if ($Handoff) {

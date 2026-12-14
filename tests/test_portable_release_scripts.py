@@ -14,6 +14,20 @@ ROOT = Path(__file__).resolve().parents[1]
 MODEL_LAYOUT_PATH = ROOT / "scripts" / "portable_model_layout.json"
 
 
+def _fixture_verifier(root: Path) -> Path:
+    # Keep production scripts intact. Only scale the weights in a private layout.
+    scripts = root / "scripts"
+    scripts.mkdir()
+    for name in ("verify_portable.ps1", "portable_data_safety.ps1"):
+        shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+    layout = json.loads(MODEL_LAYOUT_PATH.read_text(encoding="utf-8"))
+    for model in layout["models"]:
+        if "minimumBytes" in model:
+            model["minimumBytes"] = dict.fromkeys(model["minimumBytes"], len("model fixture"))
+    (scripts / MODEL_LAYOUT_PATH.name).write_text(json.dumps(layout), encoding="utf-8")
+    return scripts / "verify_portable.ps1"
+
+
 def _run_powershell(command: str, timeout: int = 60) -> subprocess.CompletedProcess[str]:
     with tempfile.NamedTemporaryFile("w", suffix=".ps1", encoding="utf-8", delete=False) as script_file:
         script_file.write(command)
@@ -243,18 +257,22 @@ Write-PortableUsageGuide (Join-Path '{tmp}' 'handoff.txt') ([datetimeoffset]'202
             command = f"""
 $ErrorActionPreference = "Stop"
 {helpers}
+. '{ROOT / "scripts" / "portable_data_safety.ps1"}'
 $modelDir = "{model_dir}"
+$model = @{{portableDir='model'; label='sample'; requiredMarkers=@("config.json", "missing.bin")}}
 try {{
-    Test-RequiredMarkers $modelDir @("config.json", "missing.bin") "sample"
+    Test-RequiredMarkers $modelDir $model
     throw "Expected missing marker failure"
 }} catch {{
     if ($_.Exception.Message -notlike "*Missing: missing.bin*") {{
         throw
     }}
 }}
-Test-RequiredMarkers $modelDir @("config.json") "sample"
+$model.requiredMarkers = @("config.json")
+Test-RequiredMarkers $modelDir $model
+$model.minimumBytes = @{{"config.json"=100}}
 try {{
-    Test-RequiredMarkers $modelDir @("config.json") "sample" @{{"config.json"=100}}
+    Test-RequiredMarkers $modelDir $model
     throw "Expected undersized marker failure"
 }} catch {{
     if ($_.Exception.Message -notlike "*Missing: config.json*") {{ throw }}
@@ -649,10 +667,11 @@ if ($actual -notlike "18777|{temp_path}|real*") {{
 
     def test_installed_handoff_accepts_nano_alone_but_rejects_partial_models(self):
         script = (ROOT / "scripts" / "verify_portable.ps1").read_text(encoding="utf-8")
-        layout_check = script[script.index("$installedExtras ="):script.index("if (Test-Path -LiteralPath $appExe) {")]
+        layout_check = script[script.index("$modelsToVerify ="):script.index("if (Test-Path -LiteralPath $appExe) {")]
         with tempfile.TemporaryDirectory() as temp_dir:
             result = _run_powershell(f"""
 $ErrorActionPreference = "Stop"
+. '{ROOT / "scripts" / "portable_data_safety.ps1"}'
 $modelsDir = '{temp_dir}'
 $ModelLayout = Get-Content '{MODEL_LAYOUT_PATH}' -Raw | ConvertFrom-Json
 $nano = $ModelLayout.fullBuildModels[0]
@@ -678,12 +697,20 @@ Write-Fixture $nano
 Check-Layout $false
 $InstalledHandoff = $false
 Check-Layout $true
+$InstalledUpdate = $true
+Check-Layout $false
+$InstalledUpdate = $false
 $InstalledHandoff = $true
 [IO.File]::WriteAllText((Join-Path (Join-Path $modelsDir $nano.portableDir) 'model.safetensors'), "x")
 Check-Layout $true
 Write-Fixture $nano
 New-Item -ItemType Directory -Path (Join-Path $modelsDir 'faster-whisper-large-v3') | Out-Null
 Check-Layout $true
+$whisper = $ModelLayout.models | Where-Object role -eq 'default_stt'
+Write-Fixture $whisper
+Check-Layout $true
+foreach ($marker in $whisper.requiredMarkers) {{ $whisper.minimumBytes.$marker = 4 }}
+Check-Layout $false
 """)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -767,6 +794,7 @@ foreach ($unsafe in @($RepoRoot.Path, (Join-Path $RepoRoot "releases"), (Join-Pa
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(pe)
             (portable / "runtime/ollama").mkdir(parents=True)
+            verifier = _fixture_verifier(Path(temp_dir))
             layout = json.loads(MODEL_LAYOUT_PATH.read_text(encoding="utf-8"))
             for model in layout["models"]:
                 for marker in model["requiredMarkers"]:
@@ -783,7 +811,7 @@ foreach ($unsafe in @($RepoRoot.Path, (Join-Path $RepoRoot "releases"), (Join-Pa
             before = {path.relative_to(portable).as_posix(): _sha256(path) for path in portable.rglob("*") if path.is_file()}
             for mode, expected_code in (("-ExistingInstallation", 0), ("", 1)):
                 with self.subTest(mode=mode):
-                    command = f"& '{ROOT / 'scripts/verify_portable.ps1'}' -PortableDir '{portable}' -AllowDirty {mode}"
+                    command = f"& '{verifier}' -PortableDir '{portable}' -AllowDirty {mode}"
                     result = _run_powershell(command)
                     self.assertEqual(result.returncode, expected_code, result.stdout + result.stderr)
                     self.assertIn("runtime smoke deferred" if mode else "preflight failed", result.stdout + result.stderr)
@@ -794,7 +822,7 @@ foreach ($unsafe in @($RepoRoot.Path, (Join-Path $RepoRoot "releases"), (Join-Pa
                         self.assertNotRegex(result.stdout, r"app exe exists\s+FAIL")
                     after = {path.relative_to(portable).as_posix(): _sha256(path) for path in portable.rglob("*") if path.is_file()}
                     self.assertEqual(before, after)
-            command = f"& '{ROOT / 'scripts/verify_portable.ps1'}' -PortableDir '{portable}' -AllowDirty -ExistingInstallation"
+            command = f"& '{verifier}' -PortableDir '{portable}' -AllowDirty -ExistingInstallation"
             for relative, modified in (("backend/main.py", "tampered code"), ("backend/config.json", "invalid json")):
                 with self.subTest(invalid=relative):
                     path = portable / relative
@@ -1013,10 +1041,6 @@ if ($Failed -ne ${str(failed).lower()}) {{ throw 'Unexpected manifest verificati
         completion = release[release.index("\nSync-PortableToDeploy $TargetPortableDir $DeployPath"):]
         # Exercise the actual completion sequence, including any manifest writes,
         # with the real read-only verifier and fake, never executable PE headers.
-        completion = completion.replace(
-            '(Join-Path $PSScriptRoot "verify_portable.ps1")',
-            f"'{ROOT / 'scripts/verify_portable.ps1'}'",
-        )
         helpers = "\n".join(_release_function(name) for name in (
             "Normalize-FullPath", "Get-FileHashValue", "Get-PortablePayloadFiles",
             "Write-ReleaseManifest", "Sync-PortableToDeploy",
@@ -1024,6 +1048,9 @@ if ($Failed -ne ${str(failed).lower()}) {{ throw 'Unexpected manifest verificati
         for wrong_code in (False, True):
             with self.subTest(wrong_code=wrong_code), tempfile.TemporaryDirectory() as temp_dir:
                 root = Path(temp_dir)
+                fixture_completion = completion.replace(
+                    '(Join-Path $PSScriptRoot "verify_portable.ps1")', f"'{_fixture_verifier(root)}'",
+                )
                 source, destination = root / "source/lmo_audio", root / "destination/lmo_audio"
                 pe = bytearray(4096)
                 pe[0x3c:0x40] = (128).to_bytes(4, "little")
@@ -1075,7 +1102,7 @@ $AllowMissingEmbeddedOllama = $false
 function Get-GitValue([string]$Command) {{ if ($Command -like 'status*') {{ return '' }}; return 'fixture' }}
 function Get-FrontendAssets {{ return @() }}
 Write-ReleaseManifest $TargetPortableDir | Out-Null
-{completion}
+{fixture_completion}
 ''')
                 self.assertEqual(result.returncode, 1 if wrong_code else 0, result.stdout + result.stderr)
                 self.assertIn("integrity verification failed" if wrong_code else "runtime smoke deferred", result.stdout + result.stderr)

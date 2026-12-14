@@ -1,6 +1,45 @@
 $PortableGuideName = (-join ([char[]]@(49324, 50857, 50504, 45236))) + '.txt'
 $LegacyPortableGuideName = 'START_HERE.txt'
 
+# Slim installs may have only an alternative speech model. Validate every
+# present speech folder, and require the default when none is installed.
+function Get-InstalledModelChecks($ModelsDir, $Required, $Alternatives) {
+    $installed = @($Alternatives | Where-Object {
+        $_ -and $_.role -eq 'alternative_stt' -and (Test-Path -LiteralPath (Join-Path $ModelsDir $_.portableDir))
+    })
+    foreach ($model in $Required) {
+        if ($model.role -ne 'default_stt' -or !$installed.Count -or
+            (Test-Path -LiteralPath (Join-Path $ModelsDir $model.portableDir))) {
+            $model
+        }
+    }
+    $installed
+}
+
+function Get-MissingModelMarkers($ModelDir, $Model) {
+    if (!$Model.requiredMarkers -or [string]::IsNullOrWhiteSpace($Model.portableDir)) {
+        throw "Incomplete model definition: $($Model.key)"
+    }
+    foreach ($marker in $Model.requiredMarkers) {
+        if ([string]::IsNullOrWhiteSpace($marker)) { throw "Empty model marker: $($Model.key)" }
+        $path = Join-Path $ModelDir $marker
+        $minimum = [Math]::Max([long]1, [long]$Model.minimumBytes.$marker)
+        if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -lt $minimum) {
+            $marker
+        }
+    }
+}
+
+function Get-UpdateModelProblems($TargetRoot, $Manifest) {
+    $dir = Join-Path $TargetRoot 'models'
+    if (!$Manifest.requiredModels) { throw 'Missing required model definitions' }
+    foreach ($model in (Get-InstalledModelChecks $dir $Manifest.requiredModels $Manifest.speechAlternatives)) {
+        foreach ($marker in (Get-MissingModelMarkers (Join-Path $dir $model.portableDir) $model)) {
+            "models\$($model.portableDir)\$marker"
+        }
+    }
+}
+
 function Get-PortableGuideFileName([string]$PortableRoot) {
     if (Test-Path -LiteralPath (Join-Path $PortableRoot $PortableGuideName) -PathType Leaf) { return $PortableGuideName }
     return $LegacyPortableGuideName

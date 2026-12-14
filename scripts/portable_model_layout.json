@@ -3,6 +3,7 @@
   "fullBuildModels": [
     {
       "key": "stt_cohere_nano",
+      "role": "alternative_stt",
       "label": "Transcribe 2 Nano",
       "minimumBytes": { "model.safetensors": 900000000 },
       "portableDir": "cohere-transcribe-2.0-nano",
@@ -27,6 +28,7 @@
       "source": "faster-whisper-large-v3",
       "portableDir": "faster-whisper-large-v3",
       "role": "default_stt",
+      "minimumBytes": { "model.bin": 1000000000, "tokenizer.json": 100000, "config.json": 100 },
       "requiredMarkers": [
         "model.bin",
         "tokenizer.json",

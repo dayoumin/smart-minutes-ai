@@ -984,7 +984,7 @@ portable 앱은 프로그램과 사용자 자료가 같은 `lmo_audio` 폴더 �
 
 - **빌드 목록이 없는 설치본**: 2026-06-01 이전 빌드처럼 manifest에 `portablePayloadFiles`가 없거나, 2026-10-22 이전에 만든 신규 설치 패키지로 설치해 목록이 빌드 것이 아니면(`handoff.payloadList`가 `build`가 아님), 새 빌드에 없는 backend 파일을 지우지 않고 경고만 한다. 예전 신규 설치 패키지의 목록은 폴더를 훑어 만든 것이라 사용자 복사본이 섞여 있을 수 있기 때문이다. 오래된 코드 파일이 남을 수 있지만 사용자 자료는 지우지 않는다.
 - **업데이트 패키지는 `runtime\`을 담지 않는다**: 지금 빌드의 `runtime`에는 Ollama 안내 파일만 있어 영향이 없다. `verify_update.ps1`은 업데이트가 담는 앱·`binaries`·`backend`만 확인하고, 적용 뒤 대상 manifest의 `runtime` 항목은 설치본의 이전 항목을 유지한다. 새 빌드가 `runtime`에 파일을 더하면 업데이트 패키지로는 전달되지 않으므로, 그때는 업데이트 패키지 범위를 먼저 넓힌다.
-- **나중에 넣은 Whisper의 크기**: `-ExistingInstallation`은 신규 설치 패키지에서 뺀 Whisper가 들어온 것을 허용하지만, 기대 크기를 모르므로 표식 파일이 있는지만 본다. 잘린 모델 파일은 앱의 모델 상태 화면에서 확인한다.
+- **설치 후 추가한 음성 인식 모델** — `-ExistingInstallation`과 새 수동 업데이트 패키지는 [모델 목록](../scripts/portable_model_layout.json)의 필수 파일과 최소 바이트 수를 검사한다. Nano와 Whisper의 기준은 [앱의 모델 검사](../backend/model_manager.py)와 [일치 검사](../backend/test_model_manager.py)로 대조한다. 누락되거나 잘린 파일이 있으면 해당 모델을 다시 받은 뒤 재검사한다. 크기 검사를 통과해도 모델을 실제로 불러와 음성을 처리할 수 있는지는 후보에서 별도로 확인한다.
 - **다른 PC의 중단 이력 — 2026-10-22(현재 PC의 완료 결과는 위 항목)**: 위 보호 규칙의 실제 `package:update` 적용과 최신 신규 설치 패키지 생성은 아직 하지 않았다. 기존 deploy는 `a150589b`/dirty=false이며 읽기 전용 무결성 검사를 통과했다. 별도 복사본·별도 WebView 프로필에서는 실제30초 음성의 대화록·2명 구분·자동 저장과 음성 파일 로드까지 확인했지만, 재시작/업데이트 후 재열기·재생은 미검증이다. 분석6분12초는 동시 파일 복사와 가용 메모리0.8GB/5%가 겹친 조건으로 성능 정상 판정에 쓰지 않는다. 재포장에 필요한 중간 sidecar가 없어 검증된 deploy에서 복구했고, 후속 포장은 deploy 동기화 전 파일 복사 중 중지했다. 중간 portable 폴더는 미완성이며 배포물로 쓰지 않는다. 다음 확인은 실모델 실행 없이 `build_user_release.ps1 -SkipSidecarBuild -SkipTauriBuild -NoClearWebViewCache`를 끝낸 뒤 업데이트·신규 설치 패키지를 순차 생성하는 것이다. 종료 조건은 clean/HEAD manifest·중간 smoke·deploy 무결성 통과, 별도 시험 복사본에 실제 업데이트 후 설정/모델/기록 보존, 같은 WebView 프로필의 대화록·음성 재열기/재생, 새 ZIP의 별도 폴더 첫 실행이다. 원본 deploy 사용자 파일35개·기존 IndexedDB8개는 종료 시 SHA 불변이다. 근거와 복원 명령은 `.tmp/release-real-qa-20261022` 및 `todo.md`의 같은 항목에 보관하며, 웹·데스크톱 공존의 최종 판정은 기존 release QA 표를 계속 사용한다.
 
 구조 개선 후보(미결정): 사용자 자료를 프로그램과 분리된 `data` 폴더나 `%LOCALAPPDATA%`로 옮기면 업데이트를 "프로그램 폴더 통째 교체"로 단순화할 수 있다. 웹 설치 엔진은 이미 `%LOCALAPPDATA%\Barorok\LocalEngine`을 쓴다. 기존 설치본 이전 절차가 필요하므로 별도 범위로 검토한다.
@@ -1156,7 +1156,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\diagnose_portable.ps
 
 이미 사용자 PC에 `lmo_audio\models`가 준비되어 있으면 전체 모델을 다시 전달하지 않고 업데이트 패키지만 만들 수 있다. 이 패키지는 빌드 manifest에 있는 앱·`binaries`·`backend` 파일만 포함하고, 대상 PC의 `models`, `runtime`, `backend\config.json`, `backend\outputs`·`temp`·`logs`·`database`, DB 파일, 그리고 대상의 이전 manifest 목록에 없는 `backend` 파일은 보존한다(6-1 표).
 
-업데이트 대상에는 음성 인식 모델이 필요하다. 참석자 구분 파일이 빠진 기존 설치도 프로그램 업데이트를 적용할 수 있으며, 누락된 파일을 나중에 복구할 수 있다. 신규 설치 ZIP은 참석자 구분 필수 파일 전체를 검사한다.
+업데이트 대상에는 Nano 또는 Whisper가 하나 이상 필요하다. 두 모델 폴더가 모두 있으면 두 모델의 필수 파일을 모두 검사한다. 참석자 구분 파일이 빠진 기존 설치도 프로그램 업데이트를 적용할 수 있으며, 누락된 파일을 나중에 복구할 수 있다. 신규 설치 ZIP은 참석자 구분 필수 파일 전체를 검사한다.
+
+**2026-12-14 · 수동 업데이트 실물 확인 대기** — 신규 설치 ZIP에서 Nano만 받은 시험 복사본과 기존 Whisper 설치 복사본에 같은 후보를 적용한다. 적용 전후의 모델·설정·결과 파일 해시, 업데이트 검사 결과, 앱을 다시 열어 기존 기록을 조회하고 음성을 재생한 결과를 후보 커밋과 함께 남긴다. 두 환경 모두 자료가 보존되고 분석이 가능하면 완료한다. 로컬 모의 패키지 검사는 실제 설치 확인과 구분한다.
 
 업데이트 패키지는 변경 사항을 커밋하고 깨끗한 portable 빌드가 끝난 뒤 만든다. `create_update_package.ps1`는 기본적으로 `release-manifest.json`의 commit이 현재 `HEAD`와 같은지 확인한다. 로컬 테스트에서만 `-AllowStale`을 쓴다.
 

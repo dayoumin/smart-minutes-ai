@@ -64,9 +64,11 @@ BACKEND_USER_FILES = {
 }
 
 
-def _write_model_markers(root: Path) -> None:
+def _write_model_markers(root: Path, *, whisper=True) -> None:
     layout = json.loads(MODEL_LAYOUT_PATH.read_text(encoding="utf-8"))
     for model in layout["models"]:
+        if not whisper and model["role"] == "default_stt":
+            continue
         for marker in model["requiredMarkers"]:
             _write(root / "models" / model["portableDir"] / marker, f"{model['key']}:{marker}")
 
@@ -188,7 +190,7 @@ def _hostile_entries(target: Path) -> list:
     ]
 
 
-def _make_fake_target(root: Path, with_package_list: bool = True, handoff_block: dict | None = None) -> Path:
+def _make_fake_target(root: Path, with_package_list: bool = True, handoff_block: dict | None = None, *, whisper=True) -> Path:
     target = root / "lmo_audio"
     for relative, content in OLD_PACKAGE_FILES.items():
         _write(target / relative, content)
@@ -203,7 +205,7 @@ def _make_fake_target(root: Path, with_package_list: bool = True, handoff_block:
         _write(target / relative, content)
     _write(target / "backend" / "nohash.py", "listed without a hash")
     _write(target / "runtime" / "ollama" / "ollama.exe", "downloaded runtime")
-    _write_model_markers(target)
+    _write_model_markers(target, whisper=whisper)
     manifest = {"commit": "old", "dirty": False, "files": {}}
     if with_package_list:
         manifest["portablePayloadFiles"] = entries + _hostile_entries(target)
@@ -223,6 +225,15 @@ def _create_package(portable: Path, package_name: str) -> subprocess.CompletedPr
         + _ps_quote(ROOT / "releases" / "updates")
         + f" -PackageName {package_name} -AllowStale -Force"
     )
+
+
+def _use_fixture_whisper_sizes(package_root: Path) -> None:
+    # The fixture contains marker text instead of gigabyte-sized weights.
+    path = package_root / "update-manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8-sig"))
+    whisper = next(m for m in manifest["requiredModels"] if m["role"] == "default_stt")
+    whisper["minimumBytes"] = {name: len(f"{whisper['key']}:{name}") for name in whisper["requiredMarkers"]}
+    _write(path, json.dumps(manifest))
 
 
 def _apply_package(package_root: Path, target: Path) -> subprocess.CompletedProcess[str]:
@@ -259,6 +270,7 @@ class UpdateHashSelectionTest(unittest.TestCase):
             try:
                 created = _create_package(portable, package_name)
                 self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+                _use_fixture_whisper_sizes(package_root)
                 applied = _apply_package(package_root, target)
                 self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
                 target_before = _file_hashes(target)
@@ -267,6 +279,15 @@ class UpdateHashSelectionTest(unittest.TestCase):
                     "& " + _ps_quote(package_root / "verify_update.ps1")
                     + " -TargetDir " + _ps_quote(target) + " -PackageDir " + _ps_quote(package_root)
                 )
+                weight = target / "models/faster-whisper-large-v3/model.bin"
+                original_weight = weight.read_bytes()
+                try:
+                    weight.write_bytes(original_weight[:-1])
+                    rejected = _run_powershell(verify_command)
+                    self.assertNotEqual(rejected.returncode, 0)
+                    self.assertRegex(rejected.stdout, r"required model markers\s+FAIL")
+                finally:
+                    weight.write_bytes(original_weight)
                 for path, message in (
                     (target / "backend/main.py", "main.py hash mismatch"),
                     (package_root / "payload/backend/main.py", "package hash mismatch"),
@@ -567,6 +588,13 @@ class UpdatePackageScriptTest(unittest.TestCase):
 
                 apply_args = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                               str(package_root / "update_lmo_audio.ps1"), "-TargetDir", str(target)]
+                before = _file_hashes(target)
+                truncated = _apply_package(package_root, target)
+                self.assertNotEqual(truncated.returncode, 0)
+                for marker in ("model.bin", "config.json", "tokenizer.json"):
+                    self.assertIn(marker, truncated.stdout + truncated.stderr)
+                self.assertEqual(_file_hashes(target), before)
+                _use_fixture_whisper_sizes(package_root)
                 personal_guide = target / guide_name
                 _write(personal_guide, "personal instructions")
                 subprocess.run(["attrib.exe", "+H", str(personal_guide)], check=True, capture_output=True)
@@ -678,6 +706,51 @@ class UpdatePackageScriptTest(unittest.TestCase):
 
 
 class UpdatePackageDataSafetyTest(unittest.TestCase):
+    def test_nano_only_update_rejects_incomplete_then_preserves_data(self):
+        name = _package_name("test_update_nano")
+        package = ROOT / "releases" / "updates" / name
+        with tempfile.TemporaryDirectory() as source, tempfile.TemporaryDirectory() as dest:
+            target = _make_fake_target(Path(dest), handoff_block={"packageFormat": "lmo-audio-slim-handoff-v1"},
+                                       whisper=False)
+            try:
+                created = _create_package(_make_fake_portable(Path(source)), name)
+                self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+                path = package / "update-manifest.json"
+                manifest = json.loads(path.read_text(encoding="utf-8-sig"))
+                nano, = manifest["speechAlternatives"]
+                self.assertEqual(nano["minimumBytes"]["model.safetensors"], 900000000)
+                folder = target / "models" / nano["portableDir"]
+                for marker in nano["requiredMarkers"]:
+                    _write(folder / marker, "test")
+                before = _file_hashes(target)
+                failed = _apply_package(package, target)
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn("model.safetensors", failed.stdout + failed.stderr)
+                self.assertEqual(_file_hashes(target), before)
+                markers = nano["requiredMarkers"]
+                nano["requiredMarkers"] = []
+                _write(path, json.dumps(manifest))
+                malformed = _apply_package(package, target)
+                self.assertNotEqual(malformed.returncode, 0)
+                self.assertIn("Incomplete model definition", malformed.stdout + malformed.stderr)
+                self.assertEqual(_file_hashes(target), before)
+                nano["requiredMarkers"] = markers
+                # Exercise the complete apply + verify path with small fixture weights.
+                nano["minimumBytes"]["model.safetensors"] = 4
+                _write(path, json.dumps(manifest))
+                result = _apply_package(package, target)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                after = _file_hashes(target)
+                for key, digest in before.items():
+                    if key.startswith(("models/", "runtime/", "backend/outputs/")) or key == "backend/config.json":
+                        self.assertEqual(after[key], digest, key)
+                installed = json.loads((target / "release-manifest.json").read_text(encoding="utf-8-sig"))
+                markers = [m["path"] for m in installed["modelMarkers"]]
+                self.assertTrue(any("model.safetensors" in m for m in markers))
+                self.assertFalse(any("whisper" in m for m in markers))
+            finally:
+                shutil.rmtree(package, ignore_errors=True)
+
     def test_create_update_package_ships_only_listed_files_with_installed_ollama(self):
         package_name = _package_name("test_update_listed_only")
         package_root = ROOT / "releases" / "updates" / package_name
@@ -733,6 +806,7 @@ class UpdatePackageDataSafetyTest(unittest.TestCase):
             target = _make_fake_target(Path(target_dir), with_package_list=False)
             try:
                 self.assertEqual(_create_package(portable, package_name).returncode, 0)
+                _use_fixture_whisper_sizes(package_root)
                 completed = _apply_package(package_root, target)
                 self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
                 self.assertIn("no package file list", completed.stdout + completed.stderr)
@@ -755,6 +829,7 @@ class UpdatePackageDataSafetyTest(unittest.TestCase):
                 target = _make_fake_target(Path(target_dir), handoff_block=block)
                 try:
                     self.assertEqual(_create_package(portable, package_name).returncode, 0)
+                    _use_fixture_whisper_sizes(package_root)
                     completed = _apply_package(package_root, target)
                     self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
                     self.assertEqual((target / "backend" / "stale.py").exists(), not stale_removed)
@@ -775,6 +850,7 @@ class UpdatePackageDataSafetyTest(unittest.TestCase):
             before = _file_hashes(target)
             try:
                 self.assertEqual(_create_package(portable, package_name).returncode, 0)
+                _use_fixture_whisper_sizes(package_root)
                 completed = _apply_package(package_root, target)
                 self.assertNotEqual(completed.returncode, 0, completed.stdout + completed.stderr)
                 self.assertIn("Unsupported portable data layout", completed.stdout + completed.stderr)

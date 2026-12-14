@@ -10,14 +10,30 @@ import model_manager
 
 
 class DiarizationModelPathTest(unittest.TestCase):
+    def test_portable_speech_requirements_match_runtime(self):
+        layout_path = Path(__file__).resolve().parents[1] / "scripts" / "portable_model_layout.json"
+        layout = json.loads(layout_path.read_text(encoding="utf-8"))
+        speech = {model["key"]: model for model in layout["models"] + layout["fullBuildModels"]
+                  if model["role"] in {"default_stt", "alternative_stt"}}
+        self.assertEqual(set(speech), {"stt_faster_whisper", model_manager.NANO_STT_KEY})
+        for key, model in speech.items():
+            with self.subTest(key=key):
+                spec = model_manager.get_model_spec(key)
+                self.assertEqual(model["portableDir"], Path(spec.local_dir).name)
+                self.assertCountEqual(model["requiredMarkers"], spec.marker_files)
+                self.assertEqual(model["minimumBytes"], model_manager.MODEL_MARKER_MIN_BYTES[key])
+                with tempfile.TemporaryDirectory() as root:
+                    for marker in spec.marker_files:
+                        file = Path(root, marker)
+                        file.parent.mkdir(exist_ok=True, parents=True)
+                        file.write_bytes(b"x")
+                    self.assertFalse(model_manager.path_has_model_payload(root, spec))
+
     def test_portable_nano_files_match_runtime(self):
         layout_path = Path(__file__).resolve().parents[1] / "scripts" / "portable_model_layout.json"
         layout = json.loads(layout_path.read_text(encoding="utf-8"))
         nano = next(item for item in layout["fullBuildModels"] if item["key"] == model_manager.NANO_STT_KEY)
-        self.assertEqual(nano["minimumBytes"], model_manager.MODEL_MARKER_MIN_BYTES[nano["key"]])
         spec = model_manager.get_model_spec(nano["key"])
-        self.assertEqual(nano["portableDir"], Path(spec.local_dir).name)
-        self.assertCountEqual(nano["requiredMarkers"], spec.marker_files)
         ci = (layout_path.parent / "prepare_portable_ci_models.ps1").read_text(encoding="utf-8")
         block = ci.split(f"Repository = '{spec.repo_id}'", 1)[1].split("}", 1)[0]
         self.assertIn(f"Revision = '{model_manager.NANO_STT_REVISION}'", block)

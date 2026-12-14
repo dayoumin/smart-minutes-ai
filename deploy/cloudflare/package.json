@@ -14,10 +14,16 @@
     "deploy": "corepack pnpm --dir ../../desktop-app run storybook:verify all && node wrangler.mjs deploy"
   },
   "dependencies": {
-    "fflate": "0.8.2",
+    "fflate": "0.8.3",
     "jose": "6.3.0"
   },
   "devDependencies": {
     "wrangler": "4.151.1"
+  },
+  "pnpm": {
+    "overrides": {
+      "undici@7": "7.30.1",
+      "ws@8": "8.23.0"
+    }
   }
 }

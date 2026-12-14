@@ -7520,20 +7520,27 @@ def normalize_stt_config(config: dict) -> dict:
     return normalize_app_config(config)
 
 
+def _config_file(config_path: str, *, writing: bool) -> Path:
+    root = Path(BASE_DIR)
+    # Only a source checkout has a separate personal file. Installed engines
+    # and portable builds already own a writable config.json outside Git.
+    if (config_path == "config.json" and not getattr(sys, "frozen", False)
+            and root.resolve() == Path(__file__).resolve().parent):
+        local = root / "config.local.json"
+        if writing or local.exists():
+            return local
+    return root / config_path
+
+
 def load_config(config_path: str = "config.json") -> dict:
-    # Resolve relative to script location for sidecar stability
-    full_path = os.path.join(BASE_DIR, config_path)
     with CONFIG_LOCK:
-        with open(full_path, "r", encoding="utf-8") as f:
+        with _config_file(config_path, writing=False).open(encoding="utf-8") as f:
             return normalize_app_config(json.load(f))
 
 
 def save_config(config: dict, config_path: str = "config.json") -> None:
-    full_path = os.path.join(BASE_DIR, config_path)
     with CONFIG_LOCK:
-        with open(full_path, "w", encoding="utf-8") as f:
-            json.dump(config, f, ensure_ascii=False, indent=2)
-            f.write("\n")
+        atomic_write_json(str(_config_file(config_path, writing=True)), config)
 
 def process_audio_pipeline(
     input_file: str,

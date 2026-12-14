@@ -48,6 +48,39 @@ def _pcm_wav_fixture() -> bytes:
     return buffer.getvalue()
 
 
+class ConfigStorageTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(main, "BASE_DIR", str(self.root)))
+        self.default = self.root / "config.json"
+        self.local = self.root / "config.local.json"
+        self.default.write_text('{"privacy":{"auto_save_hwpx_copy":false}}', encoding="utf-8")
+
+    def test_source_settings_are_private_and_defaults_stay_unchanged(self):
+        with patch.object(main, "__file__", str(self.root / "main.py")):
+            original = self.default.read_bytes()
+            config = main.load_config()
+            self.assertFalse(config["privacy"]["auto_save_hwpx_copy"])
+            config["privacy"]["auto_save_hwpx_copy"] = True
+            main.save_config(config)
+            self.assertTrue(main.load_config()["privacy"]["auto_save_hwpx_copy"])
+            self.assertEqual(self.default.read_bytes(), original)
+            self.local.write_text("{", encoding="utf-8")
+            with self.assertRaises(json.JSONDecodeError):
+                main.load_config()
+            self.assertEqual(self.local.read_bytes(), b"{")
+
+    def test_installed_backend_keeps_its_config_even_with_local_file(self):
+        self.local.write_text("{}", encoding="utf-8")
+        for frozen in (False, True):
+            source = self.root / "main.py" if frozen else Path(main.__file__)
+            with patch.object(main, "__file__", str(source)), patch.object(sys, "frozen", frozen, create=True):
+                main.save_config({"privacy": {"auto_save_hwpx_copy": frozen}})
+                self.assertEqual(main.load_config()["privacy"]["auto_save_hwpx_copy"], frozen)
+                self.assertEqual(json.loads(self.default.read_bytes())["privacy"]["auto_save_hwpx_copy"], frozen)
+                self.assertEqual(self.local.read_bytes(), b"{}")
+
+
 class AnalyzeApiTest(unittest.TestCase):
     def test_summary_catalog_search_returns_results_without_starting_runtime(self) -> None:
         result = {"models": [{"model": "llama3.2:3b", "size": "2.0GB"}], "has_more": False}
@@ -1141,6 +1174,8 @@ class AnalyzeApiTest(unittest.TestCase):
         self.assertTrue(repository_config["diarization"]["enabled"])
         self.assertTrue(repository_config["diarization"]["generate_during_analysis"])
         self.assertEqual(repository_config["summary"]["model"], "gemma4:e2b")
+        self.assertEqual(repository_config["summary"]["user_models"], [])
+        self.assertFalse(repository_config["privacy"]["auto_save_hwpx_copy"])
         self.assertEqual(
             repository_config["diarization"]["enabled"],
             normalized_defaults["diarization"]["enabled"],

@@ -5,6 +5,8 @@ __pycache__/
 *$py.class
 .venv/
 backend/.venv*/
+/backend/config.local.json
+/backend/config.local.json.*.tmp
 venv/
 ENV/
 *.log

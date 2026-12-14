@@ -8,17 +8,12 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 # Import the core pipeline logic
-from main import process_audio_pipeline, BASE_DIR
+from main import load_config, process_audio_pipeline
 
 app = FastAPI(title="Local Meeting AI - Sidecar API")
 
 # 메모리 기반 간단한 상태 저장소 (실제 운영 시에는 SQLite나 JSON 파일로 관리)
 JOBS: Dict[str, dict] = {}
-
-def load_config(config_path: str = "config.json") -> dict:
-    full_path = os.path.join(BASE_DIR, config_path)
-    with open(full_path, "r", encoding="utf-8") as f:
-        return json.load(f)
 
 def run_pipeline(input_file: str, job_id: str, config: dict):
     try:

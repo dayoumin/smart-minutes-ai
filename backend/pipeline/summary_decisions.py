@@ -8,9 +8,34 @@ _SCALE = {"억": 100000000, "천만": 10000000, "백만": 1000000, "만": 10000,
 _SUBJECT = re.compile(r"([가-힣A-Za-z0-9 ]{2,32}?)(?:은|는|을|를|이|가)?\s*[:：]?$")
 _BUDGET = re.compile(r"(?:비용|비|예산|금액|단가|가격)$")
 _MODIFIER = re.compile(r"^(?:(?:앞서 정한|앞서|최종|기존|종전|처음|최초|다시|이전에 정한|당초)\s+)+")
-_END = re.compile(r"(취소|철회|폐기|부결|보류|확정|결정|승인|변경)(?:합니다|했습니다|하겠습니다|됐습니다|되었습니다)[.!。]?$")
+_STATED = r"(?:합니다|했습니다|하였습니다|됐습니다|되었습니다|했어요|됐어요|했다|됐다)"
+_END = re.compile(r"(취소|철회|폐기|부결|보류|확정|결정|승인|변경)(?:" + _STATED + r"|하겠습니다)[.!。]?$")
 _PAST = re.compile(r"취소|철회|폐기|부결|보류|변경 전|제안|대신|에서.+(?:변경|조정|줄|낮)")
 _UNSURE = re.compile(r"만약|경우|여부|조건|가정|[가-힣]면\s|[?？]")
+_TASK_OUTCOME = re.compile(
+    r"(?P<status>취소|보류|철회|완료|변경)(?:" + _STATED + r"|입니다|됨|함)?"
+    r"[.!。]?$|마쳤(?:습니다|어요|다)[.!。]?$"
+)
+
+
+def _task_outcome(sentence):
+    """Only a stated outcome can retire work. Plans and possibilities stay open."""
+    if _UNSURE.search(sentence) or re.search(r"제안|검토\s*중|(?:취소|보류|철회|변경|완료)\s*하지", sentence):
+        return None
+    match = _TASK_OUTCOME.search(sentence)
+    if match:
+        return None if sentence[:match.start()].endswith("미") else match["status"] or "완료"
+    # A commitment to cancel withdraws the request. A commitment to
+    # complete it still leaves the work outstanding.
+    decision = _END.search(sentence)
+    if decision and decision[1] in ("취소", "철회", "보류"):
+        return decision[1]
+    if re.search(r"하지\s*마(?:세요|십시오)?[.!。]?$|없던\s*일로\s*합시다[.!。]?$|"
+                 r"필요\s*없습니다[.!。]?$|하지\s*않겠습니다[.!。]?$|안\s*해도\s*됩니다[.!。]?$", sentence):
+        return "취소"
+    return None
+
+
 _SENTENCES = re.compile(r"(?<=[.!?。])\s+|\n+")
 _STATUS = re.compile(r"취소|철회|보류|부결|폐기")
 _REQUEST = re.compile(
@@ -27,26 +52,49 @@ def _compact(text):
     return re.sub(r"\s", "", text)
 
 
+_OPERATIONS = re.compile(r"공유|전달|제출|발송|회신|검토")
+
+
+def _accepted_action(speaker, request):
+    return f"{speaker} 수락 · “{request}”"
+
+
+def _addresses_request(sentence, item):
+    owner, operation, request = item
+    # Keep scope words together: 부산 조사 자료 and 서울 조사 자료
+    # must not match merely because both contain 자료.
+    verb = _OPERATIONS.search(sentence)
+    if verb and verb[0] != operation:
+        return False
+    subject = sentence[:verb.start()] if verb else re.split(
+        r"취소|보류|완료|변경|철회|마쳤|하지|없던|필요|안\s*해도", sentence, maxsplit=1)[0]
+    subject = re.sub(r"^(?:(?:앞서|방금|이미|해당)\s+)+", "", subject)
+    subject = re.sub(r"^" + re.escape(owner) + r"(?:님|씨)?(?:이|가|은|는|의|,)?\s+", "", subject)
+    subject = re.sub(r"(?:\s*요청|\s*부탁)?[은는을를이가]?\s*$", "", subject).strip()
+    return len(subject) >= 2 and re.search(r"(?<!\w)" + re.escape(subject) + r"(?=[을를이가은는]?\s|$)", request)
+
+
 def _accepted_requests(text):
     """Keep short, directly accepted requests in the speaker's own wording."""
     previous = None
     pending = []
+    retired = set()
     for line in text.splitlines():
         speaker, sep, body = line.partition(": ")
-        if re.search(r"취소|보류|철회|대신|하지\s*마|없던\s*일|필요\s*없|번복|하지\s*않겠|안\s*해도", line):
-            # Prefer the object or recipient to a shared verb ("공유").
-            words = {word.rstrip("을를은는이가") for word in re.findall(r"[가-힣]{2,}", body)}
-            objects = {word for word in words if len(word) >= 2 and word not in
-                       {"공유", "전달", "제출", "발송", "회신", "검토", "요청", "부탁"}}
-            matched = [item for item in pending if item[0] in body or any(word in item[2] for word in objects)]
-            if not matched and pending and pending[-1][1] in body:
+        for sentence in _SENTENCES.split(body if sep else line):
+            if not pending or not _task_outcome(sentence):
+                continue
+            # Neither the same speaker nor the same verb identifies a task.
+            matched = [item for item in pending if _addresses_request(sentence, item)]
+            owners = [item for item in matched if item[0] in sentence]
+            if owners:
+                matched = owners
+            if re.match(r"^(?:(?:앞서|방금)\s*)?(?:그|이|해당)?\s*(?:건|요청|부탁|업무)[은는을를]?\s+"
+                        r"(?:이미\s*)?(?:취소|철회|변경|보류|완료|마쳤)", sentence):
                 matched = pending[-1:]
-            if matched:
-                pending = [item for item in pending if item not in matched]
-            elif pending and re.search(r"방금|앞서|그\s*건|요청|없던\s*일|안\s*해도|하지\s*마", line):
-                pending.pop()
-            previous = None
-            continue
+            if len(matched) == 1:
+                pending.remove(matched[0])
+                retired.add(matched[0])
         if (not sep or not speaker or speaker in {"UNKNOWN", "참석자"} or len(speaker) > 50):
             previous = None
             continue
@@ -56,7 +104,7 @@ def _accepted_requests(text):
         request = re.fullmatch(
             r"[^.!?。]{2,120}?(공유|전달|제출|발송|회신|검토)(?:를|을)?\s*부탁드(?:리겠습니다|립니다)[.!。]?", body)
         previous = (speaker, request[1], body) if request else None
-    return pending
+    return pending, retired.difference(pending)
 
 
 _WEEKDAY = re.compile(r"[월화수목금토일]요일")
@@ -96,9 +144,7 @@ def _requests(text):
                 item = Assignment(subject, work, match["name"], match["deadline"], sentence)
                 if item not in pending:
                     pending.append(item)
-            elif re.search(r"취소|보류|철회|완료|마쳤|변경|대신|하지 마", sentence):
-                if _UNSURE.search(sentence) or re.search(r"제안|않|(?:보류|취소|변경)(?:하지|을?\s*검토)", sentence):
-                    continue
+            elif _task_outcome(sentence):
                 matches = [a for a in pending if a.mentions(sentence)]
                 if not matches and re.fullmatch(
                         r"(?:(?:앞서|방금)\s*)?(?:그|이|해당|앞의)\s*(?:건|일|업무|요청|작업|지시)[은는을를]?\s*"
@@ -157,7 +203,8 @@ class DecisionHistory:
 
     def __init__(self, text):
         self.requests, self.retired_requests = _requests(text)
-        self.accepted = _accepted_requests(text)
+        self.accepted, retired_accepted = _accepted_requests(text)
+        self.retired_actions = {_accepted_action(speaker, request) for speaker, _, request in retired_accepted}
         self.amounts = {_amount(m) for m in _MONEY.finditer(text)}
         self.events = list(_events(text))
         # Only substitute source statements when every occurrence of that
@@ -166,11 +213,20 @@ class DecisionHistory:
                          if text.count(status) == sum(e.status == status for e in self.events)}
         self.latest = {}
         self.retired = {}
+        confirmed = {}
         for event in self.events:
             key = (event.subject, event.value)
             if event.cancelled or event.status == "변경 전":
                 self.retired[key] = event
             else:
+                if event.value is not None:
+                    # A final amount supersedes earlier approvals for this exact
+                    # scope, even when the speaker never said "취소".
+                    amounts = confirmed.setdefault(event.subject, {})
+                    if "최종" in event.quote:
+                        for value, previous in amounts.items():
+                            self.retired.setdefault((event.subject, value), previous)
+                    amounts[event.value] = event
                 self.retired.pop(key, None)
                 self.retired.pop((event.subject, None), None)
             self.latest[event.subject] = event
@@ -249,11 +305,11 @@ class DecisionHistory:
                     match["evidence"].append(quote)
 
     def align_actions(self, actions, required):
-        """Correct a single identified task. Never merge tasks just by owner."""
+        """Apply the same retirements to summary and topics, adding only relevant tasks."""
         result = []
         known = self.requests + self.retired_requests
         for line in actions:
-            if not isinstance(line, str):
+            if not isinstance(line, str) or line.strip() in self.retired_actions:
                 continue
             matches = [a for a in self.requests if a.matches_action(line)]
             if len(matches) == 1 and len(_WEEKDAY.findall(line)) <= 1:
@@ -303,5 +359,5 @@ class DecisionHistory:
         for speaker, task, request in self.accepted:
             if not any(request in line or (speaker in line and task in line and "수락 ·" not in line)
                        for line in actions):
-                actions.append(f"{speaker} 수락 · “{request}”")
+                actions.append(_accepted_action(speaker, request))
         return {**summary, "decisions": list(dict.fromkeys(decisions)), "actions": actions}

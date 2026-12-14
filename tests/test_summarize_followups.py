@@ -12,6 +12,7 @@ sys.path.insert(0, str(BACKEND_DIR))
 
 from pipeline.summarize import (  # noqa: E402
     _generate_json_once,
+    _ground_topics,
     _split_text_for_summary,
     generate_meeting_report,
     generate_speaker_context_summaries,
@@ -27,6 +28,40 @@ from pipeline.summary_status import align_work_status  # noqa: E402
 
 
 class AssignmentTest(unittest.TestCase):
+    def test_pending_outcomes_do_not_remove_assigned_or_accepted_work(self):
+        request = "김민수님 금요일까지 자료를 공유해 주세요."
+        accepted = "팀장: 자료 공유를 부탁드립니다.\n김민수: 네, 그렇게 하겠습니다."
+        for statement in ("자료 공유는 완료 예정입니다.", "자료 공유는 취소할 수도 있습니다.",
+                          "자료 공유는 미완료입니다.", "자료 공유는 취소하지 않습니다.",
+                          "자료 공유를 보류할까요?", "자료 공유는 변경을 검토 중입니다.", "자료 공유는 취소하지 마세요."):
+            with self.subTest(statement=statement):
+                facts = MeetingFacts(request + "\n" + statement, {"actions": [request]})
+                self.assertEqual(facts.notes["actions"], [request])
+                self.assertEqual(DecisionHistory(accepted + "\n팀장: " + statement).accepted,
+                                 DecisionHistory(accepted).accepted)
+        for done in ("자료 공유는 완료했습니다.", "자료 공유를 취소합니다. 감사합니다.", "자료 공유는 취소했어요."):
+            self.assertEqual(MeetingFacts(request + "\n" + done, {"actions": [request]}).notes["actions"], [])
+            saved = DecisionHistory(accepted).reconcile({})
+            self.assertEqual(MeetingFacts(accepted + "\n팀장: " + done, saved).notes["actions"], [])
+        for other in ("일정 공유는 완료했습니다.", "김민수님 출장 보고는 완료했습니다.", "자료 검토는 완료했습니다."):
+            self.assertEqual(DecisionHistory(accepted + "\n팀장: " + other).accepted, DecisionHistory(accepted).accepted)
+
+    def test_final_amount_supersedes_only_earlier_amounts_for_same_scope(self):
+        old = "예산은 100만 원으로 확정합니다."
+        final = "예산은 200만 원으로 최종 확정합니다."
+        other = "부산 예산은 100만 원으로 확정합니다."
+        text = "\n".join([old, other, "예산은 150만 원으로 승인합니다.", final])
+        facts = MeetingFacts(text, {"decisions": [old, other]})
+        self.assertEqual(facts.notes["decisions"], [other, final])
+        self.assertTrue(facts.history.conflicts(old))
+        self.assertFalse(facts.history.conflicts(other))
+        self.assertTrue(facts.history.conflicts("예산 150만 원 확정"))
+        self.assertEqual(facts.history.reconcile(facts.notes)["decisions"], [other, final])
+        restored = DecisionHistory(text + "\n최종 예산은 100만 원으로 확정합니다.")
+        self.assertFalse(restored.conflicts(old))
+        self.assertTrue(restored.conflicts(final))
+        self.assertFalse(DecisionHistory(old + "\n예산은 200만 원으로 최종 확정할까요?").conflicts(old))
+
     first = "김하늘 씨는 화요일까지 서울 조사 자료를 정리해 주세요."
     parallel = "이도윤 씨는 목요일까지 부산 조사 자료를 정리해 주세요."
     change = "서울 조사 자료 정리는 담당자를 변경합니다."
@@ -246,6 +281,42 @@ class AgendaExcerptsTest(unittest.TestCase):
 
 
 class MeetingFactsTest(unittest.TestCase):
+    def test_retired_acceptance_agrees_in_summary_topics_and_report(self):
+        transcript = "팀장: 자료 공유를 부탁드립니다.\n김민수: 네, 그렇게 하겠습니다."
+        saved = DecisionHistory(transcript).reconcile({"overview": "자료 공유"})
+        action, = saved["actions"]
+        topics = [{"topic": "자료 공유", "summary": "자료 공유를 논의했습니다.",
+                   "evidence": [], "actions": [action, "별도 안내문 작성"]}]
+        for outcome, keep in (("자료 공유는 취소합니다.", False), ("자료 공유는 완료됐어요.", False),
+                              ("자료 공유는 취소하겠습니다.", False), ("자료 공유는 철회하겠습니다.", False),
+                              ("자료 공유를 완료하겠습니다.", True),
+                              ("자료 공유는 완료 예정입니다.", True), ("일정 공유를 취소합니다.", True)):
+            with self.subTest(outcome=outcome):
+                facts = MeetingFacts(transcript + "\n팀장: " + outcome, saved, topics=topics)
+                generated = _ground_topics([dict(topics[0])], facts)
+                self.assertEqual(facts.notes["actions"], [action] if keep else [])
+                for section in (facts.topics[0], generated[0]):
+                    self.assertEqual(section["actions"], ([action] if keep else []) + ["별도 안내문 작성"])
+                report = "\n".join(s["content"] for s in facts.report_sections(self.template))
+                self.assertIn("자료 공유", report)
+                self.assertEqual(action in report, keep)
+        self.assertEqual(saved["actions"], [action])
+        self.assertEqual(topics[0]["actions"], [action, "별도 안내문 작성"])
+
+    def test_standard_report_uses_final_budget_and_keeps_planned_work(self):
+        first = "예산은 100만 원으로 확정합니다."
+        final = "예산은 200만 원으로 최종 확정했어요."
+        task = "김민수님 금요일까지 자료를 공유해 주세요."
+        segments = [{"speaker": "진행", "text": line}
+                    for line in (first, task, final, "자료 공유는 완료 예정입니다.")]
+        summary = {"overview": "예산과 자료 공유", "decisions": [first], "actions": [task]}
+        topics = [{"topic": "예산", "summary": "예산과 자료 공유 일정을 논의했습니다."}]
+        with patch("pipeline.summarize._generate_json_once", side_effect=AssertionError("unexpected model call")):
+            report = generate_meeting_report(segments, summary, topics, report_template=self.template)
+        self.assertNotIn("100만", report["content"])
+        self.assertIn(final, report["content"])
+        self.assertIn(task, report["content"])
+
     template = {"id": "standard-minutes", "builtIn": True, "tone": "report", "detailLevel": "standard",
                 "sections": ["보고 개요", "주요 논의", "결정사항", "후속 조치", "확인 필요"]}
     segments = [{"speaker": "사회자", "text": "김하늘 씨는 금요일까지 안내문을 작성해 주세요."}]
@@ -340,6 +411,10 @@ class RevisitingTopicsTest(unittest.TestCase):
             self.assertEqual(DecisionHistory(variant).reconcile({})["actions"], [])
 
     def test_distinct_accepted_requests_survive_an_unrelated_cancellation(self):
+        regional = "팀장: 서울 조사 자료 공유를 부탁드립니다.\n이주임: 네, 그렇게 하겠습니다."
+        for region, remaining in (("서울", 0), ("부산", 1)):
+            transcript = regional + f"\n팀장: {region} 조사 자료 공유는 완료했습니다."
+            self.assertEqual(len(DecisionHistory(transcript).accepted), remaining)
         text = ("팀장: 예산표 공유를 부탁드립니다.\n김주임: 네, 그렇게 하겠습니다.\n"
                 "팀장: 일정표 공유를 부탁드립니다.\n이주임: 예, 그렇게 하겠습니다.\n"
                 "총무: 회의실 예약은 취소합니다.")

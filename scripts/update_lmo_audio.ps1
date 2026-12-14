@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)]
     [string]$TargetDir,
     [string]$PackageDir = "",
@@ -303,6 +303,17 @@ function Update-TargetReleaseManifest([string]$TargetRoot, $UpdateManifest, $Pre
 
 $packagePath = Resolve-ExistingPath $PackageDir
 $targetPath = Assert-SafeTargetPath $TargetDir
+# The December trial used its own WebView profile. Replacing its executable
+# would hide its meetings. The published binary also identifies a lost manifest.
+$installedManifestPath = Join-Path $targetPath "release-manifest.json"
+$installedRelease = if (Test-Path -LiteralPath $installedManifestPath -PathType Leaf) {
+    Get-Content -LiteralPath $installedManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+}
+if ($installedRelease.commit -eq "3c1bac95cc7c21ea2eaaa6de9f3ff4eb199d4c43" -or
+    $installedRelease.branch -eq "codex/trial1213" -or
+    (Get-FileHashValue (Join-Path $targetPath "lmo_audio.exe")) -eq "6DFE327967D7E9C494E537567A0EC230360DC26FE6D573923C0F1351BDFB202C") {
+    throw "[TRIAL_PROFILE] 체험판은 일반판과 회의록 저장 위치가 다릅니다. 체험판에서 회의록을 백업한 뒤 일반판 신규 설치 ZIP을 다른 폴더에 풀고 백업을 가져오세요. 백업에 음성은 포함되지 않으므로 체험판 폴더와 원본 음성을 보관하세요."
+}
 $payloadPath = Join-Path $packagePath "payload"
 $updateManifestPath = Join-Path $packagePath "update-manifest.json"
 

@@ -390,6 +390,22 @@ if ({'$true' if fail_invocation else '$false'} -and $script:InvocationCalls -ne 
 
 
 class UpdatePackageScriptTest(unittest.TestCase):
+    def test_trial_profile_is_rejected_before_any_update_writes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = _make_fake_target(Path(folder))
+            manifest = target / "release-manifest.json"
+            for identity in (
+                {"commit": "3c1bac95cc7c21ea2eaaa6de9f3ff4eb199d4c43"},
+                {"branch": "codex/trial1213"},
+            ):
+                with self.subTest(identity=identity):
+                    _write(manifest, json.dumps(identity))
+                    before = _file_hashes(target)
+                    result = _apply_package(ROOT / "scripts", target)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("TRIAL_PROFILE", result.stderr)
+                    self.assertEqual(_file_hashes(target), before)
+
     def test_root_scripts_include_manual_update_commands(self):
         package_json = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
         scripts = package_json["scripts"]

@@ -106,6 +106,19 @@ if ($LASTEXITCODE -ne 0) {
     throw "The frozen artifact failed closed-manifest verification."
 }
 
+# Run isolated Windows fixtures with the exact compiler used below. Fail before
+# replacing any previous output, even if the compiler or test is missing.
+$PreviousMakensis = $env:LMO_MAKENSIS
+try {
+    $env:LMO_MAKENSIS = $ResolvedMakensis
+    & $PythonCommand -B (Join-Path $RepoRoot "tests\test_installer_stage_engine.py") -v
+    if ($LASTEXITCODE -ne 0) {
+        throw "Installer concurrency and recovery checks failed. Existing output was retained."
+    }
+} finally {
+    $env:LMO_MAKENSIS = $PreviousMakensis
+}
+
 if (Test-Path -LiteralPath $ResolvedOutputDir) {
     $resolvedExisting = (Resolve-Path -LiteralPath $ResolvedOutputDir).Path
     if (-not $resolvedExisting.Equals($ExpectedOutputDir, [System.StringComparison]::OrdinalIgnoreCase)) {

@@ -212,6 +212,10 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
             ROOT / "scripts" / "build_web_local_engine_installer_helper.ps1"
         ).read_text(encoding="utf-8")
         self.assertIn('Get-Command $Makensis', builder)
+        gate = builder.index('tests\\test_installer_stage_engine.py')
+        self.assertLess(builder.index('$env:LMO_MAKENSIS = $ResolvedMakensis'), gate)
+        self.assertLess(gate, builder.index('Remove-Item -LiteralPath $resolvedExisting'))
+        self.assertIn('if ($LASTEXITCODE -ne 0)', builder[gate:builder.index('Remove-Item -LiteralPath $resolvedExisting')])
         self.assertIn('"/INPUTCHARSET" "UTF8"', builder)
         self.assertIn('before the home-PC build gate', builder)
         self.assertIn('build_web_local_engine_installer_helper.ps1', builder)

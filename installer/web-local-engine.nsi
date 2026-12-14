@@ -62,6 +62,8 @@ ShowUninstDetails show
 !insertmacro MUI_LANGUAGE "Korean"
 
 Var StageDir
+!include "stage-engine.nsh"
+Var StageFailureMessage
 Var RollbackDir
 Var EngineExe
 Var PreflightResult
@@ -110,20 +112,34 @@ Var CleanupManifest
   ${EndIf}
 !macroend
 
-Function AcquireInstallerMutex
-  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "${INSTALLER_MUTEX}") p.r0'
+; Capture ERROR_ALREADY_EXISTS inside the same System call. A separate
+; GetLastError call observes errors from the plugin loader instead.
+!macro OpenInstallerMutex
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "${INSTALLER_MUTEX}") p.r0 ?e'
+  Pop $1
   StrCpy $InstallerMutex $0
-  System::Call 'kernel32::GetLastError() i.r1'
+!macroend
+
+!macro ReleaseDuplicateHandle
+  ; An already-open object still returned a handle. Do not let a warning
+  ; dialog keep that object alive after the original owner exits.
+  System::Call 'kernel32::CloseHandle(p $InstallerMutex)'
+  StrCpy $InstallerMutex 0
+!macroend
+
+Function AcquireInstallerMutex
+  !insertmacro OpenInstallerMutex
   ${If} $InstallerMutex == 0
     !insertmacro InstallerDiagnosticError "INSTALL_LOCK_FAILED" "설치 잠금 생성 실패"
     SetErrorLevel 30
-    MessageBox MB_OK|MB_ICONSTOP "설치 잠금을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.$InstallerStartupHint"
+    MessageBox MB_OK|MB_ICONSTOP "설치 잠금을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.$InstallerStartupHint" /SD IDOK
     !insertmacro InstallerDiagnosticAbort
   ${EndIf}
   ${If} $1 == 183
+    !insertmacro ReleaseDuplicateHandle
     !insertmacro InstallerDiagnosticError "INSTALL_ALREADY_RUNNING" "다른 설치 또는 제거가 진행 중"
     SetErrorLevel 20
-    MessageBox MB_OK|MB_ICONSTOP "다른 설치 또는 제거가 진행 중입니다. 완료된 뒤 다시 실행해 주세요.$InstallerStartupHint"
+    MessageBox MB_OK|MB_ICONSTOP "이미 설치 또는 제거 중입니다. 먼저 열린 창에서 작업을 마쳐 주세요.$InstallerStartupHint" /SD IDOK
     !insertmacro InstallerDiagnosticAbort
   ${EndIf}
 FunctionEnd
@@ -558,7 +574,8 @@ create_stage:
   IfErrors stage_failed
   FileClose $0
   IfErrors stage_failed
-  File /r /x "poc-manifest.json" "${ARTIFACT_DIR}\*.*"
+  !insertmacro StageEngine
+  File /r /x "poc-manifest.json" /x "${ENGINE_EXE_NAME}" "${ARTIFACT_DIR}\*.*"
   IfErrors stage_failed
   File /oname=poc-manifest.json "${ARTIFACT_DIR}\poc-manifest.json"
   IfErrors stage_failed
@@ -576,7 +593,8 @@ create_stage:
   Call ValidateCompleteStage
   ${If} $CleanupExit != 0
     !insertmacro InstallerDiagnosticError "STAGE_VALIDATION_FAILED" "배치 전 프로그램 파일 검증 실패 exit=$CleanupExit"
-    Goto stage_failed
+    StrCpy $StageFailureMessage "압축을 푼 설치 파일을 확인하지 못했습니다. 다른 설치 창을 모두 닫고 다시 시도하세요."
+    Goto stage_cleanup
   ${EndIf}
 
   ${If} $HadPreviousInstall == 1
@@ -597,6 +615,7 @@ create_stage:
       ${EndIf}
       Call AbortDeferredEngineStop
     ${EndIf}
+    !insertmacro InstallerStartup "swap.previous.begin"
     ClearErrors
     Rename "$INSTDIR" "$RollbackDir"
     IfErrors swap_failed
@@ -607,8 +626,11 @@ create_stage:
   Call ValidateCompleteStage
   ${If} $CleanupExit != 0
     !insertmacro InstallerDiagnosticError "STAGE_VALIDATION_FAILED" "활성화 전 프로그램 파일 검증 실패 exit=$CleanupExit"
-    Goto swap_failed
+    StrCpy $StageFailureMessage "교체 직전 설치 파일을 확인하지 못했습니다. 설치 파일을 다시 받아 실행하세요."
+    Goto restore_previous
   ${EndIf}
+  !insertmacro InstallerStartup "swap.activate.begin"
+  ClearErrors
   Rename "$StageDir" "$INSTDIR"
   IfErrors swap_failed
   StrCpy $StageActivated 1
@@ -723,13 +745,12 @@ engine_rollback:
   !insertmacro InstallerDiagnosticAbort
 
 swap_failed:
+  StrCpy $StageFailureMessage "프로그램 폴더를 교체하지 못했습니다. 설치 창을 모두 닫고 다시 시도하세요."
   !insertmacro InstallerDiagnosticError "PROGRAM_SWAP_FAILED" "프로그램 폴더 교체 실패"
   !insertmacro InstallerDiagnostic "install.swap.failed"
-  ${If} $StageActivated == 1
-    StrCpy $CleanupTarget "$INSTDIR"
-    StrCpy $CleanupManifest "$INSTDIR\poc-manifest.json"
-    Call CleanupOwnedTree
-  ${EndIf}
+restore_previous:
+  ; Only pre-activation failures reach this label. Leave any unexpected
+  ; destination intact, and never remove it to force a restore.
   ${If} $PreviousMoved == 1
     StrCpy $CleanupTarget "$RollbackDir"
     StrCpy $CleanupManifest "$RollbackDir\poc-manifest.json"
@@ -737,13 +758,22 @@ swap_failed:
     ${If} $CleanupExit != 0
       Goto recovery_failed
     ${EndIf}
+    ClearErrors
     Rename "$RollbackDir" "$INSTDIR"
     IfErrors recovery_failed
     !insertmacro InstallerStartup "rollback.files_restored"
     Call StartRestoredInstallerEngine
   ${EndIf}
+  Goto stage_cleanup
+engine_write_failed:
+  !insertmacro InstallerDiagnosticError "ENGINE_WRITE_FAILED" "엔진 실행 파일 쓰기 실패"
+  StrCpy $StageFailureMessage "엔진 실행 파일을 저장할 수 없습니다. 설치 창을 닫고 다시 시도하세요. 계속 실패하면 설치 기록과 함께 관리자에게 문의하세요."
+  Goto stage_cleanup
 stage_failed:
   !insertmacro InstallerDiagnosticError "PROGRAM_STAGE_FAILED" "설치 파일 준비/배치 실패"
+  StrCpy $StageFailureMessage "설치 파일을 안전하게 배치하지 못했습니다."
+stage_cleanup:
+  SetOutPath "$PLUGINSDIR"
   !insertmacro InstallerDiagnostic "install.stage.failed"
   ${If} $PreviousStopped == 1
   ${AndIf} $HadPreviousInstall == 1
@@ -762,9 +792,16 @@ stage_failed:
   IfFileExists "$StageDir\poc-manifest.json" 0 +2
   StrCpy $CleanupManifest "$StageDir\poc-manifest.json"
   Call CleanupOwnedTree
+  ${If} $CleanupExit != 0
+    !insertmacro InstallerDiagnosticError "STAGE_CLEANUP_FAILED" "임시 설치 폴더 정리 실패 exit=$CleanupExit"
+    StrCpy $StageFailureMessage "$StageFailureMessage$\r$\n임시 파일이 남아 있습니다. 다음 설치에서 다시 정리합니다."
+  ${EndIf}
 install_failed_message:
   SetErrorLevel 30
-  MessageBox MB_OK|MB_ICONSTOP "설치 파일을 안전하게 배치하지 못했습니다. 이전 설치는 보존되었습니다.$PreviousEngineHint$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}"
+  ${If} $HadPreviousInstall == 1
+    StrCpy $StageFailureMessage "$StageFailureMessage$\r$\n이전 설치는 보존되었습니다."
+  ${EndIf}
+  MessageBox MB_OK|MB_ICONSTOP "$StageFailureMessage$PreviousEngineHint$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}" /SD IDOK
   !insertmacro InstallerDiagnosticAbort
 
 recovery_failed:
@@ -795,17 +832,16 @@ SectionEnd
 
 Function un.onInit
   SetShellVarContext current
-  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "${INSTALLER_MUTEX}") p.r0'
-  StrCpy $InstallerMutex $0
-  System::Call 'kernel32::GetLastError() i.r1'
+  !insertmacro OpenInstallerMutex
   ${If} $InstallerMutex == 0
     SetErrorLevel 30
-    MessageBox MB_OK|MB_ICONSTOP "제거 잠금을 만들지 못했습니다. 잠시 후 다시 시도해 주세요."
+    MessageBox MB_OK|MB_ICONSTOP "제거 잠금을 만들지 못했습니다. 잠시 후 다시 시도해 주세요." /SD IDOK
     Abort
   ${EndIf}
   ${If} $1 == 183
+    !insertmacro ReleaseDuplicateHandle
     SetErrorLevel 20
-    MessageBox MB_OK|MB_ICONSTOP "다른 설치 또는 제거가 진행 중입니다. 완료된 뒤 다시 실행해 주세요."
+    MessageBox MB_OK|MB_ICONSTOP "이미 설치 또는 제거 중입니다. 먼저 열린 창에서 작업을 마쳐 주세요." /SD IDOK
     Abort
   ${EndIf}
 FunctionEnd

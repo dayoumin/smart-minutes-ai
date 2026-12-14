@@ -317,6 +317,7 @@ SectionEnd
             artifact = folder / "artifact"
             (artifact / "engine").mkdir(parents=True)
             (artifact / "engine/fixture.exe").write_bytes(b"MZ inert fixture, never executed")
+            (artifact / "engine/support.dll").write_bytes(b"fixture")
             (artifact / "poc-manifest.json").write_text("{}", encoding="utf-8")
             helper = folder / "helper.exe"
             helper.write_bytes(b"MZ inert helper, never executed")

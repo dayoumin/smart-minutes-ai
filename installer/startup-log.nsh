@@ -4,6 +4,15 @@ Var InstallerStartupPath
 Var InstallerStartupHint
 Var InstallerStartupFirstFailure
 Var InstallerStartupExit
+Var InstallerTraceStart
+Var InstallerTracePrevious
+Var InstallerTraceNow
+Var InstallerTraceElapsed
+Var InstallerTraceDelta
+Var InstallerTraceHour
+Var InstallerTraceMinute
+Var InstallerTraceSecond
+Var InstallerTraceUnused
 
 !macro InstallerStartup Text
   Push "${Text}"
@@ -18,6 +27,9 @@ Var InstallerStartupExit
 !macroend
 
 Function InitInstallerStartup
+  System::Call 'kernel32::GetTickCount() i.s'
+  Pop $InstallerTraceStart
+  StrCpy $InstallerTracePrevious $InstallerTraceStart
   Push $0
   Push $1
   StrCpy $InstallerStartupPath ""
@@ -54,6 +66,15 @@ Function AppendInstallerStartup
   FileOpen $1 "$InstallerStartupPath" a
   IfErrors startup_append_done
   FileSeek $1 0 END
+  ; Keep event lines intact for existing release checks. The timing line
+  ; describes the following event, using monotonic intervals across midnight.
+  System::Call 'kernel32::GetTickCount() i.s'
+  Pop $InstallerTraceNow
+  IntOp $InstallerTraceElapsed $InstallerTraceNow - $InstallerTraceStart
+  IntOp $InstallerTraceDelta $InstallerTraceNow - $InstallerTracePrevious
+  StrCpy $InstallerTracePrevious $InstallerTraceNow
+  ${GetTime} "" "L" $InstallerTraceUnused $InstallerTraceUnused $InstallerTraceUnused $InstallerTraceUnused $InstallerTraceHour $InstallerTraceMinute $InstallerTraceSecond
+  FileWrite $1 "time local=$InstallerTraceHour:$InstallerTraceMinute:$InstallerTraceSecond elapsed_ms=$InstallerTraceElapsed delta_ms=$InstallerTraceDelta$\r$\n"
   FileWrite $1 "$0$\r$\n"
   FileClose $1
 startup_append_done:

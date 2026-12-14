@@ -7,6 +7,9 @@
 !macroend
 
 !macro InstallerDiagnosticError Code Text
+!ifdef INSTALLER_PREPARATION
+  Call ClosePreparation
+!endif
 !ifdef INSTALLER_STARTUP_TRACE
   !insertmacro InstallerStartupFailure "${Code}"
 !endif

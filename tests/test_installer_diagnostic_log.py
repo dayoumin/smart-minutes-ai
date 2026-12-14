@@ -138,6 +138,50 @@ SectionEnd
         result = subprocess.run([str(binary)], cwd=binary.parent, env=environment, capture_output=True, timeout=15)
         self.assertEqual(result.returncode, expected_code, result.stderr)
 
+    def test_preparation_updates_and_closes_before_errors_or_stays_silent(self):
+        with tempfile.TemporaryDirectory(prefix="nsis-banner-", dir=ROOT / ".tmp") as value:
+            folder = Path(value)
+            source = folder / "banner.nsi"
+            binary = folder / "banner.exe"
+            source.write_text(f'''Unicode true
+RequestExecutionLevel user
+Name "Preparation fixture"
+OutFile "{binary}"
+!include "MUI2.nsh"
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "Korean"
+!define INSTALLER_PREPARATION
+!include "{ROOT / "installer/preparation.nsh"}"
+!include "{ROOT / "installer/diagnostic-log.nsh"}"
+Function .onInit
+  Call ShowPreparation
+  !insertmacro PreparationStatus "기존 설치 확인 중…"
+  IfSilent silent
+  IsWindow $PreparationWindow 0 failed
+  System::Call 'user32::GetWindowTextW(p $PreparationLabel, w .r0, i 100)'
+  StrCmp $0 "기존 설치 확인 중…" 0 failed
+  StrCpy $1 $PreparationWindow
+  !insertmacro InstallerDiagnosticError "RECOVERY_FAILED" "fixture"
+  IsWindow $1 failed success
+silent:
+  StrCmp $PreparationWindow "" success failed
+success:
+  Call ClosePreparation
+  SetErrorLevel 0
+  Quit
+failed:
+  Call ClosePreparation
+  SetErrorLevel 91
+  Quit
+FunctionEnd
+Section
+SectionEnd
+''', encoding="utf-8")
+            subprocess.run([str(COMPILER), "/V2", "/INPUTCHARSET", "UTF8", str(source)],
+                           cwd=ROOT, check=True, timeout=30)
+            self._run(binary)
+            subprocess.run([str(binary), "/S"], cwd=folder, check=True, timeout=15)
+
     def test_native_startup_trace_survives_abort_before_installation(self):
         with tempfile.TemporaryDirectory(prefix="nsis-startup-", dir=ROOT / ".tmp") as value:
             folder = Path(value)
@@ -188,7 +232,15 @@ SectionEnd
             traces = sorted(folder.glob("LMO-engine-install-*.txt"))
             self.assertEqual(len(traces), 2)
             for trace in traces:
-                self.assertEqual(trace.read_text(encoding="ascii").splitlines(), [
+                lines = trace.read_text(encoding="ascii").splitlines()
+                self.assertEqual(len(lines), 12)
+                previous = 0
+                for timing in lines[::2]:
+                    self.assertRegex(timing, r"^time local=\d{1,2}:\d\d:\d\d elapsed_ms=\d+ delta_ms=\d+$")
+                    elapsed, delta = (int(item.split("=")[1]) for item in timing.split()[-2:])
+                    self.assertEqual(elapsed - previous, delta)
+                    previous = elapsed
+                self.assertEqual(lines[1::2], [
                     "installer.begin version=startup-fixture",
                     "preflight.begin program=missing-helper.exe",
                     "preflight.end exit=launch_failed",

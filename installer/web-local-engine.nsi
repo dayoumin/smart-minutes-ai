@@ -85,7 +85,9 @@ Var CleanupExit
 Var CleanupManifest
 
 !define INSTALLER_STARTUP_TRACE
+!define INSTALLER_PREPARATION
 !include "startup-log.nsh"
+!include "preparation.nsh"
 !include "diagnostic-log.nsh"
 !include "process-observer.nsh"
 
@@ -381,6 +383,8 @@ Function .onInit
   Call InitInstallerDiagnostic
 !endif
   Call AcquireInstallerMutex
+  Call ShowPreparation
+  !insertmacro InstallerStartup "extract.begin"
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Barorok\LocalEngine"
   StrCpy $StageDir "$LOCALAPPDATA\Programs\Barorok\.LocalEngine-stage"
   StrCpy $RollbackDir "$LOCALAPPDATA\Programs\Barorok\.LocalEngine-rollback"
@@ -416,9 +420,13 @@ Function .onInit
   !insertmacro InstallerDiagnosticFile "$PLUGINSDIR\barorok-installer-preflight.exe"
   StrCpy $PreflightResult "$PLUGINSDIR\preflight-result.json"
   StrCpy $PreflightDecision "$PLUGINSDIR\preflight-decision.ini"
+  !insertmacro InstallerStartup "extract.end"
+  !insertmacro PreparationStatus "기존 설치 확인 중…"
   Call RecoverInterruptedTransaction
 
+  !insertmacro PreparationStatus "설치 환경 점검 중…"
   Call RunInstallerPreflight
+  Call ClosePreparation
   ${If} $PreflightExit == 0
     Goto preflight_ready
   ${ElseIf} $PreflightExit == 10

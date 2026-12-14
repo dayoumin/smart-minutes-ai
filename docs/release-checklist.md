@@ -12,6 +12,21 @@
 
 메모리 안정성은 [6-2절](#6-2-메모리-안정성-배포-점검)에서 매 배포 기본 점검과 변경 시 추가 검증을 구분해 판정한다. 기존 기능 성공 기록만으로 메모리 점검을 통과 처리하지 않는다.
 
+## 2026-12-15 Windows 데스크톱 일반판 복귀
+
+- 두 ZIP 모두 로컬·R2 전체 재읽기·운영 URL 전체 다운로드의 바이트 수와 SHA-256이 일치했다. 종전 공개본보다 신규 설치는 33,782,208바이트 감소했고 업데이트는 41,189,097바이트 증가했다.
+
+- 배포 커밋 `f002a2e`, UTC 로컬 태그 `prod-2026-12-14.1`, Worker `6402def2-e460-4ae9-9d7b-5eeefc4e5fa6`. 운영 웹 파일 10개와 엔진 0.1.21 유지. 운영 메뉴가 ‘도움말 → 데스크톱 앱 받기’이므로 해당 선택자가 있는 `9e65e15`의 공개 검사를 사용했다. 웹 지문·엔진·신규 설치·업데이트 정보와 다운로드 검사 통과.
+- 배포 첫 실행에서는 `settings-docs-isolation`의 이어받기 버튼이 30초 내 표시되지 않아 전환 전에 중단됐다. 다른 검사 종료 후 동일 배포 명령에서 136건 통과, 외부 요청 0건. 간헐적 지연 원인은 미확정이다. 재발 시 해당 iframe 상태와 실행 부하를 함께 수집한다.
+
+- `corepack pnpm check:portable` 재검사에서 Storybook 136건, Python 240+418건과 무결성 검사가 통과했다. Git 인수 전달 오류는 검사 프로세스의 `GIT_CONFIG_COUNT=0`으로 분리했다. 유일하게 남은 `test:meeting-detail-flow`는 모의 응답에서 빠진 `diarization`을 실제 모델 계약대로 추가하고 단독 실행해 통과했다. 제품 코드와 제한 시간은 그대로다. `aa6ec57..f002a2e`의 전송 없는 훅, Cloudflare 다운로드 검사·25건의 테스트와 사전 배포 검사가 통과했다.
+- 독립 리뷰와 실제 적용 후 경량본의 중복 DLL 39개 제거, 남겨둔 39개 해시 일치, runtime 안내 파일 보존을 두 대상에서 확인했다. 모델을 로컬에 준비한 격리 환경으로, 별도 설치된 Ollama 런타임의 업데이트 보존 실측은 포함하지 않는다.
+
+- 포터블 기준 커밋 `aa6ec57c1963aefacfcdb44dabdbba9c40634f1a`. Windows Python 3.12.14 `backend\.venv-nano\Scripts\python.exe`로 `corepack pnpm build -Python <절대 경로> -NoClearWebViewCache` 실행. 기본 가상 환경에는 transformers가 없다. 기존 WebView 기록은 유지하고 시험마다 별도 프로필을 사용했다. 빌드 도중 추가한 변경은 수동 업데이트 스크립트와 그 검사뿐이다. 최종 manifest와 패키지 스크립트를 대조했다.
+- `corepack pnpm package:handoff` 신규 설치 506,338,430바이트, 7,833개 파일, SHA-256 `750c3f7a757764871ec2094496fa143e3299a50e010943da755478e9acf11fb1`. 기본 설정과 파일 무결성, 실제 실행과 백엔드 위치 확인. 참석자 구분 모델 포함, 전사·요약 모델 별도. 첫 화면 예시 0건. 체험판 `3c1bac9`에서 내보낸 백업 2건을 가져와 화면을 다시 로드해 대화록 34·1,751구간을 확인했다. 백업에 원본 음성은 포함되지 않는다.
+- `corepack pnpm package:update -PortableDir .tmp\s1\lmo_audio` 업데이트 473,254,302바이트, 7,823개 파일, SHA-256 `cf7bd4161d2f1c1e41956ab6c26d28a8c63c0d0f2b090cbcb263a74ba0960fae`. 체험판과 manifest 없는 체험판 EXE를 대상으로 실행 시 모두 `TRIAL_PROFILE`로 거부되고 EXE 해시가 유지됐다. 체험판 폴더를 보존하고 별도 일반판에서 백업을 가져온다.
+- 전체 빌드 폴더에서 만든 미공개 업데이트는 616,143,926바이트였다. 같은 커밋의 신규 설치 ZIP을 새 폴더에 풀어 원본으로 쓰고 압축률을 높여 142,889,624바이트를 줄였다. `scripts/check_desktop_zip_size.py`가 이전 후보의 중복 DLL 40그룹을 보고하고 검토된 중복 때문에 실패하는지, 경량본 2그룹은 통과하는지 확인했다. 두 ZIP에 각각 남은 약 0.87MB는 로딩에 미치는 영향을 검증하지 않은 라이브러리라 유지한다.
+
 ## 2026-12-14 Windows 설치 엔진 0.1.21 베타
 
 - 로컬 태그 `v0.1.21-beta-20261214`, 릴리스 커밋 `5ebcbcd`(기준 `152c372`). 서명 없는 시험판 441,971,503바이트. 빌드·R2 전체 재읽기·공개 다운로드 SHA-256은 모두 `5aff98ba72411406317f6a4b4492d6a62354a7e0ce0c8a3d3eb446d6500f1460`이다. Worker `1a92bb15-744b-482d-95b8-2066f054a6a6`에서 `e8f79f1f-5426-4ae9-b4fb-65efabe173a6`로 전환했다. 운영 웹 자산 10개를 그대로 유지했다. HTML 식별값은 `fb630033c9e18ef3972da4d8d6cf320d`다.
@@ -1010,11 +1025,15 @@ portable 앱은 프로그램과 사용자 자료가 같은 `lmo_audio` 폴더 �
 
 | 항목 | 현재 상태 | 필요한 증거·종료 조건 | 마지막 확인 |
 | --- | --- | --- | --- |
-| 짧은 연속 처리·메모리 회수 | 웹 엔진 0.1.21에서 연속 처리·취소·재열기·종료 확인. 유휴 해제 판정 대기 | 아래 실측 참조. 정책상 유휴 대기 시간이 지난 뒤 모델별 회수 여부와 추론 중 취소를 확인한다. 포터블은 별도 판정한다. | 2026-12-14 |
+| 짧은 연속 처리·메모리 회수 | 웹 엔진 0.1.21과 포터블 aa6ec57에서 각각 연속 처리·취소·재열기·종료 확인. 유휴 해제 판정 대기 | 아래 실측 참조. 정책상 유휴 대기 시간이 지난 뒤 모델별 회수 여부와 추론 중 취소를 확인한다. | 2026-12-15 |
 | 장시간 입력·지원 사양 | 기존 실측 있음, 지원 사양 판정 대기 | [60/120분 기록](web-local-engine-followup-plan.md)의 엔진/하위 프로세스 상주 합계는 최대 약7.5/9.5GiB, 시스템 최소 여유는 약375/757MiB였다. 공유 페이지 중복 가능·브라우저/외부 앱/VRAM 제외·서로 다른 캐시 조건이므로 최소 지원 RAM이나 누수 없음의 근거로 쓰지 않는다. 이번16GB PC의 짧은 실측도 동시 부하에서 최소 여유143MiB/0.87%를 관측했다. 대표 사양·통제된 부하에서 단계별 최대 사용량·회수·부족 시 복구를 확인하기 전 지원 사양 판정은 보류한다. | 2026-11-09 짧은 실측 추가, 장시간 재실행 없음 |
 | 메모리 부족 시 안내·복구 | 모의 검사 있음, 실제 부족 환경 대기 | [디자인 방향 A 후속](../todo.md#memory-recovery-followup)의 실제 GPU 메모리 부족 안내, 자동 요약 실패 안내, 요약 뒤 다음 음성 인식의 모델 잔류 가능성을 확인한다. CPU 배포의 일괄 차단 조건으로 확대하지 않는다. | 2026-11-09 TODO 대조, 실측 없음 |
 
 ### 매 배포 기본 점검
+
+**포터블 aa6ec57 실측(2026-12-15).** Windows 11 Home 26200, Ryzen 7 9800X3D, RAM 31.1GiB, RTX 5080. 전용 작업 폴더 `desktop1214-release/audio/.tmp/qa/full/lmo_audio`의 신규 ZIP에 로컬 Nano·Ollama·Gemma4:e2b를 준비했다. 실제 Tauri와 17864 백엔드에서 45초 short.wav를 두 번 처리해 전사·참석자 구분·자동 요약까지 48.2초와 23.6초가 걸렸다. 사이에 별도 분석을 시작 직후 취소하고 3.3초에 화면 복귀와 이전 기록 보존을 확인했다. 추론 중단 시각은 미측정이다. 앱 종료 요청 후 0.44초에 실행 소유 프로세스 잔류 0개(앱 35초, 자식 25초 제한). 같은 포트로 재실행해 요약 포함 두 기록과 두 번째 음성 중간 재생을 확인하고 0.34초에 종료했다.
+
+psutil과 nvidia-smi 약 2초 간격 60회 관측. 그룹별 최대 상주/전용 GiB는 앱·백엔드 3.99/5.26, WebView2 0.60/0.42, 관리 Ollama·runner 0.94/4.52였다. 공유 페이지 중복 가능. 시스템 최소 여유 3.37GiB(10.8%), 전체 GPU 사용 최대 7,453MiB. 다른 검사와 업로드가 병행된 최초 기준이다. 20초 유휴 관측에서 모델이 남아 있어 장기 회수·누수·최소 사양은 미판정이다.
 
 **0.1.21 실측(2026-12-14).** 공개 전 누락해 전환 후 보완했다. Windows 11 Home 26200, Ryzen 7 9800X3D, RAM 31.1GiB, RTX 5080. `https://barorok.ecomarin.workers.dev`와 전용 작업 폴더 `engine1214-21/audio/releases/web-local-engine-poc/engine`의 설치본과 동일한 EXE를 사용했다. `.tmp/web1214/profile`과 시험 Chromium 프로필, 45초 `short.wav`, CPU Nano·참석자 구분·Ollama gemma4:e2b로 순차 실행했다. 69.3초·21.8초에 각 9구간과 요약이 완료됐다. 중간 작업 취소 후 두 번째 분석 성공, 재시작 뒤 두 기록의 대화록·요약 확인 및 둘째 대화록 열기 통과. 기존 0.1.20의 45.5초·117.8초와 편차가 커 성능 개선으로 판정하지 않는다.
 
@@ -1174,19 +1193,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\diagnose_portable.ps
 
 업데이트 대상에는 Nano 또는 Whisper가 하나 이상 필요하다. 두 모델 폴더가 모두 있으면 두 모델의 필수 파일을 모두 검사한다. 참석자 구분 파일이 빠진 기존 설치도 프로그램 업데이트를 적용할 수 있으며, 누락된 파일을 나중에 복구할 수 있다. 신규 설치 ZIP은 참석자 구분 필수 파일 전체를 검사한다.
 
-**2026-12-14 · 수동 업데이트 실물 확인 대기** — 신규 설치 ZIP에서 Nano만 받은 시험 복사본과 기존 Whisper 설치 복사본에 같은 후보를 적용한다. 적용 전후의 모델·설정·결과 파일 해시, 업데이트 검사 결과, 앱을 다시 열어 기존 기록을 조회하고 음성을 재생한 결과를 후보 커밋과 함께 남긴다. 두 환경 모두 자료가 보존되고 분석이 가능하면 완료한다. 로컬 모의 패키지 검사는 실제 설치 확인과 구분한다.
+**2026-12-15 · 수동 업데이트 실물 확인 완료** — 일반판 신규 ZIP `1ebd2d9`의 격리 복사본에 각각 Nano만 또는 Whisper만 준비해 `aa6ec57` 업데이트를 적용했다. 두 실행 모두 종료 코드 0과 새 manifest를 확인했다. 모델·설정·결과·임시 음성 등 각각 25개와 23개 파일의 전후 해시가 같았다. 업데이트 전후 Tauri에서 기존 회의록과 180초 녹음 중간 재생을 확인하고, 업데이트 후 45초 파일의 전사·참석자 구분·저장과 기존 기록 유지를 확인했다. 이 두 환경에서는 자동 요약을 생략했고 별도 실측은 6-2절에 기록했다.
 
 업데이트 패키지는 변경 사항을 커밋하고 깨끗한 portable 빌드가 끝난 뒤 만든다. `create_update_package.ps1`는 기본적으로 `release-manifest.json`의 commit이 현재 `HEAD`와 같은지 확인한다. 로컬 테스트에서만 `-AllowStale`을 쓴다.
 
 ```powershell
-corepack pnpm package:update
+# 같은 커밋의 신규 설치 ZIP을 비어 있는 .tmp\s1에 풀고 실행 전 검증한다.
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify_portable.ps1 -PortableDir .tmp\s1\lmo_audio -Handoff
+corepack pnpm package:update -PortableDir .tmp\s1\lmo_audio
 ```
 
 직접 실행할 때:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\create_update_package.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\create_update_package.ps1 -PortableDir .tmp\s1\lmo_audio
 ```
+
+업로드 전에 프로젝트 Python 3.11 이상으로 `scripts/check_desktop_zip_size.py <신규설치.zip> <업데이트.zip>`을 실행한다. 이전 공개본과 비교하고 업데이트가 신규 설치 이상이면 원인을 확인한다. 크기 점검은 전체 파일 검증과 실제 업데이트 검사를 대체하지 않는다.
 
 기본 산출물은 `releases\updates\lmo_audio_update_<commit>`이다. 이 폴더 안에는 `payload`, `update-manifest.json`, `update_lmo_audio.ps1`, `verify_update.ps1`, `portable_data_safety.ps1`가 들어간다. `payload\models`와 `payload\backend\config.json`이 있으면 잘못 만든 패키지로 본다.
 

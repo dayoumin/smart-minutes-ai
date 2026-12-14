@@ -113,7 +113,7 @@ try {
         assert.equal(await countDownloads(), 0, 'metadata checks never download');
         await entry.click();
         const dialog = page.getByRole('dialog');
-        const receive = dialog.getByRole('button', { name: desktop ? '업데이트 받기' : '설치 파일 받기', exact: true });
+        const receive = dialog.getByRole('button', { name: desktop ? '업데이트 받기' : /^(설치 )?파일 받기$/, exact: true });
         await receive.waitFor();
         await until(() => receive.isEnabled());
         assert.equal(await countDownloads(), 0, 'opening guidance never downloads');
@@ -304,7 +304,12 @@ try {
             await page.waitForTimeout(500);
             assert.equal(await page.locator('.operation-toast').filter({ hasText: '준비가 끝났습니다' }).count(), 0,
                 'a reload of a ready PC stays silent');
-            await page.evaluate(() => window.setSetupRow(null));
+            const intro = { stage: 'connection', state: 'intro', tone: 'info', busy: false, title: 'LMO 회의록 연결이 필요합니다',
+                message: '연결 확인 후 Chrome이 물으면 ‘허용’을 눌러 주세요.', help: null, blocksStart: true,
+                actions: [{ kind: 'download', label: '설치 파일' }, { kind: 'probe', label: '연결 확인' }] };
+            const originalRelease = { version: '0.1.12-beta-20261026', downloadUrl: `${origin}/downloads/engine-test.exe`, signed: false, testRelease: true };
+            await page.evaluate(release => window.setTestEngineRelease(release), originalRelease);
+            await page.evaluate(row => window.setSetupRow(row), intro);
             const beforeInstallRequests = requests;
             await page.getByRole('button', { name: '연결 프로그램 설치', exact: true }).click();
             await dialog.getByRole('heading', { name: /설치$/ }).waitFor();
@@ -312,10 +317,16 @@ try {
             assert.equal(await dialog.getByRole('checkbox').count(), 0, 'first install has no task-confirmation gate');
             await until(() => receive.isEnabled());
             await dialog.getByRole('list', { name: '처음 준비 단계' }).waitFor();
-            await dialog.getByRole('region', { name: '설치 파일을 받아 실행해 주세요' }).getByRole('button', { name: '설치 파일 받기' }).waitFor();
+            await dialog.getByRole('region', { name: '설치 파일을 받아 실행해 주세요' }).getByRole('button', { name: '파일 받기' }).waitFor();
             assert.equal(await dialog.locator('summary', { hasText: 'Windows 보안 경고' }).count(), 0, 'install steps open once the file is requested');
             await page.setViewportSize({ width: 860, height: 720 });
-            if (output) await page.screenshot({ path: `${output}/web-install-guide.png` });
+            if (output) await dialog.screenshot({ path: `${output}/web-install-guide.png` });
+            await dialog.getByText(/서명되지 않은 시험용 설치 파일/).waitFor();
+            const layout = async button => [await dialog.boundingBox(), await button.boundingBox()];
+            const initialLayout = await layout(receive);
+            await page.setViewportSize({ width: 360, height: 640 });
+            const narrowLayout = await layout(receive);
+            await page.setViewportSize({ width: 860, height: 720 });
             assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
             await receive.click();
             await until(async () => await countDownloads() === 3);
@@ -324,10 +335,17 @@ try {
             assert.equal(await page.getByRole('textbox', { name: '작성 중인 내용', exact: true }).inputValue(), '저장 전 내용 유지');
             // The checklist follows the writer's row from installation to analysis-ready.
             await dialog.locator('summary', { hasText: 'Windows 보안 경고' }).waitFor();
-            if (output) await page.screenshot({ path: `${output}/web-install-downloaded.png` });
-            const intro = { stage: 'connection', state: 'intro', tone: 'info', busy: false, title: 'LMO 회의록 연결이 필요합니다',
-                message: '연결 확인 후 Chrome이 물으면 ‘허용’을 눌러 주세요.', help: null, blocksStart: true,
-                actions: [{ kind: 'download', label: '설치 파일' }, { kind: 'probe', label: '연결 확인' }] };
+            if (output) await dialog.screenshot({ path: `${output}/web-install-downloaded.png` });
+            const connect = dialog.getByRole('button', { name: '연결 확인', exact: true });
+            assert.deepEqual(await layout(connect), initialLayout, 'dialog and primary button stay in place');
+            assert.equal(await dialog.getByText(/서명되지 않은 시험용 설치 파일/).isVisible(), false);
+            await dialog.locator('summary').click();
+            await dialog.getByText(/서명되지 않은 시험용 설치 파일/).waitFor();
+            await dialog.locator('summary').click();
+            await page.setViewportSize({ width: 360, height: 640 });
+            assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+            assert.deepEqual(await layout(connect), narrowLayout, 'narrow dialog and primary button stay in place');
+            await page.setViewportSize({ width: 860, height: 720 });
             const modelsMissing = { stage: 'readiness', state: 'models-missing', tone: 'info', busy: false,
                 title: '모델을 받아야 분석할 수 있습니다', message: '음성 인식', help: null, blocksStart: true,
                 actions: [{ kind: 'speech-model', label: '모델 받기' }] };
@@ -336,7 +354,8 @@ try {
             // A request is remembered only for the same first-install artifact in this page.
             await page.keyboard.press('Escape');
             await page.getByRole('button', { name: '연결 프로그램 설치', exact: true }).click();
-            const continueInstall = dialog.locator('li[aria-current="step"]').filter({ hasText: '설치하고 연결하기' });
+            await dialog.locator('li[aria-current="step"]', { hasText: '설치 및 연결' }).waitFor();
+            const continueInstall = dialog.getByRole('region', { name: '설치 및 연결' });
             await continueInstall.getByRole('button', { name: '연결 확인', exact: true }).waitFor();
             const repeatInstall = dialog.getByRole('button', { name: '다시 받기', exact: true });
             await repeatInstall.waitFor();
@@ -348,13 +367,12 @@ try {
             await repeatInstall.click();
             await until(async () => await countDownloads() === 4);
             repeatedDownloads++;
-            const originalRelease = { version: '0.1.12-beta-20261026', downloadUrl: `${origin}/downloads/engine-test.exe` };
             for (const changedRelease of [
                 { ...originalRelease, version: '0.1.13' },
                 { ...originalRelease, downloadUrl: `${origin}/downloads/another-test.exe` },
             ]) {
                 await page.evaluate(release => window.setTestEngineRelease(release), changedRelease);
-                await dialog.getByRole('region', { name: '설치 파일을 받아 실행해 주세요' }).getByRole('button', { name: '설치 파일 받기' }).waitFor();
+                await dialog.getByRole('region', { name: '설치 파일을 받아 실행해 주세요' }).getByRole('button', { name: '파일 받기' }).waitFor();
                 assert.equal(await repeatInstall.count(), 0);
             }
             await page.evaluate(release => window.setTestEngineRelease(release), originalRelease);

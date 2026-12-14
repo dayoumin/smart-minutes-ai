@@ -262,7 +262,7 @@ try {
       }
       if (modelSetup) {
         await row.getByRole('button', { name: '연결 프로그램 설치', exact: true }).click();
-        const connect = guide.getByRole('button', { name: '연결 확인', exact: true });
+        const connect = guide.getByRole('button', { name: '설치 확인', exact: true });
         await connect.waitFor();
         engineOff = false;
         engineVersion = latestVersion;
@@ -282,6 +282,7 @@ try {
         assert.ok(await optional.getByRole('button', { name: '기록 정리 모델 받기' }).isEnabled());
         assert.equal(await fileDownloadWarning.count(), 0, 'busy work must not block the model setup step');
         assert.equal(await receive.count(), 0, 'the guide hides the installer when the model step begins');
+        assert.equal(await guide.getByRole('button', { name: /^(파일 받기|다시 받기)$/ }).count(), 0);
         assert.equal(activityRequests, 0, 'model preparation does not poll installer activity');
         assert.deepEqual(await installerClicks(), []);
         if (captureSpeechFlow) {
@@ -418,7 +419,7 @@ try {
         await install.click();
         await guide.getByRole('list', { name: '처음 준비 단계' }).waitFor();
         const firstStep = guide.getByRole('region', { name: '설치 파일을 받아 실행해 주세요' });
-        await firstStep.getByRole('button', { name: '설치 파일 받기', exact: true }).waitFor();
+        await firstStep.getByRole('button', { name: '파일 받기', exact: true }).waitFor();
         await firstStep.getByText('서명되지 않은 시험용 설치 파일입니다. Windows 보안 경고가 나올 수 있습니다.', { exact: true }).waitFor();
         await page.screenshot({ path: join(outputDir, 'first-install-guide-1280.png') });
         await page.keyboard.press('Escape');
@@ -429,7 +430,7 @@ try {
         await verify.click();
         await waitState('unreachable');
         await row.getByRole('button', { name: '설치 안내', exact: true }).click();
-        await firstStep.getByRole('button', { name: '설치 파일 받기', exact: true }).waitFor();
+        await firstStep.getByRole('button', { name: '파일 받기', exact: true }).waitFor();
         assert.equal(await page.getByRole('dialog', { name: '설정', exact: true }).count(), 0,
           'the first failed check can open installation help on the writer');
         assert.deepEqual(await installerClicks(), [], 'opening help never downloads a file');

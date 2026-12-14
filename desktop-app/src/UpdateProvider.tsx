@@ -49,8 +49,9 @@ const SetupStepDetail: React.FC<{
     line: WriterStatusRow | null;
     actions: WriterStatusAction[];
     allowPrimary: boolean;
+    secondary?: React.ReactNode;
     onAction: (action: WriterStatusAction) => void;
-}> = ({ line, actions, allowPrimary, onAction }) => {
+}> = ({ line, actions, allowPrimary, onAction, secondary }) => {
     const tone = line?.tone === 'warning' || line?.tone === 'error' ? line.tone : null;
     return <>
         {line && <p className="mt-1 flex items-start gap-1.5" style={tone ? { color: tone === 'warning' ? 'var(--status-warning-fg)' : 'var(--status-error-fg)' } : undefined}>
@@ -59,7 +60,8 @@ const SetupStepDetail: React.FC<{
                     : tone === 'error' ? <XCircle size={14} className="mt-1 shrink-0" aria-hidden="true" /> : null}
             <span>{line.title}{line.message && <span className={tone ? undefined : 'text-muted-foreground'}> · {line.message}</span>}</span>
         </p>}
-        {actions.length > 0 && <div className="mt-2 flex flex-wrap gap-2">
+        {(secondary || actions.length > 0) && <div className={'flex flex-wrap gap-2 ' + (secondary ? 'mt-auto justify-end pt-1 [&>button]:min-w-28' : 'mt-2')}>
+            {secondary}
             {actions.map((action, index) => <Button key={action.kind}
                 variant={allowPrimary && index === actions.length - 1 ? 'primary' : 'outline'}
                 disabled={action.disabled} onClick={() => onAction(action)}>{action.label}</Button>)}
@@ -67,20 +69,17 @@ const SetupStepDetail: React.FC<{
     </>;
 };
 
-type SetupStepStatus = 'done' | 'current' | 'pending';
-const SetupStep: React.FC<{ status: SetupStepStatus; title: string; children?: React.ReactNode }> = ({ status, title, children }) =>
-    <li className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-start gap-x-3" aria-current={status === 'current' ? 'step' : undefined}>
-        {/* Only a finished step uses the success colour; current and waiting steps are neutral dots. */}
-        <span className={status === 'done' ? 'status-done' : 'inline-flex h-6 w-6 shrink-0 items-center justify-center'} aria-hidden="true">
-            {status === 'done'
-                ? <CheckCircle2 size={18} />
-                : <span className={`h-2.5 w-2.5 rounded-full ${status === 'current' ? 'bg-foreground' : 'bg-border-strong'}`} />}
-        </span>
-        <p className={status === 'pending' ? 'text-muted-foreground' : 'font-medium'}>
-            {title}{status === 'done' && <span className="sr-only"> 완료</span>}
-        </p>
-        {status === 'current' && children && <div className="col-start-2">{children}</div>}
-    </li>;
+const InstallProgress = ({ downloaded }: { downloaded: boolean }) => (
+    <ol className="grid grid-cols-3 gap-1.5 text-center text-sm text-muted-foreground" aria-label="처음 준비 단계">
+        {['파일 받기', '설치 및 연결', '분석 준비'].map((label, index) => {
+            const current = index === (downloaded ? 1 : 0);
+            return <li key={label} aria-current={current ? 'step' : undefined}
+                className={'border-b-2 pb-2 ' + (current ? 'border-[var(--brand-primary)] font-semibold text-[var(--brand-primary-hover)]' : 'border-border')}>
+                {label}
+            </li>;
+        })}
+    </ol>
+);
 
 const SetupModelRow: React.FC<{ name: string; required?: boolean; description: React.ReactNode; details?: React.ReactNode; children: React.ReactNode }> = ({
     name, required, description, details, children,
@@ -521,7 +520,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
             ? 'current' : 'unknown';
     const downloadButton = showFileDownload && <Button variant={downloadStarted ? 'outline' : 'primary'} disabled={blocked || !downloadUrl || checking || activityChecking || requestingDownload
         || (!firstEngineInstall && !activity.verified && !manuallyChecked)} onClick={() => void download()}>
-        <Download size={15} />{requestingDownload ? '확인 중' : downloadStarted ? '다시 받기' : desktop ? '업데이트 받기' : '설치 파일 받기'}
+        <Download size={15} />{requestingDownload ? '확인 중' : downloadStarted ? '다시 받기' : desktop ? '업데이트 받기' : firstEngineInstall ? '파일 받기' : '설치 파일 받기'}
     </Button>;
     const downloadInFirstStep = firstEngineInstall && !downloadDone;
     const downloadNotice = installerNotice && <p className="text-muted-foreground">{installerNotice}</p>;
@@ -545,42 +544,39 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
                     {purpose === 'install' && !firstEngineInstall && <p id="update-guide-description">기존 회의록·설정·모델은 유지됩니다.</p>}
                     {purpose === 'update' && noNewerPackage && <p>설치된 버전보다 새로운 파일이 없습니다. 관리자에게 문의해 주세요.</p>}
                     {firstEngineInstall && <>
-                        {downloadInFirstStep ? <>
-                            <ol className="flex flex-wrap items-center gap-2 border-b border-border pb-3 text-muted-foreground" aria-label="처음 준비 단계">
-                                <li aria-current="step" className="font-semibold text-foreground">파일 받기</li>
-                                <li className="flex items-center gap-2"><ChevronRight size={14} aria-hidden="true" />설치 및 연결</li>
-                                <li className="flex items-center gap-2"><ChevronRight size={14} aria-hidden="true" />분석 준비</li>
-                            </ol>
-                            <section aria-labelledby="setup-download-heading" className="space-y-3">
-                                <div>
-                                    <h4 id="setup-download-heading" className="font-semibold">설치 파일을 받아 실행해 주세요</h4>
-                                    <p className="text-muted-foreground">설치가 끝나면 이 화면으로 돌아와 연결을 확인하세요.</p>
-                                </div>
-                                {downloadButton}
-                                {installerNotice && <p className="rounded-md bg-[var(--status-warning-bg)] px-3 py-2 text-[var(--status-warning-fg)]">{installerNotice}</p>}
-                            </section>
-                            {setup && <div className="border-t border-border pt-3">
-                                {setup.state === 'intro' ? <div className="flex flex-wrap items-center gap-2">
-                                    <span className="text-muted-foreground">이미 설치하셨나요?</span>
-                                    <Button variant="ghost" className="underline underline-offset-4" onClick={() => runSetupAction({ kind: 'probe', label: '연결 확인' })}>연결 확인</Button>
-                                </div> : <SetupStepDetail line={setupLine} actions={setupActions} allowPrimary={false} onAction={runSetupAction} />}
-                            </div>}
-                        </> : setupConnected ? <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" aria-label="처음 준비 단계">
+                        {setupConnected ? <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" aria-label="처음 준비 단계">
                             <li className="flex items-center gap-1.5"><CheckCircle2 size={15} className="text-[var(--status-success-fg)]" aria-hidden="true" />설치 파일 받기<span className="sr-only"> 완료</span></li>
                             <li className="flex items-center gap-1.5"><ChevronRight size={14} aria-hidden="true" /><CheckCircle2 size={15} className="text-[var(--status-success-fg)]" aria-hidden="true" />설치하고 연결하기<span className="sr-only"> 완료</span></li>
-                        </ol> : <ol className="space-y-3" aria-label="처음 준비 단계">
-                            <SetupStep status="done" title={firstInstallDetected ? '설치 파일 받기' : '설치 파일 요청'} />
-                            <SetupStep status="current" title="설치하고 연결하기">
-                                <p>받은 파일을 실행해 주세요. 설치가 끝나면 이 창에서 연결을 확인해 주세요.</p>
-                                <p>Chrome에서 연결 권한을 요청하면 <strong>허용</strong>을 눌러 주세요.</p>
-                                <details>
-                                    <summary>Windows 보안 경고</summary>
-                                    <p>받은 사이트와 파일을 확인하세요. 회사 PC라면 관리자에게 문의하세요.</p>
-                                </details>
-                                <SetupStepDetail line={setupLine} actions={setupActions} allowPrimary onAction={runSetupAction} />
-                            </SetupStep>
-                            <SetupStep status="pending" title="분석 준비하기" />
-                        </ol>}
+                        </ol> : <>
+                            <InstallProgress downloaded={downloadDone} />
+                            <section className="flex min-h-[9rem] flex-col gap-3 pt-1 max-[480px]:min-h-[11rem]" aria-label={downloadInFirstStep ? '설치 파일을 받아 실행해 주세요' : '설치 및 연결'}>
+                                {downloadInFirstStep ? <>
+                                    <p>이 PC에서 음성을 분석하려면 연결 프로그램을 설치하세요.</p>
+                                    {installerNotice && <p className="flex items-start gap-2 text-sm leading-5 text-muted-foreground">
+                                        <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
+                                        <span className="text-balance break-keep">{installerNotice}</span>
+                                    </p>}
+                                    {setup && setup.state !== 'intro' && <SetupStepDetail line={setupLine} actions={setupActions} allowPrimary={false} onAction={runSetupAction} />}
+                                    <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-1 [&>button]:min-w-28">
+                                        {setup?.state === 'intro' && <Button variant="ghost" onClick={() => runSetupAction({ kind: 'probe', label: '연결 확인' })}>설치 확인</Button>}
+                                        {downloadButton}
+                                    </div>
+                                </> : <>
+                                    {!firstInstallDetected && <>
+                                        <div>
+                                            <p className="font-semibold">받은 파일을 실행하고 설치를 마쳐 주세요.</p>
+                                            <p className="text-muted-foreground">연결 권한을 요청하면 <strong className="text-foreground">허용</strong>을 선택하세요.</p>
+                                        </div>
+                                        <details className="text-sm text-muted-foreground">
+                                            <summary className="cursor-pointer">Windows 보안 경고가 뜨나요?</summary>
+                                            {installerNotice && <p>{installerNotice}</p>}
+                                            <p>다운로드한 사이트와 파일을 확인하세요. 회사 PC라면 관리자에게 문의하세요.</p>
+                                        </details>
+                                    </>}
+                                    <SetupStepDetail line={setupLine} actions={setupActions} allowPrimary onAction={runSetupAction} secondary={downloadButton} />
+                                </>}
+                            </section>
+                        </>}
                         {setupConnected && <section className="space-y-2.5" aria-labelledby="setup-models-heading">
                             <h4 id="setup-models-heading" className="text-lg font-semibold leading-7 text-foreground">분석 준비하기</h4>
                             {(showSpeechDownload || speechInstalled || setupDone) && (
@@ -648,14 +644,13 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
                     {/* In the checklist the ticked first step says the same once the engine is connected. */}
                     {message && !(firstEngineInstall && setupConnected) && !updateFinished && <p role="status">{message}</p>}
                     {showFileDownload && !showModelSetup && !downloadUrl && !checking && <p>받을 파일이 확인되면 다운로드 버튼이 활성화됩니다.</p>}
-                    {!showModelSetup && !downloadInFirstStep && downloadNotice}
+                    {!firstEngineInstall && downloadNotice}
                 </div>
                 </div>
-                {!showModelSetup && !downloadInFirstStep && (showFileDownload || desktop) && <div className="local-engine-pairing-actions shrink-0 flex-wrap">
+                {!firstEngineInstall && (showFileDownload || desktop) && <div className="local-engine-pairing-actions shrink-0 flex-wrap">
                     {desktop && <Button variant="ghost" disabled={checking} onClick={() => void checkDesktop(true)}><RefreshCw size={15} />다시 확인</Button>}
-                    {/* The downloaded file is the next step outside the first-install checklist. */}
-                    <Button variant={!firstEngineInstall && downloadStarted ? 'primary' : 'outline'} onClick={close}>
-                        {!showFileDownload || (firstEngineInstall ? downloadDone : downloadStarted) ? '닫기' : '나중에'}
+                    <Button variant={downloadStarted ? 'primary' : 'outline'} onClick={close}>
+                        {!showFileDownload || downloadStarted ? '닫기' : '나중에'}
                     </Button>
                     {downloadButton}
                 </div>}

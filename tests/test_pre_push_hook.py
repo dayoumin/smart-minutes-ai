@@ -92,6 +92,8 @@ class PrePushHookTest(unittest.TestCase):
             ("desktop-app/src/Settings.tsx", ["types", "node", "backend", "storybook:settings"]),
             ("desktop-app/stories/MeetingArchive.stories.tsx", ["types", "node", "backend", "storybook:archive"]),
             ("backend/analysis_errors.py", ["backend"]),
+            ("desktop-app/src/meetingDeletionPolicy.ts", ["types", "node", "backend", "storybook:all"]),
+            ("backend/pipeline/summary_decisions.py", ["types", "node", "backend"]),
             ("configs/brand.json", ["types", "node", "backend", "storybook:all"]),
             ("AGENTS.md", ["types", "node", "backend", "hook"]),
         ):
@@ -134,6 +136,54 @@ class PrePushHookTest(unittest.TestCase):
                     else:
                         actual.append("node")
                 self.assertEqual(actual, expected)
+                commands = record.read_text(encoding="utf-8")
+                if changed.endswith("meetingDeletionPolicy.ts"):
+                    self.assertEqual(commands.count("scripts/test-meeting-deletion-policy.mjs"), 1)
+                    self.assertNotIn("test-desktop-startup-read", commands)
+                if changed.endswith("summary_decisions.py"):
+                    self.assertEqual(commands.count("tests.test_summarize_followups"), 1)
+                    self.assertEqual(commands.count("tests.test_summary_generation_limits"), 1)
+                    self.assertNotIn("backend.test_model_manager", commands)
+
+    def test_regression_contracts_follow_changes_and_combine_once(self):
+        deletion = "scripts/test-meeting-deletion-policy.mjs"
+        startup = "scripts/test-desktop-startup-read.mjs"
+        models = "backend.test_model_manager"
+        summary = ["tests.test_summarize_followups", "tests.test_summary_generation_limits"]
+        cases = [
+            (["docs/readme.md"], [], []),
+            (["desktop-app/src/Layout.tsx"], [], []),
+            (["desktop-app/src/meetingRecovery.ts", "desktop-app/src/meetingRepository.ts"], [deletion], []),
+            (["desktop-app/src/meetingDeletionIntents.ts"], [deletion], []),
+            (["backend/main.py"], [deletion, startup], []),
+            (["desktop-app/scripts/test-meeting-deletion-policy.mjs"], [deletion], []),
+            (["desktop-app/src/useMeetingModelStatus.ts"], [startup], []),
+            (["desktop-app/src/localEngineClientCore.ts"], [startup], []),
+            (["scripts/portable_model_layout.json", "backend/model_manager.py"], [], [models]),
+            (["scripts/prepare_portable_ci_models.ps1"], [], [models]),
+            (["backend/pipeline/meeting_facts.py"], [], summary),
+            (["backend/generation_gateway.py"], [], summary),
+            (["backend/config_normalization.py"], [], [models, *summary]),
+            (["tests/test_summary_generation_limits.py"], [], summary),
+            (["desktop-app/src/meetingDeletion.ts", "desktop-app/src/desktopStartupRead.ts",
+              "backend/pipeline/summarize.py", "scripts/portable_data_safety.ps1"], [deletion, startup], [models, *summary]),
+            ([], [deletion, startup], [models, *summary]),
+        ]
+        payload = json.dumps([paths for paths, _, _ in cases])
+        result = run_powershell(
+            f". '{SCRIPT}'; $cases = ConvertFrom-Json '{payload}'; $plans = @(); "
+            "foreach ($paths in $cases) { $scope = [pscustomobject]@{ "
+            "DocumentationOnly=($paths -contains 'docs/readme.md'); Paths=@($paths); "
+            "ForceCore=($paths.Count -eq 0); Reason='regression' }; "
+            "$plans += Get-PrePushCheckPlan $scope }; ConvertTo-Json -InputObject $plans -Compress"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for (paths, node, python), plan in zip(cases, json.loads(result.stdout), strict=True):
+            with self.subTest(paths=paths):
+                self.assertCountEqual(plan["ExtraNode"], node)
+                self.assertCountEqual(plan["ExtraPython"], python)
+                if node or python:
+                    self.assertTrue(plan["Frontend"] and plan["Backend"])
 
     def test_selected_groups_execute_only_their_commands_without_recursive_hook_calls(self):
         for frontend, backend, hook, expected in (

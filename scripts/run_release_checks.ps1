@@ -31,6 +31,7 @@ $BackendQuickModules = @(
 )
 
 $BackendReleaseModules = @(
+    "tests.test_summary_generation_limits",
     "backend.test_api",
     "backend.test_web_local_engine_installer_preflight",
     "backend.test_ollama_runtime_update",
@@ -157,7 +158,8 @@ if (-not $SkipFrontend) {
             Invoke-External "corepack" @(
                 "pnpm", "--dir", "desktop-app", "exec", "node", "--experimental-strip-types",
                 "--test", "--test-concurrency=1", "scripts/test-api-auth-boundary.mjs",
-                "scripts/test-desktop-release.mjs", "scripts/test-update-activity.mjs"
+                "scripts/test-desktop-release.mjs", "scripts/test-update-activity.mjs",
+                "scripts/test-meeting-deletion-policy.mjs", "scripts/test-desktop-startup-read.mjs"
             )
         }
     }

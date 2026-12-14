@@ -145,6 +145,7 @@ function Get-StorybookScope($Scope) {
 
 function Get-PrePushCheckPlan($Scope) {
     $frontend = $false; $backend = $false; $hook = $false
+    $extraNode = @(); $extraPython = @()
     if (-not $Scope.DocumentationOnly) {
         if ($Scope.ForceCore -or @($Scope.Paths).Count -eq 0) {
             $frontend = $true; $backend = $true; $hook = $true
@@ -176,9 +177,33 @@ function Get-PrePushCheckPlan($Scope) {
                 $frontend = $true; $backend = $true
             }
         }
+        # Match each contract once across the entire push. Only fixed test names reach the runners.
+        $paths = @($Scope.Paths)
+        if ($hook -or $paths -contains 'backend/main.py' -or
+            $paths -match '^desktop-app/src/(meetingDeletion(Policy|Intents)?|meetingRecovery|meetingRepository|meetingBackup|meetingOutputMutation|useDeletionPendingRecordIds|useMeetingSelection|AnalysisRecoveryCoordinator|analysisJobRuntime|MeetingCleanupPanel|Sidebar)\.tsx?$' -or
+            $paths -contains 'desktop-app/scripts/test-meeting-deletion-policy.mjs') {
+            $extraNode += "scripts/test-meeting-deletion-policy.mjs"
+        }
+        if ($hook -or $paths -contains 'backend/main.py' -or
+            $paths -match '^desktop-app/src/(desktopStartupRead|useMeetingModelStatus|useMeetingAudioPlayback|localEngineModelStatus|localEngineClient(Core)?|MeetingHistory)\.tsx?$' -or
+            $paths -contains 'desktop-app/scripts/test-desktop-startup-read.mjs') {
+            $extraNode += "scripts/test-desktop-startup-read.mjs"
+        }
+        if ($hook -or $paths -match '^backend/((test_)?model_manager|config_normalization|ollama_utils|pipeline/transcribe_nano)\.py$' -or
+            $paths -match '^scripts/(portable_model_layout\.json|(prepare_portable_ci_models|portable_data_safety|package_desktop_portable|create_update_package|update_lmo_audio|verify_update|verify_portable)\.ps1)$') {
+            $extraPython += "backend.test_model_manager"
+        }
+        if ($hook -or $paths -match '^backend/(config_normalization|generation_gateway|pipeline/(meeting_facts|summarize|summary_[^/]+))\.py$' -or
+            $paths -match '^tests/test_(summarize_followups|summary_generation_limits)\.py$') {
+            $extraPython += "tests.test_summarize_followups", "tests.test_summary_generation_limits"
+        }
+        if ($extraNode.Count -or $extraPython.Count) {
+            $frontend = $true; $backend = $true
+        }
     }
     return [pscustomobject]@{
         Frontend = $frontend; Backend = $backend; Hook = $hook
+        ExtraNode = $extraNode; ExtraPython = $extraPython
         Storybook = Get-StorybookScope $Scope
         Reason = $Scope.Reason
     }
@@ -192,18 +217,21 @@ function Get-PrePushPython {
     throw "Pre-push requires an existing Windows backend virtual environment."
 }
 
-function Invoke-PrePushChecks([bool]$Frontend = $true, [bool]$Backend = $true, [bool]$Hook = $false, [string]$Storybook = "") {
+function Invoke-PrePushChecks(
+    [bool]$Frontend = $true, [bool]$Backend = $true, [bool]$Hook = $false, [string]$Storybook = "",
+    [string[]]$ExtraNode = @(), [string[]]$ExtraPython = @()
+) {
     $previousPythonPath = $env:PYTHONPATH
     Push-Location $PrePushRepoRoot
     try {
         Write-Host "Pre-push groups: frontend=$Frontend backend=$Backend hook=$Hook"
         if ($Frontend) {
             Invoke-PrePushCommand "corepack" @("pnpm", "--dir", "desktop-app", "typecheck")
-            Invoke-PrePushCommand "corepack" @(
+            Invoke-PrePushCommand "corepack" (@(
                 "pnpm", "--dir", "desktop-app", "exec", "node", "--experimental-strip-types",
                 "--test", "--test-concurrency=1", "scripts/test-api-auth-boundary.mjs",
                 "scripts/test-desktop-release.mjs", "scripts/test-update-activity.mjs"
-            )
+            ) + $ExtraNode)
         }
         if ($Backend -or $Hook) {
             $python = Get-PrePushPython
@@ -211,11 +239,11 @@ function Invoke-PrePushChecks([bool]$Frontend = $true, [bool]$Backend = $true, [
             if ($previousPythonPath) { $env:PYTHONPATH += ";" + $previousPythonPath }
         }
         if ($Backend) {
-            Invoke-PrePushCommand $python @(
+            Invoke-PrePushCommand $python (@(
                 "-X", "utf8", "-B", "-m", "unittest", "backend.test_analysis_errors",
                 "backend.test_brand", "backend.test_job_checkpoints", "backend.test_storage_preflight",
                 "backend.test_update_activity"
-            )
+            ) + $ExtraPython)
         }
         if ($Hook) {
             Invoke-PrePushCommand $python @("-X", "utf8", "-B", "-m", "unittest", "tests.test_pre_push_hook")
@@ -249,7 +277,8 @@ if ($MyInvocation.InvocationName -ne ".") {
         else {
             Write-Host ("Pre-push: " + $scope.Reason)
             $plan = Get-PrePushCheckPlan $scope
-            Invoke-PrePushChecks -Frontend $plan.Frontend -Backend $plan.Backend -Hook $plan.Hook -Storybook $plan.Storybook
+            Invoke-PrePushChecks -Frontend $plan.Frontend -Backend $plan.Backend -Hook $plan.Hook -Storybook $plan.Storybook `
+                -ExtraNode $plan.ExtraNode -ExtraPython $plan.ExtraPython
         }
     }
     catch {

@@ -1,5 +1,16 @@
 # Frontend Simulation Testing
 
+## 회의록별 모델 상태와 재조회 — 2026-12-14
+
+Windows Vite와 Chromium에서 `test:desktop-diarization-readiness` 시나리오를 실행했다. 데스크톱 환경과 엔진 응답은 모의로 구성했다. 같은 조건을 다시 확인할 때는 `WRITER_READINESS_SCENARIO=desktop-diarization`으로 `simulate-writer-model-readiness.mjs`를 실행한다.
+
+| 상황 | 확인한 결과 |
+| --- | --- |
+| 파일 교체 전 요청이 뒤늦게 도착 | 새 파일의 준비 상태가 유지됐다. |
+| 분석 직후 새 회의록의 모델 응답을 보류 | 확인 중에는 참석자 구분을 실행할 수 없었다. 요약 서비스가 준비 중이어도 참석자 구분 모델의 조회 결과가 먼저 표시됐다. |
+| 모델 준비가 끝난 뒤 창으로 돌아왔을 때 조회가 503으로 실패 | 수정 전에는 이전 상태가 남았다. 수정 후에는 실행이 차단되고 다시 확인할 수 있었다. 모델 미준비로 건너뛴 기록에는 설정으로 가는 ‘모델 준비’도 표시됐다. |
+| 다시 확인하거나 모델 변경 알림을 수신 | 준비가 확인되면 실행이 가능해지고 준비 안내는 사라졌다. 원본 음성이 없을 때는 모델 설정 대신 원본으로 다시 분석하도록 안내했다. |
+
 ## 같은 분석 파일을 쓰는 기록 보호 — 2026-12-14
 
 Windows Vite에서 격리한 Chromium 저장소와 모의 엔진으로 회의록 복구·삭제 및 백업 검사를 실행했다. `test:meeting-cleanup-flow`의 기본 시나리오와 `SIMULATE_MEETING_CLEANUP_SCENARIO=recovery`, `test:meeting-archive-flow`가 통과했다.

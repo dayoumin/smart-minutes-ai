@@ -418,11 +418,13 @@ const verifyDesktopDiarizationFallback = async browser => {
     let originalAvailable = true;
     let modelStatusFailed = false;
     let delayedModelStatus = null;
+    let detailCheck = null;
     const manualReply = Promise.withResolvers();
     const analysisRequests = [];
     const sourceRequests = [];
     await page.route('**/downloads/desktop-beta.json', route => route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' } }));
     await page.route('**/api/models/status', async route => {
+      if (detailCheck) await detailCheck.promise;
       if (modelStatusFailed) return route.fulfill({ status: 503, json: { detail: 'model status temporarily unavailable' } });
       const payload = {
         ready: speech.ready,
@@ -462,6 +464,7 @@ const verifyDesktopDiarizationFallback = async browser => {
       analysisRequests.push(body);
       const jobId = /name="job_id"\r\n\r\n([^\r]+)/.exec(body)?.[1];
       assert(jobId);
+      detailCheck = Promise.withResolvers();
       const result = {
         status: 'completed', outputs: { job_id: jobId, json: `/api/outputs/${jobId}/json`, audio: null },
         segments: [{ start: '00:00:00', end: '00:00:01', text: '참석자 구분 없이 저장된 대화록', speaker: 'SPEAKER_00' }],
@@ -533,10 +536,17 @@ const verifyDesktopDiarizationFallback = async browser => {
     const runDiarization = page.getByRole('button', { name: '참석자 구분 실행', exact: true });
     await runDiarization.waitFor();
     assert.equal(sourceRequests.at(-1)?.sourceFile, '교체 완료.wav');
+    await page.getByText('참석자 구분 모델을 다시 확인하고 있습니다.', { exact: true }).waitFor({ timeout: 5000 });
+    assert.equal(await runDiarization.isDisabled(), true, 'the new meeting waits for its own status');
+    detailCheck.resolve();
+    detailCheck = null;
+    await page.locator('.meeting-diarization-guidance').getByText(/참석자 구분 모델이 없습니다/).waitFor();
     await page.waitForFunction(() => document.querySelector('button[aria-label="참석자 구분 실행"]')?.disabled === true, undefined, { timeout: 5000 });
     assert.equal(await runDiarization.isDisabled(), true);
     const describedBy = await runDiarization.getAttribute('aria-describedby');
     assert.match(await page.locator(`[id="${describedBy}"]`).innerText(), /참석자 구분 모델이 없습니다/);
+    const prepareModel = page.locator('.meeting-diarization-guidance').getByRole('button', { name: '모델 준비' });
+    await prepareModel.waitFor();
     assert.equal(diarizationRequests, 0);
     diarizationInstalled = true;
     await page.evaluate(() => window.dispatchEvent(new Event('analysis:model-availability-updated')));
@@ -555,6 +565,18 @@ const verifyDesktopDiarizationFallback = async browser => {
     await page.waitForFunction(() => document.querySelector('button[aria-label="참석자 구분 실행"]')?.disabled === false);
     await runDiarization.waitFor();
     assert.equal(await runDiarization.isDisabled(), false, 'an older execution failure does not relock a restored model');
+
+    // A later background failure must not leave the previous positive result actionable.
+    modelStatusFailed = true;
+    await refreshModelsOnFocus(page);
+    await page.getByText('참석자 구분 모델을 확인하지 못했습니다.', { exact: true }).waitFor({ timeout: 5000 });
+    assert.equal(await runDiarization.isDisabled(), true);
+    await prepareModel.waitFor({ timeout: 5000 });
+    assert.equal(diarizationRequests, 1);
+    modelStatusFailed = false;
+    await page.evaluate(() => window.dispatchEvent(new Event('analysis:model-availability-updated')));
+    await page.waitForFunction(() => document.querySelector('button[aria-label="참석자 구분 실행"]')?.disabled === false);
+    assert.equal(await prepareModel.count(), 0);
 
     originalAvailable = false;
     await page.setViewportSize({ width: 1440, height: 900 });

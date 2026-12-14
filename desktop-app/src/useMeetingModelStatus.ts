@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isTauriRuntime } from './apiBase';
 import { readWithDesktopStartupRecovery } from './desktopStartupRead';
 import type { LocalEngineAuthorizationState } from './localEngineConnection';
@@ -10,23 +10,29 @@ export function useMeetingModelStatus(
     analysisRunning: boolean,
     onSummaryReady: () => void,
 ) {
-    const [summary, setSummary] = useState<ModelsPayload | null>(null);
-    const [initialModelStatusPending, setInitialModelStatusPending] = useState(true);
-    const [diarizationModelInstalled, setDiarizationModelInstalled] = useState<boolean | null>(null);
-    const [diarizationRecheck, setDiarizationRecheck] = useState<'checking' | 'unconfirmed' | null>(null);
-    const loadRef = useRef<(() => void) | null>(null);
+    // Even A -> B -> A needs a fresh check. Focus refreshes keep the current view until a reply.
+    const scope = useMemo(() => ({ authorization, jobId }), [authorization, jobId]);
+    const [status, setStatus] = useState<{
+        scope: typeof scope;
+        summary?: ModelsPayload | null;
+        installed?: boolean | null;
+        checking?: boolean;
+    }>({ scope });
+    const current = status.scope === scope ? status : undefined;
+    const summary = current?.summary;
+    const loadRef = useRef<{ scope: typeof scope; recheck: () => void } | null>(null);
     const recheckDiarizationModel = useCallback(() => {
-        if (!loadRef.current) return;
-        setDiarizationRecheck('checking');
-        loadRef.current();
-    }, []);
+        if (loadRef.current?.scope === scope) loadRef.current.recheck();
+    }, [scope]);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         let currentRequest: AbortController | null = null;
-        const load = async () => {
+        const load = async (manual = false) => {
             currentRequest?.abort();
             const request = new AbortController();
             currentRequest = request;
+            if (manual) setStatus(previous => ({ ...previous, checking: true }));
+            let installed: boolean | null = null;
             try {
                 const payload = await readWithDesktopStartupRecovery(async signal => {
                     const response = await requestModelStatus(10000, { signal });
@@ -34,9 +40,11 @@ export function useMeetingModelStatus(
                     const status = await readModelStatus(response);
                     // The speaker model status is usable even when the summary service still needs retries.
                     if (!request.signal.aborted && !signal.aborted) {
-                        const installed = status.models.find(model => model.key === 'diarization')?.installed ?? null;
-                        setDiarizationModelInstalled(installed);
-                        setDiarizationRecheck(current => installed === null && current ? 'unconfirmed' : null);
+                        const confirmed = status.models.find(model => model.key === 'diarization')?.installed ?? null;
+                        installed = confirmed;
+                        setStatus(previous => ({
+                            scope, installed: confirmed, summary: previous.scope === scope ? previous.summary : undefined,
+                        }));
                     }
                     return status;
                 }, {
@@ -46,19 +54,17 @@ export function useMeetingModelStatus(
                         && ['runtime_preparing', 'server_unreachable'].includes(status.summary_reason || ''),
                 });
                 if (request.signal.aborted) return;
-                setSummary(payload);
+                setStatus({ scope, summary: payload, installed });
                 if (payload.summary_ready) onSummaryReady();
             } catch {
                 if (!request.signal.aborted) {
-                    setSummary(null);
-                    setDiarizationRecheck(current => current ? 'unconfirmed' : null);
+                    // Only a speaker result from this request survives a later summary retry failure.
+                    setStatus({ scope, summary: null, installed });
                 }
-            } finally {
-                if (!request.signal.aborted) setInitialModelStatusPending(false);
             }
         };
         const syncModelStatus = () => { void load(); };
-        loadRef.current = syncModelStatus;
+        loadRef.current = { scope, recheck: () => { void load(true); } };
         syncModelStatus();
         window.addEventListener('focus', syncModelStatus);
         const unsubscribe = subscribeToModelStatusChanges(syncModelStatus);
@@ -68,13 +74,14 @@ export function useMeetingModelStatus(
             window.removeEventListener('focus', syncModelStatus);
             unsubscribe();
         };
-    }, [authorization, jobId, analysisRunning, onSummaryReady]);
+    }, [scope, analysisRunning, onSummaryReady]);
 
     const ollama = summary?.ollama_connection;
     return {
-        diarizationModelInstalled,
-        diarizationRecheck,
-        initialModelStatusPending,
+        diarizationModelInstalled: current?.installed ?? null,
+        diarizationRecheck: current?.checking || current?.installed === undefined
+            ? 'checking' as const : current.installed === null ? 'unconfirmed' as const : null,
+        initialModelStatusPending: summary === undefined,
         recheckDiarizationModel,
         summaryModelReady: summary ? Boolean(summary.summary_ready) : null,
         summaryModelReason: summary?.summary_reason,

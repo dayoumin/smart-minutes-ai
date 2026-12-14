@@ -3782,7 +3782,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                 <div className="status-note meeting-diarization-guidance" role="status">
                                                     <span id={diarizationRunUnavailable ? diarizationNoticeId : undefined}>{diarizationStatusTitle}</span>
                                                     {diarizationRunUnavailable && diarizationRecheck !== 'checking' && <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={recheckDiarizationModel}>다시 확인</Button>}
-                                                    {canGenerateDiarization && !diarizationRecheck && selectedMeeting.diarizationSkipReason === 'model_not_ready' && diarizationModelInstalled === null && onOpenDiarizationSettings && <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={onOpenDiarizationSettings}>모델 준비</Button>}
+                                                    {diarizationRunUnavailable && diarizationRecheck !== 'checking' && selectedMeeting.diarizationSkipReason === 'model_not_ready' && onOpenDiarizationSettings && <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={onOpenDiarizationSettings}>모델 준비</Button>}
                                                 </div>
                                             )}
                                             {/* Its own row after the 참석자 구분 note, so neither is read as the other's explanation. */}

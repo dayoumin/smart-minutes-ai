@@ -815,6 +815,7 @@ const installRoutes = async (page) => {
       summary_message: summaryReady ? '' : '요약 모델이 준비되지 않아 대화록만 생성했습니다. 요약을 사용하려면 모델 상태를 확인해 주세요.',
       models: [
         { key: 'stt_faster_whisper', label: '음성 인식 기본 모델', installed: true, required: true },
+        { key: 'diarization', label: 'pyannote', required: false, installed: true, downloadable: false },
         {
           key: 'llm',
           label: 'Gemma via Ollama',

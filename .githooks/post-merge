@@ -1,0 +1,6 @@
+#!/bin/sh
+# A report failure must not suggest that Git rolled the merge back.
+if ! node scripts/structure-review.mjs refresh; then
+    echo "Git merge completed. Review handoff unverified. Repair records and run: node scripts/structure-review.mjs refresh" >&2
+    exit 1
+fi

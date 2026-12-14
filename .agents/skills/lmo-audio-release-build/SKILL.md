@@ -55,10 +55,11 @@ Do not run the default runtime smoke against `releases\lmo_audio`: the folder ca
 
 ## Manual Update Package
 
-If the user asks for an update package for PCs that already have models, first complete a clean portable build, then run from the repository root:
+For an update, first complete the clean portable build and create the same-commit new-install ZIP with `corepack pnpm package:handoff`. Use that verified archive as the update source. The full build can contain extra root DLL copies that add about 141 MB to an update. Extract the trusted ZIP to a new, short, empty directory inside the worktree, e.g. `.tmp\s1`. Never use an installed or previously launched copy. Verify the extracted folder before packaging:
 
 ```powershell
-corepack pnpm package:update
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify_portable.ps1 -PortableDir .tmp\s1\lmo_audio -Handoff
+corepack pnpm package:update -PortableDir .tmp\s1\lmo_audio
 ```
 
 The package output is `releases\updates\lmo_audio_update_<commit>`. It must preserve the target PC's existing `models`, `backend\config.json`, `backend\outputs`, and `backend\temp`. Verify that the package does not contain `payload\models` or `payload\backend\config.json`.
@@ -70,6 +71,12 @@ For a local target-folder smoke test, apply the package with:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File releases\updates\lmo_audio_update_<commit>\update_lmo_audio.ps1 -TargetDir <existing-lmo_audio-folder>
 ```
+
+## Before uploading desktop ZIPs
+
+Use the verified project Python (3.11+) to run `scripts/check_desktop_zip_size.py <install.zip> [<update.zip>]` on the actual archives. Report both compressed sizes, changes from the current public packages, and duplicate DLL groups. Investigate any update at least as large as the install ZIP before staging it. Resolve listed, hash-matched copies at packaging time via the handoff flow. Keep unreviewed DLLs until loading is verified. Never delete libraries by filename alone. Do not ship a full build folder or include user data.
+
+The size comparison supplements the release checklist. Verify archive contents, manifests, hashes and actual Nano-only and Whisper-only updates with saved records, playback and diarization. Recheck the final ZIP after any repack. Preserve an existing public download until the replacement passes verification.
 
 ## Failure Handling
 

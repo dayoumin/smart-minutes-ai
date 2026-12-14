@@ -6,7 +6,7 @@ import { listPendingMeetingOutputCleanups, listStoredAnalyses, type StoredAnalys
 import { restoreMeetingGenerationStatus } from './meetingGeneration';
 import { listMeetingDeletionIntents, readMeetingDeletionIntent } from './meetingDeletionIntents';
 import { withMeetingOutputLock } from './meetingOutputMutation';
-import { getAllMeetings, mergeStoredAnalysisMeeting, type MeetingRecord } from './meetingRepository';
+import { analysisIdsForRecord, getAllMeetings, mergeStoredAnalysisMeeting, type MeetingRecord } from './meetingRepository';
 
 export type PcFilesState =
     | { status: 'checking' }
@@ -21,7 +21,7 @@ export async function readPcFiles(): Promise<PcFilesState> {
     const knownRecords = await getAllMeetings().catch(() => null);
     if (!knownRecords) return { status: 'failed' };
     const usedJobIds = new Set([
-        ...knownRecords.flatMap(record => record.jobId ? [record.id, record.jobId] : [record.id]),
+        ...knownRecords.flatMap(analysisIdsForRecord),
         ...listAnalysisResumeDrafts().map(draft => draft.jobId),
         ...listPendingMeetingOutputCleanups(), ...listMeetingDeletionIntents().map(intent => intent.jobId),
     ]);

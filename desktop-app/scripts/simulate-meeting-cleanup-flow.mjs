@@ -341,7 +341,7 @@ const runCleanupScene = async browser => {
     await deleteSelected.click();
     await firstConfirmation;
     await page.locator('.app-dialog-title').waitFor({ state: 'hidden' });
-    assert.match(dialogs[0].message, /분석 결과도 삭제됩니다.*다운로드한 파일은 남습니다/);
+    assert.match(dialogs[0].message, /같은 분석 결과를 쓰는 마지막 회의록을 삭제하면.*분석 파일도 지웁니다.*다운로드한 파일은 남습니다/);
     assert.ok(await head.isChecked());
     assert.equal((await readMeetingIds(page)).length, 4);
     assert.deepEqual(engine.deleted, []);
@@ -658,6 +658,27 @@ const runPcCleanupRechecksLink = async browser => {
     await recovery.getByText('연결 상태를 다시 확인해야 하는 1개는 남겼습니다.', { exact: true }).waitFor();
     assert.deepEqual(engine.deleted, [], 'eligibility is checked again after the confirmation');
     assert.deepEqual(await readMeetingIds(page), ['newly-linked']);
+    // Discovery, recovery and direct cleanup must agree even with stale selections.
+    await putMeeting(page, { ...meetingAt('legacy-only', '이전 기록', Date.now()), jobId: undefined, restoredFromBackup: true });
+    const protectedJobs = ['orphan-one', 'newly-linked', 'legacy-only'];
+    engine.stored = [...protectedJobs, 'free-job'].map(job_id =>
+      ({ job_id, completed_at: '2026-10-01T00:00:00Z', size_bytes: 1024 }));
+    for (const job_id of protectedJobs) {
+      engine.recoveries.set(job_id, { job_id, partial: false, summary: '복구본',
+        segments: [{ start: '00:00:00', end: '00:00:01', speaker: 'SPEAKER_00', text: '복구할 발언' }] });
+    }
+    const check = await page.evaluate(async linked => {
+      const { readPcFiles, restoreStoredAnalyses } = await import('/src/meetingRecovery.ts');
+      const { deleteStoredAnalyses } = await import('/src/meetingDeletion.ts');
+      const files = await readPcFiles();
+      const restored = await restoreStoredAnalyses(linked.map(jobId =>
+        ({ jobId, completedAt: '2026-10-01T00:00:00Z', sizeBytes: 1024 })), () => {});
+      const deletion = await deleteStoredAnalyses(linked);
+      return { unlinked: files.unlinked.map(file => file.jobId), existing: restored.existing, protectedCount: deletion.protectedCount };
+    }, protectedJobs);
+    assert.deepEqual(check, { unlinked: ['free-job'], existing: 3, protectedCount: 3 });
+    assert.deepEqual((await readMeetingIds(page)).sort(), ['legacy-only', 'newly-linked']);
+    assert.deepEqual(engine.deleted, []);
     console.log('ok - PC file cleanup preserves a link created while the confirmation was open');
   } finally {
     await context.close();
@@ -731,6 +752,7 @@ const runQueuedCleanupPreservesRecoveredRecord = async browser => {
       const { queuePendingMeetingOutputCleanup, flushPendingMeetingOutputCleanups } = await import('/src/meetingDeletion.ts');
       queuePendingMeetingOutputCleanup('first-cleanup');
       queuePendingMeetingOutputCleanup('recovered-cleanup');
+      queuePendingMeetingOutputCleanup('recovered-meeting');
       await flushPendingMeetingOutputCleanups();
     });
     await firstDelete;

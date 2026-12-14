@@ -4,6 +4,7 @@ import { isTauriRuntime } from './apiBase';
 import { LOCAL_ENGINE_NAME, withJosa } from './brand';
 import { AppToast, getAppToastHost, useAppDialog, type AppToastMessage } from './components/common';
 import { deleteMeetingsWithAnalysis, type MeetingDeletionSummary } from './meetingDeletion';
+import { meetingDeletionDescription } from './meetingDeletionPolicy';
 import type { MeetingRecord } from './meetingRepository';
 
 const engineLaterSentence = (): string => (
@@ -61,7 +62,7 @@ export const useMeetingSelection = (
         if (!targets.length || deleting) return;
         const confirmed = await appDialog.confirm({
             title: `회의록 ${targets.length}개를 삭제할까요?`,
-            description: '이 PC의 분석 결과도 삭제됩니다. 다운로드한 파일은 남습니다.',
+            description: meetingDeletionDescription(isTauriRuntime()),
             confirmLabel: '삭제',
             tone: 'danger',
         });

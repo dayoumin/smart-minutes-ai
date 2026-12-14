@@ -11,7 +11,7 @@ import {
 } from './meetingDeletionIntents';
 import { decideMeetingDeletionAfterResponse, type MeetingDeletionAttempt } from './meetingDeletionPolicy';
 import { withMeetingOutputLock } from './meetingOutputMutation';
-import { deleteMeeting, getAllMeetings, getAnalysisMeetingOwner, type MeetingRecord } from './meetingRepository';
+import { deleteMeeting, getAllMeetings, getAnalysisMeetingOwner, hasAnalysisReference, type MeetingRecord } from './meetingRepository';
 
 // Engine copies of deleted meetings that still have to be deleted. A record deleted while the engine did not
 // answer leaves its analysis on this PC; the recovery sync retries these until the engine confirms each one.
@@ -83,7 +83,7 @@ const continueMeetingDeletion = async (
     const records = await getAllMeetings().catch(() => null);
     if (!records) return 'record-cleanup-pending';
     const original = records.find(record => record.id === recordId);
-    const anotherRecord = records.some(record => record.id !== recordId && (record.id === jobId || record.jobId === jobId));
+    const anotherRecord = hasAnalysisReference(records, jobId, recordId);
     const draft = getAnalysisResumeDraft(jobId);
     if (anotherRecord && original?.jobId === jobId && phase !== 'output-only') {
         const owner = getAnalysisMeetingOwner(records, { id: jobId, jobId });
@@ -254,7 +254,7 @@ export const deleteStoredAnalyses = async (jobIds: string[]): Promise<StoredAnal
         const response = await queueMeetingDeletion<Response | 'protected' | null>(jobId, () => 'protected', async () => {
             if (isAnalysisJobClaimed(jobId) || readMeetingDeletionIntent(jobId) || getAnalysisResumeDraft(jobId)) return 'protected';
             const records = await getAllMeetings().catch(() => null);
-            if (!records || records.some(record => record.id === jobId || record.jobId === jobId)) return 'protected';
+            if (!records || hasAnalysisReference(records, jobId)) return 'protected';
             return localEngineClient.request(`/api/outputs/${encodeURIComponent(jobId)}`, {
                 method: 'DELETE',
                 timeoutMs: MEETING_CLEANUP_REQUEST_TIMEOUT_MS,
@@ -315,7 +315,7 @@ export const flushPendingMeetingOutputCleanups = async (): Promise<void> => {
             const records = await getAllMeetings().catch(() => null);
             if (!records) return 'records-unavailable';
             const draft = getAnalysisResumeDraft(jobId);
-            if (records.some(record => record.id === jobId || record.jobId === jobId)
+            if (hasAnalysisReference(records, jobId)
                 || (draft && draft.status !== 'completed' && draft.status !== 'unavailable')) {
                 removePendingMeetingOutputCleanup(jobId);
                 return 'skipped';

@@ -1,3 +1,6 @@
+export const meetingDeletionDescription = (desktop: boolean) =>
+    `이 ${desktop ? '앱' : '브라우저'}에서 같은 분석 결과를 쓰는 마지막 회의록을 삭제하면 이 PC의 분석 파일도 지웁니다. 다운로드한 파일은 남습니다.`;
+
 export type MeetingDeletionAttempt = 'first' | 'user-retry' | 'recovery';
 
 export const decideMeetingDeletionAfterResponse = (status: number | undefined, attempt: MeetingDeletionAttempt) => {

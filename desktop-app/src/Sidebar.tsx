@@ -19,6 +19,7 @@ import {
     updateMeetingPinned,
 } from './meetingRepository';
 import { deleteMeetingWithAnalysis, MEETING_DELETION_FINISHED_EVENT } from './meetingDeletion';
+import { meetingDeletionDescription } from './meetingDeletionPolicy';
 import { DELETION_PENDING_NEXT_STEP, useDeletionPendingRecordIds } from './useDeletionPendingRecordIds';
 import { isTauriRuntime } from './apiBase';
 import { toUserFacingError } from './apiError';
@@ -829,7 +830,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
         closeRecordMenu(record.id);
         const confirmed = await appDialog.confirm({
             title: `"${record.title}" 회의록을 삭제할까요?`,
-            description: '회의 기록과 이 PC의 분석 결과가 함께 삭제됩니다. 다운로드 폴더에 저장한 파일은 직접 삭제해야 합니다.',
+            description: meetingDeletionDescription(isTauriRuntime()),
             confirmLabel: '삭제',
             tone: 'danger',
         });

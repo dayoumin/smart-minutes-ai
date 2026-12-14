@@ -471,6 +471,22 @@ export const updateMeeting = async (meeting: MeetingRecord): Promise<void> => {
     await modifyMeeting(meeting.id, () => meeting);
 };
 
+type AnalysisReference = Pick<StoredMeetingRecord, 'id' | 'jobId'>;
+
+// Legacy records may use the job ID as their record ID. A restored copy
+// protects the files too, even though it need not own the running analysis.
+export const analysisIdsForRecord = ({ id, jobId }: AnalysisReference): string[] => {
+    if (!id) return jobId ? [jobId] : [];
+    return jobId && jobId !== id ? [id, jobId] : [id];
+};
+
+export const hasAnalysisReference = (
+    records: readonly AnalysisReference[], jobId: string, excludingRecordId?: string,
+): boolean => records.some(record =>
+    (excludingRecordId === undefined || record.id !== excludingRecordId)
+    && analysisIdsForRecord(record).includes(jobId));
+
+// Choosing which record to update is stricter than protecting its files.
 export const getAnalysisMeetingOwner = <T extends Pick<StoredMeetingRecord, 'id' | 'jobId' | 'restoredFromBackup'>>(
     records: T[], record: Pick<MeetingRecord, 'id' | 'jobId'>,
 ): T | undefined => {
@@ -499,11 +515,10 @@ const changeStoredAnalysisMeetings = async (
             try {
                 const folderIds = new Set(folders.result);
                 const stored = records.result as StoredMeetingRecord[];
-                const exact = stored.find(item => item.id === record.id);
                 const owner = getAnalysisMeetingOwner(stored, record);
                 const current = owner ? normalizeMeetingRecord(owner) : undefined;
                 if (current?.folderId && !folderIds.has(current.folderId)) current.folderId = undefined;
-                const hasMatchingRecord = Boolean(exact || stored.some(item => record.jobId && item.jobId === record.jobId));
+                const hasMatchingRecord = Boolean(owner || (record.jobId && hasAnalysisReference(stored, record.jobId)));
                 const { update, deleteId } = change(current, hasMatchingRecord);
                 const now = new Date().toISOString();
                 if (update) {

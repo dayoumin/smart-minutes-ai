@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { meetingDeletionDescription } from '../src/meetingDeletionPolicy';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { AppDialogProvider, Button, useAppDialog } from '../src/components/common';
 
@@ -8,7 +9,7 @@ const DialogExample = ({ title }: { title: string }) => {
     return <>
         <Button onClick={async () => setResult(await dialog.confirm({
             title,
-            description: '회의 기록과 이 PC의 분석 결과가 함께 삭제됩니다. 이 예제에서는 실제 자료를 삭제하지 않습니다.',
+            description: meetingDeletionDescription(false),
             confirmLabel: '삭제',
             tone: 'danger',
         }) ? '확인했습니다. 실제 자료는 삭제하지 않았습니다.' : '취소했습니다.')}>확인창 열기</Button>

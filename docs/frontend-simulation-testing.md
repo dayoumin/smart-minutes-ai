@@ -1,5 +1,13 @@
 # Frontend Simulation Testing
 
+## 같은 분석 파일을 쓰는 기록 보호 — 2026-12-14
+
+Windows Vite에서 격리한 Chromium 저장소와 모의 엔진으로 회의록 복구·삭제 및 백업 검사를 실행했다. `test:meeting-cleanup-flow`의 기본 시나리오와 `SIMULATE_MEETING_CLEANUP_SCENARIO=recovery`, `test:meeting-archive-flow`가 통과했다.
+
+- 기록 ID만 남은 복원본, 별도 작업 ID로 연결한 기록, 연결이 없는 결과를 함께 두었다. 연결이 없는 결과만 복구 목록에 나왔고, 이미 연결된 파일을 다시 복구하거나 삭제하려고 해도 기록과 파일이 유지됐다.
+- 다른 작업의 삭제 응답을 기다리는 동안 기록을 복구했다. 대기열이 기록 ID와 작업 ID를 다시 확인해 두 파일의 삭제 요청을 모두 건너뛰었다.
+- 100건 복구, 백업 사본과 원래 기록이 함께 있을 때의 갱신 대상, 마지막 연결 삭제, 응답 유실·저장 실패 후 복구를 확인했다. 설치형 엔진과 운영 HTTPS의 실제 조합은 [릴리스 체크리스트](release-checklist.md#최신-웹설치-엔진-조합-검증--2026-10-26)에서 관리한다.
+
 <a name="nano-video-results"></a>
 
 ## Nano 영상 대화록으로 기록 정리와 보고서 확인 — 2026-12-13

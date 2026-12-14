@@ -46,6 +46,10 @@
 
 # 0. Immediate queue
 
+- [ ] **Dependabot Rust 경고 2건의 원격 해소 및 실물 검증** (2026-12-14 확인). Tauri 2.13.1, Tauri Build 2.8.1, Shell 2.6.0과 프로젝트 Rust 1.92.0을 적용했다. 로컬 잠금 파일에서 [#45 glib](https://github.com/dayoumin/smart-minutes-ai/security/dependabot/45)는 0.22.11로 올랐고, [#46 rand](https://github.com/dayoumin/smart-minutes-ai/security/dependabot/46)는 `kuchikiki` 빌드 경로와 함께 제거됐다. 원격 반영 후 GitHub에서 두 경고의 상태를 확인한다. 다음 Windows 설치 후보에서 앱 기동과 로컬 엔진 연결을 확인한다. 집 PC에서 빌드할 때는 [Rust 버전 안내](docs/release-checklist.md#빌드-pc의-rust-버전)를 따른다.
+  - 현재 PC에서 완료한 검사. `cargo test --manifest-path desktop-app/src-tauri/Cargo.toml --locked --lib` 6건, 같은 경로의 `cargo check --locked --bins`, 모의 엔진의 `connection-flow`가 통과했다. 데스크톱과 Cloudflare의 `pnpm audit`는 각각 0건이었다.
+  - 집 PC에서는 빌드에 앞서 기존 로컬 변경을 확인한다. 작업 폴더가 깨끗하고 보안 변경이 원격에 올라온 뒤 `git pull --ff-only`로 받는다. `rustc --version`이 1.92.0인지, `Cargo.lock`에서 `glib`가 0.22.11이고 구버전 `rand`가 제거됐는지, GitHub에서 두 경고의 상태가 어떻게 바뀌었는지 확인한다. 이 결과를 보고 빌드 시점을 정한다. 이후 설치 후보가 준비되면 시험용 자료로 앱 기동과 엔진 연결을 확인한다.
+
 - [ ] **2026-12-14 포터블 수동 업데이트 실물 검증** — Nano만 받은 신규 설치본과 Whisper를 쓰는 기존 설치본의 시험 복사본에 같은 후보를 적용한다. [릴리스 체크리스트 7절](docs/release-checklist.md#기존-설치본용-수동-업데이트-패키지)에 후보 커밋, 적용 전후 자료 보존·재열기·재생·분석 결과를 기록하고 두 환경 모두 통과하면 완료한다. 모의 패키지 검사는 통과했다.
 
 - [ ] **2026-12-14 주간 — Cloudflare R2 릴리스 파일 보관과 사용량 점검.** `barorok-releases`, `barorok-release-staging`, `barorok-release-control`의 용량·객체 수와 업로드된 파일명·크기·날짜를 확인한다. 준비 버킷에서 완료 파일을 7일 뒤 삭제하는 수명 주기 규칙이 켜져 있는지와 적용 경로를 확인하고, 운영 버킷의 규칙도 확인한다. 운영 버킷의 옛 엔진 EXE와 데스크톱 설치·업데이트 ZIP을 현재 배포, 이전 URL의 리다이렉트 대상, 복원에 필요한 Worker 버전의 참조와 대조한다. 제거 가능한 파일과 회수 예상 용량을 정리하면 점검을 완료한다. 실제 삭제는 별도 승인 후 진행한다. 12월 11일 확인 당시 R2 계정 전체 저장량은 대시보드에 13.61 GB로 표시됐다. 버킷별 수치·파일 목록·만료 규칙 확인은 대기 중이다. [릴리스 보관 절차](docs/web-local-engine-followup-plan.md#github-actions에서-cloudflare로-배포-후보-전달)

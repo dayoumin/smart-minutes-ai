@@ -1062,6 +1062,11 @@ portable 앱은 프로그램과 사용자 자료가 같은 `lmo_audio` 폴더 �
 
 ## 7. Tauri 데스크톱 portable 배포 흐름
 
+### 빌드 PC의 Rust 버전
+
+- 저장소 루트의 [rust-toolchain.toml](../rust-toolchain.toml)이 Tauri 빌드에 Rust 1.92.0을 지정한다. 집 PC에서도 변경을 받은 뒤 저장소 루트에서 `rustc --version`으로 1.92.0이 선택되는지 확인한다. 해당 버전이 빠져 있으면 `rustup toolchain install 1.92.0 --profile minimal`로 추가한다.
+- 이 준비는 Tauri를 빌드하는 PC에 적용한다. 완성된 설치 파일을 사용하는 PC에는 Rust 설치가 필요하지 않다.
+
 이 절은 Windows Tauri 데스크톱 EXE와 portable 패키지에 적용한다. HTTPS 웹 배포와 웹 연결용 Windows 설치형 엔진의 제작·배포 절차는 문서 첫머리의 대상별 링크를 따른다. 여러 대상을 함께 배포할 때도 대상별 산출물과 검증 결과를 각각 남긴다.
 
 - GitHub Actions 신규 설치 ZIP 경로는 **공개 HTTPS 검증 완료 · 2026-12-09**다. [실행 48235960299](https://github.com/dayoumin/smart-minutes-ai/actions/runs/48235960299)의 포터블 후보 `17ca2f93`가 PyAV 17.0.1로 합성 음성을 전사하고 저장 결과에 참석자 라벨을 남겼다. Cloudflare에서 ZIP 전체의 SHA-256 `bc54a1bb5d9f23c1ab75e9d47f725a2a784689f4991e383f8e45b004654f6ddb`와 크기 481080337바이트를 검증했다. 공개 HTTPS에서 다운로드 버튼, ZIP 부분 응답과 참석자 구분 파일 5개, 회의 목적 아래 필수 입력 안내를 확인했다. 브라우저 모의 검사에서 모델 조회 오류와 엔진 재시작 뒤 작성 화면이 자동으로 복구됐다. [데스크톱 후보 절차](../deploy/cloudflare/DESKTOP-UPDATES.md#github-actions에서-데스크톱-신규-설치-후보-만들기)를 따른다.

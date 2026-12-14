@@ -207,7 +207,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not activate pnpm.' }
           corepack pnpm --dir desktop-app install --frozen-lockfile
           if ($LASTEXITCODE -ne 0) { throw 'Could not install desktop dependencies.' }
-          rustup show active-toolchain
+          rustc --version
           if ($LASTEXITCODE -ne 0) { throw 'The Windows Rust toolchain is missing.' }
           ./scripts/ensure_backend_build_env.ps1 -Python (Get-Command python.exe).Source
       - name: Prepare verified FFmpeg and model inputs

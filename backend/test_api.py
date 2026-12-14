@@ -217,6 +217,15 @@ class AnalyzeApiTest(unittest.TestCase):
         self.assertEqual(main._normalize_payload_segments(main.segments_for_ui([suppressed]), {})[0]['review_issues'], [])
 
     def setUp(self) -> None:
+        # Keep API routes and their test fixtures on the same private paths.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.output_dir = str(root / "outputs")
+        self.temp_dir = str(root / "temp")
+        config = main.load_config(os.path.join(BACKEND_DIR, "config.json"))
+        config["paths"].update(output_dir=self.output_dir, temp_dir=self.temp_dir)
+        config_file = root / "config.json"
+        config_file.write_text(json.dumps(config), encoding="utf-8")
+        self.enterContext(patch.object(main, "_config_file", return_value=config_file))
         self.client = TestClient(app)
         # Routes that reach ensure_ollama_server_running would start a real `ollama serve` whenever this PC has
         # a managed runtime (this checkout's runtime/ollama or an installed engine). Hand them an already-exited
@@ -5479,13 +5488,14 @@ class AnalyzeApiTest(unittest.TestCase):
         self.assertEqual(seen["stt_chunk_seconds"], 30)
 
     def test_pipeline_skips_diarization_and_summary_when_transcript_is_empty(self) -> None:
+        work_dir = self.enterContext(tempfile.TemporaryDirectory())
         config = {
             "paths": {
                 "ffmpeg": "ffmpeg",
                 "stt_model": "faster-whisper-large-v3",
                 "diarization_model": "pyannote-model",
-                "output_dir": "./outputs",
-                "temp_dir": "./temp",
+                "output_dir": os.path.join(work_dir, "outputs"),
+                "temp_dir": os.path.join(work_dir, "temp"),
                 "llm_model": "",
             },
             "stt": {"language": "ko", "device": "cpu", "chunk_seconds": 30},
@@ -6649,8 +6659,8 @@ class AnalyzeApiTest(unittest.TestCase):
         self.assertEqual(cuda_segments[0]["text"], "cuda:float16")
 
     def test_delete_outputs_removes_job_artifacts(self) -> None:
-        output_dir = os.path.join(BACKEND_DIR, "outputs")
-        temp_dir = os.path.join(BACKEND_DIR, "temp")
+        output_dir = self.output_dir
+        temp_dir = self.temp_dir
         os.makedirs(output_dir, exist_ok=True)
         os.makedirs(temp_dir, exist_ok=True)
         job_id = "unit_delete_outputs"
@@ -6861,8 +6871,8 @@ class AnalyzeApiTest(unittest.TestCase):
             self.assertFalse(result.exists())
 
     def test_delete_analysis_draft_removes_resume_artifacts_without_outputs(self) -> None:
-        output_dir = os.path.join(BACKEND_DIR, "outputs")
-        temp_dir = os.path.join(BACKEND_DIR, "temp")
+        output_dir = self.output_dir
+        temp_dir = self.temp_dir
         os.makedirs(output_dir, exist_ok=True)
         os.makedirs(temp_dir, exist_ok=True)
         job_id = "unit_delete_resume_artifacts"
@@ -6916,7 +6926,7 @@ class AnalyzeApiTest(unittest.TestCase):
         self.assertEqual(response.json()["detail"], "analysis_job_active")
 
     def test_speaker_context_requires_topic_sections_first(self) -> None:
-        output_dir = os.path.join(BACKEND_DIR, "outputs")
+        output_dir = self.output_dir
         os.makedirs(output_dir, exist_ok=True)
         job_id = "unit_speaker_context_requires_topics"
         output_path = os.path.join(output_dir, f"{job_id}_result.json")
@@ -6950,7 +6960,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 os.remove(output_path)
 
     def test_generate_summary_resets_downstream_sections(self) -> None:
-        output_dir = os.path.join(BACKEND_DIR, "outputs")
+        output_dir = self.output_dir
         os.makedirs(output_dir, exist_ok=True)
         job_id = "unit_generate_summary_reset"
         output_path = os.path.join(output_dir, f"{job_id}_result.json")
@@ -7013,7 +7023,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 os.remove(output_path)
 
     def test_generate_summary_returns_model_missing_when_summary_model_is_not_ready(self) -> None:
-        output_dir = os.path.join(BACKEND_DIR, "outputs")
+        output_dir = self.output_dir
         os.makedirs(output_dir, exist_ok=True)
         job_id = "unit_generate_summary_model_skip"
         output_path = os.path.join(output_dir, f"{job_id}_result.json")
@@ -7174,7 +7184,7 @@ class AnalyzeApiTest(unittest.TestCase):
             summarize.assert_called_once()
 
     def test_generate_summary_preserves_existing_summary_when_summary_model_is_not_ready(self) -> None:
-        output_dir = os.path.join(BACKEND_DIR, "outputs")
+        output_dir = self.output_dir
         os.makedirs(output_dir, exist_ok=True)
         job_id = "unit_generate_summary_model_skip_preserve"
         output_path = os.path.join(output_dir, f"{job_id}_result.json")
@@ -7225,7 +7235,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 os.remove(output_path)
 
     def test_generate_summary_returns_structured_timeout_and_preserves_existing_result(self) -> None:
-        output_dir = os.path.join(BACKEND_DIR, "outputs")
+        output_dir = self.output_dir
         os.makedirs(output_dir, exist_ok=True)
         job_id = "unit_generate_summary_timeout_preserve"
         output_path = os.path.join(output_dir, f"{job_id}_result.json")
@@ -7273,8 +7283,8 @@ class AnalyzeApiTest(unittest.TestCase):
                 os.remove(output_path)
 
     def test_sync_record_clears_speaker_labels_and_reverts_display_segments(self) -> None:
-        output_dir = os.path.join(BACKEND_DIR, "outputs")
-        os.makedirs(output_dir, exist_ok=True)
+        output_dir = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(main, "_get_output_dir", return_value=output_dir))
         job_id = "unit_sync_record_clear_labels"
         output_path = os.path.join(output_dir, f"{job_id}_result.json")
 
@@ -7317,10 +7327,11 @@ class AnalyzeApiTest(unittest.TestCase):
                 "speaker_labels": {"화자000": "김철수"},
             }
 
-            with patch.object(main, "_refresh_summary_exports", return_value=main._result_outputs(job_id)):
-                response = self.client.post(f"/api/outputs/{job_id}/sync-record", json=payload)
-
+            response = self.client.post(f"/api/outputs/{job_id}/sync-record", json=payload)
             self.assertEqual(response.status_code, 200, response.text)
+            self.assertIsNone(response.json()["export_error"])
+            for suffix in ("transcript.txt", "report.md", "report.docx", "report.hwpx"):
+                self.assertGreater((Path(output_dir) / f"{job_id}_{suffix}").stat().st_size, 0)
             with open(output_path, "r", encoding="utf-8") as f:
                 result_data = json.load(f)
 
@@ -7395,7 +7406,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 self.assertEqual(saved.read_bytes(), snapshot)
 
     def test_sync_record_updates_speaker_summary_labels(self) -> None:
-        output_dir = os.path.join(BACKEND_DIR, "outputs")
+        output_dir = self.output_dir
         os.makedirs(output_dir, exist_ok=True)
         job_id = "unit_sync_record_summary_labels"
         output_path = os.path.join(output_dir, f"{job_id}_result.json")
@@ -7455,7 +7466,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 os.remove(output_path)
 
     def test_generate_summary_keeps_newer_speaker_labels(self) -> None:
-        output_dir = os.path.join(BACKEND_DIR, "outputs")
+        output_dir = self.output_dir
         os.makedirs(output_dir, exist_ok=True)
         job_id = "unit_generate_summary_latest_labels"
         output_path = os.path.join(output_dir, f"{job_id}_result.json")
@@ -7515,7 +7526,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 os.remove(output_path)
 
     def test_generate_summary_rejects_meeting_purpose_change(self) -> None:
-        output_dir = os.path.join(BACKEND_DIR, "outputs")
+        output_dir = self.output_dir
         os.makedirs(output_dir, exist_ok=True)
         job_id = "unit_generate_summary_purpose_stale"
         output_path = os.path.join(output_dir, f"{job_id}_result.json")
@@ -7598,7 +7609,7 @@ class AnalyzeApiTest(unittest.TestCase):
             self.assertNotIn("generation_error", saved["summary"])
 
     def test_generate_summary_does_not_persist_rebuilt_result_when_generation_fails(self) -> None:
-        output_dir = os.path.join(BACKEND_DIR, "outputs")
+        output_dir = self.output_dir
         os.makedirs(output_dir, exist_ok=True)
         job_id = "unit_generate_summary_rebuild_failure"
         output_path = os.path.join(output_dir, f"{job_id}_result.json")
@@ -7624,7 +7635,7 @@ class AnalyzeApiTest(unittest.TestCase):
         self.assertFalse(os.path.exists(output_path))
 
     def test_generate_topic_sections_rejects_stale_input_change(self) -> None:
-        output_dir = os.path.join(BACKEND_DIR, "outputs")
+        output_dir = self.output_dir
         os.makedirs(output_dir, exist_ok=True)
         job_id = "unit_generate_topic_sections_stale"
         output_path = os.path.join(output_dir, f"{job_id}_result.json")
@@ -7669,7 +7680,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 os.remove(output_path)
 
     def test_generate_topic_sections_rejects_single_broad_topic(self) -> None:
-        output_dir = os.path.join(BACKEND_DIR, "outputs")
+        output_dir = self.output_dir
         os.makedirs(output_dir, exist_ok=True)
         job_id = "unit_generate_topic_sections_single_topic"
         output_path = os.path.join(output_dir, f"{job_id}_result.json")
@@ -7707,7 +7718,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 os.remove(output_path)
 
     def test_generate_single_topic_section_completes_topic_sections(self) -> None:
-        output_dir = os.path.join(BACKEND_DIR, "outputs")
+        output_dir = self.output_dir
         os.makedirs(output_dir, exist_ok=True)
         job_id = "unit_generate_single_topic_section"
         output_path = os.path.join(output_dir, f"{job_id}_result.json")
@@ -7749,7 +7760,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 os.remove(output_path)
 
     def test_generate_single_topic_section_failure_preserves_completed_topic_sections(self) -> None:
-        output_dir = os.path.join(BACKEND_DIR, "outputs")
+        output_dir = self.output_dir
         os.makedirs(output_dir, exist_ok=True)
         job_id = "unit_generate_single_topic_section_failure_preserve"
         output_path = os.path.join(output_dir, f"{job_id}_result.json")

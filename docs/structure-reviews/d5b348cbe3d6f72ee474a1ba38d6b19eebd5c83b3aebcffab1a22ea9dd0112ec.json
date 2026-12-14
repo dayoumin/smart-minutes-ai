@@ -1,0 +1,20 @@
+{
+  "period": "weekly",
+  "due": "2026-12-14",
+  "reviewed": "2026-12-14",
+  "target": "main 152c3728 + 2026-12-14 미커밋 작업본",
+  "scope": "자동검증-1214-1438 한국 시간 2026-12-14 14:38:21 예약 시작. 정기 성공 제외. 11월 15일~12월 14일 삭제·복구 두 항목만 대조. pending-deletion-visibility 및 shared-analysis-delete-blocked 기록 정리 이월. 취소·실기와 나머지 흐름은 미점검.",
+  "outcome": "partial",
+  "items": [
+    {
+      "key": "pending-deletion-visibility",
+      "status": "기록 불일치",
+      "evidence": "todo.md:220과 달리 Sidebar.tsx:876,911은 삭제 대기를 표시하며 simulate-deletion-pending.mjs:147에 표시 검사가 있다. 취소 가능 여부는 별도 확인 필요."
+    },
+    {
+      "key": "shared-analysis-delete-blocked",
+      "status": "기록 불일치",
+      "evidence": "todo.md:219와 달리 meetingDeletion.ts:88은 공유 파일을 남기고 선택 기록만 삭제한다. simulate-meeting-archive-flow.mjs:331에서 첫 기록과 마지막 기록의 삭제 성공을 검사한다. todo_history.md:14와 일치하며 재발 근거 없음."
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 import copy
 import json
 import tempfile
+import threading
 import unittest
 from io import BytesIO
 from pathlib import Path
@@ -17,6 +18,47 @@ class SummaryPreparationTest(unittest.TestCase):
     def setUp(self):
         self.config = main.normalize_app_config({"summary": {"enabled": True, "model": "gemma4:e2b"}})
 
+    def test_cancel_after_preparation_skips_inventory(self):
+        cancel = threading.Event()
+
+        def prepare(**kwargs):
+            self.assertIs(kwargs["cancel_event"], cancel)
+            cancel.set()
+            return True
+
+        with (
+            patch.object(main, "ollama_executable_available", return_value=True),
+            patch.object(main, "wait_for_ollama_preparation", side_effect=prepare),
+            patch.object(main, "read_ollama_model_inventory") as inventory,
+            self.assertRaises(main.AnalysisCancelledError),
+        ):
+            main._summary_model_readiness(self.config, cancel_event=cancel)
+        inventory.assert_not_called()
+
+    def test_summary_round_trip_keeps_status_messages_out_of_content(self):
+        from pipeline.export_markdown import export_markdown
+
+        for summary, expected in (
+            (main._skipped_summary(), ""),
+            (main._failed_summary(main.failure_for_code("model_missing")), ""),
+            ({"overview": "예산 승인"}, "예산 승인"),
+        ):
+            with self.subTest(summary=summary), tempfile.TemporaryDirectory() as folder:
+                result = {"summary": summary, "segments": []}
+                recovered = main._analysis_saved_result_for_ui("test", result, partial=False)
+                self.assertEqual(recovered["summary"], expected)
+                payload = {"title": "회의", "summary": recovered["summary"], "segments": []}
+                synced = main._apply_payload_organized_override(copy.deepcopy(result), payload)
+                self.assertEqual(synced["summary"], summary)
+                exported = main._meeting_record_to_export_result(payload)
+                self.assertEqual(exported["summary"]["overview"], expected)
+                path = Path(folder) / "record.md"
+                export_markdown(exported, str(path))
+                text = path.read_text(encoding="utf-8")
+                self.assertNotIn("분석이 완료되었습니다", text)
+                if expected:
+                    self.assertIn(expected, text)
+
     def test_explicit_preparation_selects_fallback_from_one_inventory(self):
         with (
             patch.object(main, "ollama_executable_available", return_value=True),
@@ -28,7 +70,7 @@ class SummaryPreparationTest(unittest.TestCase):
         self.assertTrue(readiness["ready"])
         self.assertEqual(readiness["model"], "gemma4:e4b")
         self.assertTrue(readiness["runtime_prepared"])
-        prepare.assert_called_once_with(timeout_seconds=300)
+        prepare.assert_called_once_with(timeout_seconds=300, cancel_event=None)
         inventory.assert_called_once_with(server_prepared=True)
         repeat_lookup.assert_not_called()
 
@@ -156,7 +198,7 @@ class SummaryPreparationTest(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json()["summary"], "새 요약")
             self.assertEqual(json.loads(result_path.read_text(encoding="utf-8"))["speaker_labels"], before["speaker_labels"])
-        prepare.assert_called_once_with(timeout_seconds=300)
+        prepare.assert_called_once_with(timeout_seconds=300, cancel_event=None)
         self.assertEqual(inventory_request.call_count, 1)
         self.assertEqual(summarize.call_count, 1)
         repeat_start.assert_not_called()

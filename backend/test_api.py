@@ -48,6 +48,18 @@ def _pcm_wav_fixture() -> bytes:
     return buffer.getvalue()
 
 
+def _ready_model(model="gemma4:e2b"):
+    return {"ready": True, "status": "ready", "message": "", "model": model, "runtime_prepared": True}
+
+
+def _unavailable_model(reason="model_missing", model="gemma4:e2b"):
+    message = (
+        f"요약 AI가 준비되지 않아 대화록만 생성했습니다. 요약을 사용하려면 Ollama에 {model} 모델을 준비해 주세요."
+        if reason == "model_missing" else main.failure_for_code(reason).user_message
+    )
+    return {"ready": False, "status": "skipped", "reason": reason, "message": message}
+
+
 class ConfigStorageTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -171,7 +183,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 with (
                     patch.object(main, "_get_output_dir", return_value=tmp),
                     patch.object(main, "_refresh_transcript_and_summary_exports", return_value={}) as exports,
-                    patch.object(main, "_summary_model_readiness", return_value={"ready": True}),
+                    patch.object(main, "_summary_model_readiness", autospec=True, return_value=_ready_model()),
                     patch.object(main, "prepared_ollama_runtime", return_value=nullcontext()),
                     patch("pipeline.summarize.summarize_meeting", return_value={"overview": "정리 결과"}),
                 ):
@@ -3283,6 +3295,12 @@ class AnalyzeApiTest(unittest.TestCase):
         self.assertTrue(readiness["ready"])
         self.assertEqual(readiness["status"], "ready")
         self.assertEqual(resolved_model, "gemma4:e4b")
+        self.assertEqual(readiness, _ready_model("gemma4:e4b"))
+
+    def test_unavailable_model_fixture_matches_runtime_response(self):
+        with patch.object(main, "ollama_executable_available", return_value=False):
+            result = main._summary_model_readiness({"summary": {"model": "gemma4:e2b"}})
+        self.assertEqual(result, _unavailable_model("runtime_missing"))
 
     def test_models_status_marks_llm_ready_when_configured_option_fallback_installed(self) -> None:
         config = main.normalize_app_config({
@@ -3332,6 +3350,7 @@ class AnalyzeApiTest(unittest.TestCase):
         self.assertEqual(readiness["status"], "skipped")
         self.assertEqual(resolved_model, "custom-summary:latest")
         self.assertIn("custom-summary:latest", readiness["message"])
+        self.assertEqual(readiness, _unavailable_model(model=resolved_model))
 
     def test_summary_model_readiness_treats_missing_extensionless_absolute_path_as_local(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -5520,10 +5539,8 @@ class AnalyzeApiTest(unittest.TestCase):
             result = process_audio_pipeline(TEST_AUDIO_PATH, "unit_empty_transcript", config)
 
         self.assertEqual(result["result_data"]["segments"], [])
-        self.assertEqual(
-            result["result_data"]["summary"]["overview"],
-            "음성 인식 결과가 없어 회의 요약을 만들지 못했습니다.",
-        )
+        self.assertEqual(result["result_data"]["summary"]["overview"], "")
+        self.assertEqual(result["result_data"]["summary"]["generation_status"]["summary"], "skipped")
         diarize_mock.assert_not_called()
         summarize_mock.assert_not_called()
 
@@ -5612,11 +5629,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 ]),
                 patch("pipeline.transcribe.transcribe_audio", return_value=[{"start": 0.0, "end": 5.0, "text": "hello"}]),
                 patch("pipeline.summarize.summarize_meeting") as summarize_mock,
-                patch.object(main, "_summary_model_readiness", return_value={
-                    "ready": False,
-                    "status": "skipped",
-                    "message": "요약 AI가 준비되지 않아 대화록만 생성했습니다.",
-                }),
+                patch.object(main, "_summary_model_readiness", autospec=True, return_value=_unavailable_model()) as readiness,
                 patch("pipeline.export_txt.export_txt"),
                 patch("pipeline.export_markdown.export_markdown"),
                 patch("pipeline.export_docx.export_docx"),
@@ -5624,10 +5637,13 @@ class AnalyzeApiTest(unittest.TestCase):
             ):
                 result = process_audio_pipeline(TEST_AUDIO_PATH, "unit_summary_model_skip", config)
 
+            self.assertEqual(readiness.call_args.kwargs["preparation_timeout_seconds"], 300)
             summarize_mock.assert_not_called()
             summary = result["result_data"]["summary"]
             self.assertEqual(summary["generation_status"]["summary"], "skipped")
-            self.assertIn("요약 AI", summary["overview"])
+            self.assertEqual(summary["overview"], "")
+            self.assertEqual(summary["needs_check"], [])
+            self.assertEqual(summary["generation_error"]["code"], "model_missing")
             checkpoint_paths = build_job_checkpoint_paths(config["paths"]["temp_dir"], "unit_summary_model_skip")
             with open(checkpoint_paths.state_path, "r", encoding="utf-8") as handle:
                 state = json.load(handle)
@@ -5678,7 +5694,9 @@ class AnalyzeApiTest(unittest.TestCase):
             readiness_mock.assert_not_called()
             summary = result["result_data"]["summary"]
             self.assertEqual(summary["generation_status"]["summary"], "skipped")
-            self.assertIn("정리는 회의 기록에서 별도로 실행", summary["overview"])
+            self.assertEqual(summary["overview"], "")
+            self.assertEqual(summary["needs_check"], [])
+            self.assertNotIn("generation_error", summary)
             checkpoint_paths = build_job_checkpoint_paths(config["paths"]["temp_dir"], "unit_summary_deferred_default")
             with open(checkpoint_paths.state_path, "r", encoding="utf-8") as handle:
                 state = json.load(handle)
@@ -5886,7 +5904,7 @@ class AnalyzeApiTest(unittest.TestCase):
             self.assertEqual(payload["segments"][0]["text"], "saved transcript")
             self.assertEqual(payload["display_segments"][0]["text"], "saved transcript")
             self.assertEqual(payload["stage_elapsed_ms"], {"transcript": 74000})
-            self.assertEqual(payload["summary"], "대화록을 저장했습니다. 참석자 구분을 진행하고 있습니다.")
+            self.assertEqual(payload["summary"], "")
 
             final_path = os.path.join(work_dir, f"{job_id}_result.json")
             with open(final_path, "w", encoding="utf-8") as handle:
@@ -6136,8 +6154,9 @@ class AnalyzeApiTest(unittest.TestCase):
                 patch("pipeline.transcribe.transcribe_audio", return_value=[{"start": 0.0, "end": 1.0, "text": "hello"}]),
                 patch("pipeline.diarize.diarize_audio", side_effect=fake_diarize),
                 patch("pipeline.align_speakers.align_segments_with_speakers", side_effect=lambda segments, speakers: segments),
-                patch("pipeline.summarize.summarize_meeting", return_value={"overview": "요약"}),
-                patch.object(main, "_summary_model_readiness", return_value={"ready": True, "status": "ready", "message": ""}),
+                patch("pipeline.summarize.summarize_meeting", return_value={"overview": "요약"}) as summarize,
+                patch.object(main, "_summary_model_readiness", autospec=True, return_value=_ready_model("gemma4:e4b")),
+                patch.object(main, "prepared_ollama_runtime", wraps=main.prepared_ollama_runtime) as prepared,
                 patch("pipeline.export_txt.export_txt"),
                 patch("pipeline.export_markdown.export_markdown"),
                 patch("pipeline.export_docx.export_docx"),
@@ -6145,6 +6164,9 @@ class AnalyzeApiTest(unittest.TestCase):
             ):
                 result = process_audio_pipeline(TEST_AUDIO_PATH, "unit_post_transcription_progress", config, progress_callback=report)
 
+        prepared.assert_called_once_with("gemma4:e4b")
+        summarize.assert_called_once()
+        self.assertEqual(summarize.call_args.kwargs["model_name_or_path"], "gemma4:e4b")
         self.assertIn(("음성 인식이 완료되었습니다. 후처리를 준비하고 있습니다.", 65), progress_events)
         self.assertIn(("Speaker Diarization & Alignment...", 70), progress_events)
         diarization_steps = [payload for _, _, payload in progress_payloads if "diarization_step_progress" in payload]
@@ -6996,7 +7018,7 @@ class AnalyzeApiTest(unittest.TestCase):
                     "actions": ["new action"],
                     "needs_check": ["new check"],
                 },
-            ), patch.object(main, "_summary_model_readiness", return_value={"ready": True, "status": "ready", "message": ""}), patch.object(
+            ), patch.object(main, "_summary_model_readiness", autospec=True, return_value=_ready_model()), patch.object(
                 main, "_refresh_transcript_and_summary_exports", return_value=main._result_outputs(job_id),
             ):
                 response = self.client.post(f"/api/outputs/{job_id}/generate-summary")
@@ -7044,11 +7066,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 )
 
             with (
-                patch.object(main, "_summary_model_readiness", return_value={
-                    "ready": False,
-                    "status": "skipped",
-                    "message": "요약 AI가 준비되지 않아 대화록만 생성했습니다.",
-                }),
+                patch.object(main, "_summary_model_readiness", autospec=True, return_value=_unavailable_model()),
                 patch("pipeline.summarize.summarize_meeting") as summarize_mock,
                 patch.object(main, "_refresh_summary_exports", return_value=main._result_outputs(job_id)),
             ):
@@ -7069,16 +7087,16 @@ class AnalyzeApiTest(unittest.TestCase):
         before = {
             "segments": segments,
             "display_segments": segments,
-            "summary": main._skipped_summary("회의 기록에서 별도로 정리해 주세요."),
+            "summary": main._skipped_summary(),
         }
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch.object(main, "_get_output_dir", return_value=tmp),
             patch.object(main, "load_config", return_value={"summary": {"model": "test-model"}}),
-            patch.object(main, "_summary_model_readiness", side_effect=[
-                {"ready": False, "reason": "runtime_preparing"},
-                {"ready": False, "reason": "model_missing"},
-                {"ready": True, "model": "test-model"},
+            patch.object(main, "_summary_model_readiness", autospec=True, side_effect=[
+                _unavailable_model("runtime_preparing"),
+                _unavailable_model(),
+                _ready_model("test-model"),
             ]),
             patch("pipeline.summarize.summarize_meeting", return_value={"overview": "예산 논의"}) as summarize,
             patch.object(main, "_refresh_transcript_and_summary_exports", return_value=main._result_outputs(job_id)),
@@ -7109,7 +7127,7 @@ class AnalyzeApiTest(unittest.TestCase):
     def test_interrupted_summary_failure_restores_previous_content_or_first_run(self) -> None:
         job_id = "interrupted_summary"
         segments = [{"speaker": "A", "text": "예산을 논의했다."}]
-        deferred = main._skipped_summary("회의 기록에서 별도로 정리해 주세요.")
+        deferred = main._skipped_summary()
         existing = {"overview": "예산 합의", "actions": ["금요일 공유"]}
         for summary, reason, expected in (
             (deferred, "runtime_preparing", "not_started"),
@@ -7125,7 +7143,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 tempfile.TemporaryDirectory() as tmp,
                 patch.object(main, "_get_output_dir", return_value=tmp),
                 patch.object(main, "load_config", return_value={}),
-                patch.object(main, "_summary_model_readiness", return_value={"ready": False, "reason": reason}),
+                patch.object(main, "_summary_model_readiness", autospec=True, return_value=_unavailable_model(reason)),
                 patch("pipeline.summarize.summarize_meeting") as generate,
             ):
                 before = copy.deepcopy(summary)
@@ -7169,7 +7187,7 @@ class AnalyzeApiTest(unittest.TestCase):
             with (
                 patch.object(main, "_get_output_dir", return_value=tmp),
                 patch.object(main, "load_config", return_value={}),
-                patch.object(main, "_summary_model_readiness", return_value={"ready": True, "model": "fixture"}),
+                patch.object(main, "_summary_model_readiness", autospec=True, return_value=_ready_model("fixture")),
                 patch("pipeline.summarize.summarize_meeting", side_effect=generate) as summarize,
                 patch.object(main, "_refresh_transcript_and_summary_exports", return_value=main._result_outputs(job_id)),
             ):
@@ -7212,11 +7230,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 )
 
             with (
-                patch.object(main, "_summary_model_readiness", return_value={
-                    "ready": False,
-                    "status": "skipped",
-                    "message": "요약 AI가 준비되지 않아 대화록만 생성했습니다.",
-                }),
+                patch.object(main, "_summary_model_readiness", autospec=True, return_value=_unavailable_model()),
                 patch("pipeline.summarize.summarize_meeting") as summarize_mock,
             ):
                 response = self.client.post(f"/api/outputs/{job_id}/generate-summary")
@@ -7256,7 +7270,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 )
 
             with (
-                patch.object(main, "_summary_model_readiness", return_value={"ready": True, "status": "ready", "message": ""}),
+                patch.object(main, "_summary_model_readiness", autospec=True, return_value=_ready_model()),
                 patch(
                     "pipeline.summarize.summarize_meeting",
                     return_value={
@@ -7380,7 +7394,7 @@ class AnalyzeApiTest(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as root, \
                 patch.object(main, "_get_output_dir", return_value=root), \
-                patch.object(main, "_summary_model_readiness", return_value={"ready": True}), \
+                patch.object(main, "_summary_model_readiness", autospec=True, return_value=_ready_model()), \
                 patch.object(main, "_refresh_transcript_and_summary_exports", return_value={}), \
                 patch("pipeline.summarize._generate_json_once", side_effect=AssertionError("unexpected model")):
             response = self.client.post(path + "/generate-report", json=payload)
@@ -7511,7 +7525,7 @@ class AnalyzeApiTest(unittest.TestCase):
             with (
                 patch("pipeline.summarize.summarize_meeting", side_effect=summarize_side_effect),
                 patch.object(main, "_refresh_summary_exports", return_value=main._result_outputs(job_id)),
-                patch.object(main, "_summary_model_readiness", return_value={"ready": True, "status": "ready", "message": ""}),
+                patch.object(main, "_summary_model_readiness", autospec=True, return_value=_ready_model()),
             ):
                 response = self.client.post(f"/api/outputs/{job_id}/generate-summary", json=payload)
 
@@ -7565,7 +7579,7 @@ class AnalyzeApiTest(unittest.TestCase):
 
             with (
                 patch("pipeline.summarize.summarize_meeting", side_effect=summarize_side_effect),
-                patch.object(main, "_summary_model_readiness", return_value={"ready": True, "status": "ready", "message": ""}),
+                patch.object(main, "_summary_model_readiness", autospec=True, return_value=_ready_model()),
             ):
                 response = self.client.post(f"/api/outputs/{job_id}/generate-summary")
 
@@ -7596,7 +7610,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 raise RuntimeError("model stopped")
 
             with (
-                patch.object(main, "_summary_model_readiness", return_value={"ready": True, "model": "test"}),
+                patch.object(main, "_summary_model_readiness", autospec=True, return_value=_ready_model("test")),
                 patch("pipeline.summarize.summarize_meeting", side_effect=edit_then_fail),
             ):
                 response = self.client.post(f"/api/outputs/{job_id}/generate-summary")
@@ -7625,7 +7639,7 @@ class AnalyzeApiTest(unittest.TestCase):
 
         with (
             patch("pipeline.summarize.summarize_meeting", side_effect=RuntimeError("boom")),
-            patch.object(main, "_summary_model_readiness", return_value={"ready": True, "status": "ready", "message": ""}),
+            patch.object(main, "_summary_model_readiness", autospec=True, return_value=_ready_model()),
         ):
             response = self.client.post(f"/api/outputs/{job_id}/generate-summary", json=payload)
 
@@ -7740,7 +7754,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 )
 
             with (
-                patch.object(main, "_summary_model_readiness", return_value={"ready": True, "status": "ready", "message": ""}),
+                patch.object(main, "_summary_model_readiness", autospec=True, return_value=_ready_model()),
                 patch(
                     "pipeline.summarize.generate_topic_section_for_title",
                     return_value={"topic": "예산", "summary": "예산 논의", "evidence": [], "actions": []},
@@ -7786,7 +7800,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 )
 
             with (
-                patch.object(main, "_summary_model_readiness", return_value={"ready": True, "status": "ready", "message": ""}),
+                patch.object(main, "_summary_model_readiness", autospec=True, return_value=_ready_model()),
                 patch("pipeline.summarize.generate_topic_section_for_title", return_value={}),
             ):
                 response = self.client.post(

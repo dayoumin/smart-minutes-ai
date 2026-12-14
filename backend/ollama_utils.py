@@ -337,23 +337,32 @@ def _owned_ollama_exited(process: subprocess.Popen) -> bool:
     return True
 
 
-def _wait_for_ollama_server(timeout_seconds: float) -> bool:
+def _wait_for_ollama_server(timeout_seconds: float, cancel_event: threading.Event | None = None) -> bool:
     global _EMBEDDED_OLLAMA_PROCESS, _EMBEDDED_OLLAMA_JOB
     global _EMBEDDED_OLLAMA_STARTED_AT, _EMBEDDED_OLLAMA_API_READY
     global _EMBEDDED_OLLAMA_START_ERROR
 
+    def cancelled() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
+
+    if cancelled():
+        return False
     if not using_embedded_ollama():
-        return _ollama_api_ready()
+        return _ollama_api_ready() and not cancelled()
 
     # Count the first probe and process creation in the same wait budget. A
     # probe already in progress can finish up to its two-second socket timeout
     # after this deadline; native process creation is synchronous as before.
     deadline = time.monotonic() + max(float(timeout_seconds), 1.0)
     with _EMBEDDED_OLLAMA_LOCK:
+        if cancelled():
+            return False
         if _ollama_api_ready():
             _record_ollama_ready(_EMBEDDED_OLLAMA_PROCESS)
-            return True
+            return not cancelled()
         _EMBEDDED_OLLAMA_API_READY = False
+        if cancelled():
+            return False
 
         if _EMBEDDED_OLLAMA_PROCESS is None or _EMBEDDED_OLLAMA_PROCESS.poll() is not None:
             stop_embedded_ollama_server()
@@ -375,11 +384,13 @@ def _wait_for_ollama_server(timeout_seconds: float) -> bool:
         process = _EMBEDDED_OLLAMA_PROCESS
 
     while time.monotonic() < deadline:
+        if cancelled():
+            return False
         if _owned_ollama_exited(process):
             return False
         if _ollama_api_ready():
             _record_ollama_ready(process)
-            return True
+            return not cancelled()
         if _owned_ollama_exited(process):
             return False
         remaining = deadline - time.monotonic()
@@ -394,9 +405,9 @@ def ensure_ollama_server_running(timeout_seconds: int = 15) -> bool:
     return _wait_for_ollama_server(timeout_seconds)
 
 
-def wait_for_ollama_preparation(timeout_seconds: float = 300) -> bool:
+def wait_for_ollama_preparation(timeout_seconds: float = 300, *, cancel_event: threading.Event | None = None) -> bool:
     """Wait for an explicit model action, reusing a live owned startup."""
-    return _wait_for_ollama_server(timeout_seconds)
+    return _wait_for_ollama_server(timeout_seconds, cancel_event)
 
 
 def stop_embedded_ollama_server(timeout_seconds: int = 5) -> None:

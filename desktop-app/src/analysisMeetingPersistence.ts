@@ -318,6 +318,24 @@ export const updateMeetingAnalysisStatus = async (
     }));
 };
 
+// The live writer and recovery must store the same content. Never persist progress copy.
+export const analysisContentForRecord = (data: AnalyzeResult) => ({
+    summary: data.partial ? '' : data.summary ?? '',
+    topics: data.topics || [],
+    topicSections: data.topicSections || data.topic_sections || [],
+    participantSummaries: data.participantSummaries || data.participant_summaries || [],
+    speakerContextSummaries: data.speakerContextSummaries || data.speaker_context_summaries || [],
+    generationStatus: data.generationStatus ?? data.generation_status ?? (data.partial ? {
+        summary: 'not_started',
+        topic_sections: 'not_started',
+        speaker_context_summaries: 'not_started',
+        meeting_report: 'not_started',
+    } satisfies MeetingGenerationStatus : {}),
+    actions: data.actions || [],
+    decisions: data.decisions || [],
+    needsCheck: data.needsCheck || data.needs_check || [],
+});
+
 export const meetingRecordFromSavedAnalysis = (
     data: AnalyzeResult,
     draft: AnalysisResumeDraft,
@@ -350,21 +368,13 @@ export const meetingRecordFromSavedAnalysis = (
         || draft.termGlossaries
         || [],
     sttHotwords: data.stt_hotwords,
-    summary: data.summary || '대화록을 저장했습니다.',
+    ...analysisContentForRecord(data),
     segments: data.segments || [],
     displaySegments: data.displaySegments || data.display_segments || [],
     speakerLabels: {},
     sourceFile: data.source_file || draft.sourceFilename,
     analysisStageElapsedMs: data.stage_elapsed_ms ?? undefined,
     jobId: data.job_id || draft.jobId,
-    topics: data.topics || [],
-    topicSections: data.topicSections || data.topic_sections || [],
-    participantSummaries: data.participantSummaries || data.participant_summaries || [],
-    speakerContextSummaries: data.speakerContextSummaries || data.speaker_context_summaries || [],
-    generationStatus: data.generationStatus || data.generation_status || {},
-    actions: data.actions || [],
-    decisions: data.decisions || [],
-    needsCheck: data.needsCheck || data.needs_check || [],
     analysisStatus: data.partial
         ? draft.status === 'failed'
             ? 'diarization_failed'

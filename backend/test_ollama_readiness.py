@@ -87,6 +87,36 @@ class OllamaReadinessTest(unittest.TestCase):
         self.assertEqual(self.clock.now, 20.0)
         self.assertEqual(ollama_utils.get_embedded_ollama_status()["state"], "ready")
 
+    def test_cancel_before_or_during_initial_probe_never_starts_server(self):
+        cancel = threading.Event()
+        cancel.set()
+        with patch.object(ollama_utils, "_ollama_api_ready") as probe:
+            self.assertFalse(ollama_utils.wait_for_ollama_preparation(cancel_event=cancel))
+            probe.assert_not_called()
+        for ready in (True, False):
+            cancel.clear()
+            def probe():
+                cancel.set()
+                return ready
+            with patch.object(ollama_utils, "_ollama_api_ready", side_effect=probe):
+                self.assertFalse(ollama_utils.wait_for_ollama_preparation(cancel_event=cancel))
+        self.launch.assert_not_called()
+
+    def test_preparation_can_be_cancelled_without_stopping_shared_runtime(self):
+        cancel = threading.Event()
+
+        def probe():
+            if self.clock.now >= 1:
+                cancel.set()
+            return False
+
+        with patch.object(ollama_utils, "_ollama_api_ready", side_effect=probe):
+            self.assertFalse(ollama_utils.wait_for_ollama_preparation(300, cancel_event=cancel))
+        self.assertTrue(cancel.is_set())
+        self.assertLessEqual(self.clock.now, 1.25)
+        self.assertEqual(self.launch.call_count, 1)
+        self.assertIsNone(self.process.poll())
+
     def test_early_owned_exit_returns_without_waiting_or_restarting(self):
         self.process.exit_at = 0.5
         with patch.object(ollama_utils, "_ollama_api_ready", return_value=False):

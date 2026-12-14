@@ -3588,8 +3588,12 @@ def _summary_model_readiness_from_status(config: dict, status: dict, ollama_conn
     }
 
 
+SUMMARY_PREPARATION_SECONDS = 300
+
+
 def _summary_model_readiness(
     config: dict, *, start_ollama: bool = True, preparation_timeout_seconds: float = 10,
+    cancel_event: threading.Event | None = None,
 ) -> dict:
     summary_config = config.get("summary", {})
     if not summary_config.get("enabled", True):
@@ -3628,11 +3632,13 @@ def _summary_model_readiness(
     elif not ollama_executable_available():
         reason = "runtime_missing"
     elif not (
-        wait_for_ollama_preparation(timeout_seconds=preparation_timeout_seconds)
+        wait_for_ollama_preparation(timeout_seconds=preparation_timeout_seconds, cancel_event=cancel_event)
         if start_ollama else probe_ollama_server(timeout_seconds=2)
     ):
         reason = "runtime_preparing" if is_embedded_ollama_running() else "server_unreachable"
     else:
+        if cancel_event is not None and cancel_event.is_set():
+            raise AnalysisCancelledError("분석이 취소되었습니다.")
         inventory = read_ollama_model_inventory(server_prepared=True)
         if not inventory.complete:
             reason = "runtime_preparing"
@@ -3658,16 +3664,16 @@ def _summary_model_readiness(
     }
 
 
-def _skipped_summary(message: str) -> dict:
+def _skipped_summary() -> dict:
     return {
         "title": "회의록",
-        "overview": message,
+        "overview": "",
         "topics": [],
         "topic_sections": [],
         "participant_summaries": [],
         "decisions": [],
         "actions": [],
-        "needs_check": [message],
+        "needs_check": [],
         "generation_status": {
             "summary": "skipped",
             "topic_sections": "skipped",
@@ -3678,7 +3684,7 @@ def _skipped_summary(message: str) -> dict:
 
 
 def _failed_summary(failure) -> dict:
-    summary = _skipped_summary(failure.user_message)
+    summary = _skipped_summary()
     summary["generation_status"]["summary"] = "failed"
     summary["generation_status"]["topic_sections"] = "not_started"
     summary["generation_status"]["speaker_context_summaries"] = "not_started"
@@ -4836,7 +4842,7 @@ async def generate_output_summary(job_id: str, payload: dict | None = Body(None)
         generation_error = None
         try:
             config = load_config()
-            readiness = await asyncio.to_thread(_summary_model_readiness, config, preparation_timeout_seconds=300)
+            readiness = await asyncio.to_thread(_summary_model_readiness, config, preparation_timeout_seconds=SUMMARY_PREPARATION_SECONDS)
             if not readiness["ready"]:
                 failure = failure_for_code(str(readiness.get("reason") or "model_missing"))
                 summary_data = _failed_summary(failure)
@@ -6905,33 +6911,32 @@ async def analyze_draft_statuses(payload: dict = Body(...)) -> dict:
     return {"drafts": drafts}
 
 
+def _analysis_content_for_ui(result_data: dict, *, partial: bool) -> dict:
+    """Shared by completion events, recovery and record import."""
+    summary = result_data.get("summary")
+    if not isinstance(summary, dict):
+        summary = {}
+    overview = summary.get("overview")
+    return {
+        "summary": overview if not partial and isinstance(overview, str) else "",
+        "generation_status": summary.get("generation_status", {}),
+        **{key: summary.get(key, []) for key in (
+            "topics", "topic_sections", "participant_summaries", "speaker_context_summaries",
+            "actions", "decisions", "needs_check",
+        )},
+    }
+
+
 def _analysis_saved_result_for_ui(job_id: str, result_data: dict, *, partial: bool, include_recovery_metadata: bool = False) -> dict:
     summary = result_data.get("summary", {})
     settings = result_data.get("settings", {})
     response = {
         "job_id": job_id,
         "source_file": result_data.get("source_file", ""),
-        "summary": (
-            "대화록을 저장했습니다. 참석자 구분을 진행하고 있습니다."
-            if partial
-            else format_summary_for_ui(
-                summary,
-                str(summary.get("title") or "회의록") if isinstance(summary, dict) else "회의록",
-                str(result_data.get("created_at") or ""),
-                "",
-            )
-        ),
+        **_analysis_content_for_ui(result_data, partial=partial),
         "segments": segments_for_ui(result_data.get("segments", [])),
         "display_segments": segments_for_ui(result_data.get("display_segments", [])),
         "stage_elapsed_ms": result_data.get("stage_elapsed_ms"),
-        "topics": summary.get("topics", []) if isinstance(summary, dict) else [],
-        "topic_sections": summary.get("topic_sections", []) if isinstance(summary, dict) else [],
-        "participant_summaries": summary.get("participant_summaries", []) if isinstance(summary, dict) else [],
-        "speaker_context_summaries": summary.get("speaker_context_summaries", []) if isinstance(summary, dict) else [],
-        "generation_status": summary.get("generation_status", {}) if isinstance(summary, dict) else {},
-        "actions": summary.get("actions", []) if isinstance(summary, dict) else [],
-        "decisions": summary.get("decisions", []) if isinstance(summary, dict) else [],
-        "needs_check": summary.get("needs_check", []) if isinstance(summary, dict) else [],
         "selected_report_template_id": result_data.get("selected_report_template_id", "standard-minutes"),
         "report_template": result_data.get("report_template", {}),
         "selected_context_template_id": result_data.get("selected_context_template_id", "general"),
@@ -7316,15 +7321,7 @@ async def stream_real_analysis(
                 },
                 "auto_saved_files": result.get("auto_saved_files", {}),
                 "auto_save_errors": result.get("auto_save_errors", {}),
-                "summary": format_summary_for_ui(result_data.get("summary", {}), title, date, participants),
-                "topics": result_data.get("summary", {}).get("topics", []),
-                "topic_sections": result_data.get("summary", {}).get("topic_sections", []),
-                "participant_summaries": result_data.get("summary", {}).get("participant_summaries", []),
-                "speaker_context_summaries": result_data.get("summary", {}).get("speaker_context_summaries", []),
-                "generation_status": result_data.get("summary", {}).get("generation_status", {}),
-                "actions": result_data.get("summary", {}).get("actions", []),
-                "decisions": result_data.get("summary", {}).get("decisions", []),
-                "needs_check": result_data.get("summary", {}).get("needs_check", []),
+                **_analysis_content_for_ui(result_data, partial=False),
                 "selected_report_template_id": result_data.get("selected_report_template_id", selected_report_template_id),
                 "report_template": result_data.get("report_template", report_template or {}),
                 "selected_context_template_id": result_data.get("selected_context_template_id", selected_context_template_id),
@@ -7508,12 +7505,6 @@ def segments_for_ui(segments: list[dict]) -> list[dict]:
         for segment in segments or []
     ]
 
-
-def format_summary_for_ui(summary: dict, title: str, date: str, participants: str) -> str:
-    overview = summary.get("overview") if isinstance(summary, dict) else None
-    if overview:
-        return overview
-    return f"{title} 회의({date}, {participants}) 분석이 완료되었습니다."
 
 def normalize_stt_config(config: dict) -> dict:
     """Backward-compatible wrapper for older tests and imports."""
@@ -8148,7 +8139,7 @@ def process_audio_pipeline(
         "display_segments": partial_display_segments,
         "summary": {
             "title": (meeting_context or {}).get("title") or "회의록",
-            "overview": "음성 인식까지 완료된 임시 저장본입니다.",
+            "overview": "",
             "topics": [],
             "topic_sections": [],
             "participant_summaries": [],
@@ -8180,9 +8171,7 @@ def process_audio_pipeline(
 
     if not segments:
         print("[STT] No transcript segments were returned; skipping diarization and summary.")
-        summary_data = {
-            "overview": "음성 인식 결과가 없어 회의 요약을 만들지 못했습니다.",
-        }
+        summary_data = _skipped_summary()
     else:
         summary_data = {}
     
@@ -8315,20 +8304,28 @@ def process_audio_pipeline(
         if not _should_generate_summary_during_analysis(config):
             message = "대화록 생성이 완료되었습니다. 정리는 회의 기록에서 별도로 실행해 주세요."
             _report_progress(message, 85)
-            summary_data = _skipped_summary(message)
+            summary_data = _skipped_summary()
         else:
-            readiness = _summary_model_readiness(config)
+            _report_progress("요약 프로그램을 준비하고 있습니다.", 85)
+            readiness = _summary_model_readiness(
+                config, preparation_timeout_seconds=SUMMARY_PREPARATION_SECONDS, cancel_event=cancel_event,
+            )
+            _raise_if_cancelled()
             if not readiness["ready"]:
                 _report_progress(readiness["message"], 85)
-                summary_data = _skipped_summary(readiness["message"])
+                summary_data = _skipped_summary()
+                _set_generation_error(summary_data, readiness.get("reason") or "model_missing", "summary")
             else:
                 _report_progress("Summarizing with Local LLM...", 85)
-                llm_model = _resolve_summary_model(config)
-                summary_data = summarize_meeting(
-                    segments,
-                    model_name_or_path=llm_model,
-                    meeting_context=meeting_context or {},
-                )
+                llm_model = readiness["model"]
+                with prepared_ollama_runtime(llm_model if readiness.get("runtime_prepared") else ""):
+                    summary_data = summarize_meeting(
+                        segments,
+                        model_name_or_path=llm_model,
+                        meeting_context=meeting_context or {},
+                    )
+                if _summary_status(summary_data) == "failed":
+                    summary_data = _failed_summary(_summary_failure_from_result(summary_data))
         _raise_if_cancelled()
     if summary_data:
         _ensure_generation_status(summary_data)

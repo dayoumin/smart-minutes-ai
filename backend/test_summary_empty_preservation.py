@@ -41,7 +41,9 @@ class SummaryEmptyPreservationTest(unittest.TestCase):
             result_path.write_text(json.dumps(previous, ensure_ascii=False), encoding="utf-8")
             with patch.object(main, "_get_output_dir", return_value=tmp), \
                     patch.object(main, "load_config", return_value={"summary": {"model": "test-model"}}), \
-                    patch.object(main, "_summary_model_readiness", return_value={"ready": True, "model": "test-model"}), \
+                    patch.object(main, "_summary_model_readiness", autospec=True, return_value={
+                        "ready": True, "status": "ready", "message": "", "model": "test-model", "runtime_prepared": True,
+                    }), \
                     patch("pipeline.summarize.generate_ollama_text", return_value="{}") as generate, \
                     patch.object(main, "_refresh_transcript_and_summary_exports") as exports:
                 response = TestClient(main.app).post(f"/api/outputs/{job_id}/generate-summary")

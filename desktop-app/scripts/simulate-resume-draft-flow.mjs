@@ -1386,9 +1386,10 @@ const runActiveDraftBackendSyncScenario = async (browser, fixtureUpload) => {
   for (const hasExactRecord of [false, true]) {
     await checkActiveDraftRecovery(browser, fixtureUpload, hasExactRecord);
   }
+  await checkActiveDraftRecovery(browser, fixtureUpload, false, '');
 };
 
-const checkActiveDraftRecovery = async (browser, fixtureUpload, hasExactRecord) => {
+const checkActiveDraftRecovery = async (browser, fixtureUpload, hasExactRecord, summary = '복구된 회의록') => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 960 } });
   const page = await context.newPage();
   let recoveryEnabled = false;
@@ -1437,7 +1438,8 @@ const checkActiveDraftRecovery = async (browser, fixtureUpload, hasExactRecord) 
       job_id: 'active-draft-job-001',
       source_file: 'active-draft-job-001-upload.mp4',
       partial: false,
-      summary: '복구된 회의록',
+      summary,
+      generation_status: { summary: summary ? 'completed' : 'skipped' },
       segments: [{ start: '00:00', end: '00:02', speaker: 'SPEAKER_00', text: '복구된 대화록입니다.' }],
       display_segments: [{ start: '00:00', end: '00:02', speaker: 'SPEAKER_00', text: '복구된 대화록입니다.' }],
       diarization_applied: true,
@@ -1549,7 +1551,8 @@ const checkActiveDraftRecovery = async (browser, fixtureUpload, hasExactRecord) 
       assert.ok(owner);
       assert.equal(owner.jobId, 'active-draft-job-001');
       assert.equal(owner.analysisStatus, 'completed');
-      assert.equal(owner.summary, '복구된 회의록');
+      assert.equal(owner.summary, summary);
+      assert.equal(owner.generationStatus.summary, summary ? 'completed' : 'skipped');
       assert.equal(owner.segments[0].text, '복구된 대화록입니다.');
       if (hasExactRecord) {
         assert.equal(owner.title, '중복된 이전 제목');

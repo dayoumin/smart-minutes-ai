@@ -34,7 +34,9 @@ GENERATION_ERROR_MESSAGES = {
     "model_too_large": "이 PC의 메모리가 부족해 요약 모델을 실행하지 못했습니다. 다른 프로그램을 닫거나 설정에서 더 가벼운 모델(권장 모델)로 바꾼 뒤 다시 시도해 주세요. 기존 대화록과 정리 결과는 보존되었습니다.",
     "request_timeout": "정리 시간이 초과되었습니다. 기존 대화록과 정리 결과는 보존되었습니다. 잠시 후 다시 시도해 주세요.",
     "model_too_slow": "요약 모델이 GPU 메모리에 다 들어가지 않아 느리게 실행되었고 시간이 초과되었습니다. 다른 프로그램을 닫거나 설정에서 더 가벼운 모델(권장 모델)로 바꾼 뒤 다시 시도해 주세요. 기존 대화록과 정리 결과는 보존되었습니다.",
-    "invalid_model_response": "정리 결과 형식을 확인하지 못했습니다. 기존 결과는 보존되었습니다. 다시 시도해 주세요.",
+    "invalid_model_response": "정리 결과의 형식을 읽을 수 없습니다. 설정에서 다른 요약 모델을 선택해 주세요.",
+    "summary_content_empty": "전체 요약에 담을 내용이 나오지 않았습니다. 대화록에 주요 발언이 기록됐는지 확인해 주세요.",
+    "summary_content_conflict": "전체 요약이 대화록과 맞지 않아 저장하지 않았습니다. 대화록의 일정과 수치를 확인해 주세요.",
     "generation_cancelled": "정리를 취소했습니다. 기존 결과는 보존되었습니다.",
     "generation_disabled": "정리 기능이 꺼져 있습니다. 설정에서 정리 기능을 켠 뒤 다시 시도해 주세요.",
     "generation_internal_error": "정리 중 내부 오류가 발생했습니다. 기존 대화록과 정리 결과는 보존되었습니다. 다시 시도해 주세요.",
@@ -64,6 +66,8 @@ class GenerationFailure(RuntimeError):
             "request_timeout": 504,
             "model_too_slow": 504,
             "invalid_model_response": 502,
+            "summary_content_empty": 502,
+            "summary_content_conflict": 502,
             "generation_cancelled": 409,
             "generation_disabled": 409,
             "generation_internal_error": 500,
@@ -82,13 +86,15 @@ class GenerationFailure(RuntimeError):
 
 
 def failure_for_code(code: str) -> GenerationFailure:
+    if code in {"summary_content_empty", "summary_content_conflict"}:
+        return GenerationFailure(code, False, "review_transcript")
     if code == "runtime_missing":
         return GenerationFailure(code, False, "open_settings")
-    if code in {"model_missing", "model_too_large", "model_too_slow"}:
+    if code in {"model_missing", "model_too_large", "model_too_slow", "invalid_model_response"}:
         return GenerationFailure(code, False, "open_settings")
     if code in {"generation_disabled", "summary_model_not_local", "summary_runtime_not_local"}:
         return GenerationFailure(code, False, "open_settings")
-    if code in {"server_unreachable", "runtime_preparing", "request_timeout", "invalid_model_response"}:
+    if code in {"server_unreachable", "runtime_preparing", "request_timeout"}:
         return GenerationFailure(code, True, "retry")
     if code == "generation_cancelled":
         return GenerationFailure(code, True, "retry")

@@ -128,6 +128,7 @@ export interface MeetingRecord {
     participantSummaries?: MeetingParticipantSummary[];
     speakerContextSummaries?: MeetingSpeakerContextSummary[];
     generationStatus?: MeetingGenerationStatus;
+    generationIssues?: Partial<Record<'summary' | 'topicSections' | 'speakerContextSummaries' | 'meetingReport', string>>;
     actions?: string[];
     decisions?: string[];
     needsCheck?: string[];

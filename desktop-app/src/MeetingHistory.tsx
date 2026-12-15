@@ -14,6 +14,11 @@ import { useMeetingModelStatus } from './useMeetingModelStatus';
 import { useDiarizationSourceAvailability } from './useDiarizationSourceAvailability';
 import {
     parseApiErrorBody,
+    generationGuidance,
+    generationHint,
+    isGenerationBusy,
+    isSetupIssue,
+    generationIssueCode,
     readApiErrorInfo as getGenerationErrorInfo,
     readApiErrorMessage as getGenerationErrorMessage,
     toUserFacingError,
@@ -103,7 +108,8 @@ class GenerationResponseError extends Error {
 }
 const readGenerationResponseError = async (response: Response, fallback: string): Promise<GenerationResponseError> => {
     const info = await getGenerationErrorInfo(response, fallback);
-    return new GenerationResponseError(info.message, info.code ?? info.detail);
+    const code = isGenerationBusy(info.code ?? info.detail) ? 'generation_busy' : info.code ?? info.detail;
+    return new GenerationResponseError(info.message, code);
 };
 const isGenerationPreparation = (error: unknown): boolean => error instanceof GenerationResponseError && error.code === 'runtime_preparing';
 const ORGANIZE_PREPARATION_NOTE = '요약 프로그램이 아직 준비되지 않았습니다. 잠시 후 정리를 다시 눌러 주세요.';
@@ -141,7 +147,14 @@ const sourceFileDescription = (meeting: MeetingRecord): string => {
 };
 // After a refused generation request whose reason we cannot name. A known model or summary-program cause has its
 // own sentence and 모델 준비, so this one does not guess at models.
-const ORGANIZE_RETRY_STEP = '잠시 뒤 다시 정리해 주세요.';
+const generationFallback = {
+    summary: '전체 요약을 만들지 못했습니다. 대화록을 확인하거나 주제별·참석자별 정리를 이용해 보세요.',
+    topics: '주제별 정리를 만들지 못했습니다. 대화록에 논의한 안건이 기록됐는지 확인해 주세요.',
+    speakers: '참석자별 정리를 만들지 못했습니다. 대화록에서 참석자 구분과 발언을 확인해 주세요.',
+    report: '보고서를 만들지 못했습니다. 전체 요약과 선택한 보고 양식을 확인해 주세요.',
+};
+const failedIssue = (error: unknown) => error instanceof GenerationResponseError
+    ? generationIssueCode(error.code) : undefined;
 
 
 interface TopicGenerationRequestIntent {
@@ -427,10 +440,11 @@ const OrganizeRunButton = ({
 type DetailErrorPlace = 'meeting' | 'script' | 'summary' | 'summarySave' | 'report';
 
 interface DetailError {
+    view?: OrganizeView;
     place: DetailErrorPlace;
     message: string;
     /** warning: a retryable preparation wait, or saved work with an incomplete follow-up. */
-    reason?: 'runtime_preparing';
+    reason?: string;
     tone: 'error' | 'warning';
 }
 
@@ -1067,17 +1081,20 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     }, []);
 
     const detailTabRef = useRef<MeetingDetailTab>('script');
+    const organizeTabRef = useRef(organizeTab);
     useEffect(() => {
         detailTabRef.current = detailTab;
-    }, [detailTab]);
+        organizeTabRef.current = organizeTab;
+    }, [detailTab, organizeTab]);
     const showDetailError = React.useCallback((place: DetailErrorPlace, message: string, tone: DetailError['tone'] = 'error', reason?: DetailError['reason']) => {
-        setDetailError(message ? { place, message, tone, reason } : null);
+        setDetailError(message ? { place, message, tone, reason, view: place === 'summary' ? organizeTab : undefined } : null);
         // A long generation can finish while another tab is open; its line is out of sight, so say it once in a toast.
         const owningTab = place === 'summarySave' ? 'summary' : place;
-        if (message && owningTab !== 'meeting' && detailTabRef.current !== owningTab) {
+        const hiddenView = place === 'summary' && organizeTabRef.current !== organizeTab;
+        if (message && owningTab !== 'meeting' && (detailTabRef.current !== owningTab || hiddenView)) {
             showOperationToast(message, tone === 'error' ? 'error' : 'warning', { echo: true });
         }
-    }, [showOperationToast]);
+    }, [showOperationToast, organizeTab]);
     const clearDetailError = React.useCallback(() => setDetailError(null), []);
     // "…하지 못했습니다." plus the cause's next step; raw fetch errors, English and JSON never reach the screen.
     const describeFailure = (error: unknown, failed: string): string => (
@@ -1229,7 +1246,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     }, [detailOpenRequest, selectedMeeting?.id, surfaceHidden]);
 
     const clearSummaryStartupError = React.useCallback(() => {
-        setDetailError(current => current?.reason === 'runtime_preparing' ? null : current);
+        setDetailError(current => isSetupIssue(current?.reason) ? null : current);
     }, []);
     const { diarizationModelInstalled, diarizationRecheck, initialModelStatusPending, recheckDiarizationModel,
         summaryModelReady, summaryModelReason, summaryModelMessage, summaryRuntimeCanAutoStart } = useMeetingModelStatus(
@@ -1845,6 +1862,21 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         });
     };
 
+    // A competing request never began. Undo only our optimistic spinner, without writing a failure.
+    const restoreBusyGeneration = (error: unknown, meeting: MeetingRecord, kind: Exclude<GenerationKind, 'diarization'>) => {
+        if (!(error instanceof GenerationResponseError) || error.code !== 'generation_busy') return false;
+        setSelectedMeeting(current => {
+            if (current?.id !== meeting.id || current.generationStatus?.[kind] !== 'generating') return current;
+            return { ...current, generationStatus: {
+                ...current.generationStatus, [kind]: normalizeGenerationStatus(meeting.generationStatus)[kind],
+            } };
+        });
+        if (currentSelectedMeetingIdRef.current === meeting.id) {
+            showDetailError(kind === 'meetingReport' ? 'report' : 'summary', error.message, 'warning', error.code);
+        }
+        return true;
+    };
+
     const handleSaveEdit = async () => {
         if (!selectedMeeting) return;
         const targetMeetingId = selectedMeeting.id;
@@ -2090,7 +2122,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             startGenerationClock(targetMeeting.id, 'summary', hadCompletedSummaryBeforeRequest);
             setLocalGenerationStatus(targetMeeting.id, 'summary', 'generating');
             const response = await requestMeetingOutputMutation(targetMeeting.id, targetJobId, 'generate-summary', targetMeeting);
-            if (!response.ok) throw await readGenerationResponseError(response, `${summaryFailedMessage} ${ORGANIZE_RETRY_STEP}`);
+            if (!response.ok) throw await readGenerationResponseError(response, generationFallback.summary);
 
             const data = await response.json() as GenerateSummaryResponse;
             let inputChangedBeforeSave = false;
@@ -2139,11 +2171,13 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 showDetailError('summary', data.export_error, 'warning');
             }
         } catch (error) {
+            if (restoreBusyGeneration(error, targetMeeting, 'summary')) return;
             const preparationPending = isGenerationPreparation(error);
             const nextState = isGenerationInputChanged(error)
                 ? 'not_started'
                 : hadCompletedSummaryBeforeRequest ? 'completed' : preparationPending ? 'not_started' : 'failed';
             await updateSelectedMeeting(currentMeeting => ({
+                generationIssues: { ...currentMeeting.generationIssues, summary: failedIssue(error) },
                 generationStatus: normalizeGenerationStatus(currentMeeting.generationStatus, { summary: nextState }),
             }), targetMeeting.id);
             if (currentSelectedMeetingIdRef.current === targetMeeting.id) {
@@ -2152,7 +2186,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     'summary',
                     preparationPending ? ORGANIZE_PREPARATION_NOTE : describeFailure(error, summaryFailedMessage),
                     preparationPending ? 'warning' : 'error',
-                    preparationPending ? 'runtime_preparing' : undefined,
+                    error instanceof GenerationResponseError ? error.code : undefined,
                 );
             }
         } finally {
@@ -2304,9 +2338,11 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         && detailError.message.includes('설정에서') && /모델|요약 프로그램/.test(detailError.message)
         && !((place === 'summary' || place === 'report') && summaryModelUnavailable),
     );
-    const placedDetailError = (place: DetailErrorPlace): DetailStatus | null => (
-        detailError?.place === place ? { tone: detailError.tone, text: detailError.message } : null
-    );
+    const placedDetailError = (place: DetailErrorPlace): DetailStatus | null => {
+        if (detailError?.place !== place || (detailError.view && detailError.view !== organizeTab)) return null;
+        return detailError.reason ? generationHint(detailError.reason, detailError.message)
+            : { tone: detailError.tone, text: detailError.message };
+    };
     const renderModelSetupAction = (place: DetailErrorPlace) => (detailErrorNeedsModelSetup(place) ? (
         <Button variant="outline" className="ml-2 h-6 px-2 text-xs" onClick={onOpenSettings}>
             <Settings size={14} aria-hidden="true" /> 모델 설정
@@ -2378,7 +2414,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             startGenerationClock(targetMeeting.id, 'topicSections');
             setLocalGenerationStatus(targetMeeting.id, 'topicSections', 'generating');
             const response = await requestMeetingOutputMutation(targetMeeting.id, targetJobId, 'generate-topic-sections', targetMeeting);
-            if (!response.ok) throw await readGenerationResponseError(response, `주제별 정리를 만들지 못했습니다. ${ORGANIZE_RETRY_STEP}`);
+            if (!response.ok) throw await readGenerationResponseError(response, generationFallback.topics);
 
             const data = await response.json() as GenerateTopicSectionsResponse;
             let inputChangedBeforeSave = false;
@@ -2417,11 +2453,13 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 showDetailError('summary', data.export_error, 'warning');
             }
         } catch (error) {
+            if (restoreBusyGeneration(error, targetMeeting, 'topicSections')) return;
             const preparationPending = isGenerationPreparation(error);
             const nextState = isGenerationInputChanged(error)
                 ? 'not_started'
                 : hadCompletedTopicSectionsBeforeRequest ? 'completed' : preparationPending ? 'not_started' : 'failed';
             await updateSelectedMeeting(currentMeeting => ({
+                generationIssues: { ...currentMeeting.generationIssues, topicSections: failedIssue(error) },
                 generationStatus: normalizeGenerationStatus(currentMeeting.generationStatus, { topicSections: nextState }),
             }), targetMeeting.id);
             if (currentSelectedMeetingIdRef.current === targetMeeting.id) {
@@ -2430,7 +2468,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     'summary',
                     preparationPending ? ORGANIZE_PREPARATION_NOTE : describeFailure(error, '주제별 정리를 만들지 못했습니다.'),
                     preparationPending ? 'warning' : 'error',
-                    preparationPending ? 'runtime_preparing' : undefined,
+                    error instanceof GenerationResponseError ? error.code : undefined,
                 );
             }
         } finally {
@@ -2471,7 +2509,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 ...targetMeeting,
                 topicTitle,
             });
-            if (!response.ok) throw await readGenerationResponseError(response, `추가 주제 정리를 만들지 못했습니다. ${ORGANIZE_RETRY_STEP}`);
+            if (!response.ok) throw await readGenerationResponseError(response, '추가 주제를 정리하지 못했습니다. 대화록에 나온 표현으로 주제를 입력해 보세요.');
 
             const data = await response.json() as GenerateTopicSectionsResponse;
             let inputChangedBeforeSave = false;
@@ -2510,9 +2548,11 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 showDetailError('summary', data.export_error, 'warning');
             }
         } catch (error) {
+            if (restoreBusyGeneration(error, targetMeeting, 'topicSections')) return;
             const preparationPending = isGenerationPreparation(error);
             const nextState = isGenerationInputChanged(error) ? 'not_started' : preparationPending ? 'not_started' : 'failed';
             await updateSelectedMeeting(currentMeeting => ({
+                generationIssues: { ...currentMeeting.generationIssues, topicSections: failedIssue(error) },
                 generationStatus: normalizeGenerationStatus(currentMeeting.generationStatus, {
                     topicSections: hadCompletedTopicSectionsBeforeRequest ? 'completed' : nextState,
                 }),
@@ -2523,7 +2563,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     'summary',
                     preparationPending ? ORGANIZE_PREPARATION_NOTE : describeFailure(error, '추가 주제 정리를 만들지 못했습니다.'),
                     preparationPending ? 'warning' : 'error',
-                    preparationPending ? 'runtime_preparing' : undefined,
+                    error instanceof GenerationResponseError ? error.code : undefined,
                 );
             }
         } finally {
@@ -2553,7 +2593,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             startGenerationClock(targetMeeting.id, 'speakerContextSummaries');
             setLocalGenerationStatus(targetMeeting.id, 'speakerContextSummaries', 'generating');
             const response = await requestMeetingOutputMutation(targetMeeting.id, targetJobId, 'generate-speaker-context', targetMeeting);
-            if (!response.ok) throw await readGenerationResponseError(response, `참석자별 정리를 만들지 못했습니다. ${ORGANIZE_RETRY_STEP}`);
+            if (!response.ok) throw await readGenerationResponseError(response, generationFallback.speakers);
 
             const data = await response.json() as GenerateSpeakerContextResponse;
             let inputChangedBeforeSave = false;
@@ -2589,11 +2629,13 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 showDetailError('summary', data.export_error, 'warning');
             }
         } catch (error) {
+            if (restoreBusyGeneration(error, targetMeeting, 'speakerContextSummaries')) return;
             const preparationPending = isGenerationPreparation(error);
             const nextState = isGenerationInputChanged(error)
                 ? 'not_started'
                 : hadCompletedSpeakerContextBeforeRequest ? 'completed' : preparationPending ? 'not_started' : 'failed';
             await updateSelectedMeeting(currentMeeting => ({
+                generationIssues: { ...currentMeeting.generationIssues, speakerContextSummaries: failedIssue(error) },
                 generationStatus: normalizeGenerationStatus(currentMeeting.generationStatus, { speakerContextSummaries: nextState }),
             }), targetMeeting.id);
             if (currentSelectedMeetingIdRef.current === targetMeeting.id) {
@@ -2602,7 +2644,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     'summary',
                     preparationPending ? ORGANIZE_PREPARATION_NOTE : describeFailure(error, '참석자별 정리를 만들지 못했습니다.'),
                     preparationPending ? 'warning' : 'error',
-                    preparationPending ? 'runtime_preparing' : undefined,
+                    error instanceof GenerationResponseError ? error.code : undefined,
                 );
             }
         } finally {
@@ -2631,7 +2673,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             startGenerationClock(targetMeeting.id, 'meetingReport');
             setLocalGenerationStatus(targetMeeting.id, 'meetingReport', 'generating');
             const response = await requestMeetingOutputMutation(targetMeeting.id, targetJobId, 'generate-report', targetMeeting);
-            if (!response.ok) throw await readGenerationResponseError(response, '보고서를 만들지 못했습니다. 잠시 뒤 다시 생성해 주세요.');
+            if (!response.ok) throw await readGenerationResponseError(response, generationFallback.report);
 
             const data = await response.json() as GenerateReportResponse;
             let inputChangedBeforeSave = false;
@@ -2663,11 +2705,13 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 showDetailError('report', data.export_error, 'warning');
             }
         } catch (error) {
+            if (restoreBusyGeneration(error, targetMeeting, 'meetingReport')) return;
             const preparationPending = isGenerationPreparation(error);
             const nextState = isGenerationInputChanged(error)
                 ? 'not_started'
                 : hadCompletedMeetingReportBeforeRequest ? 'completed' : preparationPending ? 'not_started' : 'failed';
             await updateSelectedMeeting(currentMeeting => ({
+                generationIssues: { ...currentMeeting.generationIssues, meetingReport: failedIssue(error) },
                 generationStatus: normalizeGenerationStatus(currentMeeting.generationStatus, { meetingReport: nextState }),
             }), targetMeeting.id);
             if (currentSelectedMeetingIdRef.current === targetMeeting.id) {
@@ -2676,7 +2720,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     'report',
                     preparationPending ? REPORT_PREPARATION_NOTE : describeFailure(error, '보고서를 만들지 못했습니다.'),
                     preparationPending ? 'warning' : 'error',
-                    preparationPending ? 'runtime_preparing' : undefined,
+                    error instanceof GenerationResponseError ? error.code : undefined,
                 );
             }
         } finally {
@@ -3177,6 +3221,23 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             : null
     );
 
+    const savedHint = (code: string | undefined, fallback: string): DetailStatus =>
+        generationHint(code, generationGuidance(code, fallback), summaryModelReady === true);
+    const guidanceAction = (status: DetailStatus | null, block: GenerationBlock | null, place: 'summary' | 'report') => {
+        if (status?.action === 'transcript' && hasTranscriptData) {
+            return <Button variant="outline" className="h-7 px-2 text-xs" onClick={() => {
+                setDetailTab('script');
+                window.requestAnimationFrame(() => document.getElementById('meeting-detail-tab-script')?.focus());
+            }}>대화록 보기</Button>;
+        }
+        if (status?.action === 'settings' && onOpenSettings && !summaryModelUnavailable) {
+            return <Button variant="outline" className="h-7 px-2 text-xs" onClick={onOpenSettings}>
+                <Settings size={14} aria-hidden="true" /> 모델 설정
+            </Button>;
+        }
+        if (status?.action === 'summary') return nextStepAction({ message: status.text, nextStep: 'summary' });
+        return placedDetailError(place) ? renderModelSetupAction(place) : nextStepAction(block);
+    };
     // Highest-priority report state for the single status line above the report body.
     const reportStatus: DetailStatus | null = meetingReportIsGenerating
         ? {
@@ -3190,7 +3251,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             ?? (reportActionBlockedMessage
                 ? { tone: 'warning', text: reportActionBlockedMessage }
                 : meetingReportGenerationFailed
-                    ? { tone: 'error', text: '보고서를 만들지 못했습니다. 잠시 뒤 다시 생성해 주세요.' }
+                    ? savedHint(selectedMeeting?.generationIssues?.meetingReport, generationFallback.report)
                     : null);
 
     // The 기록 정리 tab's one reserved line: work in progress (with elapsed time) first, then the last failure.
@@ -3215,12 +3276,12 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             ?? (organizeBlock ? { tone: 'warning', text: openModelSetup
                 ? modelSetupHint(organizeLabel) : organizeBlock.message } : null)
             // After the moment has passed (another action, another meeting), a failed run still says so.
-            ?? (summaryGenerationStatus === 'failed'
-                ? { tone: 'error', text: '전체 요약을 만들지 못했습니다. 잠시 뒤 다시 정리해 주세요.' }
-                : topicGenerationStatus === 'failed'
-                    ? { tone: 'error', text: '주제별 정리를 만들지 못했습니다. 잠시 뒤 다시 정리해 주세요.' }
-                    : speakerGenerationStatus === 'failed'
-                        ? { tone: 'error', text: '참석자별 정리를 만들지 못했습니다. 잠시 뒤 다시 정리해 주세요.' }
+            ?? (organizeTab === 'summary' && summaryGenerationStatus === 'failed'
+                ? savedHint(selectedMeeting?.generationIssues?.summary, generationFallback.summary)
+                : organizeTab === 'topics' && topicGenerationStatus === 'failed'
+                    ? savedHint(selectedMeeting?.generationIssues?.topicSections, generationFallback.topics)
+                    : organizeTab === 'speakers' && speakerGenerationStatus === 'failed'
+                        ? savedHint(selectedMeeting?.generationIssues?.speakerContextSummaries, generationFallback.speakers)
                         : null);
 
     const renderRunIcon = (
@@ -3857,8 +3918,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                     meeting={selectedMeeting} detailLocked={detailLocked} organizeTab={organizeTab} setOrganizeTab={setOrganizeTab}
                                     results={organizeResults} summaryOutdated={summaryOutdated} topicSectionsOutdated={topicSectionsOutdated}
                                     speakerContextOutdated={speakerContextOutdated} hasGeneratedSummary={hasDisplayableSummary}
-                                    summaryModelUnavailable={availability.summary?.nextStep === 'settings'}
-                                    isFiltering={isFiltering} topicsBlocked={!!availability.topics} speakersBlocked={!!availability.speakers}
+                                    hideEmptyNote={!!organizeStatus && !organizeGeneratingKind}
+                                    isFiltering={isFiltering}
                                     surfaceHidden={surfaceHidden} renderSearchText={renderSearchText} openSpeakerLabelEditor={openSpeakerLabelEditor}
                                     settings={{
                                         activeContextTemplate, contextTemplates, shouldShowContextPreview, organizeSettingsOpen,
@@ -3872,7 +3933,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                     speakers={{ selectedSpeakerSummaryKey, setSelectedSpeakerSummaryKey, collapsedSpeakerSummaryKeys, setCollapsedSpeakerSummaryKeys }}
                                     status={<>
                                         <DetailStatusLine status={organizeStatus} action={organizeGeneratingKind ? undefined
-                                            : placedDetailError('summary') ? renderModelSetupAction('summary') : nextStepAction(organizeBlock)} />
+                                            : guidanceAction(organizeStatus, organizeBlock, 'summary')} />
                                         <DetailStatusLine status={placedDetailError('summarySave')} reserve={false} />
                                     </>}
                                     searchButton={searchButton}
@@ -3964,7 +4025,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                     renderSearchText={renderSearchText}
                                     status={(
                                         <DetailStatusLine status={reportStatus} action={meetingReportIsGenerating ? undefined
-                                            : placedDetailError('report') ? renderModelSetupAction('report') : nextStepAction(availability.report)} />
+                                            : guidanceAction(reportStatus, availability.report, 'report')} />
                                     )}
                                     actions={<>
                                         {searchButton}

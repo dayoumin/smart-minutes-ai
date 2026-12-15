@@ -700,7 +700,7 @@ class RevisitingTopicsTest(unittest.TestCase):
     def test_direct_summary_rejects_unmentioned_amount(self):
         with patch("pipeline.summarize.generate_ollama_text", return_value=json.dumps({"decisions": ["인쇄비 900만원"]})):
             result = summarize_meeting([{"text": "최종 인쇄비는 300만 원으로 확정합니다."}], "test")
-        self.assertEqual(result.get("generation_error_detail"), "invalid_model_response")
+        self.assertEqual(result.get("generation_error_detail"), "summary_content_conflict")
 
 
 class ScheduleGroundingTest(unittest.TestCase):
@@ -763,7 +763,7 @@ class ScheduleGroundingTest(unittest.TestCase):
                 with patch("pipeline.summarize.generate_ollama_text", return_value=json.dumps(payload)) as generate:
                     summary = summarize_meeting(self.segments, "local-test")
                 self.assertEqual(generate.call_count, 2)
-                self.assertEqual(summary["generation_error_detail"], "invalid_model_response")
+                self.assertEqual(summary["generation_error_detail"], "summary_content_conflict")
 
     def test_summary_keeps_the_confirmed_time_after_a_rejected_proposal(self):
         segments = [

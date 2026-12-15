@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CircleHelp } from 'lucide-react';
+import { CircleHelp, Info, CircleAlert } from 'lucide-react';
 import { formatAnalysisDuration } from './analysisTimeEstimate';
 
 interface InlineStateNoteProps {
@@ -28,6 +28,7 @@ export const DetailHelpButton = ({ title, ariaLabel }: DetailHelpButtonProps) =>
 );
 
 export interface DetailStatus {
+    action?: 'settings' | 'transcript' | 'summary';
     tone: 'neutral' | 'warning' | 'error';
     text: string;
     /** Start time of the work in progress; the elapsed time is shown but not announced. */
@@ -52,12 +53,14 @@ export const DetailStatusLine = ({ status, action, reserve = true }: { status: D
     const insertedRole = status?.tone === 'error' ? 'alert' : 'status';
     return (
         <div
-            className={`detail-report-status detail-report-status-${status?.tone ?? 'neutral'}`}
+            className={`detail-report-status detail-report-status-${status?.tone ?? 'neutral'}${reserve && status && status.startedAt === undefined ? ' detail-guidance' : ''}`}
             role={reserve ? undefined : insertedRole}
             aria-live={reserve ? 'polite' : undefined}
         >
             {status && (
                 <>
+                    {reserve && status.startedAt === undefined && (status.tone === 'error'
+                        ? <CircleAlert size={16} aria-hidden="true" /> : <Info size={16} aria-hidden="true" />)}
                     <span>{status.text}</span>
                     {status.startedAt ? <ElapsedSince startedAt={status.startedAt} /> : null}
                     {action}

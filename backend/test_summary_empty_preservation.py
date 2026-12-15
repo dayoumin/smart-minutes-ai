@@ -50,16 +50,22 @@ class SummaryEmptyPreservationTest(unittest.TestCase):
             saved = json.loads(result_path.read_text(encoding="utf-8"))
         self.assertEqual(response.status_code, 502)
         detail = response.json()["detail"]
-        self.assertEqual(detail["code"], "invalid_model_response")
-        self.assertTrue(detail["retryable"])
+        self.assertEqual(detail["code"], "summary_content_empty")
+        self.assertFalse(detail["retryable"])
+        self.assertEqual(detail["user_action"], "review_transcript")
         self.assertEqual(generate.call_count, 2)
         exports.assert_not_called()
         self.assertNotIn("PRIVATE TRANSCRIPT", response.text)
         expected = copy.deepcopy(previous)
         expected["summary"]["generation_status"]["summary"] = "completed" if existing else "failed"
-        expected["summary"]["generation_error_detail"] = "invalid_model_response"
+        expected["summary"]["generation_error_detail"] = "summary_content_empty"
         expected["summary"]["generation_error"] = detail
         self.assertEqual(saved, expected)
+        recovered = main._analysis_content_for_ui(saved, partial=False)
+        self.assertEqual(recovered["summary_issue"], "summary_content_empty")
+        self.assertNotIn("summary_issue", main._analysis_content_for_ui(saved, partial=True))
+        saved["summary"]["generation_error"]["code"] = "PRIVATE TRANSCRIPT"
+        self.assertNotIn("summary_issue", main._analysis_content_for_ui(saved, partial=False))
 
     def test_empty_generation_keeps_existing_summary_and_all_transcript_data(self):
         self.check_empty_summary_preserves_record(existing=True)

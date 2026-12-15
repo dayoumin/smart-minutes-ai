@@ -227,7 +227,7 @@ const runTopicDisclosureScenario = async (browser, width) => {
     await page.getByRole('button', { name: '주제별 정리에서 열기' }).click();
 
     await page.waitForFunction(() => document.activeElement?.classList.contains('topic-section-heading'));
-    assert.equal(await page.locator('#organize-view-title').textContent(), '주제별 정리');
+    assert.equal(await page.locator('#organize-view-title').textContent(), '주제별');
     assert.equal(await page.evaluate(() => document.activeElement?.textContent), '음향 장비 교정', 'focus should move to the opened topic heading');
     const sectionInViewport = await page.evaluate(() => {
       const heading = document.activeElement;
@@ -430,8 +430,8 @@ const runErrorPlacementScenario = async browser => {
     assert.equal(await settingsLeft(), settingsLeftBefore, '정리 → 정리 중 must not push the settings trigger');
 
     releaseSummary();
-    await organizeStatus.getByText('전체 요약을 만들지 못했습니다. 잠시 뒤 다시 정리해 주세요.', { exact: true }).waitFor({ timeout: 10000 });
-    assert.match(await organizeStatus.getAttribute('class'), /detail-report-status-error/);
+    await organizeStatus.getByText('전체 요약을 만들지 못했습니다. 대화록을 확인하거나 주제별·참석자별 정리를 이용해 보세요.', { exact: true }).waitFor({ timeout: 10000 });
+    assert.match(await organizeStatus.getAttribute('class'), /detail-report-status-warning/);
     assert.equal(await shellBanners.count(), 0, 'a generation failure must not use the shell banner');
     assert.equal(await page.getByText('Ollama request failed', { exact: false }).count(), 0, 'raw engine text must not reach the screen');
     assert.equal(await tabListTop(), organizeTabTop, 'the failure must not push the tabs');
@@ -444,16 +444,26 @@ const runErrorPlacementScenario = async browser => {
     await organizeStatus.getByText('전체 요약을 정리하는 중입니다.', { exact: true }).waitFor({ timeout: 10000 });
     await page.getByRole('tab', { name: '대화록', exact: true }).click();
     releaseSummary();
-    const failureEcho = page.locator('.meeting-history-toast-stack .operation-toast').filter({ hasText: '전체 요약을 만들지 못했습니다. 잠시 뒤 다시 정리해 주세요.' });
+    const failureEcho = page.locator('.meeting-history-toast-stack .operation-toast').filter({ hasText: '전체 요약을 만들지 못했습니다. 대화록을 확인하거나 주제별·참석자별 정리를 이용해 보세요.' });
     await failureEcho.waitFor({ timeout: 10000 });
     // The tab line is the alert; its echo is polite and closes on its own, so it cannot outlive a retry.
     assert.equal(await failureEcho.getAttribute('role'), 'status', 'the echo of a line failure is not a second alert');
     assert.equal(await failureEcho.getAttribute('aria-live'), 'polite');
     await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
-    await organizeStatus.getByText('전체 요약을 만들지 못했습니다. 잠시 뒤 다시 정리해 주세요.', { exact: true }).waitFor({ timeout: 10000 });
+    await organizeStatus.getByText('전체 요약을 만들지 못했습니다. 대화록을 확인하거나 주제별·참석자별 정리를 이용해 보세요.', { exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await failureEcho.count(), 1, 'the echo is still up right after the tab change');
     await failureEcho.waitFor({ state: 'detached', timeout: 8000 });
-    assert.equal(await organizeStatus.getByText('전체 요약을 만들지 못했습니다. 잠시 뒤 다시 정리해 주세요.', { exact: true }).count(), 1, 'the line keeps the failure after its echo closes');
+    assert.equal(await organizeStatus.getByText('전체 요약을 만들지 못했습니다. 대화록을 확인하거나 주제별·참석자별 정리를 이용해 보세요.', { exact: true }).count(), 1, 'the line keeps the failure after its echo closes');
+    summaryGate = new Promise(resolve => { releaseSummary = resolve; });
+    await page.getByRole('button', { name: '전체 요약 정리', exact: true }).click();
+    await organizeStatus.getByText('전체 요약을 정리하는 중입니다.', { exact: true }).waitFor();
+    await selectOrganizeView(page, 'topics');
+    releaseSummary();
+    await failureEcho.waitFor({ timeout: 10000 });
+    assert.equal(await failureEcho.count(), 1);
+    assert.equal(await organizeStatus.getByText(/전체 요약을 만들지/).count(), 0);
+    await selectOrganizeView(page, 'summary');
+    await organizeStatus.getByText(/전체 요약을 만들지/).waitFor();
     console.log('ok - detail errors stay in their tab line and nothing above them moves');
   } finally {
     releaseSummary();
@@ -655,7 +665,7 @@ const runSummaryReviewScenario = async (browser, width) => {
     const heading = page.locator('#organize-view-title');
     assert.equal(await heading.textContent(), '전체 요약');
     const initialY = (await heading.boundingBox()).y;
-    for (const [view, name] of [['topics', '주제별 정리'], ['speakers', '참석자별 정리'], ['summary', '전체 요약']]) {
+    for (const [view, name] of [['topics', '주제별'], ['speakers', '참석자별'], ['summary', '전체 요약']]) {
       await selectOrganizeView(page, view);
       assert.equal(await heading.textContent(), name);
       assert.equal(await page.getByText(/AI가 정리한 내용에는/).count(), 0);

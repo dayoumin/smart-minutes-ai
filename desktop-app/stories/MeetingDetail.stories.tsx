@@ -171,11 +171,16 @@ export const IndependentOrganization: Story = {
     args: detailArgs('independent-organization', 'summary', {
         summary: '', actions: [], decisions: [], topics: [], meetingReport: undefined,
         generationStatus: { summary: 'failed', topicSections: 'not_started', speakerContextSummaries: 'not_started' },
+        generationIssues: { summary: 'summary_content_empty' },
     }),
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
+        await expect(await canvas.findByText(/대화록에 주요 발언이 기록됐는지/)).toBeVisible();
+        await expect(await canvas.findByRole('button', { name: '대화록 보기' })).toBeEnabled();
+        await expect(canvas.queryByText('전체 요약이 아직 없습니다.')).toBeNull();
         for (const name of ['주제별 정리', '참석자별 정리']) {
             await userEvent.click(await canvas.findByRole('button', { name: new RegExp(`^정리 보기 · ${name}$`) }));
+            await expect(canvas.queryByText(/대화록에 주요 발언이 기록됐는지/)).toBeNull();
             await expect(await canvas.findByRole('button', { name: new RegExp(`^${name}$`) })).toBeEnabled();
         }
     },

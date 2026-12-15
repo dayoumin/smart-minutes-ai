@@ -19,9 +19,12 @@ const API_ERROR_MESSAGES: Record<string, string> = {
     topic_input_changed: '대화록이나 요약이 바뀌어 주제별 정리를 저장하지 않았습니다. 다시 정리해 주세요.',
     speaker_input_changed: '대화록이나 주제별 정리가 바뀌어 참석자별 정리를 저장하지 않았습니다. 다시 정리해 주세요.',
     report_input_changed: '대화록이나 정리 내용이 바뀌어 이번 보고서는 저장하지 않았습니다. 다시 생성해 주세요.',
-    topic_generation_empty: '주제별 정리 결과가 비어 있습니다. 전체 요약을 확인한 뒤 다시 정리해 주세요.',
-    speaker_context_generation_empty: '참석자별 정리 결과가 비어 있습니다. 주제별 정리와 대화록을 확인한 뒤 다시 정리해 주세요.',
-    meeting_report_generation_empty: '회의록 보고서 결과가 비어 있습니다. 기록 정리와 보고 양식을 확인한 뒤 다시 생성해 주세요.',
+    summary_content_empty: '전체 요약에 담을 내용이 나오지 않았습니다. 대화록에 주요 발언이 기록됐는지 확인해 주세요.',
+    summary_content_conflict: '전체 요약이 대화록과 맞지 않아 저장하지 않았습니다. 대화록의 일정과 수치를 확인해 주세요.',
+    topic_generation_empty: '정리된 주제가 없습니다. 대화록에 논의한 안건이 있는지 확인해 주세요.',
+    speaker_context_generation_empty: '정리된 발언이 없습니다. 대화록에서 참석자 구분과 각 사람의 발언을 확인해 주세요.',
+    meeting_report_generation_empty: '보고서 내용이 비어 있습니다. 전체 요약과 선택한 보고 양식을 확인해 주세요.',
+    '저장된 정리 결과가 화면과 다릅니다. 회의록을 다시 열고 시도해 주세요.': '저장된 결과와 화면이 달라 정리를 중단했습니다. 회의록을 다시 열어 최신 내용을 확인해 주세요.',
     'Summary must be generated before meeting report': '기록 정리를 먼저 완료한 뒤 보고서를 생성해 주세요.',
     audio_required_for_diarization: '참석자 구분에 필요한 원본 음성을 찾지 못했습니다. 음성 파일을 다시 분석해 주세요.',
     diarization_model_not_ready: '참석자 구분 모델이 준비되지 않았습니다. 설정에서 모델 준비 상태를 확인해 주세요.',
@@ -40,22 +43,30 @@ const API_ERROR_MESSAGES: Record<string, string> = {
     server_unreachable: '요약 프로그램에 연결하지 못했습니다. 프로그램을 다시 실행한 뒤 다시 시도해 주세요.',
     model_missing: '사용할 요약 모델을 찾지 못했습니다. 설정에서 모델을 준비한 뒤 다시 시도해 주세요.',
     // Ollama could not fit the model in RAM/VRAM: a retry fails the same way, the recommended (smaller) model works.
-    model_too_large: '이 PC의 메모리가 부족해 요약 모델을 실행하지 못했습니다. 다른 프로그램을 닫거나 설정에서 더 가벼운 모델(권장 모델)로 바꾼 뒤 다시 시도해 주세요. 기존 대화록과 정리 결과는 보존되었습니다.',
-    request_timeout: '정리 시간이 초과되었습니다. 기존 대화록과 정리 결과는 보존되었습니다. 잠시 후 다시 시도해 주세요.',
+    model_too_large: '메모리가 부족합니다. 다른 프로그램을 닫거나 더 가벼운 모델을 선택해 주세요.',
+    request_timeout: '정리 시간이 초과됐습니다. 기존 결과는 그대로입니다. 잠시 후 다시 실행해 주세요.',
     // Timed out with the model split between GPU and CPU: a retry times out again, a lighter model does not.
-    model_too_slow: '요약 모델이 GPU 메모리에 다 들어가지 않아 느리게 실행되었고 시간이 초과되었습니다. 다른 프로그램을 닫거나 설정에서 더 가벼운 모델(권장 모델)로 바꾼 뒤 다시 시도해 주세요. 기존 대화록과 정리 결과는 보존되었습니다.',
-    invalid_model_response: '정리 결과 형식을 확인하지 못했습니다. 기존 결과는 보존되었습니다. 다시 시도해 주세요.',
+    model_too_slow: '그래픽 메모리가 부족해 정리 시간이 초과됐습니다. 더 가벼운 모델을 선택해 주세요.',
+    invalid_model_response: '정리 결과 형식을 확인하지 못했습니다. 설정에서 다른 요약 모델을 선택해 보세요.',
     generation_cancelled: '정리를 취소했습니다. 기존 결과는 보존되었습니다.',
     generation_disabled: '정리 기능이 꺼져 있습니다. 설정에서 정리 기능을 켠 뒤 다시 시도해 주세요.',
-    generation_internal_error: '정리 중 내부 오류가 발생했습니다. 기존 대화록과 정리 결과는 보존되었습니다. 다시 시도해 주세요.',
+    generation_internal_error: '정리 중 내부 오류가 발생했습니다. 설정에서 요약 프로그램의 실행 상태를 확인해 주세요.',
     // Meeting text stays on this PC: the engine refuses cloud models and an Ollama address on another computer.
     summary_model_not_local: '클라우드 요약 모델은 회의 내용을 외부 서버로 보내므로 사용할 수 없습니다. 설정에서 이 PC에서 실행하는 요약 모델을 선택해 주세요.',
     summary_runtime_not_local: '요약 프로그램(Ollama)이 이 PC가 아닌 다른 컴퓨터에 연결되도록 설정되어 있어 정리하지 않았습니다. 회의 내용은 보내지 않았습니다. 시스템 환경 변수 OLLAMA_HOST를 지운 뒤 PC를 다시 시작해 주세요.',
 };
 
+export const isGenerationBusy = (detail?: string) => !!detail && (
+    detail === 'generation_busy' || /^(summary|topic_sections|speaker_context_summaries|meeting_report) generation is already running$/.test(detail)
+    || /^(Summary is|Topic sections are|Speaker context summaries are|Meeting report is) already being generated$/.test(detail)
+    || detail === '이 회의록의 정리가 진행 중입니다. 끝난 뒤 다시 시도해 주세요.'
+);
 const mapApiErrorDetail = (detail: string): string | undefined => {
-    const exactMessage = API_ERROR_MESSAGES[detail];
+    const exactMessage = Object.hasOwn(API_ERROR_MESSAGES, detail) ? API_ERROR_MESSAGES[detail] : undefined;
     if (exactMessage) return exactMessage;
+    if (isGenerationBusy(detail)) {
+        return '이 회의록을 이미 정리하고 있습니다. 진행 중인 작업이 끝나면 결과를 확인해 주세요.';
+    }
     if (detail.startsWith('요약 프로그램(Ollama)을 찾지 못했습니다.')) {
         return '요약 프로그램을 찾지 못했습니다. 설정에서 요약 프로그램을 준비한 뒤 다시 시도해 주세요.';
     }
@@ -67,6 +78,34 @@ const mapApiErrorDetail = (detail: string): string | undefined => {
     }
     return undefined;
 };
+
+// Persist only known identifiers. Engine messages can contain private text or paths.
+export const generationIssueCode = (code?: string): string | undefined =>
+    code && /^[a-z_]+$/.test(code) && Object.hasOwn(API_ERROR_MESSAGES, code) ? code : undefined;
+
+export const generationGuidance = (code: string | undefined, fallback: string): string => {
+    const known = generationIssueCode(code);
+    return known ? API_ERROR_MESSAGES[known] : fallback;
+};
+
+export const isSetupIssue = (code?: string) => !!code && [
+    'model_missing', 'runtime_missing', 'server_unreachable', 'summary_model_not_ready', 'runtime_preparing',
+].includes(code);
+
+export function generationHint(code: string | undefined, text: string, recovered = false) {
+    if (recovered && isSetupIssue(code)) {
+        return { text: '요약 모델이 준비됐습니다. 이제 다시 실행할 수 있습니다.', tone: 'neutral' as const };
+    }
+    const review = !!code && ['summary_content_empty', 'summary_content_conflict', 'topic_generation_empty',
+        'speaker_context_generation_empty'].includes(code);
+    const settings = isSetupIssue(code) || (!!code && ['invalid_model_response', 'model_too_large', 'model_too_slow',
+        'generation_disabled', 'summary_model_not_local', 'generation_internal_error'].includes(code));
+    const action = review ? 'transcript' : settings && code !== 'runtime_preparing' ? 'settings'
+        : code === 'meeting_report_generation_empty' ? 'summary' : undefined;
+    const tone = review || code === 'meeting_report_generation_empty' || code === 'generation_busy'
+        ? 'neutral' : code === 'generation_internal_error' ? 'error' : 'warning';
+    return { text, tone, action } as const;
+}
 
 const HANGUL_PATTERN = /[\uAC00-\uD7A3]/;
 const BROWSER_FETCH_FAILURE_PATTERN = /^(typeerror: )?(failed to fetch|networkerror when attempting to fetch resource\.?|load failed|network error)$/i;

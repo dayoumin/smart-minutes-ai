@@ -68,10 +68,10 @@ class SummaryGenerationLimitsTest(unittest.TestCase):
         self.assertEqual(merge["groups"]["items"]["properties"]["ids"]["items"]["enum"], ["u1-n1", "u2-n1"])
         self.assertNotIn("enum", summary_evidence.STRING)
 
-    def assert_invalid(self, result):
+    def assert_invalid(self, result, *, empty=False):
         self.assertEqual(result.get("generation_status", {}).get("summary"), "failed")
-        self.assertEqual(result.get("generation_error_detail"), "invalid_model_response")
-        self.assertTrue(result["generation_error"]["retryable"])
+        self.assertEqual(result.get("generation_error_detail"), "summary_content_empty" if empty else "invalid_model_response")
+        self.assertEqual(result["generation_error"]["retryable"], not empty)
         self.assertNotIn("PRIVATE TRANSCRIPT", result["overview"])
 
     def test_long_summary_retries_the_source_unit_that_omitted_its_confirmed_decision(self):
@@ -128,7 +128,8 @@ class SummaryGenerationLimitsTest(unittest.TestCase):
                 result = summarize.summarize_meeting(
                     [{"text": "PRIVATE TRANSCRIPT", "speaker": "UNKNOWN"}], "test-model"
                 )
-            self.assert_invalid(result)
+            self.assert_invalid(result, empty=value in ({}, {"title": "title only"}, {"overview": " "},
+                                                       {"needs_check": ["subject unresolved"]}))
             self.assertEqual(generate.call_count, 2, "Only one compact-contract retry is allowed")
 
     def test_contentless_json_gets_one_recovery_without_losing_original_input(self):
@@ -288,7 +289,7 @@ class SummaryGenerationLimitsTest(unittest.TestCase):
             model = Path(tmp) / "fixture.gguf"
             model.write_bytes(b"fixture only; no inference")
             result = summarize.summarize_meeting([{"text": "PRIVATE TRANSCRIPT"}], str(model))
-        self.assert_invalid(result)
+        self.assert_invalid(result, empty=True)
         self.assertEqual(llama.call_count, 2)
         module.Llama.assert_called_once()
 

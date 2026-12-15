@@ -557,13 +557,16 @@ class AuthenticatedWebFlowTest(unittest.TestCase):
         self.assertEqual(generator.call_args.args[0][0]["text"], EDITED_TEXT)
         status = response.json()["generation_status"]
         self.assertEqual(status["topic_sections"], "completed")
-        self.assertEqual(status["speaker_context_summaries"], "not_started")
+        # The first topic preserves notes generated directly from the transcript.
+        self.assertEqual(status["speaker_context_summaries"], "completed")
         self.assertNotIn("topicSections", status)
         self.assertNotIn("speakerContextSummaries", status)
         saved = self.client.get(response.json()["outputs"]["json"], headers=headers).json()
         self.assertEqual(saved["summary"]["generation_status"], status)
-        self.assertEqual(saved["summary"]["speaker_context_summaries"], [])
-        self.assertEqual(saved["summary"]["participant_summaries"], [])
+        for field in ("speaker_context_summaries", "participant_summaries"):
+            self.assertEqual(saved["summary"][field], response.json()[field])
+            self.assertEqual([item["summary"] for item in saved["summary"][field]], ["이전 정리"])
+            self.assertNotIn("이전 이름", str(saved["summary"][field]))
         downloaded = self.client.get(response.json()["outputs"]["txt"], headers=headers)
         self.assertEqual(downloaded.status_code, 200)
         self.assertIn(EDITED_TEXT, downloaded.text)

@@ -366,6 +366,21 @@ def _summary_schedule_conflict(summary: dict, schedule: ScheduleEvidence) -> boo
     )
 
 
+def _empty_summary_response(parsed: object) -> bool:
+    """Only classify well-typed, empty summary fields as missing content."""
+    if not isinstance(parsed, dict) or not parsed.keys() <= EMPTY_SUMMARY.keys():
+        return False
+    for key, value in parsed.items():
+        if key in {"title", "overview"}:
+            if not isinstance(value, str) or (key == "overview" and value.strip()):
+                return False
+        elif not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+            return False
+        elif key != "needs_check" and any(item.strip() for item in value):
+            return False
+    return True
+
+
 def _generate_summary_once(
     model_name: str,
     prompt: str,
@@ -377,6 +392,7 @@ def _generate_summary_once(
     diagnostic_callback=None,
 ) -> dict:
     attempt_uncertainties: list[str] = []
+    failure_code = "invalid_model_response"
     for attempt, current_prompt in enumerate((prompt, retry_prompt), start=1):
         logging.info(
             "Summary request stage=%s attempt=%s input_chars=%s",
@@ -404,9 +420,11 @@ def _generate_summary_once(
             normalized = _normalize_summary(cleaned)
         valid = isinstance(parsed, dict) and _summary_has_content(parsed) and _summary_has_content(normalized)
         if _summary_schedule_conflict(normalized, schedule):
+            failure_code = "summary_content_conflict"
             _summary_diagnostic(diagnostic_callback, "rejected", stage=stage, attempt=attempt, reason="schedule_conflict")
             continue
         if valid and schedule.omits_confirmation(*normalized["decisions"]):
+            failure_code = "summary_content_conflict"
             _summary_diagnostic(diagnostic_callback, "rejected", stage=stage, attempt=attempt, reason="confirmed_schedule_missing")
             continue
         for value in normalized.get("needs_check", []):
@@ -422,7 +440,8 @@ def _generate_summary_once(
                     normalized["needs_check"].append(concern)
             _summary_diagnostic(diagnostic_callback, "accepted", stage=stage, attempt=attempt, summary=normalized)
             return normalized
-    raise failure_for_code("invalid_model_response")
+        failure_code = "summary_content_empty" if _empty_summary_response(parsed) else "invalid_model_response"
+    raise failure_for_code(failure_code)
 
 
 def _generate_json_once(model_name_or_path: str, prompt: str) -> dict | list:
@@ -1638,10 +1657,12 @@ def summarize_meeting(
             result = generate_summary(transcript_text, stage="direct")
         result.update(MeetingFacts(transcript_text, result, history=history).notes)
         result["overview"] = align_work_status(result["overview"], transcript_text)
-        if not _summary_has_content(result) or any(history.conflicts(line) for line in [result["overview"], *result["decisions"]]):
-            raise failure_for_code("invalid_model_response")
+        if not _summary_has_content(result):
+            raise failure_for_code("summary_content_empty")
+        if any(history.conflicts(line) for line in [result["overview"], *result["decisions"]]):
+            raise failure_for_code("summary_content_conflict")
         if _summary_schedule_conflict(result, schedule) or schedule.omits_confirmation(*result["decisions"]):
-            raise failure_for_code("invalid_model_response")
+            raise failure_for_code("summary_content_conflict")
         typed_only_names = _typed_only_name_check(meeting_context, transcript_segments)
         if typed_only_names is not None:
             result["actions"] = _without_typed_action_owners(result["actions"], typed_only_names)

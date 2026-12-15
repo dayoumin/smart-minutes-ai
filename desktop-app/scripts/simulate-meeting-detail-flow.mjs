@@ -2222,7 +2222,7 @@ const run = async () => {
     assert.deepEqual(await readStoredMeeting(otherMeetingId), otherBeforeGeneration);
     assert.equal(await page.getByRole('heading', { name: '다른 회의록' }).count(), 1);
     assert.equal(await otherSearch.inputValue(), '다른');
-    assert.equal(await page.locator('#organize-view-title').textContent(), '참석자별 정리');
+    assert.equal(await page.locator('#organize-view-title').textContent(), '참석자별');
     assert.equal(await page.getByText('주제별 정리를 완료했습니다.').count(), 0);
 
     await page.getByText('시뮬레이션 회의록').first().click();
@@ -2232,7 +2232,7 @@ const run = async () => {
     await page.getByText('AI 시스템 통제권과 지식 확장 방향을 정리했습니다.').waitFor({ timeout: 10000 });
     topicSectionsFailureCode = 'request_timeout';
     await topicButton.click();
-    await page.getByText('정리 시간이 초과되었습니다. 기존 대화록과 정리 결과는 보존되었습니다. 잠시 후 다시 시도해 주세요.').waitFor({ timeout: 10000 });
+    await page.getByText('정리 시간이 초과됐습니다. 기존 결과는 그대로입니다. 잠시 후 다시 실행해 주세요.').waitFor({ timeout: 10000 });
     const preservedTopicRecord = await page.evaluate(async ({ meetingId }) => {
       const request = indexedDB.open('MeetingHistoryDB', 2);
       const db = await new Promise((resolve, reject) => {

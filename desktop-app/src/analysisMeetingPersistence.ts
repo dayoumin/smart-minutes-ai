@@ -1,4 +1,5 @@
 import type { AnalysisResumeDraft } from './analysisResumeDrafts';
+import { generationIssueCode } from './apiError';
 import {
     cancelStoredAnalysisMeetings,
     mergeStoredAnalysisMeeting,
@@ -48,6 +49,7 @@ export interface AnalyzeResult {
     speaker_context_summaries?: MeetingSpeakerContextSummary[];
     speakerContextSummaries?: MeetingSpeakerContextSummary[];
     generation_status?: MeetingGenerationStatus;
+    summary_issue?: string;
     generationStatus?: MeetingGenerationStatus;
     actions?: string[];
     decisions?: string[];
@@ -320,6 +322,7 @@ export const updateMeetingAnalysisStatus = async (
 
 // The live writer and recovery must store the same content. Never persist progress copy.
 export const analysisContentForRecord = (data: AnalyzeResult) => ({
+    ...(!data.partial && generationIssueCode(data.summary_issue) ? { generationIssues: { summary: data.summary_issue } } : {}),
     summary: data.partial ? '' : data.summary ?? '',
     topics: data.topics || [],
     topicSections: data.topicSections || data.topic_sections || [],

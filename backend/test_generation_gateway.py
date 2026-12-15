@@ -137,6 +137,8 @@ class GenerationGatewayTest(unittest.TestCase):
             generation_gateway._generate_with_http("model", "ordinary")
         self.assertEqual(formats, [schema, "json"])
         failure = generation_gateway.failure_for_code("invalid_model_response")
+        self.assertFalse(failure.retryable)
+        self.assertEqual(failure.user_action, "open_settings")
         with self.assertRaises(generation_gateway.GenerationFailure) as raised:
             with generation_gateway.generation_response_schema(schema):
                 raise failure

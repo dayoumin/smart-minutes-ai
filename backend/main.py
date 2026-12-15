@@ -3498,9 +3498,24 @@ def _load_or_rebuild_job_result(
             result_data["display_segments"] = result_data.get("segments", [])
         existed = False
 
-    if existed and organization_kind and payload:
+    # A bodyless engine call uses the stored result. Even an empty browser
+    # snapshot must pass the destructive-change check.
+    saved_input = None
+    if existed and organization_kind and payload is not None:
+        # An older generated result plus different inputs may indicate an
+        # outdated tab. Do not persist its metadata over an intervening edit.
+        summary = result_data.get("summary") or {}
+        if organization_kind in {"summary", "meeting_report"} and (
+            ("summary" in payload and "overview" in summary and payload["summary"] != summary["overview"])
+            or any(key in payload and "meeting_report" in result_data and payload[key] != result_data["meeting_report"]
+                   for key in ("meetingReport", "meeting_report"))
+        ):
+            saved_input = _snapshot_input_fingerprint(result_data, get_transcript_segments(result_data))
         payload = _protect_saved_organization(result_data, payload, organization_kind)
     result_data = _apply_payload_transcript_override(result_data, payload)
+    if saved_input and saved_input != _snapshot_input_fingerprint(result_data, get_transcript_segments(result_data)):
+        detail = DETAIL_SUMMARY_INPUT_CHANGED if organization_kind == "summary" else DETAIL_REPORT_INPUT_CHANGED
+        raise HTTPException(status_code=409, detail=detail)
     if not get_transcript_segments(result_data):
         raise HTTPException(status_code=404, detail="Output result not found")
     if not existed and persist_rebuilt:
@@ -4369,9 +4384,12 @@ def _apply_speaker_labels_to_result_summary(result_data: dict, *, speaker_fallba
     return result_data
 
 
+def _has_topic_title(sections: list | None) -> bool:
+    return any(isinstance(section, dict) and str(section.get("topic") or "").strip() for section in sections or [])
+
+
 def _clear_speaker_context_after_topic_change(result_data: dict, summary: dict, status: dict) -> None:
-    if not any(isinstance(section, dict) and str(section.get("topic") or "").strip()
-               for section in summary.get("topic_sections") or []):
+    if not _has_topic_title(summary.get("topic_sections")):
         return
     summary["speaker_context_summaries"] = []
     summary["participant_summaries"] = []
@@ -4853,7 +4871,9 @@ async def generate_output_summary(job_id: str, payload: dict | None = Body(None)
     generation_key = None
     try:
         with GENERATION_STATUS_LOCK:
-            result_data, had_saved_result = _load_or_rebuild_job_result(job_id, payload, persist_rebuilt=False)
+            result_data, had_saved_result = _load_or_rebuild_job_result(
+                job_id, payload, persist_rebuilt=False, organization_kind="summary",
+            )
             segments = get_transcript_segments(result_data)
             if not segments:
                 raise HTTPException(status_code=400, detail="Transcript segments are required")
@@ -5367,7 +5387,9 @@ async def generate_output_meeting_report(job_id: str, payload: dict | None = Bod
     generation_key = None
     try:
         with GENERATION_STATUS_LOCK:
-            result_data, had_saved_result = _load_or_rebuild_job_result(job_id, payload, persist_rebuilt=False)
+            result_data, had_saved_result = _load_or_rebuild_job_result(
+                job_id, payload, persist_rebuilt=False, organization_kind="meeting_report",
+            )
             segments = get_transcript_segments(result_data)
             if not segments:
                 raise HTTPException(status_code=400, detail="Transcript segments are required")
@@ -5385,6 +5407,7 @@ async def generate_output_meeting_report(job_id: str, payload: dict | None = Bod
             if status.get("meeting_report") == "generating":
                 raise HTTPException(status_code=409, detail="Meeting report is already being generated")
             generation_key = _begin_generation(job_id, "meeting_report")
+            previous_report_status = status["meeting_report"]
             status["meeting_report"] = "generating"
             summary["generation_status"] = status
             if had_saved_result:
@@ -5399,7 +5422,8 @@ async def generate_output_meeting_report(job_id: str, payload: dict | None = Bod
                         latest_result = _load_latest_generation_result(job_id, result_data)
                         latest_summary = latest_result.setdefault("summary", {})
                         latest_status = _ensure_generation_status(latest_summary)
-                        latest_status["meeting_report"] = "not_started"
+                        if latest_status.get("meeting_report") == "generating":
+                            latest_status["meeting_report"] = previous_report_status
                         latest_summary["generation_status"] = latest_status
                         _save_job_result(job_id, latest_result)
                 raise HTTPException(status_code=409, detail="summary_model_not_ready")
@@ -6241,36 +6265,49 @@ def _apply_payload_metadata_override(result_data: dict, payload: dict | None) ->
 def _protect_saved_organization(result_data: dict, payload: dict, kind: str) -> dict:
     summary = result_data.get("summary") or {}
     fields = (
-        ("topicSections", "topic_sections", "topicSectionsOutdated", "topic_sections_outdated"),
-        ("speakerContextSummaries", "speaker_context_summaries", "speakerContextOutdated", "speaker_context_outdated"),
-        ("participantSummaries", "participant_summaries", "speakerContextOutdated", "speaker_context_outdated"),
+        ("topicSections", "topic_sections"),
+        ("speakerContextSummaries", "speaker_context_summaries"),
+        ("participantSummaries", "participant_summaries"),
     )
-    saved_topics = bool(summary.get("topic_sections"))
+    saved_topics = _has_topic_title(summary.get("topic_sections"))
     saved_speakers = bool(summary.get("speaker_context_summaries") or summary.get("participant_summaries"))
     if kind == "topic_sections" and saved_topics and saved_speakers:
-        has_topic_snapshot = _payload_has_key(payload, "topicSections", "topic_sections")
-        has_speaker_snapshot = _payload_has_key(payload, "speakerContextSummaries", "speaker_context_summaries", "participantSummaries", "participant_summaries")
-        if (has_topic_snapshot and not (payload.get("topicSections") or payload.get("topic_sections"))) or (
-            has_speaker_snapshot and not any(payload.get(key) for field in fields[1:] for key in field[:2])
-        ):
+        # Match the browser's confirmation condition, including older records
+        # where optional lists are absent rather than explicitly empty.
+        has_topic_snapshot = _has_topic_title(_payload_segments(payload, "topicSections", "topic_sections"))
+        has_speaker_snapshot = any(_payload_segments(payload, camel, snake) for camel, snake in fields[1:])
+        if not has_topic_snapshot or not has_speaker_snapshot:
             raise HTTPException(status_code=409, detail="저장된 정리 결과가 화면과 다릅니다. 회의록을 다시 열고 시도해 주세요.")
 
     protected_payload = dict(payload)
     edit_meta = payload.get("transcriptEditMeta") or payload.get("transcript_edit_meta")
     if _payload_has_key(payload, "transcriptEditMeta", "transcript_edit_meta") and not isinstance(edit_meta, dict):
         edit_meta = {}
-    saved_edit_meta = result_data.get("transcript_edit_meta")
-    for camel, snake, flag, flag_alias in fields:
+    # An older window cannot mark saved results current. Only successful
+    # regeneration clears these flags, including when a prior attempt failed.
+    if isinstance(edit_meta, dict):
+        for flag, alias in _ORGANIZATION_FLAGS:
+            if _organization_result_outdated(result_data, flag, alias):
+                edit_meta = {**edit_meta, flag: True}
+                protected_payload["transcriptEditMeta"] = edit_meta
+    # Generation requests carry the whole browser snapshot for recovery.
+    # Only sync-record may edit existing organization fields from that snapshot.
+    if "meeting_report" in result_data:
+        protected_payload.pop("meetingReport", None)
+        protected_payload.pop("meeting_report", None)
+    for camel, snake in (
+        ("summary", "overview"), ("topics", "topics"), ("decisions", "decisions"),
+        ("actions", "actions"), ("needsCheck", "needs_check"),
+    ):
+        if snake in summary:
+            protected_payload.pop(camel, None)
+            protected_payload.pop(snake, None)
+    for camel, snake in fields:
         # An explicitly cleared field is just as authoritative as a populated one.
         # A saved speaker result with no topics was organized from the transcript.
         if snake in summary or saved_speakers:
             protected_payload.pop(camel, None)
             protected_payload.pop(snake, None)
-            if isinstance(edit_meta, dict) and isinstance(saved_edit_meta, dict) and (
-                saved_edit_meta.get(flag) is True or saved_edit_meta.get(flag_alias) is True
-            ):
-                edit_meta = {**edit_meta, flag: True}
-                protected_payload["transcriptEditMeta"] = edit_meta
     return protected_payload
 
 
@@ -6411,12 +6448,16 @@ def _generation_input_fingerprint(result_data: dict, segments: list[dict]) -> st
     return _stable_json_fingerprint(normalized)
 
 
+_ORGANIZATION_FLAGS = (
+    ("summaryOutdated", "summary_outdated"),
+    ("topicSectionsOutdated", "topic_sections_outdated"),
+    ("speakerContextOutdated", "speaker_context_outdated"),
+)
+
+
 def _organized_record_outdated(edit_meta) -> bool:
     return isinstance(edit_meta, dict) and any(
-        edit_meta.get(key) is True for key in (
-            "summaryOutdated", "topicSectionsOutdated", "speakerContextOutdated",
-            "summary_outdated", "topic_sections_outdated", "speaker_context_outdated",
-        )
+        edit_meta.get(key) is True for pair in _ORGANIZATION_FLAGS for key in pair
     )
 
 
@@ -6429,6 +6470,16 @@ def _current_summary_context(result_data: dict, summary: dict, status: dict) -> 
     if status.get("summary") != "completed" or _organization_result_outdated(result_data, "summaryOutdated", "summary_outdated"):
         return {}
     return summary
+
+
+def _snapshot_input_fingerprint(result_data: dict, segments: list[dict]) -> str:
+    meta = result_data.get("transcript_edit_meta")
+    return _stable_json_fingerprint({
+        "input": _report_generation_fingerprint(result_data, segments),
+        "speaker_labels": result_data.get("speaker_labels") or {},
+        "edited": isinstance(meta, dict) and meta.get("edited") is True,
+        "source_file": result_data.get("source_file") or "",
+    })
 
 
 def _report_generation_fingerprint(result_data: dict, segments: list[dict]) -> str:
@@ -6993,7 +7044,10 @@ def _analysis_content_for_ui(result_data: dict, *, partial: bool) -> dict:
     if not isinstance(summary, dict):
         summary = {}
     overview = summary.get("overview")
+    error = summary.get("generation_error")
+    issue = error.get("code") if isinstance(error, dict) and error.get("generation_kind") == "summary" else None
     return {
+        **({"summary_issue": issue} if not partial and isinstance(issue, str) and failure_for_code(issue).code == issue else {}),
         "summary": overview if not partial and isinstance(overview, str) else "",
         "generation_status": summary.get("generation_status", {}),
         **{key: summary.get(key, []) for key in (

@@ -1810,7 +1810,7 @@
   }
 
   .meeting-detail-body {
-    @apply px-0 pb-10 pt-6;
+    @apply px-0 pb-10 pt-4;
     background-color: transparent;
   }
 
@@ -1971,7 +1971,21 @@
   }
 
   .detail-main-nav .tab-list {
-    @apply shrink-0 whitespace-nowrap border-b-0;
+    @apply shrink-0 gap-6 whitespace-nowrap border-b-0;
+  }
+
+  .detail-main-nav .tab-button {
+    @apply px-1;
+    min-width: 4rem;
+  }
+
+  .detail-main-nav .tab-button-active {
+    @apply font-semibold;
+  }
+
+  @container meeting-detail (max-width: 22rem) {
+    .detail-main-nav .tab-list { gap: 0.5rem; }
+    .detail-main-nav .tab-button { min-width: 0; }
   }
 
   .detail-search-anchor {
@@ -3393,17 +3407,33 @@
   }
 
   .detail-view-switch {
-    @apply flex max-w-full flex-wrap items-center gap-0.5;
+    @apply grid max-w-full grid-cols-3 items-center gap-1.5;
   }
 
   .detail-view-switch button {
-    @apply h-9 px-2 text-[13px];
+    @apply h-8 min-w-0 rounded-full border border-border bg-background px-3 text-[13px] text-muted-foreground shadow-none;
+    white-space: nowrap;
+  }
+
+  .detail-view-switch button:hover {
+    color: var(--text-default);
+    background: var(--surface-action-hover-bg);
   }
 
   .detail-view-switch button[aria-pressed="true"] {
     color: var(--brand-primary);
     background: var(--brand-primary-soft);
+    border-color: color-mix(in srgb, var(--brand-primary) 40%, transparent);
     font-weight: 600;
+  }
+
+  .detail-command-bar-organize {
+    @apply min-h-10 border-b-0 pb-0;
+  }
+
+  @container meeting-detail (max-width: 34rem) {
+    .detail-command-bar-organize .detail-result-leading { width: 100%; }
+    .detail-command-bar-organize .detail-view-switch button { padding-inline: 0.375rem; }
   }
 
   .detail-output-actions {
@@ -3657,6 +3687,29 @@
 
   .detail-report-status-error {
     color: var(--status-error-fg);
+  }
+
+  .detail-report-status.detail-guidance {
+    @apply flex items-center gap-2 rounded-lg px-3 py-2 text-sm leading-5;
+    background: var(--brand-primary-soft);
+    color: var(--brand-primary-hover);
+    text-wrap: pretty;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+  .detail-guidance > svg, .detail-guidance > button { flex: none; }
+  .detail-guidance > button { margin-left: auto; }
+  .detail-guidance.detail-report-status-warning {
+    background: var(--status-warning-bg);
+    color: var(--status-warning-fg);
+  }
+  .detail-guidance.detail-report-status-error {
+    background: var(--status-error-bg);
+    color: var(--status-error-fg);
+  }
+  @media (max-width: 540px) {
+    .detail-report-status.detail-guidance { flex-wrap: wrap; }
+    .detail-guidance > span { flex: 1 1 calc(100% - 24px); }
   }
 
   .detail-report-archived {

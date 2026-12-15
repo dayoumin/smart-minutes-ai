@@ -57,10 +57,8 @@ interface OrganizePanelProps {
     topicSectionsOutdated: boolean;
     speakerContextOutdated: boolean;
     hasGeneratedSummary: boolean;
-    summaryModelUnavailable: boolean;
+    hideEmptyNote: boolean;
     isFiltering: boolean;
-    topicsBlocked: boolean;
-    speakersBlocked: boolean;
     surfaceHidden?: boolean;
     renderSearchText: (value: string) => ReactNode;
     openSpeakerLabelEditor: () => void;
@@ -100,8 +98,8 @@ function TopicBody({ section, query, renderText }: {
 
 export function MeetingOrganizePanel({
     meeting, detailLocked, organizeTab, setOrganizeTab, results, summaryOutdated, topicSectionsOutdated, speakerContextOutdated,
-    hasGeneratedSummary, summaryModelUnavailable, isFiltering,
-    topicsBlocked, speakersBlocked, surfaceHidden, renderSearchText, openSpeakerLabelEditor, settings, topics, speakers,
+    hasGeneratedSummary, hideEmptyNote, isFiltering,
+    surfaceHidden, renderSearchText, openSpeakerLabelEditor, settings, topics, speakers,
     searchButton, actions, customTopicInput, status,
 }: OrganizePanelProps) {
     const {
@@ -136,7 +134,7 @@ export function MeetingOrganizePanel({
                                         id={value === organizeTab ? 'organize-view-title' : undefined}
                                         aria-label={`정리 보기 · ${label}`} aria-pressed={value === organizeTab}
                                         onClick={() => setOrganizeTab(value)}>
-                                        {label}
+                                        {value === 'summary' ? label : label.replace(/ 정리$/, '')}
                                     </Button>
                                 ))}
                             </div>
@@ -274,7 +272,7 @@ export function MeetingOrganizePanel({
                             ) : hasResultHighlights || hasNeedsCheckContent ? null : (
                                 <InlineStateNote>검색과 일치하는 전체 요약이 없습니다.</InlineStateNote>
                             )
-                        ) : summaryModelUnavailable ? null : (
+                        ) : hideEmptyNote ? null : (
                             // Same one-line note while 정리 runs, so the body keeps its height; the status line says what is happening.
                             <InlineStateNote>
                                 전체 요약이 아직 없습니다.
@@ -408,7 +406,7 @@ export function MeetingOrganizePanel({
                                     ))}
                                 </div>
                             </>
-                        ) : !topicsBlocked || (isFiltering && !!meeting.topicSections?.length) ? (
+                        ) : !hideEmptyNote || (isFiltering && !!meeting.topicSections?.length) ? (
                             <InlineStateNote>
                                 {isFiltering
                                     ? '검색과 일치하는 주제별 정리가 없습니다.'
@@ -511,7 +509,7 @@ export function MeetingOrganizePanel({
                                     ))}
                                 </div>
                             </>
-                        ) : !speakersBlocked || (isFiltering && !!(meeting.speakerContextSummaries?.length || meeting.participantSummaries?.length)) ? (
+                        ) : !hideEmptyNote || (isFiltering && !!(meeting.speakerContextSummaries?.length || meeting.participantSummaries?.length)) ? (
                             <InlineStateNote>
                                 {isFiltering
                                     ? '검색과 일치하는 참석자별 정리가 없습니다.'

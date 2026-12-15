@@ -110,6 +110,7 @@ const run = async (browser, width) => {
   const existing = meeting('existing-result', { summary: '기존 전체 요약은 보존되어야 합니다.', generationStatus: { summary: 'completed' } });
   const refresh = meeting('ready-refresh');
   const failure = meeting('real-failure');
+  const emptyNotes = meeting('empty-notes');
   const topicOnly = meeting('topic-only', {
     topicSections: [{ topic: '조사 일정', summary: '금요일까지 자료를 공유합니다.' }],
     generationStatus: { summary: 'not_started', topicSections: 'completed' },
@@ -149,7 +150,10 @@ const run = async (browser, width) => {
     const id = new URL(route.request().url()).pathname.split('/').at(-2);
     const count = (attempts.get(id) ?? 0) + 1;
     attempts.set(id, count);
-    if (id === failure.id) return route.fulfill(json({ detail: { code: 'invalid_model_response', retryable: true, user_action: 'retry' } }, 502));
+    if (id === failure.id) {
+      const code = ['summary_content_empty', 'summary_content_conflict', 'invalid_model_response'][count - 1];
+      return route.fulfill(json({ detail: { code, retryable: false, user_action: count === 3 ? 'open_settings' : 'review_transcript' } }, 502));
+    }
     if (id === fresh.id && count > 1) {
       await summaryResponse;
       return route.fulfill(json({ summary: '이번 주 조사 상황을 확인하고 금요일 자료 공유를 결정했습니다.', generationStatus: { summary: 'completed' } }));
@@ -182,7 +186,7 @@ const run = async (browser, width) => {
   try {
     await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.locator('.barorok-navigation').waitFor({ timeout: 60000 });
-    await putMeetings(page, [fresh, existing, refresh, failure, topicOnly, legacySpeaker, topicNew, speakerNew, speakerExisting, skipped, disconnected]);
+    await putMeetings(page, [fresh, existing, refresh, failure, topicOnly, legacySpeaker, topicNew, speakerNew, speakerExisting, skipped, disconnected, emptyNotes]);
     await openOrganize(page, skipped);
     assert.equal(await page.getByRole('button', { name: /^정리 저장/ }).count(), 0);
     await page.getByRole('tab', { name: '보고서', exact: true }).click();
@@ -210,6 +214,23 @@ const run = async (browser, width) => {
     assert.equal(await panel.locator('.detail-command-bar-organize button.detail-download-button').count(), 0,
       'an untouched record without any organized results has no save action');
     const before = await anchors(page);
+    const switcher = panel.getByRole('group', { name: '정리 보기', exact: true });
+    const tabBoxes = () => switcher.getByRole('button').evaluateAll(buttons => buttons.map(button => {
+      const {x, y, width, height} = button.getBoundingClientRect();
+      return [x, y, width, height].map(Math.round);
+    }));
+    const initialTabs = await tabBoxes();
+    assert.equal(await switcher.getByRole('button').evaluateAll(buttons => buttons.every(button =>
+      parseFloat(getComputedStyle(button).borderTopLeftRadius) >= button.offsetHeight / 2)), true);
+    assert.deepEqual(await switcher.getByRole('button').allTextContents(), ['전체 요약', '주제별', '참석자별']);
+    const initialSettings = await organizeSettings.boundingBox();
+    for (const view of ['topics', 'speakers', 'summary']) {
+      await selectOrganizeView(page, view);
+      assert.deepEqual(await tabBoxes(), initialTabs, 'all three tabs stay in place');
+      assert.deepEqual(await organizeSettings.boundingBox(), initialSettings, 'settings stays in place');
+      assert.equal(await switcher.getByRole('button', { pressed: true }).count(), 1);
+      await assertToolbarFits(page, width, view);
+    }
     await assertToolbarFits(page, width, 'initial');
     await screenshot(page, width, 'initial');
     await runButton.click();
@@ -302,13 +323,61 @@ const run = async (browser, width) => {
     await page.keyboard.press('Escape');
     assert.deepEqual((await readMeeting(page, speakerExisting.id)).speakerContextSummaries, speakerExisting.speakerContextSummaries);
 
+    await openOrganize(page, emptyNotes);
+    const beforeBusy = await readMeeting(page, emptyNotes.id);
+    await page.route(`**/api/outputs/${emptyNotes.jobId}/generate-speaker-context`, route =>
+      route.fulfill(json({ detail: '이 회의록의 정리가 진행 중입니다. 끝난 뒤 다시 시도해 주세요.' }, 409)), { times: 1 });
+    await selectOrganizeView(page, 'speakers');
+    await panel.getByRole('button', { name: '참석자별 정리', exact: true }).click();
+    await status.getByText(/진행 중인 작업/).waitFor();
+    assert.deepEqual(await readMeeting(page, emptyNotes.id), beforeBusy);
+    for (const [view, endpoint, code, name, message] of [
+      ['topics', 'generate-topic-sections', 'topic_generation_empty', '주제별 정리', /논의한 안건/],
+      ['speakers', 'generate-speaker-context', 'speaker_context_generation_empty', '참석자별 정리', /각 사람의 발언/],
+    ]) {
+      await page.route(`**/api/outputs/${emptyNotes.jobId}/${endpoint}`, route => route.fulfill(json({ detail: code }, 502)));
+      await selectOrganizeView(page, view);
+      await panel.getByRole('button', { name, exact: true }).click();
+      await status.getByText(message).waitFor();
+      assert.equal(await panel.getByText(/아직 없습니다/).count(), 0);
+      await status.getByRole('button', { name: '대화록 보기' }).click();
+      await page.getByRole('tab', { name: '대화록', selected: true }).waitFor();
+      await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
+    }
     await openOrganize(page, failure);
+    await openOrganize(page, emptyNotes);
+    await selectOrganizeView(page, 'topics');
+    await status.getByText(/논의한 안건/).waitFor();
+    await selectOrganizeView(page, 'speakers');
+    await status.getByText(/각 사람의 발언/).waitFor();
+    await openOrganize(page, failure);
+    await page.route(`**/api/outputs/${failure.jobId}/generate-summary`, route =>
+      route.fulfill(json({ detail: { code: 'model_missing' } }, 409)), { times: 1 });
     await runButton.click();
-    await page.waitForFunction(() => document.querySelector('#meeting-detail-panel-summary .detail-report-status-error'));
+    await status.getByText(/사용할 요약 모델을 찾지/).waitFor();
+    await openOrganize(page, existing);
+    await openOrganize(page, failure);
+    await status.getByText(/요약 모델이 준비됐습니다/).waitFor();
+    assert.equal(await status.getByRole('button', { name: '모델 설정' }).count(), 0);
+    for (const message of [/주요 발언이 기록됐는지/, /일정과 수치를 확인/]) {
+      await runButton.click();
+      await status.getByText(message).waitFor();
+      await openOrganize(page, existing);
+      await openOrganize(page, failure);
+      await status.getByText(message).waitFor();
+    }
+    await runButton.click();
+    await page.waitForFunction(() => document.querySelector('#meeting-detail-panel-summary .detail-report-status-warning'));
     assert.equal((await readMeeting(page, failure.id)).generationStatus.summary, 'failed', 'a real failure remains failed');
     await status.getByText(/정리 결과 형식을 확인하지 못했습니다/).waitFor();
+    assert.equal((await readMeeting(page, failure.id)).generationIssues.summary, 'invalid_model_response');
+    await openOrganize(page, existing);
+    await openOrganize(page, failure);
+    await status.getByRole('button', { name: '모델 설정' }).waitFor();
+    assert.equal(await panel.getByText('전체 요약이 아직 없습니다.').count(), 0);
     await screenshot(page, width, 'error');
     await selectOrganizeView(page, 'speakers');
+    assert.equal(await status.getByText(/정리 결과 형식/).count(), 0);
     await panel.getByRole('button', { name: '참석자별 정리', exact: true }).click();
     await panel.getByText('기존 참석자별 설명입니다.', { exact: true }).waitFor();
     const independentlyOrganized = await readMeeting(page, failure.id);

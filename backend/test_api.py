@@ -6988,14 +6988,22 @@ class AnalyzeApiTest(unittest.TestCase):
 
                     stale_snapshot = {**payload, "speakerContextSummaries": [], "participantSummaries": [], "topicSections": []}
                     if field == "topic_sections" and state == "completed":
-                        stale = self.client.post(f"/api/outputs/{job_id}/{endpoint}", json=stale_snapshot)
-                        self.assertEqual(stale.status_code, 409, stale.text)
-                        self.assertEqual(output_path.read_bytes(), before)
+                        snapshot = {"topicSections": saved["summary"]["topic_sections"], "speakerContextSummaries": [speaker]}
+                        for incomplete in (stale_snapshot, payload, {"topicSections": snapshot["topicSections"]},
+                                           {"speakerContextSummaries": [speaker]},
+                                           {**snapshot, "topicSections": [{"topic": " "}]}):
+                            with self.subTest(incomplete=incomplete):
+                                stale = self.client.post(f"/api/outputs/{job_id}/{endpoint}", json={**payload, **incomplete})
+                                self.assertEqual(stale.status_code, 409, stale.text)
+                                self.assertEqual(output_path.read_bytes(), before)
+                        payload = {**payload, **snapshot}
                     elif field == "topic_sections":
                         if state == "failed":
                             stale_snapshot["topicSections"] = [{"topic": "이미 없어진 이전 주제"}]
                         payload = {**stale_snapshot, "transcriptEditMeta": {}}
 
+                    if state == "completed":
+                        payload = {**payload, "transcriptEditMeta": {}}
                     with (
                         patch(f"pipeline.summarize.{function}", return_value=generated) as generate,
                         patch.object(main, "_resolve_summary_model", return_value="gemma4:e2b"),
@@ -7012,6 +7020,8 @@ class AnalyzeApiTest(unittest.TestCase):
                     result = json.loads(output_path.read_text(encoding="utf-8"))
                     self.assertEqual(result["summary"]["generation_status"][field], "completed")
                     self.assertEqual(result["summary"]["generation_status"]["summary"], state)
+                    if state == "completed":
+                        self.assertTrue(result["transcript_edit_meta"]["summaryOutdated"])
                     self.assertEqual(result["summary"]["overview"], saved["summary"]["overview"])
                     self.assertEqual(result["summary"].get("generation_error"), saved["summary"].get("generation_error"))
                     self.assertEqual(result["segments"], segments)
@@ -7022,6 +7032,114 @@ class AnalyzeApiTest(unittest.TestCase):
                             self.assertEqual(result["summary"]["topic_sections"], [topic])
                         if state == "skipped":
                             self.assertTrue(result["transcript_edit_meta"]["speakerContextOutdated"])
+
+    def test_failed_topic_generation_keeps_saved_summary_outdated(self) -> None:
+        job_id = "unit_stale_summary_after_failure"
+        output_path = Path(self.output_dir) / f"{job_id}_result.json"
+        atomic_write_json(str(output_path), {
+            "segments": [{"speaker": "SPEAKER_00", "text": "예산을 다시 검토합니다."}],
+            "summary": {"overview": "편집 전 내용", "generation_status": {"summary": "completed"}},
+            "transcript_edit_meta": {"summary_outdated": True},
+        })
+        with (
+            patch("pipeline.summarize.generate_topic_sections", return_value=[]) as generate,
+            patch.object(main, "_resolve_summary_model", return_value="gemma4:e2b"),
+        ):
+            response = self.client.post(
+                f"/api/outputs/{job_id}/generate-topic-sections",
+                json={"transcriptEditMeta": {"summaryOutdated": False, "edited": True}},
+            )
+        self.assertEqual(response.status_code, 502, response.text)
+        self.assertEqual(generate.call_args.args[1], {})
+        saved = json.loads(output_path.read_text(encoding="utf-8"))
+        self.assertTrue(saved["transcript_edit_meta"]["summaryOutdated"])
+        self.assertTrue(saved["transcript_edit_meta"]["edited"])
+        self.assertEqual(saved["summary"]["overview"], "편집 전 내용")
+
+    def test_failed_generation_cannot_replace_saved_organization_from_stale_snapshot(self) -> None:
+        job_id = "unit_stale_generation_snapshot"
+        path = Path(self.output_dir) / f"{job_id}_result.json"
+        segments = [{"speaker": "SPEAKER_00", "text": "Discuss budget."}]
+        saved = {
+            "overview": "new", "topics": ["budget"], "decisions": ["approved"],
+            "actions": ["send"], "needs_check": ["deadline"],
+            "topic_sections": [{"topic": "budget", "summary": "approved"}],
+            "speaker_context_summaries": [{"speaker": "SPEAKER_00", "summary": "approved"}],
+            "participant_summaries": [{"participant": "Kim", "summary": "approved"}],
+        }
+        snapshot = {
+            "jobId": job_id, "segments": segments, "summary": "old", "topics": [], "decisions": [],
+            "actions": [], "needsCheck": [], "topicSections": [], "speakerContextSummaries": [],
+            "participantSummaries": [], "transcriptEditMeta": {},
+        }
+        report = {"content": "latest report", "sections": [{"title": "Plan", "content": "new"}]}
+        statuses = dict.fromkeys(("summary", "topic_sections", "speaker_context_summaries", "meeting_report"), "completed")
+        for route, key in (
+            ("generate-summary", "meetingReport"), ("generate-summary", "meeting_report"),
+            ("generate-report", "meetingReport"), ("generate-report", "meeting_report"),
+        ):
+            with self.subTest(route=route, key=key):
+                atomic_write_json(str(path), {
+                    "segments": segments, "summary": {**saved, "generation_status": statuses}, "meeting_report": report,
+                })
+                payload = {**snapshot, key: {"content": "old"}, "generationStatus": {"meetingReport": "not_started"}}
+                with patch.object(main, "_summary_model_readiness", return_value={"ready": False, "reason": "model_missing"}):
+                    response = self.client.post(f"/api/outputs/{job_id}/{route}", json=payload)
+                self.assertEqual(response.status_code, 409, response.text)
+                record = json.loads(path.read_text(encoding="utf-8"))
+                result = record["summary"]
+                self.assertEqual({key: result[key] for key in saved}, saved)
+                self.assertEqual(record["meeting_report"], report)
+                self.assertEqual(result["generation_status"], statuses)
+                before = path.read_bytes()
+                with patch.object(main, "_summary_model_readiness") as ready:
+                    stale = {**payload, "title": "old", "participants": "old", "meetingPurpose": "old",
+                             "speakerLabels": {"SPEAKER_00": "old"}, "selectedReportTemplateId": "old"}
+                    response = self.client.post(f"/api/outputs/{job_id}/{route}", json=stale)
+                    self.assertEqual(response.status_code, 409, response.text)
+                    ready.assert_not_called()
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_stale_snapshot_cannot_clear_generation_flags_before_success(self) -> None:
+        job_id = "unit_stale_organization_flags"
+        path = Path(self.output_dir) / f"{job_id}_result.json"
+        flags = ("summaryOutdated", "topicSectionsOutdated", "speakerContextOutdated")
+        for key in ("summary_outdated", "topicSectionsOutdated", "speaker_context_outdated"):
+            with self.subTest(key=key):
+                atomic_write_json(str(path), {
+                    "segments": [{"speaker": "SPEAKER_00", "text": "Discuss budget."}],
+                    "summary": {"overview": "old", "generation_status": {"summary": "completed"}},
+                    "transcript_edit_meta": {key: True},
+                })
+                with patch.object(main, "_summary_model_readiness") as ready:
+                    response = self.client.post(f"/api/outputs/{job_id}/generate-report", json={"transcriptEditMeta": {}})
+                    self.assertEqual(response.status_code, 409, response.text)
+                    self.assertEqual(response.json()["detail"], "report_input_changed")
+                    ready.assert_not_called()
+                    self.assertTrue(json.loads(path.read_text(encoding="utf-8"))["transcript_edit_meta"][key])
+
+        atomic_write_json(str(path), {
+            "segments": [{"speaker": "SPEAKER_00", "text": "Discuss budget."}],
+            "summary": {"overview": "old", "generation_status": {"summary": "completed"}},
+            "transcript_edit_meta": dict.fromkeys(flags, True),
+        })
+        url = f"/api/outputs/{job_id}/generate-summary"
+        with patch.object(main, "_summary_model_readiness", return_value={"ready": False, "reason": "model_missing"}):
+            response = self.client.post(url, json={"transcriptEditMeta": {}})
+        self.assertEqual(response.status_code, 409, response.text)
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["summary"]["overview"], "old")
+        self.assertEqual(saved["transcript_edit_meta"], dict.fromkeys(flags, True))
+        with (
+            patch.object(main, "_summary_model_readiness", return_value=_ready_model()),
+            patch("pipeline.summarize.summarize_meeting", return_value={"overview": "new"}),
+            patch.object(main, "_refresh_transcript_and_summary_exports", return_value=main._result_outputs(job_id)),
+        ):
+            response = self.client.post(url, json={"transcript_edit_meta": dict.fromkeys(flags, False)})
+        self.assertEqual(response.status_code, 200, response.text)
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["summary"]["overview"], "new")
+        self.assertEqual(saved["transcript_edit_meta"], dict.fromkeys(flags, False))
 
     def test_generate_summary_resets_downstream_sections(self) -> None:
         output_dir = self.output_dir

@@ -17,8 +17,30 @@ import {
 } from '../src/meetingKnowledge.ts';
 import {
   parseApiErrorBody,
+    generationGuidance,
+    generationIssueCode,
   toUserFacingAnalysisError,
 } from '../src/apiError.ts';
+
+for (const [code, expected] of [
+  ['summary_content_empty', '주요 발언'], ['summary_content_conflict', '일정과 수치'],
+  ['invalid_model_response', '다른 요약 모델'], ['topic_generation_empty', '논의한 안건'],
+  ['speaker_context_generation_empty', '참석자 구분'], ['meeting_report_generation_empty', '보고 양식'],
+  ['generation_disabled', '설정'], ['model_missing', '모델'], ['model_too_large', '메모리'],
+]) {
+  const info = parseApiErrorBody(JSON.stringify({detail:{code}}), 'unknown');
+  assert.ok(info.message.includes(expected), code);
+  assert.equal(generationGuidance(generationIssueCode(info.code), 'unknown'), info.message);
+}
+for (const [detail, expected] of [
+  ['저장된 정리 결과가 화면과 다릅니다. 회의록을 다시 열고 시도해 주세요.', '최신 내용'],
+  ['topic_sections generation is already running', '진행 중인 작업'],
+  ['Transcript segments are required', '음성 파일'],
+]) assert.ok(parseApiErrorBody(JSON.stringify({detail}), 'unknown').message.includes(expected));
+for (const unsafe of ['constructor', '__proto__', 'C:/private/data', 'unknown']) {
+  assert.equal(generationIssueCode(unsafe), undefined);
+  assert.equal(generationGuidance(unsafe, 'safe'), 'safe');
+}
 
 const reportTemplates = listReportTemplates();
 const minutesOutputTemplates = listMinutesOutputTemplates();
@@ -87,7 +109,7 @@ const structuredTimeout = parseApiErrorBody(JSON.stringify({
     generation_kind: 'meeting_report',
   },
 }), 'fallback');
-assert.equal(structuredTimeout.message, '정리 시간이 초과되었습니다. 기존 대화록과 정리 결과는 보존되었습니다. 잠시 후 다시 시도해 주세요.');
+assert.equal(structuredTimeout.message, '정리 시간이 초과됐습니다. 기존 결과는 그대로입니다. 잠시 후 다시 실행해 주세요.');
 assert.equal(structuredTimeout.detail, 'request_timeout');
 assert.equal(structuredTimeout.code, 'request_timeout');
 assert.equal(structuredTimeout.retryable, true);
@@ -142,7 +164,7 @@ const structuredTooLarge = parseApiErrorBody(JSON.stringify({
     generation_kind: 'summary',
   },
 }), 'fallback');
-assert.equal(structuredTooLarge.message, '이 PC의 메모리가 부족해 요약 모델을 실행하지 못했습니다. 다른 프로그램을 닫거나 설정에서 더 가벼운 모델(권장 모델)로 바꾼 뒤 다시 시도해 주세요. 기존 대화록과 정리 결과는 보존되었습니다.');
+assert.equal(structuredTooLarge.message, '메모리가 부족합니다. 다른 프로그램을 닫거나 더 가벼운 모델을 선택해 주세요.');
 assert.equal(structuredTooLarge.retryable, false);
 assert.equal(structuredTooLarge.userAction, 'open_settings');
 
@@ -150,7 +172,7 @@ assert.equal(structuredTooLarge.userAction, 'open_settings');
 const structuredTooSlow = parseApiErrorBody(JSON.stringify({
   detail: { code: 'model_too_slow', message: 'raw', retryable: false, user_action: 'open_settings', generation_kind: 'summary' },
 }), 'fallback');
-assert.equal(structuredTooSlow.message, '요약 모델이 GPU 메모리에 다 들어가지 않아 느리게 실행되었고 시간이 초과되었습니다. 다른 프로그램을 닫거나 설정에서 더 가벼운 모델(권장 모델)로 바꾼 뒤 다시 시도해 주세요. 기존 대화록과 정리 결과는 보존되었습니다.');
+assert.equal(structuredTooSlow.message, '그래픽 메모리가 부족해 정리 시간이 초과됐습니다. 더 가벼운 모델을 선택해 주세요.');
 assert.equal(structuredTooSlow.userAction, 'open_settings');
 
 console.log('ok - generation flow simulation');

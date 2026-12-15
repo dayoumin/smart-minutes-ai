@@ -71,7 +71,8 @@ class SummaryGenerationLimitsTest(unittest.TestCase):
     def assert_invalid(self, result, *, empty=False):
         self.assertEqual(result.get("generation_status", {}).get("summary"), "failed")
         self.assertEqual(result.get("generation_error_detail"), "summary_content_empty" if empty else "invalid_model_response")
-        self.assertEqual(result["generation_error"]["retryable"], not empty)
+        self.assertFalse(result["generation_error"]["retryable"])
+        self.assertEqual(result["generation_error"]["user_action"], "review_transcript" if empty else "open_settings")
         self.assertNotIn("PRIVATE TRANSCRIPT", result["overview"])
 
     def test_long_summary_retries_the_source_unit_that_omitted_its_confirmed_decision(self):

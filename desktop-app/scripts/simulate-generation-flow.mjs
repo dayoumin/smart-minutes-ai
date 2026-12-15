@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import {
-  canGenerateSpeakerContext,
   getMeetingReportGenerationStatus,
   getSpeakerGenerationStatus,
   getTopicGenerationStatus,
   normalizeGenerationStatus,
 } from '../src/meetingGeneration.ts';
+import { getMeetingGenerationAvailability } from '../src/meetingGenerationAvailability.ts';
 import {
   formatAnalysisDuration,
   formatTranscriptReadyEstimate,
@@ -47,11 +47,19 @@ assert.equal(getMeetingReportGenerationStatus(undefined, null), 'not_started');
 assert.equal(getMeetingReportGenerationStatus(undefined, { content: '보고서 본문' }), 'completed');
 assert.equal(getMeetingReportGenerationStatus({ meeting_report: 'completed' }, { content: '' }), 'failed');
 
-assert.equal(canGenerateSpeakerContext({ topic_sections: 'not_started' }, []), false);
-assert.equal(canGenerateSpeakerContext({ topic_sections: 'generating' }, [{ topic: '예산' }]), false);
-assert.equal(canGenerateSpeakerContext({ topic_sections: 'failed' }, [{ topic: '예산' }]), false);
-assert.equal(canGenerateSpeakerContext({ topic_sections: 'completed' }, []), false);
-assert.equal(canGenerateSpeakerContext({ topic_sections: 'completed' }, [{ topic: '예산' }]), true);
+const availabilityInputs = {
+  hasJob: true, hasTranscript: true, modelPending: false, hasSummary: false,
+  summaryOutdated: true, topicsOutdated: true, speakersOutdated: false,
+};
+const transcriptOnly = getMeetingGenerationAvailability(availabilityInputs);
+assert.equal(transcriptOnly.topics, null);
+assert.equal(transcriptOnly.speakers, null);
+assert.equal(transcriptOnly.report.nextStep, 'summary');
+for (const restriction of [{ hasTranscript: false }, { modelPending: true }, { modelMessage: '모델을 받아 주세요.' }]) {
+  const blocked = getMeetingGenerationAvailability({ ...availabilityInputs, ...restriction });
+  assert.ok(blocked.topics);
+  assert.ok(blocked.speakers);
+}
 
 assert.equal(formatAnalysisDuration(65_000), '1:05');
 assert.equal(getTranscriptReadyProgressPercent(42.5, 'Transcribing chunk 2/4...'), 64.39393939393939);

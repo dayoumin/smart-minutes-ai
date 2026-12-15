@@ -1193,7 +1193,7 @@ def generate_topic_sections(
                           "답변에 나온 예상 시점과 조건은 요약에 남기세요. 준비·개발 중이면 완료로 쓰지 마세요.\n")
     context_block += _timing_guidance(transcript_text)[0]
     prompt = f"""You are a Korean meeting-minutes assistant.
-Create 1 to 7 topic-by-topic meeting notes from the transcript and the basic meeting summary.
+Create 1 to 7 topic-by-topic meeting notes from the transcript. Use the basic summary as context when available.
 Do not collapse the whole meeting into a single generic topic such as "핵심 주제".
 Return strict JSON only. Do not wrap it in Markdown.
 Do not invent facts. Write all JSON values in Korean unless a source term must remain in English.
@@ -1342,7 +1342,7 @@ def generate_speaker_context_summaries(
     prompt = f"""You are a Korean meeting-minutes assistant.
 Create participant-by-participant context summaries from the whole meeting context.
 Do not summarize each participant mechanically from isolated utterances. Interpret each participant's comments in relation to the overall discussion, other participants, topics, decisions, and tasks.
-Use the participant-focused excerpts to review each participant's comments across the meeting, then use the topic sections and transcript context to avoid losing the overall flow.
+Use the participant-focused excerpts and transcript context to review each participant across the meeting. Use the topic sections as additional context when available.
 Return strict JSON only. Do not wrap it in Markdown.
 {SPEAKER_NAME_RULES}
 Do not invent participant identities. Write all JSON values in Korean unless a source term must remain in English.

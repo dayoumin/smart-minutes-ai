@@ -5,11 +5,12 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { desktopInstallKind } from './contract.mjs';
+import { desktopInstallKind, desktopUpdateKind, isDesktopArchive } from './contract.mjs';
+import { DESKTOP_RELEASE_ORIGIN, parseDesktopInstallRelease, parseDesktopRelease } from '../../../desktop-app/src/desktopRelease.ts';
 import { requireUnchangedDesktopPublication } from './check-published-desktop.mjs';
 import { apiRoot, approvalPrefix, approvedWebReceipt, approvedWebVersionKey, combineDesktopPublication, combineEnginePublication,
     desktopDescriptor, engineHandoffInstallerName, installerName, releasesBucket, stagingBucket, validateCandidate,
-    workerVersionId } from './promotion-contract.mjs';
+    verifyDesktopPair, workerVersionId } from './promotion-contract.mjs';
 
 const deploymentDir = fileURLToPath(new URL('../', import.meta.url));
 const root = resolve(deploymentDir, '../..');
@@ -63,7 +64,7 @@ async function candidates(cf, id, attempt) {
     const response = await data(await cf(`/r2/buckets/${stagingBucket}/objects?per_page=20&prefix=${encodeURIComponent(prefix)}`), 'R2 listing');
     if (response.result_info?.is_truncated) throw new Error('Too many staged objects for a single handoff attempt');
     const receipt = { source: run.head_sha };
-    for (const [name, kind] of [['web', 'web.zip'], ['engine', 'engine.exe'], ['desktop', desktopInstallKind]]) {
+    for (const [name, kind] of [['web', 'web.zip'], ['engine', 'engine.exe'], ['desktop', desktopInstallKind], ['desktopUpdate', desktopUpdateKind]]) {
         const objects = response.result.filter(object => object.key.endsWith(`/${kind}`));
         if (objects.length > 1) throw new Error(`More than one staged ${kind}`);
         if (objects.length) {
@@ -76,15 +77,18 @@ async function candidates(cf, id, attempt) {
             }
             const artifactName = custom_metadata?.name ?? declaredName;
             const record = { key, size, sha256: custom_metadata?.sha256, ...(artifactName ? { name: artifactName } : {}) };
-            if (validateCandidate(record, kind) !== run.head_sha) throw new Error('R2 object differs from the selected GitHub run');
-            if (kind === desktopInstallKind) {
+            if (validateCandidate(record, kind) !== run.head_sha || !key.startsWith(prefix)) {
+                throw new Error('R2 object differs from the selected GitHub run');
+            }
+            if (isDesktopArchive(kind)) {
                 record.generatedAt = custom_metadata?.generatedAt;
-                desktopDescriptor(record);
+                desktopDescriptor(record, kind);
             }
             receipt[name] = record;
         }
     }
     if (!receipt.web && !receipt.engine && !receipt.desktop) throw new Error('No staged release files found');
+    verifyDesktopPair(receipt.desktop, receipt.desktopUpdate);
     return receipt;
 }
 
@@ -184,6 +188,7 @@ async function readCommittedDesktopPublication(file) {
 }
 
 export async function verifyProductionDesktopFeeds(receipt, readPublication = readCommittedDesktopPublication, request = fetch) {
+    verifyDesktopPair(receipt.desktop, receipt.desktopUpdate);
     const installation = await readPublication('desktop-install-release.json');
     if (receipt.desktop && !isDeepStrictEqual(installation, desktopDescriptor(receipt.desktop))) {
         throw new Error('The checked-in desktop download descriptor must match the verified ZIP');
@@ -193,7 +198,38 @@ export async function verifyProductionDesktopFeeds(receipt, readPublication = re
     }
     if (!receipt.desktop) await requireUnchangedDesktopPublication('/downloads/desktop-install-beta.json', installation, request);
     const update = await readPublication('desktop-release.json');
-    await requireUnchangedDesktopPublication('/downloads/desktop-beta.json', update, request);
+    if (receipt.desktopUpdate) {
+        if (!isDeepStrictEqual(update, desktopDescriptor(receipt.desktopUpdate, desktopUpdateKind))) {
+            throw new Error('The checked-in desktop update descriptor must match the verified update ZIP');
+        }
+    } else {
+        await requireUnchangedDesktopPublication('/downloads/desktop-beta.json', update, request);
+    }
+}
+
+export async function captureDesktopRollback(workerVersion, desktopUpdate, request = fetch) {
+    const options = { signal: AbortSignal.timeout(20_000), redirect: 'error', cache: 'no-store' };
+    const live = async (feed, parse) => {
+        const response = await request(`${DESKTOP_RELEASE_ORIGIN}/downloads/${feed}`, options);
+        const release = response.ok ? parse(await response.json()) : null;
+        if (!release) throw new Error(`Could not verify rollback feed ${feed}`);
+        const zip = await request(release.downloadUrl, { ...options, method: 'HEAD' });
+        if (!zip.ok || Number(zip.headers.get('content-length')) !== release.bytes
+            || zip.headers.get('etag') !== `"sha256-${release.sha256}"`) {
+            throw new Error(`Could not verify rollback ZIP for ${feed}`);
+        }
+        return { commit: release.commit, generatedAt: release.generatedAt, key: new URL(release.downloadUrl).pathname.slice('/downloads/'.length),
+            bytes: release.bytes, sha256: release.sha256 };
+    };
+    const [install, update] = await Promise.all([
+        live('desktop-install-beta.json', parseDesktopInstallRelease), live('desktop-beta.json', parseDesktopRelease),
+    ]);
+    const candidate = desktopDescriptor(desktopUpdate, desktopUpdateKind).release;
+    if ([install, update].some(previous => previous.commit === candidate.commit
+        || Date.parse(previous.generatedAt) >= Date.parse(candidate.generatedAt))) {
+        throw new Error('The candidate must be newer than both live desktop ZIPs');
+    }
+    return { workerVersion, install, update };
 }
 
 async function workerBundle(source, target, installerChanges, desktopVerified) {
@@ -229,6 +265,7 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
     const controls = isTrial ? stagingBucket : 'barorok-release-control';
     if (!receipt.web) throw new Error('A matching web build is required to prepare a Worker version');
     const previousWorkerVersion = isTrial ? undefined : await requireProductionBaseline(cf, receipt.activeVersion);
+    const desktopRollback = !isTrial && receipt.desktopUpdate ? await captureDesktopRollback(previousWorkerVersion, receipt.desktopUpdate) : undefined;
     if (!isTrial) run('git', ['diff', '--quiet', 'HEAD', '--', 'deploy/cloudflare/release.json']);
     if (receipt.engine) {
         const name = `Barorok-Local-Engine-Setup-${engineVersion}.exe`;
@@ -277,11 +314,13 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
     try {
         let installer;
         let desktop;
+        let desktopUpdate;
         if (isTrial && receipt.engine) {
             installer = await relayCall('installer');
             console.log(JSON.stringify({ trialInstaller: installer }));
         }
         if (isTrial && receipt.desktop) desktop = await relayCall('desktop-install');
+        if (isTrial && receipt.desktopUpdate) desktopUpdate = await relayCall('desktop-update');
         const manifest = await relayCall(isTrial ? 'manifest' : 'approved-web-manifest');
         const webIndexHash = manifest['/index.html']?.hash;
         if (!/^[a-f0-9]{32}$/.test(webIndexHash ?? '')) throw new Error('The web index hash is missing or malformed.');
@@ -303,6 +342,7 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
         const assetToken = session.buckets.length ? (await relayCall('assets', session)).jwt : session.jwt;
         if (!isTrial && receipt.engine) installer = await relayCall('installer');
         if (!isTrial && receipt.desktop) desktop = await relayCall('desktop-install');
+        if (!isTrial && receipt.desktopUpdate) desktopUpdate = await relayCall('desktop-update');
         const form = new FormData();
         const { main, contents, base, assets } = bundle;
         const metadata = {
@@ -324,7 +364,7 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
         }
         if (!isTrial) await requireProductionBaseline(cf, previousWorkerVersion);
         return { source: receipt.source, ...(receipt.engineSource ? { engineSource: receipt.engineSource } : {}),
-            worker: target, version: version.id, webIndexHash, assetCount: Object.keys(manifest).length, installer, desktop,
+            worker: target, version: version.id, webIndexHash, assetCount: Object.keys(manifest).length, installer, desktop, desktopUpdate, desktopRollback,
             ...(!isTrial ? { webArchive: approvedWebReceipt(receipt.web) } : {}),
             ...(previousWorkerVersion ? { previousWorkerVersion } : {}) };
     } finally {
@@ -363,7 +403,8 @@ async function main() {
         receipt = pairEngine ? combineEnginePublication(webReceipt, other) : combineDesktopPublication(webReceipt, other);
     }
     const result = mode === 'inspect'
-        ? { ...receipt, ...(receipt.desktop ? { desktopPublication: desktopDescriptor(receipt.desktop) } : {}) }
+        ? { ...receipt, ...(receipt.desktop ? { desktopPublication: desktopDescriptor(receipt.desktop) } : {}),
+            ...(receipt.desktopUpdate ? { desktopUpdatePublication: desktopDescriptor(receipt.desktopUpdate, desktopUpdateKind) } : {}) }
         : await prepare(cf, receipt, mode, id, pairEngine ? pairedEngineVersion : pairDesktop ? '' : releaseOption);
     console.log(JSON.stringify(result, null, 2));
 }

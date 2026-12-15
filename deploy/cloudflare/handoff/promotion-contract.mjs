@@ -1,5 +1,5 @@
-import { desktopInstallFile, desktopInstallKind, limits } from './contract.mjs';
-import { DESKTOP_RELEASE_ORIGIN, parseDesktopInstallRelease } from '../../../desktop-app/src/desktopRelease.ts';
+import { desktopArchiveFile, desktopInstallKind, desktopUpdateKind, isDesktopArchive, limits } from './contract.mjs';
+import { DESKTOP_RELEASE_ORIGIN, parseDesktopInstallRelease, parseDesktopRelease } from '../../../desktop-app/src/desktopRelease.ts';
 
 export const accountId = '57140ab2a81a65bf7507b8de95334a06';
 export const apiRoot = `https://api.cloudflare.com/client/v4/accounts/${accountId}`;
@@ -19,7 +19,7 @@ export function engineHandoffInstallerName(title) {
 }
 
 export function validateCandidate(record, kind) {
-    const key = typeof record?.key === 'string' && record.key.match(/^([a-f0-9]{40})\/[1-9]\d{0,19}\/[1-9]\d{0,19}\/[a-f0-9-]{36}\/(web\.zip|engine\.exe|desktop-install\.zip)$/);
+    const key = typeof record?.key === 'string' && record.key.match(/^([a-f0-9]{40})\/[1-9]\d{0,19}\/[1-9]\d{0,19}\/[a-f0-9-]{36}\/(web\.zip|engine\.exe|desktop-(?:install|update)\.zip)$/);
     const max = kind === 'web.zip' ? maxWebBytes : limits.get(kind);
     if (!key || !max || key[2] !== kind || !Number.isSafeInteger(record.size) || record.size < 1 ||
         record.size > max || typeof record.sha256 !== 'string' || !sha.test(record.sha256)) {
@@ -43,31 +43,44 @@ export function approvedWebReceipt(record) {
     return { key: record.key, size: record.size, sha256: record.sha256 };
 }
 
-export function desktopDescriptor(record) {
-    const commit = validateCandidate(record, desktopInstallKind);
+export function desktopDescriptor(record, kind = desktopInstallKind) {
+    if (!isDesktopArchive(kind)) throw new Error('Invalid desktop ZIP kind');
+    const commit = validateCandidate(record, kind);
+    const update = kind === desktopUpdateKind;
     const release = {
-        schemaVersion: 1, type: 'portable-install', origin: DESKTOP_RELEASE_ORIGIN,
+        schemaVersion: 1, type: update ? 'portable-update' : 'portable-install', origin: DESKTOP_RELEASE_ORIGIN,
         commit, generatedAt: record.generatedAt, downloadPath: `/downloads/${record.name}`,
         bytes: record.size, sha256: record.sha256,
     };
-    if (record.name !== desktopInstallFile(commit) || !parseDesktopInstallRelease(release)) {
+    if (record.name !== desktopArchiveFile(kind, commit) || !(update ? parseDesktopRelease(release) : parseDesktopInstallRelease(release))) {
         throw new Error('Invalid desktop ZIP release metadata');
     }
     return { release };
 }
 
+export function verifyDesktopPair(desktop, desktopUpdate) {
+    if (!desktopUpdate) return;
+    const install = desktopDescriptor(desktop).release;
+    const update = desktopDescriptor(desktopUpdate, desktopUpdateKind).release;
+    const runPrefix = record => record.key.split('/').slice(0, 3).join('/');
+    if (install.commit !== update.commit || install.generatedAt !== update.generatedAt || runPrefix(desktop) !== runPrefix(desktopUpdate)) {
+        throw new Error('Desktop installation and update ZIPs must share a source, build timestamp and run attempt');
+    }
+}
+
 export function combineDesktopPublication(web, desktop) {
-    if (!web.web || web.engine || web.desktop || !desktop.desktop || desktop.engine ||
+    if (!web.web || web.engine || web.desktop || web.desktopUpdate || !desktop.desktop || desktop.engine ||
         validateCandidate(web.web, 'web.zip') !== web.source ||
         validateCandidate(desktop.desktop, desktopInstallKind) !== desktop.source) {
         throw new Error('Pair a web-only handoff with a verified desktop handoff');
     }
     desktopDescriptor(desktop.desktop);
-    return { ...web, desktop: desktop.desktop };
+    verifyDesktopPair(desktop.desktop, desktop.desktopUpdate);
+    return { ...web, desktop: desktop.desktop, ...(desktop.desktopUpdate ? { desktopUpdate: desktop.desktopUpdate } : {}) };
 }
 
 export function combineEnginePublication(web, engine) {
-    if (!web.web || web.engine || !engine.engine || engine.web || engine.desktop ||
+    if (!web.web || web.engine || !engine.engine || engine.web || engine.desktop || engine.desktopUpdate ||
         validateCandidate(web.web, 'web.zip') !== web.source ||
         validateCandidate(engine.engine, 'engine.exe') !== engine.source) {
         throw new Error('Pair a verified web handoff with an engine-only handoff');

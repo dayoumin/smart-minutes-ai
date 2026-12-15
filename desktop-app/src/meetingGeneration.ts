@@ -132,11 +132,3 @@ export const getMeetingReportGenerationStatus = (
     if (explicitStatus === 'completed' && !hasMeetingReport) return 'failed';
     return explicitStatus ?? (hasMeetingReport ? 'completed' : 'not_started');
 };
-
-export const canGenerateSpeakerContext = (
-    status?: MeetingGenerationStatusShape,
-    topicSections?: TopicSectionShape[],
-): boolean => {
-    const sectionCount = topicSections?.filter(section => section.topic?.trim()).length ?? 0;
-    return getTopicGenerationStatus(status, topicSections) === 'completed' && sectionCount >= 1;
-};

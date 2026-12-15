@@ -35,7 +35,6 @@ import { TranscriptReviewBadges } from './TranscriptReviewBadges';
 import { DELETION_PENDING_NEXT_STEP, useDeletionPendingRecordIds } from './useDeletionPendingRecordIds';
 import { getTranscriptReviewIssues, isUnassignedSpeaker, normalizeReviewIssues } from './transcriptReview';
 import {
-    canGenerateSpeakerContext as canGenerateSpeakerContextFromState,
     getMeetingReportGenerationStatus,
     getSpeakerGenerationStatus,
     getSummaryGenerationStatus,
@@ -2289,10 +2288,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         selectedMeeting?.generationStatus,
         selectedMeeting?.speakerContextSummaries,
     );
-    const baseCanCreateSpeakerContext = canGenerateSpeakerContextFromState(
-        selectedMeeting?.generationStatus,
-        selectedMeeting?.topicSections,
-    );
     const summaryModelUnavailable = !initialModelStatusPending && !summaryRuntimeCanAutoStart && (
         summaryModelReady === false
         || (summaryModelReady !== true && summaryGenerationStatus === 'skipped')
@@ -2321,9 +2316,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const availability = getMeetingGenerationAvailability({
         hasJob: Boolean(selectedMeeting?.jobId), hasTranscript: hasTranscriptData,
         modelPending: initialModelStatusPending, modelMessage: summaryModelUnavailable ? organizeModelGuidanceMessage : undefined,
-        hasSummary: hasGeneratedSummary, summarySkipped: summaryGenerationStatus === 'skipped',
+        hasSummary: hasGeneratedSummary,
         summaryOutdated, topicsOutdated: topicSectionsOutdated, speakersOutdated: speakerContextOutdated,
-        hasTopicsForSpeakers: baseCanCreateSpeakerContext,
     });
     const canRunSummaryGeneration = !availability.summary;
     const canRunTopicGeneration = !availability.topics;
@@ -2346,7 +2340,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         if (topicTitle && meeting.topicSections?.some(section => section.topic?.trim().toLowerCase() === topicTitle.toLowerCase())) {
             effects.push('같은 제목의 주제가 새 내용으로 바뀝니다.');
         }
-        if (meeting.speakerContextSummaries?.length || meeting.participantSummaries?.length) {
+        if (meeting.topicSections?.some(section => section.topic?.trim())
+            && (meeting.speakerContextSummaries?.length || meeting.participantSummaries?.length)) {
             effects.push('기존 참석자별 정리가 삭제됩니다.');
         }
         if (hasMeetingReportContent(meeting.meetingReport)) effects.push('기존 보고서는 이전 기준으로 표시됩니다.');
@@ -2401,11 +2396,12 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     topicSections: data.topicSections ?? data.topic_sections ?? [],
                     speakerContextSummaries: data.speakerContextSummaries ?? data.speaker_context_summaries ?? [],
                     participantSummaries: data.participantSummaries ?? data.participant_summaries ?? [],
-                    generationStatus: data.generationStatus ?? data.generation_status ?? { topicSections: 'completed' },
+                    generationStatus: normalizeGenerationStatus(currentMeeting.generationStatus,
+                        data.generationStatus ?? data.generation_status ?? { topicSections: 'completed' }),
                     transcriptEditMeta: {
                         ...(currentMeeting.transcriptEditMeta ?? {}),
                         topicSectionsOutdated: false,
-                        speakerContextOutdated: false,
+                        ...(currentMeeting.topicSections?.some(section => section.topic?.trim()) && { speakerContextOutdated: false }),
                     },
                     outputFiles: data.outputs ?? currentMeeting.outputFiles,
                 };
@@ -2493,11 +2489,11 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     topicSections: data.topicSections ?? data.topic_sections ?? currentMeeting.topicSections ?? [],
                     speakerContextSummaries: data.speakerContextSummaries ?? data.speaker_context_summaries ?? [],
                     participantSummaries: data.participantSummaries ?? data.participant_summaries ?? [],
-                    generationStatus: data.generationStatus ?? data.generation_status ?? { topicSections: 'completed' },
+                    generationStatus: normalizeGenerationStatus(currentMeeting.generationStatus,
+                        data.generationStatus ?? data.generation_status ?? { topicSections: 'completed' }),
                     transcriptEditMeta: {
                         ...(currentMeeting.transcriptEditMeta ?? {}),
-                        topicSectionsOutdated: false,
-                        speakerContextOutdated: false,
+                        ...(currentMeeting.topicSections?.some(section => section.topic?.trim()) && { speakerContextOutdated: false }),
                     },
                     outputFiles: data.outputs ?? currentMeeting.outputFiles,
                 };
@@ -2573,7 +2569,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 return {
                     speakerContextSummaries: data.speakerContextSummaries ?? data.speaker_context_summaries ?? [],
                     participantSummaries: data.participantSummaries ?? data.participant_summaries ?? currentMeeting.participantSummaries ?? [],
-                    generationStatus: data.generationStatus ?? data.generation_status ?? { speakerContextSummaries: 'completed' },
+                    generationStatus: normalizeGenerationStatus(currentMeeting.generationStatus,
+                        data.generationStatus ?? data.generation_status ?? { speakerContextSummaries: 'completed' }),
                     transcriptEditMeta: {
                         ...(currentMeeting.transcriptEditMeta ?? {}),
                         speakerContextOutdated: false,

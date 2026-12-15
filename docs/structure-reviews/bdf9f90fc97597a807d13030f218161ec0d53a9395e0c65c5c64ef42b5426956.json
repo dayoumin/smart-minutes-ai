@@ -1,0 +1,15 @@
+{
+  "period": "quarterly",
+  "due": "2026-12-15",
+  "reviewed": "2026-12-15",
+  "target": "main 80a8132c 및 2026-12-15 미커밋 작업본",
+  "scope": "12월 첫 적용 회차. 6월 15일~12월 15일 대상. 보관본 및 현재 이력에서 설치·사용자 자료 보존 규칙을 비교했다. 기존 월간 결과가 공유 원본에 없고 6개월의 다른 규칙군과 개선 전후 관찰 조건 대조가 남아 원래 기준일로 이월. 해당 월 이전 회차는 소급하지 않음.",
+  "outcome": "partial",
+  "items": [
+    {
+      "key": "portable-update-rule-drift",
+      "status": "미해결",
+      "evidence": "10월 보관 이력의 실제 신규 설치·업데이트 확인과 12월 docs/release-checklist.md:17의 일반판 보존 검사는 대상이 다르다. 체험판 저장 위치 변경과 차단 제거의 판단은 portable-trial-profile-update를 따르며 다른 규칙의 재발 감소는 관찰 기록을 추가 대조한다."
+    }
+  ]
+}

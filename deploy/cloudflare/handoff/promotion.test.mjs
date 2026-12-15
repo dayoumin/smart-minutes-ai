@@ -7,10 +7,10 @@ import { test } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
 import { requireUnchangedDesktopPublication } from './check-published-desktop.mjs';
 import { promote, unpackWeb } from './promote-worker.mjs';
-import { activateProductionCandidate, engineWebBaseline, requireProductionBaseline, verifyProductionDesktopFeeds } from './promote.mjs';
-import { desktopInstallFile, desktopInstallKind } from './contract.mjs';
+import { activateProductionCandidate, captureDesktopRollback, engineWebBaseline, requireProductionBaseline, verifyProductionDesktopFeeds } from './promote.mjs';
+import { desktopInstallFile, desktopInstallKind, desktopUpdateFile, desktopUpdateKind } from './contract.mjs';
 import { approvedWebArchiveKey, approvedWebVersionKey, combineDesktopPublication, combineEnginePublication,
-    desktopDescriptor, engineHandoffInstallerName } from './promotion-contract.mjs';
+    desktopDescriptor, engineHandoffInstallerName, verifyDesktopPair } from './promotion-contract.mjs';
 
 const digest = data => createHash('sha256').update(data).digest('hex');
 const secret = '1'.repeat(64);
@@ -414,6 +414,80 @@ test('a fresh web-only build can publish an existing independently verified desk
     assert.deepEqual(combineDesktopPublication(webOnly, { source: oldCommit, desktop }), { ...webOnly, desktop });
     assert.throws(() => combineDesktopPublication(webOnly, { source: webCommit, desktop }), /verified desktop/);
     assert.throws(() => combineDesktopPublication({ ...webOnly, engine: engineRecord }, { source: oldCommit, desktop }), /web-only/);
+});
+
+test('desktop update promotion preserves the existing ZIP and checks the matching install attempt', async (t) => {
+    const previous = globalThis.FixedLengthStream;
+    globalThis.FixedLengthStream = class { constructor() { return new TransformStream(); } };
+    t.after(() => { globalThis.FixedLengthStream = previous; });
+    const commit = prefix.split('/')[0];
+    const file = desktopUpdateFile(commit);
+    const bytes = zipSync({ 'payload/release-manifest.json': strToU8('{}') });
+    const generatedAt = '2026-12-09T12:00:00Z';
+    const desktop = { key: `${prefix}/${desktopInstallKind}`, size: 12, sha256: '4'.repeat(64), name: desktopInstallFile(commit), generatedAt };
+    const desktopUpdate = { key: `${prefix}/${desktopUpdateKind}`, size: bytes.length, sha256: digest(bytes), name: file, generatedAt };
+    verifyDesktopPair(desktop, desktopUpdate);
+    assert.throws(() => verifyDesktopPair(desktop, { ...desktopUpdate, key: desktopUpdate.key.replace('/100/1/', '/100/2/') }), /run attempt/);
+    assert.throws(() => desktopDescriptor({ ...desktopUpdate, name: desktop.name }, desktopUpdateKind), /Invalid desktop ZIP/);
+    const read = async manifest => manifest === 'desktop-release.json'
+        ? desktopDescriptor(desktopUpdate, desktopUpdateKind) : desktopDescriptor(desktop);
+    await verifyProductionDesktopFeeds({ desktop, desktopUpdate }, read, () => assert.fail('No unchanged feed in this pair'));
+    await assert.rejects(verifyProductionDesktopFeeds({ desktop, desktopUpdate }, async () => desktopDescriptor(desktop)), /update descriptor/);
+
+    const environment = env({ desktop, desktopUpdate });
+    environment.TRIAL = 'false';
+    environment.STAGING = { get: async key => {
+        assert.equal(key, desktopUpdate.key);
+        return { size: bytes.length, body: new Response(bytes).body,
+            customMetadata: { name: file, sha256: desktopUpdate.sha256, generatedAt } };
+    } };
+    const oldFile = desktopUpdateFile('a'.repeat(40));
+    const old = { size: 17, customMetadata: { sha256: 'a'.repeat(64) } };
+    const objects = new Map([[oldFile, old]]);
+    environment.OUTPUT = {
+        head: async key => objects.get(key),
+        put: async (key, stream, options) => {
+            assert.equal(key, file);
+            assert.equal(options.onlyIf.get('if-none-match'), '*');
+            assert.equal(digest(Buffer.from(await new Response(stream).arrayBuffer())), desktopUpdate.sha256);
+            objects.set(key, { size: bytes.length, customMetadata: options.customMetadata,
+                checksums: { sha256: Buffer.from(options.sha256, 'hex') } });
+        },
+    };
+    assert.equal((await promote(request('desktop-update'), environment)).status, 200);
+    assert.equal(objects.get(oldFile), old);
+    assert.equal(objects.size, 2);
+});
+
+test('desktop rollback receipt records both verified ZIPs and refuses a checksum mismatch', async () => {
+    const commit = 'b'.repeat(40);
+    const workerVersion = '11111111-1111-1111-1111-111111111111';
+    const feeds = new Map([
+        ['desktop-install-beta.json', { type: 'portable-install', file: desktopInstallFile(commit) }],
+        ['desktop-beta.json', { type: 'portable-update', file: desktopUpdateFile(commit) }],
+    ]);
+    const sha256 = 'a'.repeat(64);
+    const generatedAt = '2026-12-09T12:00:00Z';
+    const candidateCommit = prefix.split('/')[0];
+    const candidate = { key: `${prefix}/${desktopUpdateKind}`, name: desktopUpdateFile(candidateCommit),
+        size: 1357, sha256: 'c'.repeat(64), generatedAt: '2026-12-10T12:00:00Z' };
+    let match = true;
+    const requestRollback = (url, options) => {
+        const path = new URL(url).pathname.split('/').at(-1);
+        if (options.method === 'HEAD') return new Response(null, { headers: {
+            'content-length': '1234', etag: `"sha256-${match ? sha256 : 'b'.repeat(64)}"`,
+        } });
+        const { type, file } = feeds.get(path);
+        return Response.json({ schemaVersion: 1, type, commit, bytes: 1234, sha256,
+            origin: 'https://barorok.ecomarin.workers.dev', downloadPath: `/downloads/${file}`, generatedAt });
+    };
+    const receipt = await captureDesktopRollback(workerVersion, candidate, requestRollback);
+    assert.deepEqual(receipt, { workerVersion,
+        install: { key: desktopInstallFile(commit), commit, generatedAt, bytes: 1234, sha256 },
+        update: { key: desktopUpdateFile(commit), commit, generatedAt, bytes: 1234, sha256 } });
+    await assert.rejects(captureDesktopRollback(workerVersion, { ...candidate, generatedAt }, requestRollback), /newer than both/);
+    match = false;
+    await assert.rejects(captureDesktopRollback(workerVersion, candidate, requestRollback), /rollback ZIP/);
 });
 
 test('an engine-only candidate keeps the operating web and desktop identities separate', () => {

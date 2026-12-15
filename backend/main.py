@@ -3476,7 +3476,10 @@ def _load_job_result(job_id: str) -> dict:
         return json.load(f)
 
 
-def _load_or_rebuild_job_result(job_id: str, payload: dict | None = None, *, persist_rebuilt: bool = True) -> tuple[dict, bool]:
+def _load_or_rebuild_job_result(
+    job_id: str, payload: dict | None = None, *, persist_rebuilt: bool = True,
+    organization_kind: str | None = None,
+) -> tuple[dict, bool]:
     from pipeline.transcript_display import get_transcript_segments
 
     try:
@@ -3495,6 +3498,8 @@ def _load_or_rebuild_job_result(job_id: str, payload: dict | None = None, *, per
             result_data["display_segments"] = result_data.get("segments", [])
         existed = False
 
+    if existed and organization_kind and payload:
+        payload = _protect_saved_organization(result_data, payload, organization_kind)
     result_data = _apply_payload_transcript_override(result_data, payload)
     if not get_transcript_segments(result_data):
         raise HTTPException(status_code=404, detail="Output result not found")
@@ -3539,6 +3544,12 @@ def _resolve_summary_model(config: dict, *, start_ollama: bool = True, ollama_mo
         if candidate and candidate in available_models:
             return candidate
     return llm_model
+
+
+def _resolve_organization_model(config: dict) -> str:
+    if not config.get("summary", {}).get("enabled", True):
+        raise failure_for_code("generation_disabled")
+    return _resolve_summary_model(config)
 
 
 def _summary_model_readiness_from_status(config: dict, status: dict, ollama_connection: dict) -> dict:
@@ -3856,6 +3867,10 @@ def _admit_generation(job_id: str, kind: str, *, attempt_id: str | None = None) 
     _prune_generation_progress_locked()
     if generation_key in ACTIVE_GENERATIONS:
         raise HTTPException(status_code=409, detail=f"{kind} generation is already running")
+    if kind in {"topic_sections", "speaker_context_summaries"} and any(
+        (job_id, related) in ACTIVE_GENERATIONS for related in ("topic_sections", "speaker_context_summaries")
+    ):
+        raise HTTPException(status_code=409, detail="이 회의록의 정리가 진행 중입니다. 끝난 뒤 다시 시도해 주세요.")
     ACTIVE_GENERATIONS.add(generation_key)
     GENERATION_STOP_REQUESTS.pop(generation_key, None)
     if kind == "diarization":
@@ -4354,10 +4369,14 @@ def _apply_speaker_labels_to_result_summary(result_data: dict, *, speaker_fallba
     return result_data
 
 
-def _clear_speaker_context_after_topic_change(summary: dict, status: dict) -> None:
+def _clear_speaker_context_after_topic_change(result_data: dict, summary: dict, status: dict) -> None:
+    if not any(isinstance(section, dict) and str(section.get("topic") or "").strip()
+               for section in summary.get("topic_sections") or []):
+        return
     summary["speaker_context_summaries"] = []
     summary["participant_summaries"] = []
     status["speaker_context_summaries"] = "not_started"
+    _clear_recovery_edit_flags(result_data, "speakerContextOutdated")
 
 
 def _mark_meeting_report_outdated(result_data: dict, status: dict) -> None:
@@ -4376,6 +4395,8 @@ def _valid_generated_topic_sections(topic_sections: list[dict]) -> list[dict]:
 
 
 def _set_generation_error(summary: dict, detail: str, generation_kind: str) -> None:
+    if generation_kind != "summary" and _has_unresolved_summary_error(summary):
+        return
     summary["generation_error_detail"] = detail
     failure = failure_for_code(detail)
     if failure.code == detail:
@@ -4384,7 +4405,17 @@ def _set_generation_error(summary: dict, detail: str, generation_kind: str) -> N
         summary.pop("generation_error", None)
 
 
-def _clear_generation_error(summary: dict) -> None:
+def _has_unresolved_summary_error(summary: dict) -> bool:
+    error = summary.get("generation_error")
+    return (
+        isinstance(error, dict) and error.get("generation_kind") == "summary"
+        and (summary.get("generation_status") or {}).get("summary") in {"failed", "skipped"}
+    )
+
+
+def _clear_generation_error(summary: dict, *, keep_summary_error: bool = False) -> None:
+    if keep_summary_error and _has_unresolved_summary_error(summary):
+        return
     summary.pop("generation_error_detail", None)
     summary.pop("generation_error", None)
 
@@ -4432,7 +4463,7 @@ def _restore_topic_section_status_after_custom_failure(
     ])
     if valid_topic_section_count >= 1:
         latest_status["topic_sections"] = "completed"
-        _clear_generation_error(latest_summary)
+        _clear_generation_error(latest_summary, keep_summary_error=True)
     else:
         latest_status["topic_sections"] = fallback_status
         if detail and fallback_status == "failed":
@@ -4961,7 +4992,9 @@ async def generate_output_topic_sections(job_id: str, payload: dict | None = Bod
     generation_key = None
     try:
         with GENERATION_STATUS_LOCK:
-            result_data, had_saved_result = _load_or_rebuild_job_result(job_id, payload, persist_rebuilt=False)
+            result_data, had_saved_result = _load_or_rebuild_job_result(
+                job_id, payload, persist_rebuilt=False, organization_kind="topic_sections",
+            )
             segments = get_transcript_segments(result_data)
             if not segments:
                 raise HTTPException(status_code=400, detail="Transcript segments are required")
@@ -4973,8 +5006,6 @@ async def generate_output_topic_sections(job_id: str, payload: dict | None = Bod
             status = _ensure_generation_status(summary)
             if status.get("topic_sections") == "generating":
                 raise HTTPException(status_code=409, detail="Topic sections are already being generated")
-            if status.get("summary") == "skipped":
-                raise HTTPException(status_code=409, detail="summary_model_not_ready")
             generation_key = _begin_generation(job_id, "topic_sections")
             status["topic_sections"] = "generating"
             if had_saved_result:
@@ -4987,8 +5018,8 @@ async def generate_output_topic_sections(job_id: str, payload: dict | None = Bod
             topic_sections = await asyncio.to_thread(
                 lambda: generate_topic_sections(
                     segments,
-                    summary,
-                    _resolve_summary_model(config),
+                    _current_summary_context(result_data, summary, status),
+                    _resolve_organization_model(config),
                     meeting_context=_meeting_context_from_result_data(result_data),
                 )
             )
@@ -5021,16 +5052,16 @@ async def generate_output_topic_sections(job_id: str, payload: dict | None = Bod
                     _save_job_result(job_id, latest_result)
                 raise HTTPException(status_code=409, detail=DETAIL_TOPIC_INPUT_CHANGED)
             latest_status = _ensure_generation_status(latest_summary)
+            _clear_speaker_context_after_topic_change(latest_result, latest_summary, latest_status)
             latest_summary["topic_sections"] = topic_sections
             existing_topics = [topic for topic in latest_summary.get("topics", []) if isinstance(topic, str) and topic.strip()]
             generated_topics = [section["topic"] for section in topic_sections if section.get("topic")]
             latest_summary["topics"] = list(dict.fromkeys(existing_topics + generated_topics))
             latest_status["topic_sections"] = "completed"
-            _clear_recovery_edit_flags(latest_result, "topicSectionsOutdated", "speakerContextOutdated")
-            _clear_speaker_context_after_topic_change(latest_summary, latest_status)
+            _clear_recovery_edit_flags(latest_result, "topicSectionsOutdated")
             _mark_meeting_report_outdated(latest_result, latest_status)
             latest_summary["generation_status"] = latest_status
-            _clear_generation_error(latest_summary)
+            _clear_generation_error(latest_summary, keep_summary_error=True)
             _save_job_result(job_id, latest_result)
             result_data = latest_result
             summary = latest_summary
@@ -5077,7 +5108,9 @@ async def generate_output_topic_section(job_id: str, payload: dict | None = Body
     generation_key = None
     try:
         with GENERATION_STATUS_LOCK:
-            result_data, had_saved_result = _load_or_rebuild_job_result(job_id, payload, persist_rebuilt=False)
+            result_data, had_saved_result = _load_or_rebuild_job_result(
+                job_id, payload, persist_rebuilt=False, organization_kind="topic_sections",
+            )
             segments = get_transcript_segments(result_data)
             if not segments:
                 raise HTTPException(status_code=400, detail="Transcript segments are required")
@@ -5089,8 +5122,6 @@ async def generate_output_topic_section(job_id: str, payload: dict | None = Body
             status = _ensure_generation_status(summary)
             if status.get("topic_sections") == "generating":
                 raise HTTPException(status_code=409, detail="Topic sections are already being generated")
-            if status.get("summary") == "skipped":
-                raise HTTPException(status_code=409, detail="summary_model_not_ready")
             generation_key = _begin_generation(job_id, "topic_sections")
             status["topic_sections"] = "generating"
             if had_saved_result:
@@ -5107,7 +5138,7 @@ async def generate_output_topic_section(job_id: str, payload: dict | None = Body
             topic_section = await asyncio.to_thread(
                 lambda: generate_topic_section_for_title(
                     segments,
-                    summary,
+                    _current_summary_context(result_data, summary, status),
                     topic_title,
                     _resolve_summary_model(config),
                     meeting_context=_meeting_context_from_result_data(result_data),
@@ -5174,15 +5205,14 @@ async def generate_output_topic_section(job_id: str, payload: dict | None = Body
             if not replaced:
                 next_sections.append(topic_section)
 
+            _clear_speaker_context_after_topic_change(latest_result, latest_summary, latest_status)
             latest_summary["topic_sections"] = next_sections
             existing_topics = [topic for topic in latest_summary.get("topics", []) if isinstance(topic, str) and topic.strip()]
             latest_summary["topics"] = list(dict.fromkeys(existing_topics + [section["topic"] for section in next_sections if section.get("topic")]))
             latest_status["topic_sections"] = "completed" if len(next_sections) >= 1 else "not_started"
-            _clear_recovery_edit_flags(latest_result, "topicSectionsOutdated", "speakerContextOutdated")
-            _clear_speaker_context_after_topic_change(latest_summary, latest_status)
             _mark_meeting_report_outdated(latest_result, latest_status)
             latest_summary["generation_status"] = latest_status
-            _clear_generation_error(latest_summary)
+            _clear_generation_error(latest_summary, keep_summary_error=True)
             _save_job_result(job_id, latest_result)
             result_data = latest_result
             summary = latest_summary
@@ -5220,7 +5250,9 @@ async def generate_output_speaker_context(job_id: str, payload: dict | None = Bo
     generation_key = None
     try:
         with GENERATION_STATUS_LOCK:
-            result_data, had_saved_result = _load_or_rebuild_job_result(job_id, payload, persist_rebuilt=False)
+            result_data, had_saved_result = _load_or_rebuild_job_result(
+                job_id, payload, persist_rebuilt=False, organization_kind="speaker_context_summaries",
+            )
             segments = get_transcript_segments(result_data)
             if not segments:
                 raise HTTPException(status_code=400, detail="Transcript segments are required")
@@ -5230,15 +5262,12 @@ async def generate_output_speaker_context(job_id: str, payload: dict | None = Bo
             summary = result_data.setdefault("summary", {})
             summary_fingerprint = _summary_generation_fingerprint(summary)
             status = _ensure_generation_status(summary)
-            topic_sections = summary.get("topic_sections") or []
-            valid_topic_section_count = len([section for section in topic_sections if isinstance(section, dict) and section.get("topic")])
-            if status.get("topic_sections") != "completed" or valid_topic_section_count < 1:
-                raise HTTPException(
-                    status_code=409,
-                    detail="Topic sections must be generated before speaker context summaries",
-                )
-            if status.get("summary") == "skipped":
-                raise HTTPException(status_code=409, detail="summary_model_not_ready")
+            topic_sections = (
+                _valid_generated_topic_sections(summary.get("topic_sections", []))
+                if status.get("topic_sections") == "completed"
+                and not _organization_result_outdated(result_data, "topicSectionsOutdated", "topic_sections_outdated")
+                else []
+            )
             if status.get("speaker_context_summaries") == "generating":
                 raise HTTPException(status_code=409, detail="Speaker context summaries are already being generated")
             generation_key = _begin_generation(job_id, "speaker_context_summaries")
@@ -5253,9 +5282,9 @@ async def generate_output_speaker_context(job_id: str, payload: dict | None = Bo
             speaker_context_summaries = await asyncio.to_thread(
                 lambda: generate_speaker_context_summaries(
                     segments,
-                    summary,
-                    summary.get("topic_sections", []),
-                    _resolve_summary_model(config),
+                    _current_summary_context(result_data, summary, status),
+                    topic_sections,
+                    _resolve_organization_model(config),
                     meeting_context=_meeting_context_from_result_data(result_data),
                 )
             )
@@ -5303,7 +5332,7 @@ async def generate_output_speaker_context(job_id: str, payload: dict | None = Bo
             _clear_recovery_edit_flags(latest_result, "speakerContextOutdated")
             _mark_meeting_report_outdated(latest_result, latest_status)
             latest_summary["generation_status"] = latest_status
-            _clear_generation_error(latest_summary)
+            _clear_generation_error(latest_summary, keep_summary_error=True)
             _save_job_result(job_id, latest_result)
             result_data = latest_result
             summary = latest_summary
@@ -6209,6 +6238,42 @@ def _apply_payload_metadata_override(result_data: dict, payload: dict | None) ->
     return result_data
 
 
+def _protect_saved_organization(result_data: dict, payload: dict, kind: str) -> dict:
+    summary = result_data.get("summary") or {}
+    fields = (
+        ("topicSections", "topic_sections", "topicSectionsOutdated", "topic_sections_outdated"),
+        ("speakerContextSummaries", "speaker_context_summaries", "speakerContextOutdated", "speaker_context_outdated"),
+        ("participantSummaries", "participant_summaries", "speakerContextOutdated", "speaker_context_outdated"),
+    )
+    saved_topics = bool(summary.get("topic_sections"))
+    saved_speakers = bool(summary.get("speaker_context_summaries") or summary.get("participant_summaries"))
+    if kind == "topic_sections" and saved_topics and saved_speakers:
+        has_topic_snapshot = _payload_has_key(payload, "topicSections", "topic_sections")
+        has_speaker_snapshot = _payload_has_key(payload, "speakerContextSummaries", "speaker_context_summaries", "participantSummaries", "participant_summaries")
+        if (has_topic_snapshot and not (payload.get("topicSections") or payload.get("topic_sections"))) or (
+            has_speaker_snapshot and not any(payload.get(key) for field in fields[1:] for key in field[:2])
+        ):
+            raise HTTPException(status_code=409, detail="저장된 정리 결과가 화면과 다릅니다. 회의록을 다시 열고 시도해 주세요.")
+
+    protected_payload = dict(payload)
+    edit_meta = payload.get("transcriptEditMeta") or payload.get("transcript_edit_meta")
+    if _payload_has_key(payload, "transcriptEditMeta", "transcript_edit_meta") and not isinstance(edit_meta, dict):
+        edit_meta = {}
+    saved_edit_meta = result_data.get("transcript_edit_meta")
+    for camel, snake, flag, flag_alias in fields:
+        # An explicitly cleared field is just as authoritative as a populated one.
+        # A saved speaker result with no topics was organized from the transcript.
+        if snake in summary or saved_speakers:
+            protected_payload.pop(camel, None)
+            protected_payload.pop(snake, None)
+            if isinstance(edit_meta, dict) and isinstance(saved_edit_meta, dict) and (
+                saved_edit_meta.get(flag) is True or saved_edit_meta.get(flag_alias) is True
+            ):
+                edit_meta = {**edit_meta, flag: True}
+                protected_payload["transcriptEditMeta"] = edit_meta
+    return protected_payload
+
+
 def _apply_payload_organized_override(result_data: dict, payload: dict | None) -> dict:
     if not payload:
         return result_data
@@ -6353,6 +6418,17 @@ def _organized_record_outdated(edit_meta) -> bool:
             "summary_outdated", "topic_sections_outdated", "speaker_context_outdated",
         )
     )
+
+
+def _organization_result_outdated(result_data: dict, *keys: str) -> bool:
+    edit_meta = result_data.get("transcript_edit_meta")
+    return isinstance(edit_meta, dict) and any(edit_meta.get(key) is True for key in keys)
+
+
+def _current_summary_context(result_data: dict, summary: dict, status: dict) -> dict:
+    if status.get("summary") != "completed" or _organization_result_outdated(result_data, "summaryOutdated", "summary_outdated"):
+        return {}
+    return summary
 
 
 def _report_generation_fingerprint(result_data: dict, segments: list[dict]) -> str:

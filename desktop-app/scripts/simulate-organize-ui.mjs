@@ -149,7 +149,7 @@ const run = async (browser, width) => {
     const id = new URL(route.request().url()).pathname.split('/').at(-2);
     const count = (attempts.get(id) ?? 0) + 1;
     attempts.set(id, count);
-    if (id === failure.id) return route.fulfill(json({ detail: { code: 'generation_internal_error', retryable: true, user_action: 'retry' } }, 500));
+    if (id === failure.id) return route.fulfill(json({ detail: { code: 'invalid_model_response', retryable: true, user_action: 'retry' } }, 502));
     if (id === fresh.id && count > 1) {
       await summaryResponse;
       return route.fulfill(json({ summary: '이번 주 조사 상황을 확인하고 금요일 자료 공유를 결정했습니다.', generationStatus: { summary: 'completed' } }));
@@ -161,6 +161,19 @@ const run = async (browser, width) => {
       detail: { code: 'runtime_preparing', retryable: true, user_action: 'retry', message: preparationMessage },
     }, 503)));
   }
+  await page.route(`**/api/outputs/${skipped.jobId}/generate-topic-sections`, route => route.fulfill(json({
+    topic_sections: topicOnly.topicSections,
+    generation_status: { summary: 'skipped', topic_sections: 'completed' },
+  })));
+  await page.route(`**/api/outputs/${failure.jobId}/generate-speaker-context`, route => route.fulfill(json({
+    speaker_context_summaries: speakerExisting.speakerContextSummaries,
+    generation_status: { summary: 'failed', speaker_context_summaries: 'completed' },
+  })));
+  await page.route(`**/api/outputs/${failure.jobId}/generate-topic-sections`, route => route.fulfill(json({
+    topic_sections: topicOnly.topicSections,
+    speaker_context_summaries: speakerExisting.speakerContextSummaries,
+    generation_status: { summary: 'failed', topic_sections: 'completed', speaker_context_summaries: 'completed' },
+  })));
   await page.route('**/api/export-record/**', async route => {
     exportBodies.push(JSON.parse(route.request().postData() ?? '{}'));
     return route.fulfill(json({ saved_path: `C:\\Downloads\\organize-${width}.md` }));
@@ -293,8 +306,27 @@ const run = async (browser, width) => {
     await runButton.click();
     await page.waitForFunction(() => document.querySelector('#meeting-detail-panel-summary .detail-report-status-error'));
     assert.equal((await readMeeting(page, failure.id)).generationStatus.summary, 'failed', 'a real failure remains failed');
-    assert.doesNotMatch(await status.innerText(), /Ollama|Internal Server Error|generation_internal_error/);
+    await status.getByText(/정리 결과 형식을 확인하지 못했습니다/).waitFor();
     await screenshot(page, width, 'error');
+    await selectOrganizeView(page, 'speakers');
+    await panel.getByRole('button', { name: '참석자별 정리', exact: true }).click();
+    await panel.getByText('기존 참석자별 설명입니다.', { exact: true }).waitFor();
+    const independentlyOrganized = await readMeeting(page, failure.id);
+    assert.equal(independentlyOrganized.generationStatus.summary, 'failed');
+    assert.equal(independentlyOrganized.generationStatus.speakerContextSummaries, 'completed');
+    assert.deepEqual(independentlyOrganized.topicSections ?? [], []);
+    await selectOrganizeView(page, 'topics');
+    await panel.getByRole('button', { name: '주제별 정리', exact: true }).click();
+    await panel.getByText('금요일까지 자료를 공유합니다.', { exact: true }).waitFor();
+    assert.deepEqual((await readMeeting(page, failure.id)).speakerContextSummaries, independentlyOrganized.speakerContextSummaries);
+
+    await openOrganize(page, skipped);
+    await selectOrganizeView(page, 'topics');
+    await panel.getByRole('button', { name: '주제별 정리', exact: true }).click();
+    await panel.getByText('금요일까지 자료를 공유합니다.', { exact: true }).waitFor();
+    const topicWithoutSummary = await readMeeting(page, skipped.id);
+    assert.equal(topicWithoutSummary.generationStatus.summary, 'skipped');
+    assert.equal(topicWithoutSummary.generationStatus.topicSections, 'completed');
 
     for (const [record, view, field] of [[topicOnly, 'topics', 'topicSections'], [legacySpeaker, 'speakers', 'participantSummaries']]) {
       await openOrganize(page, record);

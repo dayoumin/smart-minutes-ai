@@ -10,8 +10,9 @@ const transfers = {
     web: 'Transfer and verify web assets in Cloudflare R2 staging',
     engine: 'Transfer and verify the installer in Cloudflare R2 staging',
     desktop: 'Transfer and verify the desktop ZIP in Cloudflare R2 staging',
+    desktopUpdate: 'Transfer and verify the desktop update ZIP in Cloudflare R2 staging',
 };
-const buildTargets = { web: ['web'], engine: ['engine'], both: ['web', 'engine'], desktop: ['web', 'desktop'] };
+const buildTargets = { web: ['web'], engine: ['engine'], both: ['web', 'engine'], desktop: ['web', 'desktop', 'desktopUpdate'] };
 const stagingRetentionMs = 7 * 24 * 60 * 60 * 1000;
 
 const run = (command, args) => execFileSync(command, args, {

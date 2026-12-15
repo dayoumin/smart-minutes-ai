@@ -6947,39 +6947,81 @@ class AnalyzeApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()["detail"], "analysis_job_active")
 
-    def test_speaker_context_requires_topic_sections_first(self) -> None:
-        output_dir = self.output_dir
-        os.makedirs(output_dir, exist_ok=True)
-        job_id = "unit_speaker_context_requires_topics"
-        output_path = os.path.join(output_dir, f"{job_id}_result.json")
-
-        try:
-            with open(output_path, "w", encoding="utf-8") as f:
-                json.dump(
-                    {
-                        "segments": [{"speaker": "SPEAKER_00", "text": "Discuss budget."}],
+    def test_topic_and_speaker_generation_can_start_without_whole_summary(self) -> None:
+        job_id = "unit_organize_from_transcript"
+        output_path = Path(self.output_dir) / f"{job_id}_result.json"
+        segments = [{"start": 0, "end": 5, "speaker": "SPEAKER_00", "text": "금요일까지 장비 목록을 확인합니다."}]
+        topic = {"topic": "장비 목록 점검", "summary": "금요일까지 확인합니다."}
+        speaker = {"speaker": "SPEAKER_00", "display_name": "참석자01", "summary": "장비 점검 기한을 알렸습니다."}
+        cases = (
+            ("generate-topic-sections", "generate_topic_sections", "topic_sections", [topic], {}),
+            ("generate-topic-section", "generate_topic_section_for_title", "topic_sections", topic, {"topicTitle": topic["topic"]}),
+            ("generate-speaker-context", "generate_speaker_context_summaries", "speaker_context_summaries", [speaker], {}),
+        )
+        for state in ("skipped", "failed", "completed"):
+            for endpoint, function, field, generated, payload in cases:
+                with self.subTest(state=state, endpoint=endpoint):
+                    saved = {
+                        "segments": segments,
                         "summary": {
-                            "generation_status": {
-                                "topic_sections": "not_started",
-                                "speaker_context_summaries": "not_started",
-                            }
+                            "overview": "이전 요약 또는 안내",
+                            "generation_status": {"summary": state},
                         },
-                    },
-                    f,
-                )
+                    }
+                    if state == "completed":
+                        saved["transcript_edit_meta"] = {"summaryOutdated": True, "topic_sections_outdated": True}
+                        saved["summary"]["topic_sections"] = [{"topic": "이전 주제"}]
+                    if state == "failed":
+                        main._set_generation_error(saved["summary"], "invalid_model_response", "summary")
+                    if field == "topic_sections":
+                        saved["summary"]["speaker_context_summaries"] = [speaker]
+                        if state == "skipped":
+                            saved["transcript_edit_meta"] = {"speakerContextOutdated": True}
+                    atomic_write_json(str(output_path), saved)
 
-            response = self.client.post(f"/api/outputs/{job_id}/generate-speaker-context")
+                    active_kind = "speaker_context_summaries" if field == "topic_sections" else "topic_sections"
+                    before = output_path.read_bytes()
+                    with patch.object(main, "ACTIVE_GENERATIONS", {(job_id, active_kind)}):
+                        blocked = self.client.post(f"/api/outputs/{job_id}/{endpoint}", json=payload)
+                    self.assertEqual(blocked.status_code, 409, blocked.text)
+                    self.assertEqual(output_path.read_bytes(), before)
 
-            self.assertEqual(response.status_code, 409)
-            with open(output_path, "r", encoding="utf-8") as f:
-                result_data = json.load(f)
-            self.assertEqual(
-                result_data["summary"]["generation_status"]["speaker_context_summaries"],
-                "not_started",
-            )
-        finally:
-            if os.path.exists(output_path):
-                os.remove(output_path)
+                    stale_snapshot = {**payload, "speakerContextSummaries": [], "participantSummaries": [], "topicSections": []}
+                    if field == "topic_sections" and state == "completed":
+                        stale = self.client.post(f"/api/outputs/{job_id}/{endpoint}", json=stale_snapshot)
+                        self.assertEqual(stale.status_code, 409, stale.text)
+                        self.assertEqual(output_path.read_bytes(), before)
+                    elif field == "topic_sections":
+                        if state == "failed":
+                            stale_snapshot["topicSections"] = [{"topic": "이미 없어진 이전 주제"}]
+                        payload = {**stale_snapshot, "transcriptEditMeta": {}}
+
+                    with (
+                        patch(f"pipeline.summarize.{function}", return_value=generated) as generate,
+                        patch.object(main, "_resolve_summary_model", return_value="gemma4:e2b"),
+                        patch.object(main, "_summary_model_readiness", return_value=_ready_model()),
+                        patch.object(main, "_refresh_transcript_and_summary_exports", return_value={}),
+                    ):
+                        response = self.client.post(f"/api/outputs/{job_id}/{endpoint}", json=payload)
+
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(generate.call_args.args[0][0]["text"], segments[0]["text"])
+                    self.assertEqual(generate.call_args.args[1], {})
+                    if endpoint == "generate-speaker-context":
+                        self.assertEqual(generate.call_args.args[2], [])
+                    result = json.loads(output_path.read_text(encoding="utf-8"))
+                    self.assertEqual(result["summary"]["generation_status"][field], "completed")
+                    self.assertEqual(result["summary"]["generation_status"]["summary"], state)
+                    self.assertEqual(result["summary"]["overview"], saved["summary"]["overview"])
+                    self.assertEqual(result["summary"].get("generation_error"), saved["summary"].get("generation_error"))
+                    self.assertEqual(result["segments"], segments)
+                    if field == "topic_sections":
+                        expected_speakers = [] if state == "completed" else [speaker]
+                        self.assertEqual(result["summary"]["speaker_context_summaries"], expected_speakers)
+                        if state != "completed":
+                            self.assertEqual(result["summary"]["topic_sections"], [topic])
+                        if state == "skipped":
+                            self.assertTrue(result["transcript_edit_meta"]["speakerContextOutdated"])
 
     def test_generate_summary_resets_downstream_sections(self) -> None:
         output_dir = self.output_dir

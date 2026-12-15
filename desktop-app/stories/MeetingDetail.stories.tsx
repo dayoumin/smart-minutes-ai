@@ -166,6 +166,21 @@ const assignedActions = [
     '김지현 수락 · “점검 결과가 나오면 작업반에 공유를 부탁드립니다.”',
 ];
 
+export const IndependentOrganization: Story = {
+    name: '기록 정리 · 전체 요약 실패 후 이어가기',
+    args: detailArgs('independent-organization', 'summary', {
+        summary: '', actions: [], decisions: [], topics: [], meetingReport: undefined,
+        generationStatus: { summary: 'failed', topicSections: 'not_started', speakerContextSummaries: 'not_started' },
+    }),
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        for (const name of ['주제별 정리', '참석자별 정리']) {
+            await userEvent.click(await canvas.findByRole('button', { name: new RegExp(`^정리 보기 · ${name}$`) }));
+            await expect(await canvas.findByRole('button', { name: new RegExp(`^${name}$`) })).toBeEnabled();
+        }
+    },
+};
+
 export const Organized: Story = {
     name: '기록 정리 · 전체 요약',
     args: detailArgs('summary', 'summary', {

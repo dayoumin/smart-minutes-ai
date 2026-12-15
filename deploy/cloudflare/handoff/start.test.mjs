@@ -5,6 +5,7 @@ import { startCandidate } from './start.mjs';
 const source = 'a'.repeat(40);
 const webTransfer = 'Transfer and verify web assets in Cloudflare R2 staging';
 const desktopTransfer = 'Transfer and verify the desktop ZIP in Cloudflare R2 staging';
+const updateTransfer = 'Transfer and verify the desktop update ZIP in Cloudflare R2 staging';
 
 function fixture({ remote = source, dirty = '', steps = [], status = 'completed', conclusion = 'success',
     completedAt = new Date().toISOString() } = {}) {
@@ -36,17 +37,19 @@ test('refuses dirty source and moved main before dispatching', () => {
 });
 
 test('reuses the matching attempt only if every requested target was transferred', () => {
-    const { command, calls } = fixture({ steps: [webTransfer, desktopTransfer] });
+    const { command, calls } = fixture({ steps: [webTransfer, desktopTransfer, updateTransfer] });
     const result = startCandidate(['desktop', source], command);
     assert.equal(result.action, 'reuse');
     assert.equal(result.attempt, 2);
     assert(!calls.some(([, verb]) => verb === 'workflow'));
 });
 
-test('dispatches the pinned SHA when a successful partial rerun is missing the web transfer', () => {
-    const { command, calls } = fixture({ steps: [desktopTransfer] });
-    assert.equal(startCandidate(['desktop', source], command).action, 'dispatched');
-    assert.deepEqual(calls.at(-1).slice(-4), ['-f', 'target=desktop', '-f', `expected_sha=${source}`]);
+test('dispatches the pinned SHA when a successful partial run is missing a transfer', () => {
+    for (const steps of [[desktopTransfer, updateTransfer], [webTransfer, desktopTransfer]]) {
+        const { command, calls } = fixture({ steps });
+        assert.equal(startCandidate(['desktop', source], command).action, 'dispatched');
+        assert.deepEqual(calls.at(-1).slice(-4), ['-f', 'target=desktop', '-f', `expected_sha=${source}`]);
+    }
 });
 
 test('reuses a matching pending run without attempting to read completed transfers', () => {
@@ -56,7 +59,7 @@ test('reuses a matching pending run without attempting to read completed transfe
 });
 
 test('does not reuse a successful run after its staging retention period', () => {
-    const { command, calls } = fixture({ steps: [webTransfer, desktopTransfer], completedAt: '2020-01-01T00:00:00Z' });
+    const { command, calls } = fixture({ steps: [webTransfer, desktopTransfer, updateTransfer], completedAt: '2020-01-01T00:00:00Z' });
     assert.equal(startCandidate(['desktop', source], command).action, 'dispatched');
     assert.equal(calls.at(-1)[1], 'workflow');
 });

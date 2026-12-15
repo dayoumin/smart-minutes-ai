@@ -1,0 +1,20 @@
+{
+  "period": "monthly",
+  "due": "2026-12-15",
+  "reviewed": "2026-12-15",
+  "target": "main 80a8132c 및 2026-12-15 미커밋 작업본",
+  "scope": "12월 첫 적용 회차. 9월 16일~12월 15일 중 현재 작업 및 보관 이력을 대조하고 최근 4주에 있는 12월 14일 시험·수동 보고와 선택 검사 기준을 확인. 개발·설치 설정의 저장 경계를 미점검 고위험 표본으로 확인. 90일 전 구간의 관련 기록과 검사 실제 실행 증거 연결을 끝까지 검증하지 못해 원래 기준일로 이월. 정기 주간 완료 기록은 이 회차 이전에 없음.",
+  "outcome": "partial",
+  "items": [
+    {
+      "key": "change-selected-tests",
+      "status": "예방 개선",
+      "evidence": "scripts/check_pre_push.ps1:193의 업데이트 영향 선택을 docs/release-checklist.md:854와 대조했다. 일반판 검사 근거와 체험판 차단 회귀 삭제는 별개이며 portable-trial-profile-update에 연결한다."
+    },
+    {
+      "key": "pc-local-config-isolation",
+      "status": "검증 대기",
+      "evidence": "backend/main.py:7547~7566의 개발·설치 설정 선택과 쓰기 잠금을 backend/test_api.py:63 및 todo_history.md:14와 대조했다. 실제 회사 PC의 백업·설정 이전·재시작과 설치본 사용자값은 todo.md:49 이후 조건으로 확인한다."
+    }
+  ]
+}

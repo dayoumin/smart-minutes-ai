@@ -1,5 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { audience, desktopInstallFile, desktopInstallKind, issuer, limits, partSize, sessionPattern, sha256Pattern } from './contract.mjs';
+import { audience, desktopArchiveFile, isDesktopArchive, issuer, limits, partSize, sessionPattern, sha256Pattern } from './contract.mjs';
 import { installerName } from './promotion-contract.mjs';
 import { parseDesktopReleaseIdentity } from '../../../desktop-app/src/desktopRelease.ts';
 
@@ -59,8 +59,8 @@ function manifestFor(request, kind, commit) {
     if (!Number.isSafeInteger(size) || size < 1 || size > limits.get(kind) || !sha256Pattern.test(sha256)) {
         throw new HttpError(400, 'Invalid build size or SHA-256');
     }
-    if (kind === desktopInstallKind) {
-        if (name !== desktopInstallFile(commit) || !parseDesktopReleaseIdentity({ commit, generatedAt })) {
+    if (isDesktopArchive(kind)) {
+        if (name !== desktopArchiveFile(kind, commit) || !parseDesktopReleaseIdentity({ commit, generatedAt })) {
             throw new HttpError(400, 'Invalid desktop build identity');
         }
     } else if (generatedAt !== null || (name !== null && (kind !== 'engine.exe' || name.length > 100 || !installerName.test(name)))) {

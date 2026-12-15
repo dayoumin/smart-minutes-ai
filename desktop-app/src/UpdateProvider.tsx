@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, CheckCircle2, ChevronRight, Download, Loader2, RefreshCw, X, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Info, Download, Loader2, RefreshCw, X, XCircle } from 'lucide-react';
 import { UpdateSummary } from './UpdateSummary';
 import { AppToast, Button, TooltipIconButton, ProgressBar, StatusBanner, getAppToastHost, type AppToastMessage } from './components/common';
 import { UpdateContext, type SetupProgress, type UpdateControls } from './UpdateContext';
@@ -69,22 +69,10 @@ const SetupStepDetail: React.FC<{
     </>;
 };
 
-const InstallProgress = ({ downloaded }: { downloaded: boolean }) => (
-    <ol className="grid grid-cols-3 gap-1.5 text-center text-sm text-muted-foreground" aria-label="처음 준비 단계">
-        {['파일 받기', '설치 및 연결', '분석 준비'].map((label, index) => {
-            const current = index === (downloaded ? 1 : 0);
-            return <li key={label} aria-current={current ? 'step' : undefined}
-                className={'border-b-2 pb-2 ' + (current ? 'border-[var(--brand-primary)] font-semibold text-[var(--brand-primary-hover)]' : 'border-border')}>
-                {label}
-            </li>;
-        })}
-    </ol>
-);
-
 const SetupModelRow: React.FC<{ name: string; required?: boolean; description: React.ReactNode; details?: React.ReactNode; children: React.ReactNode }> = ({
     name, required, description, details, children,
 }) => (
-    <div role="group" aria-label={name} className={'flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border px-3 py-2.5' + (required ? ' bg-[var(--brand-primary-soft)]' : '')}>
+    <div role="group" aria-label={name} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border py-3">
         <div className="min-w-0 flex-1 basis-40">
             <p className="flex flex-wrap items-baseline gap-x-2 font-semibold text-foreground">
                 {name} <span className={required ? 'text-xs text-[var(--brand-primary-hover)]' : 'text-xs text-muted-foreground'}>{required ? '필수' : '선택'}</span>
@@ -530,10 +518,10 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
         {open && createPortal(<div className="local-engine-pairing-backdrop" onMouseDown={event => {
             if (event.target === event.currentTarget) close();
         }}>
-            <div ref={dialogRef} className={`local-engine-pairing-dialog max-h-[85vh] ${purpose === 'update' ? 'flex flex-col' : showModelSetup ? 'max-w-xl overflow-y-auto' : 'overflow-y-auto'}`} role="dialog" aria-modal="true"
+            <div ref={dialogRef} className={`local-engine-pairing-dialog max-h-[85vh] ${purpose === 'update' ? 'flex flex-col' : firstEngineInstall ? 'h-72 overflow-y-auto' : 'overflow-y-auto'}`} role="dialog" aria-modal="true"
                 aria-labelledby="update-guide-title" aria-describedby={firstEngineInstall ? undefined : 'update-guide-description'} tabIndex={-1}>
                 <div className="local-engine-pairing-header shrink-0 items-center">
-                    <h3 id="update-guide-title">{title}</h3>
+                    <h3 id="update-guide-title">{showModelSetup ? '분석 준비하기' : title}</h3>
                     <TooltipIconButton variant="ghost" tooltip="닫기" allowEscapeThrough aria-label={purpose === 'install' ? '설치 안내 닫기' : '업데이트 안내 닫기'} icon={<X size={18} aria-hidden="true" />} onClick={close} />
                 </div>
                 <div ref={guideBodyRef} className={`mt-3 text-sm leading-6 ${purpose === 'update' ? 'min-h-0 overflow-y-auto custom-scrollbar' : ''}`}>
@@ -544,21 +532,17 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
                     {purpose === 'install' && !firstEngineInstall && <p id="update-guide-description">기존 회의록·설정·모델은 유지됩니다.</p>}
                     {purpose === 'update' && noNewerPackage && <p>설치된 버전보다 새로운 파일이 없습니다. 관리자에게 문의해 주세요.</p>}
                     {firstEngineInstall && <>
-                        {setupConnected ? <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" aria-label="처음 준비 단계">
-                            <li className="flex items-center gap-1.5"><CheckCircle2 size={15} className="text-[var(--status-success-fg)]" aria-hidden="true" />설치 파일 받기<span className="sr-only"> 완료</span></li>
-                            <li className="flex items-center gap-1.5"><ChevronRight size={14} aria-hidden="true" /><CheckCircle2 size={15} className="text-[var(--status-success-fg)]" aria-hidden="true" />설치하고 연결하기<span className="sr-only"> 완료</span></li>
-                        </ol> : <>
-                            <InstallProgress downloaded={downloadDone} />
-                            <section className="flex min-h-[9rem] flex-col gap-3 pt-1 max-[480px]:min-h-[11rem]" aria-label={downloadInFirstStep ? '설치 파일을 받아 실행해 주세요' : '설치 및 연결'}>
+                        {!setupConnected && (
+                            <section className="flex min-h-[12rem] flex-col gap-3 pt-1" aria-label={downloadInFirstStep ? '설치 파일을 받아 실행해 주세요' : '설치 및 연결'}>
                                 {downloadInFirstStep ? <>
-                                    <p>이 PC에서 음성을 분석하려면 연결 프로그램을 설치하세요.</p>
+                                    <p className="font-semibold">처음이라면 설치 파일을 받아 실행해 주세요.</p>
                                     {installerNotice && <p className="flex items-start gap-2 text-sm leading-5 text-muted-foreground">
-                                        <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
-                                        <span className="text-balance break-keep">{installerNotice}</span>
+                                        <Info size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
+                                        <span className="text-balance break-keep text-[13px]">{installerNotice}</span>
                                     </p>}
                                     {setup && setup.state !== 'intro' && <SetupStepDetail line={setupLine} actions={setupActions} allowPrimary={false} onAction={runSetupAction} />}
                                     <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-1 [&>button]:min-w-28">
-                                        {setup?.state === 'intro' && <Button variant="ghost" onClick={() => runSetupAction({ kind: 'probe', label: '연결 확인' })}>설치 확인</Button>}
+                                        {setup?.state === 'intro' && <><span className="mr-auto self-center text-xs text-muted-foreground">이미 설치했나요?</span><Button variant="outline" onClick={() => runSetupAction({ kind: 'probe', label: '연결 확인' })}>연결 확인</Button></>}
                                         {downloadButton}
                                     </div>
                                 </> : <>
@@ -576,14 +560,14 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
                                     <SetupStepDetail line={setupLine} actions={setupActions} allowPrimary onAction={runSetupAction} secondary={downloadButton} />
                                 </>}
                             </section>
-                        </>}
-                        {setupConnected && <section className="space-y-2.5" aria-labelledby="setup-models-heading">
-                            <h4 id="setup-models-heading" className="text-lg font-semibold leading-7 text-foreground">분석 준비하기</h4>
+                        )}
+                        {setupConnected && <section className="space-y-2" aria-labelledby="update-guide-title">
+                            <p className="flex items-center gap-1.5 text-sm text-[var(--status-success-fg)]"><CheckCircle2 size={15} aria-hidden="true" />이 PC에 연결됐습니다.</p>
                             {(showSpeechDownload || speechInstalled || setupDone) && (
                                 <SetupModelRow name="음성 인식 모델" required description={setupDone ? <span>
                                     <span className="font-medium text-[var(--status-success-fg)]">{SETUP_READY_TITLE}</span>
                                     <span className="block">{SETUP_READY_MESSAGE}</span>
-                                </span> : '녹음을 글로 바꾸는 데 필요합니다.'}
+                                </span> : '녹음을 대화록으로 바꿉니다.'}
                                     details={showSpeechDownload && (speechMessage || showSpeechProgress) ? <>
                                         {speechMessage && <p role="status" className={'text-xs leading-5 ' + (speechDownload?.error || speechStatus?.status === 'failed' ? 'text-[var(--status-error-fg)]' : 'text-muted-foreground')}>
                                             {speechMessage}{showSpeechProgress && <span aria-hidden="true"> · {Math.floor(speechPercentage)}%</span>}
@@ -596,7 +580,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
                                             : <Button variant={speechActive ? 'outline' : 'primary'} aria-label={'음성 인식 모델 ' + speechLabel}
                                                 aria-disabled={speechPending || undefined} disabled={speechModelAction?.disabled || !speechDownload}
                                                 onClick={() => { if (!speechPending) void speechDownload?.toggle(speechActive); }}>
-                                                {speechStatus?.status === 'cancelling' ? '중지 중' : speechLabel}
+                                                {speechStatus?.status === 'cancelling' ? '중지 중' : speechLabel === '받기' ? '모델 받기' : speechLabel}
                                             </Button>}
                                 </SetupModelRow>
                             )}
@@ -607,7 +591,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy, onOpen
                                         : <Button variant="outline" aria-label={summaryModel === 'missing' ? '기록 정리 모델 받기' : '기록 정리 모델 설정'} onClick={() => {
                                             close();
                                             window.requestAnimationFrame(() => onOpenSummaryModelSettings(summaryModel === 'missing'));
-                                        }}>{summaryModel === 'missing' ? '받기' : '설정'}</Button>}
+                                        }}>{summaryModel === 'missing' ? '모델 받기' : '설정'}</Button>}
                             </SetupModelRow>}
                         </section>}
                         <p role="status" aria-atomic="true" className="sr-only">{setupLiveText}</p>

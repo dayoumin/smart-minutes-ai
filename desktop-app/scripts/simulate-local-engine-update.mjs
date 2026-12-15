@@ -262,7 +262,7 @@ try {
       }
       if (modelSetup) {
         await row.getByRole('button', { name: '연결 프로그램 설치', exact: true }).click();
-        const connect = guide.getByRole('button', { name: '설치 확인', exact: true });
+        const connect = guide.getByRole('button', { name: '연결 확인', exact: true });
         await connect.waitFor();
         engineOff = false;
         engineVersion = latestVersion;
@@ -417,7 +417,7 @@ try {
         const verify = row.getByRole('button', { name: '연결 확인', exact: true });
         assert.doesNotMatch(await row.innerText(), /Windows 보안 경고/, 'the file warning belongs with the download action');
         await install.click();
-        await guide.getByRole('list', { name: '처음 준비 단계' }).waitFor();
+        await guide.getByText('이미 설치했나요?', { exact: true }).waitFor();
         const firstStep = guide.getByRole('region', { name: '설치 파일을 받아 실행해 주세요' });
         await firstStep.getByRole('button', { name: '파일 받기', exact: true }).waitFor();
         await firstStep.getByText('서명되지 않은 시험용 설치 파일입니다. Windows 보안 경고가 나올 수 있습니다.', { exact: true }).waitFor();

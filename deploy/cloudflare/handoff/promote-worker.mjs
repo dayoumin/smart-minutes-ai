@@ -1,4 +1,6 @@
 import { unzipSync } from 'fflate';
+import { createHash } from 'node:crypto';
+import { trialDownload } from './trial-desktop.mjs';
 import { DESKTOP_RELEASE_ORIGIN } from '../../../desktop-app/src/desktopRelease.ts';
 import { desktopInstallKind, desktopUpdateKind, isDesktopArchive } from './contract.mjs';
 import { apiRoot, approvalPrefix, approvedWebArchiveKey, approvedWebReceipt, approvedWebVersionKey, desktopDescriptor,
@@ -159,6 +161,28 @@ async function recordWebVersion(env, approval, request) {
     return record;
 }
 
+async function verifyTrialDownload(bucket, record, kind) {
+    const publication = desktopDescriptor(record, kind);
+    const profile = kind === desktopInstallKind ? 'install' : 'update';
+    const read = path => trialDownload(new Request(`https://trial.invalid/downloads/${path}`), bucket, publication, profile);
+    const feed = await read(profile === 'install' ? 'desktop-install-beta.json' : 'desktop-beta.json');
+    if (!feed.ok || (await feed.json()).downloadPath !== publication.release.downloadPath) {
+        throw new Rejected(409, 'Trial desktop feed does not match the approved ZIP');
+    }
+    const download = await read(record.name);
+    if (download.status !== 200 || !download.body) throw new Rejected(409, 'Trial desktop download is unavailable');
+    const hash = createHash('sha256');
+    let bytes = 0;
+    for await (const chunk of download.body) {
+        bytes += chunk.byteLength;
+        hash.update(chunk);
+    }
+    if (bytes !== record.size || hash.digest('hex') !== record.sha256) {
+        throw new Rejected(409, 'Trial desktop download checksum mismatch');
+    }
+    return record.sha256;
+}
+
 async function copyDownload(env, record, kind) {
     if (isDesktopArchive(kind)) {
         desktopDescriptor(record, kind);
@@ -168,7 +192,10 @@ async function copyDownload(env, record, kind) {
     validateCandidate(record, kind);
     const key = env.TRIAL === 'true' ? `trial-downloads/${record.name}` : record.name;
     const existing = await env.OUTPUT.head(key);
-    if (matchingDownload(existing, record)) return { key, size: record.size, sha256: record.sha256 };
+    const receipt = async () => ({ key, size: record.size, sha256: record.sha256,
+        ...(env.TRIAL === 'true' && isDesktopArchive(kind)
+            ? { verifiedDownload: await verifyTrialDownload(env.OUTPUT, record, kind) } : {}) });
+    if (matchingDownload(existing, record)) return receipt();
     if (existing) throw new Rejected(409, 'A different download already uses this name');
     const file = await staged(env.STAGING, record, kind);
     const stream = new FixedLengthStream(record.size);
@@ -184,7 +211,7 @@ async function copyDownload(env, record, kind) {
     if (!matchingDownload(await env.OUTPUT.head(key), record)) {
         throw new Rejected(409, 'Destination failed the full download checksum');
     }
-    return { key, size: record.size, sha256: record.sha256 };
+    return receipt();
 }
 
 async function uploadAssets(bodies, upload) {

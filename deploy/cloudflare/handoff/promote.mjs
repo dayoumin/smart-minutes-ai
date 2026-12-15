@@ -52,6 +52,23 @@ function cloudflare() {
     });
 }
 
+export function requireDesktopArchives(run, receipt, readWorkflow = runGitWorkflow) {
+    if (!receipt.desktop && !receipt.desktopUpdate && !/^Handoff desktop(?:\s|$)/.test(run.display_title ?? '')) return;
+    if (!receipt.desktop) throw new Error('Missing desktop installation ZIP for this handoff');
+    if (!receipt.desktopUpdate) {
+        // Only an older, explicitly install-only workflow may omit the update.
+        const workflow = readWorkflow(run.head_sha);
+        if (!workflow.includes('handoff/send.mjs desktop-install.zip ') || workflow.includes('desktop-update.zip')) {
+            throw new Error('Missing desktop update ZIP for this handoff');
+        }
+    }
+    verifyDesktopPair(receipt.desktop, receipt.desktopUpdate);
+}
+
+function runGitWorkflow(sha) {
+    return run('git', ['show', `${sha}:.github/workflows/cloud-build-jobs.yml`]);
+}
+
 async function candidates(cf, id, attempt) {
     const run = await data(await fetch(`${github}/${id}/attempts/${attempt}`, {
         signal: AbortSignal.timeout(30_000), headers: { 'user-agent': 'barorok-release-handoff' },
@@ -88,7 +105,7 @@ async function candidates(cf, id, attempt) {
         }
     }
     if (!receipt.web && !receipt.engine && !receipt.desktop) throw new Error('No staged release files found');
-    verifyDesktopPair(receipt.desktop, receipt.desktopUpdate);
+    requireDesktopArchives(run, receipt);
     return receipt;
 }
 
@@ -232,7 +249,7 @@ export async function captureDesktopRollback(workerVersion, desktopUpdate, reque
     return { workerVersion, install, update };
 }
 
-async function workerBundle(source, target, installerChanges, desktopVerified) {
+async function workerBundle(source, target, installerChanges, desktopVerified, trialDesktop) {
     const files = ['deploy/cloudflare/src', 'deploy/cloudflare/wrangler.jsonc', 'desktop-app/src/desktopRelease.ts'];
     if (!installerChanges) files.push('deploy/cloudflare/release.json');
     if (!desktopVerified) files.push('deploy/cloudflare/desktop-install-release.json', 'deploy/cloudflare/desktop-release.json');
@@ -245,7 +262,7 @@ async function workerBundle(source, target, installerChanges, desktopVerified) {
     const config = join(dir, 'wrangler.json');
     const { assets, $schema, ...bundledConfig } = base;
     await writeFile(config, JSON.stringify({ ...bundledConfig, name: target,
-        main: join(deploymentDir, base.main), r2_buckets: [{
+        main: join(deploymentDir, trialDesktop ? 'handoff/trial-desktop.mjs' : base.main), r2_buckets: [{
             binding: 'RELEASES', bucket_name: target === production ? releasesBucket : stagingBucket,
         }],
     }));
@@ -293,7 +310,11 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
     }
     if (isTrial && receipt.engineSource) throw new Error('The operating desktop baseline applies only to production candidates');
     if (!isTrial) await verifyProductionDesktopFeeds(receipt);
-    const bundle = await workerBundle(receipt.source, target, !isTrial && Boolean(receipt.engine), !isTrial);
+    const trialDesktop = isTrial && receipt.desktop ? {
+        install: desktopDescriptor(receipt.desktop),
+        update: receipt.desktopUpdate ? desktopDescriptor(receipt.desktopUpdate, desktopUpdateKind) : { release: null },
+    } : undefined;
+    const bundle = await workerBundle(receipt.source, target, !isTrial && Boolean(receipt.engine), !isTrial, trialDesktop);
     const route = `/workers/scripts/${target}`;
     const subdomain = (await data(await cf(`${route}/subdomain`), 'Worker preview policy')).result;
     if (subdomain.previews_enabled !== false) throw new Error('Disable Worker version preview URLs before preparing a version');
@@ -321,6 +342,10 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
         }
         if (isTrial && receipt.desktop) desktop = await relayCall('desktop-install');
         if (isTrial && receipt.desktopUpdate) desktopUpdate = await relayCall('desktop-update');
+        if (trialDesktop && (desktop?.verifiedDownload !== receipt.desktop.sha256 ||
+            (receipt.desktopUpdate && desktopUpdate?.verifiedDownload !== receipt.desktopUpdate.sha256))) {
+            throw new Error('Trial relay did not verify the desktop downloads');
+        }
         const manifest = await relayCall(isTrial ? 'manifest' : 'approved-web-manifest');
         const webIndexHash = manifest['/index.html']?.hash;
         if (!/^[a-f0-9]{32}$/.test(webIndexHash ?? '')) throw new Error('The web index hash is missing or malformed.');
@@ -355,6 +380,7 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
                 type: 'r2_bucket', name: 'RELEASES', bucket_name: isTrial ? stagingBucket : releasesBucket,
             }],
         };
+        if (trialDesktop) metadata.bindings.push({ type: 'plain_text', name: 'TRIAL_DESKTOP', text: JSON.stringify(trialDesktop) });
         form.set('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }), 'metadata.json');
         form.set(main, new Blob([contents], { type: 'application/javascript+module' }), main);
         if (!isTrial) await requireProductionBaseline(cf, previousWorkerVersion);

@@ -7,7 +7,8 @@ import { test } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
 import { requireUnchangedDesktopPublication } from './check-published-desktop.mjs';
 import { promote, unpackWeb } from './promote-worker.mjs';
-import { activateProductionCandidate, captureDesktopRollback, engineWebBaseline, requireProductionBaseline, verifyProductionDesktopFeeds } from './promote.mjs';
+import { activateProductionCandidate, captureDesktopRollback, engineWebBaseline, requireProductionBaseline, verifyProductionDesktopFeeds, requireDesktopArchives } from './promote.mjs';
+import trialApp from './trial-desktop.mjs';
 import { desktopInstallFile, desktopInstallKind, desktopUpdateFile, desktopUpdateKind } from './contract.mjs';
 import { approvedWebArchiveKey, approvedWebVersionKey, combineDesktopPublication, combineEnginePublication,
     desktopDescriptor, engineHandoffInstallerName, verifyDesktopPair } from './promotion-contract.mjs';
@@ -457,6 +458,50 @@ test('desktop update promotion preserves the existing ZIP and checks the matchin
     assert.equal((await promote(request('desktop-update'), environment)).status, 200);
     assert.equal(objects.get(oldFile), old);
     assert.equal(objects.size, 2);
+});
+
+test('a missing staged update cannot turn a paired handoff into an install-only release', async () => {
+    const run = { head_sha: prefix.split('/')[0], display_title: 'Handoff desktop' };
+    const workflow = await readFile(new URL('../../../.github/workflows/cloud-build-jobs.yml', import.meta.url), 'utf8');
+    const receipt = { desktop: {} };
+    assert.throws(() => requireDesktopArchives(run, {}, () => workflow), /Missing desktop installation/);
+    assert.throws(() => requireDesktopArchives(run, receipt, () => workflow), /Missing desktop update/);
+    assert.throws(() => requireDesktopArchives(run, receipt, () => ''), /Missing desktop update/);
+    requireDesktopArchives(run, receipt, sha => {
+        assert.equal(sha, run.head_sha);
+        return 'node ./deploy/cloudflare/handoff/send.mjs desktop-install.zip path';
+    });
+    requireDesktopArchives({ display_title: 'Handoff web' }, {}, () => assert.fail());
+});
+
+test('private trial serves both candidate ZIPs and rejects corrupted bytes even on copy reuse', async () => {
+    const commit = prefix.split('/')[0];
+    for (const profile of ['install', 'update']) {
+        const install = profile === 'install';
+        const kind = install ? desktopInstallKind : desktopUpdateKind;
+        const name = install ? desktopInstallFile(commit) : desktopUpdateFile(commit);
+        const bytes = zipSync({ 'fixture.txt': strToU8(profile) });
+        const record = { key: `${prefix}/${kind}`, name, size: bytes.length, sha256: digest(bytes), generatedAt: '2026-12-09T12:00:00Z' };
+        const publication = desktopDescriptor(record, kind);
+        const environment = env(install ? { desktop: record } : { desktopUpdate: record });
+        const object = { size: record.size, customMetadata: { sha256: record.sha256 },
+            checksums: { sha256: Buffer.from(record.sha256, 'hex') } };
+        const key = `trial-downloads/${name}`;
+        let served = bytes;
+        environment.OUTPUT = {
+            head: async path => { assert.equal(path, key); return object; },
+            get: async path => { assert.equal(path, key); return { ...object, body: new Response(served).body }; },
+        };
+        const trial = { RELEASES: environment.OUTPUT, TRIAL_DESKTOP: JSON.stringify({ [profile]: publication }) };
+        const read = path => trialApp.fetch(new Request(`https://trial.invalid/downloads/${path}`), trial);
+        assert.deepEqual(await (await read(install ? 'desktop-install-beta.json' : 'desktop-beta.json')).json(), publication.release);
+        assert.equal(digest(Buffer.from(await (await read(name)).arrayBuffer())), record.sha256);
+        assert.equal((await read(name.replace(commit, 'a'.repeat(40)))).status, 404);
+        const action = `desktop-${profile}`;
+        assert.equal((await (await promote(request(action), environment)).json()).verifiedDownload, record.sha256);
+        served = new Uint8Array(bytes.length);
+        assert.equal((await promote(request(action), environment)).status, 409);
+    }
 });
 
 test('desktop rollback receipt records both verified ZIPs and refuses a checksum mismatch', async () => {

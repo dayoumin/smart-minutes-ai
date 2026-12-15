@@ -273,9 +273,11 @@ const run = async () => {
     const organizeViewTitle = page.locator('#organize-view-title');
     assert.equal(await organizeViewTitle.textContent(), '전체 요약');
     await selectOrganizeView(page, 'speakers');
-    assert.equal(await organizeViewTitle.textContent(), '참석자별 정리');
+    assert.equal(await organizeViewTitle.textContent(), '참석자별');
+    assert.equal(await organizeViewTitle.getAttribute('aria-label'), '정리 보기 · 참석자별 정리');
     await selectOrganizeView(page, 'topics');
-    assert.equal(await organizeViewTitle.textContent(), '주제별 정리');
+    assert.equal(await organizeViewTitle.textContent(), '주제별');
+    assert.equal(await organizeViewTitle.getAttribute('aria-label'), '정리 보기 · 주제별 정리');
     await page.locator('button.detail-action-button[aria-label="주제별 정리"]').click();
     await page.getByText(guardMessage).waitFor({ timeout: 10000 });
 

@@ -7100,6 +7100,50 @@ class AnalyzeApiTest(unittest.TestCase):
                     ready.assert_not_called()
                 self.assertEqual(path.read_bytes(), before)
 
+    def test_incomplete_report_snapshot_cannot_stage_over_saved_lists(self) -> None:
+        for key in ("topic_sections", "speaker_context_summaries", "participant_summaries"):
+            with self.subTest(key=key):
+                stored = {"summary": {"overview": "new", key: [{"summary": "new"}]}}
+                payload = {"jobId": "meeting", "title": "old", "summary": "old"}
+                self.assertFalse(main._can_stage_report_record("meeting", stored, payload))
+                self.assertFalse(main._can_stage_report_record("meeting", stored, {**payload, key: []}))
+                self.assertTrue(main._can_stage_report_record("meeting", stored, {**payload, key: stored["summary"][key]}))
+
+    def test_first_report_stages_browser_record_until_success(self) -> None:
+        job_id = "unit_first_report_staging"
+        path = Path(self.output_dir) / f"{job_id}_result.json"
+        stored = {
+            "segments": [{"speaker": "SPEAKER_00", "text": "Discuss budget."}],
+            "summary": {"overview": "saved", "generation_status": {"summary": "completed"}},
+        }
+        atomic_write_json(str(path), stored)
+        url = f"/api/outputs/{job_id}/generate-report"
+        payload = {"jobId": job_id, "title": "browser", "summary": "browser overview", "topics": ["updated"]}
+        with patch.object(main, "_summary_model_readiness", return_value={"ready": False}):
+            response = self.client.post(url, json=payload)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["summary"]["overview"], "saved")
+
+        def concurrent_edit(*args, **kwargs):
+            self.assertEqual(args[1]["overview"], "browser overview")
+            current = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(current["summary"]["overview"], "saved")
+            current["summary"]["overview"] = "concurrent edit"
+            atomic_write_json(str(path), current)
+            return {"content": "report"}
+
+        with (
+            patch.object(main, "_summary_model_readiness", return_value=_ready_model()),
+            patch.object(main, "_resolve_summary_model", return_value="test"),
+            patch("pipeline.summarize.generate_meeting_report", side_effect=concurrent_edit),
+        ):
+            response = self.client.post(url, json=payload)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"], "report_input_changed")
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["summary"]["overview"], "concurrent edit")
+        self.assertNotIn("meeting_report", saved)
+
     def test_stale_snapshot_cannot_clear_generation_flags_before_success(self) -> None:
         job_id = "unit_stale_organization_flags"
         path = Path(self.output_dir) / f"{job_id}_result.json"

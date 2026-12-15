@@ -5387,9 +5387,20 @@ async def generate_output_meeting_report(job_id: str, payload: dict | None = Bod
     generation_key = None
     try:
         with GENERATION_STATUS_LOCK:
-            result_data, had_saved_result = _load_or_rebuild_job_result(
-                job_id, payload, persist_rebuilt=False, organization_kind="meeting_report",
-            )
+            staged_base = None
+            if payload and os.path.exists(_get_job_result_path(job_id)):
+                stored = _load_job_result(job_id)
+                if _can_stage_report_record(job_id, stored, payload):
+                    staged_base = stored
+            if staged_base is not None:
+                # The browser can own the current organized record. Stage it
+                # in memory until the first report succeeds on an unchanged base.
+                result_data = _apply_payload_transcript_override(copy.deepcopy(staged_base), payload)
+                had_saved_result = True
+            else:
+                result_data, had_saved_result = _load_or_rebuild_job_result(
+                    job_id, payload, persist_rebuilt=False, organization_kind="meeting_report",
+                )
             segments = get_transcript_segments(result_data)
             if not segments:
                 raise HTTPException(status_code=400, detail="Transcript segments are required")
@@ -5410,7 +5421,10 @@ async def generate_output_meeting_report(job_id: str, payload: dict | None = Bod
             previous_report_status = status["meeting_report"]
             status["meeting_report"] = "generating"
             summary["generation_status"] = status
-            if had_saved_result:
+            if staged_base is not None:
+                _ensure_generation_status(staged_base["summary"])["meeting_report"] = "generating"
+                _save_job_result(job_id, staged_base)
+            elif had_saved_result:
                 _save_job_result(job_id, result_data)
 
         try:
@@ -5459,6 +5473,15 @@ async def generate_output_meeting_report(job_id: str, payload: dict | None = Bod
 
         with GENERATION_STATUS_LOCK:
             latest_result = _load_latest_generation_result(job_id, result_data)
+            if staged_base is not None:
+                if latest_result != staged_base:
+                    if os.path.exists(_get_job_result_path(job_id)):
+                        current = _ensure_generation_status(latest_result.setdefault("summary", {}))
+                        if current.get("meeting_report") == "generating":
+                            current["meeting_report"] = previous_report_status
+                            _save_job_result(job_id, latest_result)
+                    raise HTTPException(status_code=409, detail=DETAIL_REPORT_INPUT_CHANGED)
+                latest_result = result_data
             latest_segments = get_transcript_segments(latest_result)
             latest_summary = latest_result.setdefault("summary", {})
             if _report_generation_fingerprint(latest_result, latest_segments) != input_fingerprint:
@@ -6260,6 +6283,24 @@ def _apply_payload_metadata_override(result_data: dict, payload: dict | None) ->
         summary["title"] = payload.get("title") or summary.get("title") or "회의록"
         result_data["meeting_title"] = summary["title"]
     return result_data
+
+
+def _can_stage_report_record(job_id: str, stored: dict, payload: dict) -> bool:
+    summary = stored.get("summary") or {}
+    if ((payload.get("jobId") or payload.get("job_id")) != job_id
+            or not summary or stored.get("meeting_report") or payload.get("meetingReport") or payload.get("meeting_report")
+            or _organized_record_outdated(stored.get("transcript_edit_meta"))
+            or not isinstance(payload.get("summary"), str) or not payload["summary"].strip()):
+        return False
+    for camel, snake in (
+        ("topics", "topics"), ("actions", "actions"), ("decisions", "decisions"),
+        ("needsCheck", "needs_check"), ("topicSections", "topic_sections"),
+        ("speakerContextSummaries", "speaker_context_summaries"), ("participantSummaries", "participant_summaries"),
+    ):
+        incoming = payload.get(camel) if camel in payload else payload.get(snake)
+        if summary.get(snake) and not (isinstance(incoming, list) and incoming):
+            return False
+    return True
 
 
 def _protect_saved_organization(result_data: dict, payload: dict, kind: str) -> dict:

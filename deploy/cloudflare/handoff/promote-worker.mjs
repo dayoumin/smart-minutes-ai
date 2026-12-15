@@ -1,6 +1,6 @@
 import { unzipSync } from 'fflate';
 import { DESKTOP_RELEASE_ORIGIN } from '../../../desktop-app/src/desktopRelease.ts';
-import { desktopInstallKind } from './contract.mjs';
+import { desktopInstallKind, desktopUpdateKind, isDesktopArchive } from './contract.mjs';
 import { apiRoot, approvalPrefix, approvedWebArchiveKey, approvedWebReceipt, approvedWebVersionKey, desktopDescriptor,
     hex, installerName, sha, validateCandidate, workerVersionId } from './promotion-contract.mjs';
 
@@ -100,7 +100,7 @@ async function staged(bucket, record, kind) {
     validateCandidate(record, kind);
     const file = await bucket.get(record.key);
     if (!file?.body || file.size !== record.size || file.customMetadata?.sha256 !== record.sha256 ||
-        (kind === desktopInstallKind && (file.customMetadata?.name !== record.name || file.customMetadata?.generatedAt !== record.generatedAt))) {
+        (isDesktopArchive(kind) && (file.customMetadata?.name !== record.name || file.customMetadata?.generatedAt !== record.generatedAt))) {
         throw new Rejected(409, 'Staging object does not match the approved receipt');
     }
     return file;
@@ -160,8 +160,8 @@ async function recordWebVersion(env, approval, request) {
 }
 
 async function copyDownload(env, record, kind) {
-    if (kind === desktopInstallKind) {
-        desktopDescriptor(record);
+    if (isDesktopArchive(kind)) {
+        desktopDescriptor(record, kind);
     } else if (typeof record?.name !== 'string' || !installerName.test(record.name)) {
         throw new Rejected(400, 'Invalid installer file name');
     }
@@ -177,7 +177,7 @@ async function copyDownload(env, record, kind) {
         env.OUTPUT.put(key, stream.readable, {
             onlyIf: noOverwrite,
             sha256: record.sha256,
-            httpMetadata: { contentType: kind === desktopInstallKind ? 'application/zip' : 'application/octet-stream' },
+            httpMetadata: { contentType: isDesktopArchive(kind) ? 'application/zip' : 'application/octet-stream' },
             customMetadata: { sha256: record.sha256 },
         }),
     ]);
@@ -223,7 +223,7 @@ async function uploadAssets(bodies, upload) {
 
 export async function promote(request, env) {
     try {
-        const route = new URL(request.url).pathname.match(/^\/v1\/promotion\/([a-f0-9]{32})\/(manifest|approved-web-manifest|web-version|assets|installer|desktop-install)$/);
+        const route = new URL(request.url).pathname.match(/^\/v1\/promotion\/([a-f0-9]{32})\/(manifest|approved-web-manifest|web-version|assets|installer|desktop-install|desktop-update)$/);
         if (!route || request.method !== 'POST' || !env.APPROVALS || !env.OUTPUT) {
             throw new Rejected(404, 'Unknown promotion route');
         }
@@ -245,6 +245,8 @@ export async function promote(request, env) {
             result = await copyDownload(env, data.engine, 'engine.exe');
         } else if (action === 'desktop-install') {
             result = await copyDownload(env, data.desktop, desktopInstallKind);
+        } else if (action === 'desktop-update') {
+            result = await copyDownload(env, data.desktopUpdate, desktopUpdateKind);
         } else if (action === 'web-version') {
             result = await recordWebVersion(env, data, request);
         } else {

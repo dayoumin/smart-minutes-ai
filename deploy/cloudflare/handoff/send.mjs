@@ -4,7 +4,7 @@ import { appendFile, open, readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { audience, desktopInstallKind, limits, partSize, sessionPattern } from './contract.mjs';
+import { audience, isDesktopArchive, limits, partSize, sessionPattern } from './contract.mjs';
 
 async function digest(stream) {
     const hash = createHash('sha256');
@@ -76,7 +76,7 @@ export async function uploadCandidate(kind, path, send, expected) {
 
     const manifest = { 'x-release-size': String(size), 'x-release-sha256': sha256 };
     if (expected) manifest['x-release-name'] = expected.file;
-    if (kind === desktopInstallKind) {
+    if (isDesktopArchive(kind)) {
         if (typeof expected?.generatedAt !== 'string') throw new Error('Desktop build timestamp is required');
         manifest['x-release-generated-at'] = expected.generatedAt;
     }
@@ -136,7 +136,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     try {
         const [, , kind, path, manifestPath] = process.argv;
         let expected;
-        if (kind === 'engine.exe' || kind === desktopInstallKind) {
+        if (kind === 'engine.exe' || isDesktopArchive(kind)) {
             const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
             expected = kind === 'engine.exe' ? manifest?.installer : manifest;
             if (!expected) throw new Error('Candidate build manifest is required');

@@ -867,7 +867,7 @@ un_wait_retry:
   ${EndIf}
   ${If} $0 >= 20
     SetErrorLevel 30
-    MessageBox MB_OK|MB_ICONSTOP "음성 분석 프로그램 종료가 완료되지 않아 제거를 중단했습니다."
+    MessageBox MB_OK|MB_ICONSTOP "음성 분석 프로그램 종료가 완료되지 않아 제거를 중단했습니다." /SD IDOK
     Abort
   ${EndIf}
   Sleep 250
@@ -885,7 +885,7 @@ Section "Uninstall"
   ${If} $0 != 0
   ${AndIf} $0 != 3
     SetErrorLevel 30
-    MessageBox MB_OK|MB_ICONSTOP "음성 분석 프로그램을 안전하게 종료하지 못해 제거를 중단했습니다."
+    MessageBox MB_OK|MB_ICONSTOP "음성 분석 프로그램을 안전하게 종료하지 못해 제거를 중단했습니다." /SD IDOK
     Abort
   ${EndIf}
   Call un.WaitForEngineStopped
@@ -897,7 +897,7 @@ remove_program:
   StrCpy $0 "launch_failed"
   ${If} $0 != 0
     SetErrorLevel 20
-    MessageBox MB_OK|MB_ICONSTOP "설치 폴더에 이 설치 프로그램이 만들지 않은 파일이 있어 제거를 멈췄습니다. 그 파일을 옮긴 뒤 다시 시도해 주세요."
+    MessageBox MB_OK|MB_ICONSTOP "설치 폴더에 이 설치 프로그램이 만들지 않은 파일이 있어 제거를 멈췄습니다. 그 파일을 옮긴 뒤 다시 시도해 주세요." /SD IDOK
     Abort
   ${EndIf}
   ClearErrors
@@ -935,12 +935,12 @@ remove_program:
   IfErrors restore_uninstall_tombstone
   DeleteRegKey HKCU "${PRODUCT_KEY}"
   RMDir "$LOCALAPPDATA\Programs\Barorok"
-  MessageBox MB_OK|MB_ICONINFORMATION "프로그램을 제거했습니다. 모델과 회의 기록 등 사용자 데이터는 보존했습니다."
+  MessageBox MB_OK|MB_ICONINFORMATION "프로그램을 제거했습니다. 모델과 회의 기록 등 사용자 데이터는 보존했습니다." /SD IDOK
   Goto uninstall_done
 
 uninstall_cleanup_failed:
   SetErrorLevel 30
-  MessageBox MB_OK|MB_ICONSTOP "프로그램 파일 정리를 완료하지 못했습니다. 사용자 데이터는 삭제하지 않았습니다."
+  MessageBox MB_OK|MB_ICONSTOP "프로그램 파일 정리를 완료하지 못했습니다. 사용자 데이터는 삭제하지 않았습니다." /SD IDOK
   Abort
 
 restore_uninstall_tombstone:
@@ -955,12 +955,12 @@ restore_uninstall_tombstone:
 
 uninstall_tombstone_restore_failed:
   SetErrorLevel 30
-  MessageBox MB_OK|MB_ICONSTOP "제거 재시도 표시를 복구하지 못했습니다. 사용자 데이터는 삭제하지 않았습니다. 설치 프로그램을 다시 실행해 복구해 주세요."
+  MessageBox MB_OK|MB_ICONSTOP "제거 재시도 표시를 복구하지 못했습니다. 사용자 데이터는 삭제하지 않았습니다. 설치 프로그램을 다시 실행해 복구해 주세요." /SD IDOK
   Abort
 
 unsafe_uninstall:
   SetErrorLevel 20
-  MessageBox MB_OK|MB_ICONSTOP "설치 폴더의 소유권을 확인할 수 없어 사용자 파일 보호를 위해 제거를 중단했습니다."
+  MessageBox MB_OK|MB_ICONSTOP "설치 폴더의 소유권을 확인할 수 없어 사용자 파일 보호를 위해 제거를 중단했습니다." /SD IDOK
   Abort
 uninstall_done:
 SectionEnd

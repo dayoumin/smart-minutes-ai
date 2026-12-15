@@ -185,6 +185,17 @@ function New-UpgradeSentinels {
     return $sentinels
 }
 
+function Test-InstallerLock {
+    # NSIS can return from the launcher while its temporary uninstaller still runs.
+    # Observe the existing object without creating a new lock or keeping it alive.
+    $mutex = $null
+    try {
+        return [System.Threading.Mutex]::TryOpenExisting('Local\BarorokLocalEngineInstaller', [ref]$mutex)
+    } finally {
+        if ($null -ne $mutex) { $mutex.Dispose() }
+    }
+}
+
 function Assert-UpgradeSentinels {
     param([System.Collections.IDictionary]$Sentinels)
     foreach ($file in $Sentinels.Keys) {
@@ -208,7 +219,7 @@ if ($VerifyUpgradeFrom) {
     $freshSentinels = New-UpgradeSentinels $dataRoot
     Invoke-InstallerCheckProcess (Join-Path $install 'Uninstall.exe') @('/S') 180000 'Uninstall of fresh fixture'
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
-    while ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $uninstallKey) -or (Test-EngineListener)) {
+    while ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $uninstallKey) -or (Test-EngineListener) -or (Test-InstallerLock)) {
         if ([DateTime]::UtcNow -ge $deadline) { throw 'The fresh fixture was not fully uninstalled.' }
         Start-Sleep -Milliseconds 500
     }

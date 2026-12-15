@@ -40,6 +40,18 @@ OutFile "fixture.exe"
 
 @unittest.skipUnless(os.name == "nt" and COMPILER.is_file(), "Windows NSIS compiler required")
 class StageEngineTest(unittest.TestCase):
+    def test_unattended_removal_dismisses_notices_and_releases_lock(self):
+        removal = SOURCE[SOURCE.index("Function un.onInit"):]
+        notices = [line.strip() for line in removal.splitlines() if line.strip().startswith("MessageBox ")]
+        self.assertTrue(any("MB_ICONINFORMATION" in line for line in notices))
+        for notice in notices:
+            self.assertTrue(notice.endswith(" /SD IDOK"), notice)
+        ci = (ROOT / "scripts/verify_web_local_engine_installer_ci.ps1").read_text(encoding="utf-8-sig")
+        check = ci[ci.index("function Test-InstallerLock"):ci.index("function Assert-UpgradeSentinels")]
+        self.assertIn("TryOpenExisting('Local\\BarorokLocalEngineInstaller'", check)
+        self.assertIn("$mutex.Dispose()", check)
+        self.assertIn("(Test-EngineListener) -or (Test-InstallerLock)", ci)
+
     def test_install_and_remove_reject_concurrent_owner(self):
         api = ctypes.WinDLL("kernel32", use_last_error=True)
         api.CreateMutexW.restype = ctypes.c_void_p

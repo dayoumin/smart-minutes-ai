@@ -306,8 +306,13 @@ $targetPath = Assert-SafeTargetPath $TargetDir
 # The December trial used its own WebView profile. Replacing its executable
 # would hide its meetings. The published binary also identifies a lost manifest.
 $installedManifestPath = Join-Path $targetPath "release-manifest.json"
-$installedRelease = if (Test-Path -LiteralPath $installedManifestPath -PathType Leaf) {
-    Get-Content -LiteralPath $installedManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$installedRelease = $null
+if (Test-Path -LiteralPath $installedManifestPath -PathType Leaf) {
+    $installedJson = Get-Content -LiteralPath $installedManifestPath -Raw -Encoding UTF8
+    if ($installedJson) {
+        try { $installedRelease = $installedJson | ConvertFrom-Json -ErrorAction Stop }
+        catch { $installedRelease = $null } # The EXE hash still identifies a trial without valid metadata.
+    }
 }
 if ($installedRelease.commit -eq "3c1bac95cc7c21ea2eaaa6de9f3ff4eb199d4c43" -or
     $installedRelease.branch -eq "codex/trial1213" -or
@@ -332,8 +337,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $targetPath "backend\config.json")))
 
 Assert-RequiredModels $targetPath $updateManifest
 Assert-PortableDataLayout $targetPath
-# Read before the new manifest replaces it: it names the files the installed
-# version owns, which is what the backend cleanup below may remove.
+# Backend cleanup needs the installed manifest to identify files from the previous package.
 $previousPackageEntries = Get-PortablePackageEntries (Join-Path $targetPath "release-manifest.json")
 Assert-PortableGuideDestination $targetPath $payloadPath $previousPackageEntries
 Stop-TargetProcesses $targetPath

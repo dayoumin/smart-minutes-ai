@@ -406,6 +406,29 @@ class UpdatePackageScriptTest(unittest.TestCase):
                     self.assertIn("TRIAL_PROFILE", result.stderr)
                     self.assertEqual(_file_hashes(target), before)
 
+    def test_trial_executable_is_rejected_without_valid_manifest(self):
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder)
+            target = _make_fake_target(package)
+            script = (ROOT / "scripts/update_lmo_audio.ps1").read_text(encoding="utf-8-sig")
+            trial_hash = "6DFE327967D7E9C494E537567A0EC230360DC26FE6D573923C0F1351BDFB202C"
+            self.assertIn(trial_hash, script)
+            script = script.replace(trial_hash, _sha256(target / "lmo_audio.exe"))
+            (package / "update_lmo_audio.ps1").write_text(script, encoding="utf-8-sig")
+            shutil.copy(ROOT / "scripts/portable_data_safety.ps1", package)
+            manifest = target / "release-manifest.json"
+            for metadata in (None, "{broken"):
+                with self.subTest(metadata=metadata):
+                    if metadata is None:
+                        manifest.unlink(missing_ok=True)
+                    else:
+                        _write(manifest, metadata)
+                    before = _file_hashes(target)
+                    result = _apply_package(package, target)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("TRIAL_PROFILE", result.stderr)
+                    self.assertEqual(_file_hashes(target), before)
+
     def test_root_scripts_include_manual_update_commands(self):
         package_json = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
         scripts = package_json["scripts"]
@@ -819,18 +842,28 @@ class UpdatePackageDataSafetyTest(unittest.TestCase):
         package_root = ROOT / "releases" / "updates" / package_name
         with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as target_dir:
             portable = _make_fake_portable(Path(source_dir))
-            target = _make_fake_target(Path(target_dir), with_package_list=False)
             try:
                 self.assertEqual(_create_package(portable, package_name).returncode, 0)
                 _use_fixture_whisper_sizes(package_root)
-                completed = _apply_package(package_root, target)
-                self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-                self.assertIn("no package file list", completed.stdout + completed.stderr)
-                self.assertEqual((target / "backend" / "main.py").read_text(encoding="utf-8"), "new backend")
-                # Without the installed list nothing can be proven package-owned.
-                self.assertEqual((target / "backend" / "stale.py").read_text(encoding="utf-8"), "stale backend file")
-                for relative, content in BACKEND_USER_FILES.items():
-                    self.assertEqual((target / relative).read_text(encoding="utf-8"), content, relative)
+                for manifest_state in ("no list", "missing", "malformed"):
+                    with self.subTest(manifest_state=manifest_state):
+                        target = _make_fake_target(Path(target_dir) / manifest_state, with_package_list=False)
+                        manifest = target / "release-manifest.json"
+                        if manifest_state == "missing":
+                            manifest.unlink()
+                        elif manifest_state == "malformed":
+                            _write(manifest, "{broken")
+                        protected = [
+                            "backend/config.json", "backend/outputs/keep.json", "backend/stale.py", *BACKEND_USER_FILES,
+                        ]
+                        before = {relative: _sha256(target / relative) for relative in protected}
+                        model_hashes = _file_hashes(target / "models")
+                        completed = _apply_package(package_root, target)
+                        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+                        self.assertIn("no package file list", completed.stdout + completed.stderr)
+                        self.assertEqual((target / "backend" / "main.py").read_text(encoding="utf-8"), "new backend")
+                        self.assertEqual({relative: _sha256(target / relative) for relative in protected}, before)
+                        self.assertEqual(_file_hashes(target / "models"), model_hashes)
             finally:
                 shutil.rmtree(package_root, ignore_errors=True)
 

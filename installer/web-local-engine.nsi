@@ -796,7 +796,7 @@ stage_cleanup:
   Call CleanupOwnedTree
   ${If} $CleanupExit != 0
     !insertmacro InstallerDiagnosticError "STAGE_CLEANUP_FAILED" "임시 설치 폴더 정리 실패 exit=$CleanupExit"
-    StrCpy $StageFailureMessage "$StageFailureMessage$\r$\n임시 파일이 남아 있습니다. 다음 설치에서 다시 정리합니다."
+    StrCpy $StageFailureMessage "$StageFailureMessage$\r$\n임시 설치 폴더를 정리하지 못했습니다. 같은 오류가 반복되면 설치 기록과 함께 관리자에게 문의하세요."
   ${EndIf}
 install_failed_message:
   SetErrorLevel 30

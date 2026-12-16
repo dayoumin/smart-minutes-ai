@@ -178,7 +178,7 @@ assert.equal(introWithHint.message, '연결 확인 후 Chrome이 물으면 ‘�
 assert.equal(introWithHint.primaryAction, 'probe');
 assert.equal(introWithHint.secondaryAction, 'download');
 const plainIntro = getLocalEngineConnectionView({ snapshot: initial, pairingPhase: 'idle', connectionStarted: false, installerAvailable: true });
-assert.equal(plainIntro.message, '프로그램을 이미 설치했다면 바로 연결할 수 있습니다.');
+assert.equal(plainIntro.message, '');
 const checkingWithPrompt = getLocalEngineConnectionView({
   snapshot: { ...awaitingPermission, transport: 'checking', blockedBy: undefined },
   pairingPhase: 'idle', connectionStarted: true, permissionPromptPending: true,

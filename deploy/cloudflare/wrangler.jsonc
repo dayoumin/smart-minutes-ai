@@ -4,6 +4,7 @@
   "account_id": "57140ab2a81a65bf7507b8de95334a06",
   "compatibility_date": "2026-10-18",
   "workers_dev": true,
+  "preview_urls": false,
   "main": "src/index.ts",
   "r2_buckets": [{ "binding": "RELEASES", "bucket_name": "barorok-releases" }],
   "analytics_engine_datasets": [{ "binding": "DESKTOP_DOWNLOADS", "dataset": "barorok_desktop_downloads" }],

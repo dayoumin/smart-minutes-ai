@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import release from './release.json' with { type: 'json' };
 import desktopPublication from './desktop-release.json' with { type: 'json' };
 import desktopInstallPublication from './desktop-install-release.json' with { type: 'json' };
 import handler, { parseByteRange, serveDesktopDownload, serveDesktopInstallDownload } from './src/index.ts';
 import { parseDesktopRelease } from '../../desktop-app/src/desktopRelease.ts';
 import { parseDesktopInstallRelease } from './src/desktopInstallRelease.ts';
+
+const productionConfig = JSON.parse(readFileSync(new URL('./wrangler.jsonc', import.meta.url), 'utf8'));
+assert.equal(productionConfig.workers_dev, true, 'Keep the public workers.dev address available');
+assert.equal(productionConfig.preview_urls, false, 'Keep version previews disabled across Wrangler deployments');
 
 assert.deepEqual(parseByteRange('bytes=0-7', 32), { offset: 0, length: 8 });
 assert.deepEqual(parseByteRange('bytes=8-', 32), { offset: 8, length: 24 });

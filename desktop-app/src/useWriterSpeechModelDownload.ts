@@ -3,7 +3,7 @@ import { readApiErrorMessage } from './apiError';
 import { getModelDownloadStatus, requestModelDownload, type ModelDownloadStatus, type SpeechModelDownload } from './modelDownload';
 import { beginSettingsUpdateActivity } from './updateActivity';
 
-type SpeechModelKey = 'stt_cohere_nano' | 'stt_faster_whisper';
+type SpeechModelKey = 'stt_cohere_full' | 'stt_cohere_nano' | 'stt_faster_whisper';
 
 interface DownloadCommandError {
     key: string;

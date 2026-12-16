@@ -2113,7 +2113,7 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, nanoA
     await page.getByRole('button', { name: '새 분석', exact: true }).click();
     await page.getByRole('heading', { name: '새 회의록' }).waitFor({ timeout: 10000 });
     if (nanoAvailability === 'installed') {
-      assert.ok(await page.getByRole('radio', { name: 'Transcribe 2 Nano' }).isChecked());
+      assert.equal(await page.getByRole('combobox', { name: '음성 인식 모델' }).inputValue(), 'cohere-transcribe-2.0-nano');
     }
     await page.getByRole('button', { name: '분석 시작' }).click();
     await completedAnalysis(page).waitFor({ timeout: 10000 });

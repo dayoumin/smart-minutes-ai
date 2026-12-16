@@ -74,6 +74,7 @@ export interface WriterInputState {
      * The selected resume draft cannot continue: its run is still going elsewhere, it already finished
      * (its result is a saved meeting), or nothing is left to reuse.
      */
+    resumeModelLabel?: string;
     resumeUnavailable?: 'running' | 'completed' | 'nano-unsupported' | 'nano-missing' | 'unavailable' | null;
     /** The chosen file is already being analyzed by another run. */
     sameFileRunning?: boolean;
@@ -313,7 +314,7 @@ const selectInputRow = (state: WriterInputState | undefined): WriterStatusRow | 
         return inputRow({
             state: 'resume-unavailable',
             tone: 'error',
-            title: '이 기록은 Nano로만 이어갈 수 있습니다',
+            title: `이 기록은 ${state.resumeModelLabel ?? 'Nano'}로만 이어갈 수 있습니다`,
             message: '새 분석에서 모델을 바꿀 수 있습니다.',
             messageId: 'writer-nano-resume-requirement',
             actions: [],

@@ -8,8 +8,8 @@ export interface LocalEngineRelease {
 export const getLocalEngineInstallerNotice = (release: LocalEngineRelease | null, configuredTestRelease: boolean): string | undefined => {
     const testRelease = release?.testRelease ?? configuredTestRelease;
     const label = testRelease ? '시험용 설치 파일' : '설치 파일';
-    if (release?.signed === false) return `서명되지 않은 ${label}입니다. Windows 보안 경고가 나올 수 있습니다.`;
-    if (testRelease) return `${label}입니다. Windows 보안 경고가 나올 수 있습니다.`;
+    if (release?.signed === false) return `서명되지 않은 ${label}입니다.`;
+    if (testRelease) return `${label}입니다.`;
 };
 
 const parseVersion = (value: string) => {

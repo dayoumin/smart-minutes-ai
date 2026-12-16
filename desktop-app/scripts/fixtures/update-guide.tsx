@@ -7,46 +7,20 @@ import { UpdateProvider } from '../../src/UpdateProvider';
 import { Settings, type SettingsSection } from '../../src/Settings';
 import { AppDialogProvider } from '../../src/components/common';
 import { UpdateEntry } from '../../src/UpdateEntry';
-import { useUpdateControls, type SetupSummaryModel } from '../../src/UpdateContext';
-import type { WriterStatusRow } from '../../src/writerStatusRow';
-import type { ModelDownloadStatus } from '../../src/modelDownload';
+import { useUpdateControls, type SetupProgress } from '../../src/UpdateContext';
 import { WriterActionRow } from '../../src/WriterActionRow';
 import { canUseLocalEngineCapability, createInitialLocalEngineConnection, requiresLocalEngineUpdate } from '../../src/localEngineConnection';
 import type { LocalEngineAuthorizationState } from '../../src/localEngineConnection';
 import { getRuntimeEnvironment } from '../../src/runtimeEnvironment';
 import '../../src/index.css';
 
-// Stands in for MeetingWriter: reports the status row the first-install checklist follows and records its buttons.
-const SetupReporter = () => {
+function SetupReporter() {
     const { reportSetup } = useUpdateControls();
-    const [row, setRow] = useState<WriterStatusRow | null>(null);
-    const [speechStatus, setSpeechStatus] = useState<ModelDownloadStatus | null>(null);
-    const [summaryModel, setSummaryModel] = useState<SetupSummaryModel>('missing');
     useEffect(() => {
-        Object.assign(window, { setSetupRow: (next: WriterStatusRow | null, model: SetupSummaryModel = 'missing') => {
-            setSpeechStatus(null);
-            setSummaryModel(model);
-            setRow(next);
-        }, __setupActions: [] as string[] });
-    }, []);
-    useEffect(() => {
-        reportSetup(row && {
-            row,
-            summaryModel,
-            runAction: action => (window as unknown as { __setupActions: string[] }).__setupActions.push(action.kind),
-            speechDownload: {
-                status: speechStatus, pending: false, error: '',
-                toggle: async stop => {
-                    setSpeechStatus({
-                        key: 'stt_faster_whisper', active: !stop, status: stop ? 'cancelled' : 'running',
-                        progress_percent: 42, can_resume: Boolean(stop), message: '',
-                    });
-                },
-            },
-        });
-    }, [reportSetup, row, speechStatus, summaryModel]);
+        Object.assign(window, { setSetupProgress: (state: SetupProgress) => reportSetup(state) });
+    }, [reportSetup]);
     return null;
-};
+}
 
 export const Harness = () => {
     const [busy, setBusy] = useState(false);
@@ -66,13 +40,14 @@ export const Harness = () => {
         latestRelease: engineRelease,
     } as LocalEngineConnectionContextValue;
     return <LocalEngineConnectionContext.Provider value={context}>
-        <UpdateProvider busy={busy} isBusy={() => busy} onOpenSummaryModelSettings={startDownload => setSummarySettingsSection(startDownload ? 'summary-model-download' : 'summary-model')}>
+        <UpdateProvider busy={busy} isBusy={() => busy}>
             <SetupReporter />
             <aside className="w-52"><UpdateEntry /></aside>
             <input aria-label="작성 중인 내용" defaultValue="저장 전 내용 유지" />
             <WriterActionRow row={{ actions: [{ kind: 'download', label: '설치 파일' }], stage: 'connection', state: engineVersion ? 'unreachable' : 'intro', tone: 'info', busy: false, title: '설치', message: '', help: null, blocksStart: true }}
                 statusRef={{ current: null }} onAction={() => undefined}
                 installerUrl={`${location.origin}/downloads/engine-test.exe`}><button>분석 시작</button></WriterActionRow>
+            <button onClick={() => setSummarySettingsSection('summary-model')}>요약 모델 설정</button>
             {summarySettingsSection && <AppDialogProvider>
                 <Settings onClose={() => setSummarySettingsSection(undefined)} initialSection={summarySettingsSection} />
             </AppDialogProvider>}

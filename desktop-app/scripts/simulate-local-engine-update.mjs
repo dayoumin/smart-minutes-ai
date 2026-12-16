@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { assertNoDialogScroll } from './dialogLayout.mjs';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import net from 'node:net';
@@ -64,8 +65,6 @@ try {
     let apiContractVersion = scenario === 'incompatible' ? 999 : 1;
     let modelsReady = !modelSetup;
     let gpuUnavailable = false;
-    let modelInventoryUnavailable = false;
-    let summaryInstalled = false;
     const speechModelKey = 'stt_faster_whisper';
     let speechDownloadRequests = 0;
     let speechStopRequests = 0;
@@ -86,11 +85,12 @@ try {
     let pairingStarts = 0;
     let probeGate;
     const origin = new URL(appUrl).origin;
-    await page.addInitScript(({ blocked, downloadPath, fallbackUrl }) => {
+    await page.addInitScript(({ permission, downloadPath, fallbackUrl }) => {
       localStorage.setItem('localProcessingIntroSeen', '1');
+      window.simulatedEnginePermission = permission;
       const query = navigator.permissions.query.bind(navigator.permissions);
       navigator.permissions.query = descriptor => descriptor?.name === 'loopback-network'
-        ? Promise.resolve({ state: blocked ? 'denied' : 'granted' }) : query(descriptor);
+        ? Promise.resolve({ state: window.simulatedEnginePermission }) : query(descriptor);
       // Assert the integration targets its own installer without downloading an EXE here.
       window.simulatedInstallerClicks = [];
       document.addEventListener('click', event => {
@@ -99,7 +99,7 @@ try {
           window.simulatedInstallerClicks.push(event.target.href);
         }
       }, true);
-    }, { blocked: scenario === 'browser-blocked', downloadPath, fallbackUrl });
+    }, { permission: scenario === 'browser-blocked' ? 'denied' : retrySpeechDownload ? 'prompt' : 'granted', downloadPath, fallbackUrl });
     await page.route('**/downloads/**', route => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
@@ -131,10 +131,9 @@ try {
       }
       if (path === '/api/pair/complete' || path === '/api/session/renew') return json(grant);
       if (path === '/api/models/status') {
-        if (modelInventoryUnavailable) return route.fulfill({ status: 503, json: { detail: 'model inventory unavailable' } });
         return json({ ready: modelsReady, models: [
           { key: speechModelKey, label: '음성 인식', required: true, installed: modelsReady || gpuUnavailable, downloadable: true },
-          { key: 'llm', configured_model: 'gemma4:e2b', installed: summaryInstalled, inventory_checked: true },
+          { key: 'llm', configured_model: 'gemma4:e2b', installed: false, inventory_checked: true },
         ], errors: [], ...(gpuUnavailable ? { selected_stt_device: 'cuda', stt_device_status: { gpu_usable: false } } : {}) });
       }
       if (path === '/api/models/download-status') {
@@ -170,7 +169,7 @@ try {
     const update = page.getByRole('button', { name: '새 업데이트 안내', exact: true });
     const guide = page.getByRole('dialog');
     const receive = guide.getByRole('button', { name: '설치 파일 받기', exact: true });
-    const installerWarning = guide.getByText('서명되지 않은 시험용 설치 파일입니다. Windows 보안 경고가 나올 수 있습니다.', { exact: true });
+    const installerWarning = guide.getByRole('note').getByText('서명되지 않은 시험용 설치 파일입니다.', { exact: true });
     const installerClicks = () => page.evaluate(() => window.simulatedInstallerClicks);
     const startPosition = () => start.evaluate(element => {
       const box = element.getBoundingClientRect();
@@ -262,44 +261,33 @@ try {
       }
       if (modelSetup) {
         await row.getByRole('button', { name: '연결 프로그램 설치', exact: true }).click();
-        const connect = guide.getByRole('button', { name: '연결 확인', exact: true });
+        await installerWarning.waitFor();
+        await assertNoDialogScroll(guide);
+        assert.equal(await guide.getByRole('button', { name: /연결 확인|다시 확인|문제 해결|모델/ }).count(), 0);
+        const beforeDownload = engineProbes;
+        await guide.getByRole('button', { name: '파일 받기', exact: true }).click();
+        await guide.waitFor({ state: 'hidden' });
+        assert.deepEqual(await installerClicks(), [origin + downloadPath]);
+        assert.equal(engineProbes, beforeDownload);
+        const connect = row.getByRole('button', { name: '연결 확인', exact: true });
         await connect.waitFor();
+        if (retrySpeechDownload) {
+          // This loopback page is exempt from the browser gate. The public-origin
+          // permission-prompt scenario covers suppressing probes before the click.
+          await page.evaluate(() => { window.simulatedEnginePermission = 'granted'; });
+        }
+        const probesBeforeConnect = engineProbes;
         engineOff = false;
         engineVersion = latestVersion;
         await connect.click();
         await waitState('models-missing');
-        const fileDownloadWarning = guide.getByText('작업이 끝난 뒤 다운로드할 수 있습니다', { exact: true });
-        const required = guide.getByRole('group', { name: '음성 인식 모델', exact: true });
-        const optional = guide.getByRole('group', { name: '기록 정리 모델', exact: true });
-        const completeSetup = required.getByRole('button', { name: '완료', exact: true });
-        const footerClose = guide.getByRole('button', { name: '닫기', exact: true });
-        await required.getByText('필수', { exact: true }).waitFor();
-        await optional.getByText('선택', { exact: true }).waitFor();
-        assert.equal(await footerClose.count(), 0);
-        assert.equal(await completeSetup.count(), 0, 'completion action waits for readiness');
-        const initialAction = activeSpeechDownload ? '중지' : resumeSpeechDownload ? '이어받기' : '받기';
-        await required.getByRole('button', { name: '음성 인식 모델 ' + initialAction, exact: true }).waitFor();
-        assert.ok(await optional.getByRole('button', { name: '기록 정리 모델 받기' }).isEnabled());
-        assert.equal(await fileDownloadWarning.count(), 0, 'busy work must not block the model setup step');
-        assert.equal(await receive.count(), 0, 'the guide hides the installer when the model step begins');
-        assert.equal(await guide.getByRole('button', { name: /^(파일 받기|다시 받기)$/ }).count(), 0);
-        assert.equal(activityRequests, 0, 'model preparation does not poll installer activity');
-        assert.deepEqual(await installerClicks(), []);
-        if (captureSpeechFlow) {
-          for (const width of [1280, 760]) {
-            await setLayout(width);
-            assert.ok(await guide.evaluate(element => element.scrollWidth <= element.clientWidth));
-            await guide.screenshot({ path: join(outputDir, 'first-install-c-' + width + '.png'), animations: 'disabled' });
-          }
-        }
-
-        await setLayout(1280);
+        assert.equal(await guide.count(), 0, 'model setup stays on the writer');
+        assert.equal(activityRequests, 0);
+        const required = row;
         const speechProgress = required.getByRole('progressbar', { name: '음성 인식 모델 받기 진행률', exact: true });
         assert.equal(speechDownloadRequests, 0);
-        assert.equal(speechStopRequests, 0, 'opening the checklist does not stop a running download');
+        assert.equal(speechStopRequests, 0, 'opening the writer does not stop a running download');
         const settings = page.getByRole('dialog', { name: '설정', exact: true });
-        if (captureSpeechFlow) await guide.screenshot({ path: join(outputDir, 'speech-guide-01-start.png'), animations: 'disabled' });
-
         if (activeSpeechDownload) {
           await speechProgress.waitFor();
           await required.getByRole('button', { name: '음성 인식 모델 중지', exact: true }).click();
@@ -309,13 +297,8 @@ try {
         await required.getByRole('button', { name: '음성 인식 모델 ' + receiveLabel, exact: true }).click();
         await speechProgress.waitFor();
         assert.equal(await speechProgress.getAttribute('aria-valuenow'), '42');
-        assert.equal(await footerClose.count(), 0);
-        assert.equal(await completeSetup.count(), 0);
-        assert.equal(await fileDownloadWarning.count(), 0, 'installation-file warnings do not belong beside an active model transfer');
-        assert.equal(await settings.count(), 0, 'receiving the model keeps the installation guide open');
-        assert.equal(await start.count(), 0);
-        if (captureSpeechFlow) await guide.screenshot({ path: join(outputDir, 'speech-guide-02-downloading.png'), animations: 'disabled' });
-
+        assert.equal(await settings.count(), 0);
+        if (captureSpeechFlow) await row.screenshot({ path: join(outputDir, 'speech-writer-progress.png') });
         if (retrySpeechDownload) {
           speechDownloadStatus = 'failed';
           const retry = required.getByRole('button', { name: '음성 인식 모델 다시 받기', exact: true });
@@ -323,7 +306,6 @@ try {
           await required.getByText('모델을 받지 못했습니다. 인터넷 연결을 확인해 주세요.', { exact: true }).waitFor();
           assert.equal(await speechProgress.count(), 0);
           assert.equal(await required.getByText('완료', { exact: true }).count(), 0);
-          await guide.screenshot({ path: join(outputDir, 'speech-guide-retry.png'), animations: 'disabled' });
           await retry.click();
           await speechProgress.waitFor();
         }
@@ -335,92 +317,37 @@ try {
         speechStatusUnavailable = false;
         if (captureSpeechFlow) {
           speechProgressPercent = 99.9;
-          await required.getByText('받는 중 · 99%', { exact: true }).waitFor();
+          await row.getByText('99%', { exact: true }).waitFor();
           assert.equal(await speechProgress.getAttribute('aria-valuenow'), '99.9');
-        }
-        if (activeSpeechDownload) {
-          modelsReady = true;
-          await page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
-          await waitState('ready');
-          assert.ok(await speechProgress.isVisible());
-          assert.equal(await guide.getByText('준비가 끝났습니다', { exact: true }).count(), 0);
         }
         speechDownloadStatus = 'completed';
         if (captureSpeechFlow) {
-          await required.getByText('모델을 받았습니다. 분석 준비 상태를 확인하고 있습니다.', { exact: true }).waitFor();
-          assert.equal(await guide.getByText('준비가 끝났습니다', { exact: true }).count(), 0);
-          assert.equal(await required.getByText('완료', { exact: true }).count(), 0);
-          assert.equal(await speechProgress.count(), 0);
-          assert.ok(await guide.evaluate(element => element.contains(document.activeElement)));
-
           gpuUnavailable = true;
           await page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
-          await required.getByText('완료', { exact: true }).waitFor();
-          assert.ok(await required.locator('svg[aria-hidden="true"]').isVisible());
-          assert.equal(await required.getByRole('button').count(), 0, 'the model is installed but the whole setup cannot finish');
-          await guide.getByRole('button', { name: '분석 장치 설정', exact: true }).waitFor();
-          assert.doesNotMatch(await guide.innerText(), /GPU를 쓸 수 없습니다|CPU로 바꿔 주세요/);
-          await guide.screenshot({ path: join(outputDir, 'speech-installed-device-blocked.png'), animations: 'disabled' });
-
-          summaryInstalled = true;
-          await page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
-          await optional.getByText('완료', { exact: true }).waitFor();
-          modelInventoryUnavailable = true;
-          await page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
-          await optional.getByText('확인 중', { exact: true }).waitFor();
-          assert.equal(await required.getByText('완료', { exact: true }).count(), 0, 'failed inventory reads never display a cached completion');
-          modelInventoryUnavailable = false;
-          summaryInstalled = false;
+          await waitState('gpu-unavailable');
+          assert.equal(await speechProgress.count(), 0);
+          assert.equal(await guide.count(), 0);
           gpuUnavailable = false;
         }
-        if (resumeSpeechDownload) {
-          const retry = required.getByRole('button', { name: '음성 인식 모델 다시 받기', exact: true });
-          assert.equal(await retry.count(), 0, 'give automatic readiness verification time to finish');
-          await retry.click();
-          await speechProgress.waitFor();
-          speechDownloadStatus = 'completed';
-        }
         modelsReady = true;
-        await required.getByText('준비가 끝났습니다', { exact: true }).waitFor();
-        await completeSetup.waitFor();
-        assert.equal(await required.getByRole('button', { name: /음성 인식 모델 .*받기/ }).count(), 0);
-        assert.equal(await footerClose.count(), 0);
-        assert.equal(await fileDownloadWarning.count(), 0, 'stale busy activity must not warn after preparation completes');
-        assert.equal(await speechProgress.count(), 0);
-        assert.equal(await settings.count(), 0);
-        await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '완료');
-        if (captureSpeechFlow) {
-          await optional.getByRole('button', { name: '기록 정리 모델 받기', exact: true }).focus();
-          summaryInstalled = true;
-          // A different client completed the download while the guide stayed open.
-          await optional.getByText('완료', { exact: true }).waitFor();
-          assert.ok(await optional.locator('svg[aria-hidden="true"]').isVisible());
-          assert.equal(await optional.getByRole('button').count(), 0, 'installed inventory replaces the optional model receive action');
-          await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '완료');
-          await guide.screenshot({ path: join(outputDir, 'setup-models-installed.png'), animations: 'disabled' });
-          await guide.screenshot({ path: join(outputDir, 'speech-guide-03-ready.png'), animations: 'disabled' });
-          await setLayout(760);
-          assert.ok(await guide.evaluate(element => element.scrollWidth <= element.clientWidth));
-          assert.ok(await completeSetup.isVisible());
-          await guide.screenshot({ path: join(outputDir, 'speech-guide-03-ready-760.png'), animations: 'disabled' });
-        }
-
-        await page.keyboard.press('Enter');
-        await guide.waitFor({ state: 'hidden' });
+        await page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
         await waitState('ready');
+        await speechProgress.waitFor({ state: 'hidden' });
+        assert.equal(await guide.count(), 0);
+        assert.equal(speechDownloadRequests, retrySpeechDownload ? 2 : 1);
         assert.ok(await page.locator('#meeting-file-drop').isVisible());
-        assert.equal(speechDownloadRequests, resumeSpeechDownload || retrySpeechDownload ? 2 : 1);
-        console.log('ok - ' + scenario + ' downloads and completes in the guide');
+        console.log('ok - ' + scenario + ' connects and prepares the model on the writer');
       }
       if (scenario === 'engine-off') {
+        assert.equal(await page.locator('.writer-connection .writer-action-row').count(), 1);
+        assert.equal(await page.locator('.writer-upload-section > .writer-action-row').count(), 0);
         const install = row.getByRole('button', { name: '연결 프로그램 설치', exact: true });
         const verify = row.getByRole('button', { name: '연결 확인', exact: true });
         assert.doesNotMatch(await row.innerText(), /Windows 보안 경고/, 'the file warning belongs with the download action');
         await install.click();
-        await guide.getByText('이미 설치했나요?', { exact: true }).waitFor();
-        const firstStep = guide.getByRole('region', { name: '설치 파일을 받아 실행해 주세요' });
+        const firstStep = guide;
         await firstStep.getByRole('button', { name: '파일 받기', exact: true }).waitFor();
-        await firstStep.getByText('서명되지 않은 시험용 설치 파일입니다. Windows 보안 경고가 나올 수 있습니다.', { exact: true }).waitFor();
+        await installerWarning.waitFor();
         await page.screenshot({ path: join(outputDir, 'first-install-guide-1280.png') });
         await page.keyboard.press('Escape');
         await guide.waitFor({ state: 'hidden' });
@@ -434,7 +361,9 @@ try {
         assert.equal(await page.getByRole('dialog', { name: '설정', exact: true }).count(), 0,
           'the first failed check can open installation help on the writer');
         assert.deepEqual(await installerClicks(), [], 'opening help never downloads a file');
-        await page.keyboard.press('Escape');
+        await assertNoDialogScroll(guide);
+        assert.deepEqual(await guide.getByRole('button').allTextContents(), ['', '파일 받기']);
+        await guide.getByRole('button', { name: '설치 안내 닫기' }).click();
         await guide.waitFor({ state: 'hidden' });
         engineOff = false;
         engineVersion = latestVersion;

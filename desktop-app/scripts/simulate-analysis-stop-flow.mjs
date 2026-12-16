@@ -1773,23 +1773,29 @@ const runNanoModelInventory = async (browser, fixture) => {
     const page = await context.newPage();
     let installed = false;
     let whisperInstalled = false;
+    let fullInstalled = false;
     const modelKey = 'stt_cohere_nano';
     await installBaseRoutes(page);
     await page.route('**/api/models/status', route => route.fulfill({ json: {
-      ready: whisperInstalled, nano_stt_ready: installed,
+      ready: whisperInstalled, nano_stt_ready: installed, full_stt_ready: fullInstalled,
       selected_stt_device: 'cpu', stt_device_status: { gpu_usable: false },
       models: [
         { key: 'stt_faster_whisper', label: 'Whisper large-v3', installed: whisperInstalled, required: true, downloadable: true },
+        { key: 'stt_cohere_full', label: 'Transcribe 2', installed: fullInstalled, required: false, downloadable: true },
         { key: modelKey, label: 'Transcribe 2 Nano', installed, required: false, downloadable: true },
       ],
     } }));
     await page.route('**/api/models/download-status?*', route => {
       const key = new URL(route.request().url()).searchParams.get('key');
-      const status = key === modelKey && installed ? 'completed'
+      const status = (key === 'stt_cohere_full' && fullInstalled) || (key === modelKey && installed) ? 'completed'
         : key === modelKey && whisperInstalled ? 'cancelled' : 'idle';
       return route.fulfill({ json: { key, status, active: false, can_resume: false } });
     });
     await page.route('**/api/models/download', route => {
+      if (route.request().postDataJSON().key === 'stt_cohere_full') {
+        fullInstalled = true;
+        return route.fulfill({ json: { key: 'stt_cohere_full', status: 'completed', active: false } });
+      }
       assert.equal(route.request().postDataJSON().key, modelKey);
       installed = true;
       return route.fulfill({ json: { key: modelKey, status: 'completed', active: false } });
@@ -1803,58 +1809,67 @@ const runNanoModelInventory = async (browser, fixture) => {
     assert.equal(await start.count(), 0);
     assert.equal(await page.locator('.writer-model-picker').count(), 0);
     const refreshModels = () => page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
+    const picker = page.getByRole('combobox', { name: '음성 인식 모델' });
+    const waitModel = label => picker.locator('option:checked').filter({ hasText: label }).waitFor({ state: 'attached' });
     // A fresh install downloads Nano through the main action, without visiting settings.
     await page.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).click();
-    await page.locator('.writer-model-current').getByText('Nano', { exact: true }).waitFor();
+    await waitModel('Nano');
     assert.ok(installed);
     assert.equal(whisperInstalled, false);
     installed = false;
     whisperInstalled = true;
     await refreshModels();
-    await page.locator('.writer-model-current').getByText('Whisper', { exact: true }).waitFor();
+    await waitModel('Whisper');
     const models = page.locator('.writer-model-picker').getByRole('radio');
-    const nano = page.getByRole('radio', { name: 'Transcribe 2 Nano' });
-    const whisper = page.getByRole('radio', { name: 'Whisper large-v3' });
     assert.equal(await models.count(), 0);
     assert.equal(await page.getByRole('button', { name: 'Nano 받기', exact: true }).count(), 0);
-    const settings = page.getByRole('button', { name: '모델 추가', exact: true });
-    await settings.click();
+    await picker.selectOption('settings');
     const retry = page.getByRole('button', { name: 'Transcribe 2 Nano 다시 받기', exact: true });
     await retry.waitFor();
     await retry.click();
     await page.locator('.settings-analysis-model-detail').filter({ hasText: 'Transcribe 2 Nano' }).getByText('받음').waitFor();
     await page.getByRole('button', { name: '설정 닫기', exact: true }).click();
-    await nano.waitFor();
-    assert.ok(await nano.isChecked());
-    await whisper.click();
-    assert.ok(await whisper.isChecked());
-    await nano.click();
+    await waitModel('Nano');
+    await picker.selectOption({ label: 'Whisper' });
+    await waitModel('Whisper');
+    await picker.selectOption({ label: 'Nano' });
     await page.getByText(fixture.name, { exact: true }).waitFor();
     await start.waitFor();
 
     whisperInstalled = false;
     await refreshModels();
-    await page.locator('.writer-model-current').getByText('Nano', { exact: true }).waitFor();
+    await waitModel('Nano');
     assert.equal(await models.count(), 0, 'a single installed model does not need a picker');
     assert.equal(await start.getAttribute('aria-disabled'), null);
-    await settings.click();
+    await picker.selectOption('settings');
     await page.locator('.settings-analysis-model-detail').filter({ hasText: 'Whisper large-v3' })
       .getByRole('button', { name: '음성 인식 모델 받기', exact: true }).waitFor();
     await page.getByRole('button', { name: '설정 닫기', exact: true }).click();
     await page.getByText(fixture.name, { exact: true }).waitFor();
-    await page.locator('.writer-model-current').getByText('Nano', { exact: true }).waitFor();
+    await waitModel('Nano');
 
     whisperInstalled = true;
     installed = false;
     await refreshModels();
-    await whisper.waitFor();
-    assert.equal(await whisper.isChecked(), false, 'removing the selected model must not silently switch models');
-    assert.equal(await nano.count(), 0);
+    await waitModel('다시 선택');
+    assert.equal(await picker.inputValue(), '');
     assert.equal(await start.count(), 0, 'analysis waits until the user chooses an installed model');
-    await whisper.click();
+    await picker.selectOption({ label: 'Whisper' });
     await start.waitFor();
+    await picker.selectOption('settings');
+    await page.getByRole('button', { name: 'Cohere Transcribe 2 받기', exact: true }).click();
+    await page.locator('.settings-analysis-model-detail').filter({ hasText: 'Cohere Transcribe 2' }).getByText('받음').waitFor();
+    await page.getByRole('button', { name: '설정 닫기', exact: true }).click();
+    await picker.selectOption('cohere-transcribe-2.0');
+    await waitModel('Transcribe 2');
     assert.equal(await start.getAttribute('aria-disabled'), null);
-    console.log('ok - no models, a single model, both models, and removal of the selected model');
+    fullInstalled = false;
+    whisperInstalled = false;
+    await refreshModels();
+    await page.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).click();
+    await waitModel('Transcribe 2');
+    assert.ok(fullInstalled && !installed && !whisperInstalled);
+    console.log('ok - selected Transcribe 2 restored without downloading another model');
   } finally {
     await context.close();
   }
@@ -1897,7 +1912,7 @@ const runNanoDiarizationStage = async (browser, fixture) => {
     await page.getByRole('heading', { name: '영상·음성 파일', exact: true, level: 3 }).waitFor();
     await page.getByLabel('회의 목적', { exact: true }).fill('Nano와 참석자 구분 진행 확인');
     await page.setInputFiles('#meeting-file-input', fixture.path);
-    assert.ok(await page.getByRole('radio', { name: 'Transcribe 2 Nano' }).isChecked());
+    assert.equal(await page.getByRole('combobox', { name: '음성 인식 모델' }).inputValue(), 'cohere-transcribe-2.0-nano');
     await page.getByRole('button', { name: '분석 시작', exact: true }).click();
     await page.waitForFunction(() => Boolean(window.__publishAnalysis));
     assert.equal(await page.evaluate(() => window.__selectedSttModel), 'cohere-transcribe-2.0-nano');

@@ -208,6 +208,7 @@ export type SettingsSection = 'troubleshooting' | 'device' | 'diarization' | 'sp
 
 const getUserModelLabel = (model: ModelStatus): string => {
     if (model.key === 'stt_faster_whisper') return '음성 인식 모델';
+    if (model.key === 'stt_cohere_full') return 'Cohere Transcribe 2';
     if (model.key === 'stt_cohere_nano') return 'Transcribe 2 Nano';
     if (model.key === 'diarization') return '참석자 구분 모델';
     if (model.key === 'llm') return '회의 요약';
@@ -583,7 +584,7 @@ export const Settings: React.FC<SettingsProps> = ({
 
     const analysisModels = useMemo(
         () => (models?.models || []).filter(
-            model => model.key === 'stt_faster_whisper' || model.key === 'stt_cohere_nano',
+            model => model.key === 'stt_faster_whisper' || model.key === 'stt_cohere_nano' || model.key === 'stt_cohere_full',
         ),
         [models],
     );
@@ -821,7 +822,7 @@ export const Settings: React.FC<SettingsProps> = ({
     }, [apiBase, loadModelsStatus]);
 
     const updateModelDownloadStatus = useCallback((status: ModelDownloadStatus) => {
-        if ((status.key === 'stt_faster_whisper' || status.key === 'stt_cohere_nano') && status.status === 'completed') {
+        if ((status.key === 'stt_faster_whisper' || status.key === 'stt_cohere_nano' || status.key === 'stt_cohere_full') && status.status === 'completed') {
             const focused = document.activeElement;
             if (focused instanceof HTMLButtonElement && focused.dataset.modelDownloadAction === status.key) {
                 focused.closest<HTMLElement>('#settings-analysis-models')?.focus({ preventScroll: true });
@@ -2577,6 +2578,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                                     <div key={model.key}>
                                                         {!headerSpeechModel && <div className="settings-analysis-model-detail">
                                                             <div className="text-sm font-semibold text-foreground">{model.key === 'stt_faster_whisper' ? 'Whisper large-v3' : getUserModelLabel(model)}</div>
+                                                            {model.key === 'stt_cohere_full' && !model.installed && !modelDownloadActive && <span className="text-xs text-muted-foreground">약 4.3 GB</span>}
                                                             {renderAnalysisModelProgress(model)}
                                                             {model.installed && !modelDownloadActive
                                                                 ? <span className="shrink-0 text-xs text-muted-foreground">받음</span>

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { assertNoDialogScroll } from './dialogLayout.mjs';
 import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
@@ -129,15 +130,7 @@ try {
         await closeGuide.focus();
         await page.keyboard.press('Tab');
         if (!desktop) {
-            const warning = dialog.locator('summary', { hasText: 'Windows 보안 경고' });
-            assert.equal(await warning.evaluate(element => element === document.activeElement), true);
-            const details = dialog.getByText('받은 사이트와 파일을 확인하세요. 회사 PC라면 관리자에게 문의하세요.', { exact: true });
-            assert.equal(await details.isVisible(), false);
-            await page.keyboard.press('Enter');
-            assert.equal(await details.isVisible(), true);
-            await page.keyboard.press('Space');
-            assert.equal(await details.isVisible(), false);
-            await page.keyboard.press('Tab');
+            assert.ok(await dialog.getByRole('note').getByText('파일 출처를 확인하세요.').isVisible());
         }
         assert.equal(await dialog.getByRole('button', { name: desktop ? '다시 확인' : '나중에', exact: true })
             .evaluate(element => element === document.activeElement), true, 'Tab moves within the active guide');
@@ -295,21 +288,13 @@ try {
             });
             // A page load passes through the connection intro before its first check: reaching ready from there
             // (an already set-up PC) is not announced.
-            await page.evaluate(() => {
-                window.setSetupRow({ stage: 'connection', state: 'intro', tone: 'info', busy: false, title: '연결 필요', message: null,
-                    help: null, actions: [{ kind: 'probe', label: '연결 확인' }], blocksStart: true });
-            });
-            await page.evaluate(() => window.setSetupRow({ stage: 'ready', state: 'ready', tone: 'success', busy: false, title: '',
-                message: null, help: null, actions: [], blocksStart: false }));
+            await page.evaluate(() => window.setSetupProgress('ready'));
             await page.waitForTimeout(500);
             assert.equal(await page.locator('.operation-toast').filter({ hasText: '준비가 끝났습니다' }).count(), 0,
                 'a reload of a ready PC stays silent');
-            const intro = { stage: 'connection', state: 'intro', tone: 'info', busy: false, title: 'LMO 회의록 연결이 필요합니다',
-                message: '연결 확인 후 Chrome이 물으면 ‘허용’을 눌러 주세요.', help: null, blocksStart: true,
-                actions: [{ kind: 'download', label: '설치 파일' }, { kind: 'probe', label: '연결 확인' }] };
+            await page.evaluate(() => window.setSetupProgress('disconnected'));
             const originalRelease = { version: '0.1.12-beta-20261026', downloadUrl: `${origin}/downloads/engine-test.exe`, signed: false, testRelease: true };
             await page.evaluate(release => window.setTestEngineRelease(release), originalRelease);
-            await page.evaluate(row => window.setSetupRow(row), intro);
             const beforeInstallRequests = requests;
             await page.getByRole('button', { name: '연결 프로그램 설치', exact: true }).click();
             await dialog.getByRole('heading', { name: /설치$/ }).waitFor();
@@ -317,140 +302,49 @@ try {
             assert.equal(await dialog.getByRole('checkbox').count(), 0, 'first install has no task-confirmation gate');
             await until(() => receive.isEnabled());
             await dialog.getByRole('heading', { name: '연결 프로그램 설치', exact: true }).waitFor();
-            await dialog.getByRole('region', { name: '설치 파일을 받아 실행해 주세요' }).getByRole('button', { name: '파일 받기' }).waitFor();
-            assert.equal(await dialog.locator('summary', { hasText: 'Windows 보안 경고' }).count(), 0, 'install steps open once the file is requested');
+            assert.deepEqual(await dialog.getByRole('button').allTextContents(), ['', '파일 받기']);
+            await dialog.getByRole('note').getByText('파일 출처를 확인하세요.').waitFor();
             await page.setViewportSize({ width: 860, height: 720 });
             if (output) await dialog.screenshot({ path: `${output}/web-install-guide.png` });
             await dialog.getByText(/서명되지 않은 시험용 설치 파일/).waitFor();
             const layout = async button => [await dialog.boundingBox(), await button.boundingBox()];
+            const checkInstallLayout = async (button, expected) => {
+                assert.deepEqual(await layout(button), expected, 'the install guide and primary action stay in place');
+                await assertNoDialogScroll(dialog);
+            };
             const initialLayout = await layout(receive);
             assert.equal(initialLayout[0].width, 448);
             assert.equal(initialLayout[0].height, 288);
+            await checkInstallLayout(receive, initialLayout);
             assert.equal(await dialog.getByRole('list', { name: '처음 준비 단계' }).count(), 0);
             await page.setViewportSize({ width: 360, height: 640 });
-            const narrowLayout = await layout(receive);
+            await assertNoDialogScroll(dialog);
+            if (output) await dialog.screenshot({ path: `${output}/web-install-narrow.png` });
             await page.setViewportSize({ width: 860, height: 720 });
             assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+            await page.evaluate(() => window.setUpdateBusy(true));
+            await until(() => receive.isDisabled());
+            await checkInstallLayout(receive, initialLayout);
+            await page.evaluate(() => window.setUpdateBusy(false));
+            await until(() => receive.isEnabled());
             await receive.click();
             await until(async () => await countDownloads() === 3);
             assert.equal(requests, beforeInstallRequests, 'first install never starts an unauthenticated loopback request');
             assert.equal(page.url(), fixture);
             assert.equal(await page.getByRole('textbox', { name: '작성 중인 내용', exact: true }).inputValue(), '저장 전 내용 유지');
-            // Follow the same dialog through download, connection and model setup.
-            await dialog.locator('summary', { hasText: 'Windows 보안 경고' }).waitFor();
-            if (output) await dialog.screenshot({ path: `${output}/web-install-downloaded.png` });
-            const connect = dialog.getByRole('button', { name: '연결 확인', exact: true });
-            assert.deepEqual(await layout(connect), initialLayout, 'dialog and primary button stay in place');
-            assert.equal(await dialog.getByText(/서명되지 않은 시험용 설치 파일/).isVisible(), false);
-            await dialog.locator('summary').click();
-            await dialog.getByText(/서명되지 않은 시험용 설치 파일/).waitFor();
-            await dialog.locator('summary').click();
-            await page.setViewportSize({ width: 360, height: 640 });
-            assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
-            assert.deepEqual(await layout(connect), narrowLayout, 'narrow dialog and primary button stay in place');
-            await page.setViewportSize({ width: 860, height: 720 });
-            const modelsMissing = { stage: 'readiness', state: 'models-missing', tone: 'info', busy: false,
-                title: '모델을 받아야 분석할 수 있습니다', message: '음성 인식', help: null, blocksStart: true,
-                actions: [{ kind: 'speech-model', label: '모델 받기' }] };
-            const ready = { stage: 'ready', state: 'ready', tone: 'success', busy: false, title: '', message: null, help: null, actions: [], blocksStart: false };
-            await page.evaluate(row => window.setSetupRow(row), intro);
-            // A request is remembered only for the same first-install artifact in this page.
-            await page.keyboard.press('Escape');
-            await page.getByRole('button', { name: '연결 프로그램 설치', exact: true }).click();
-            await dialog.getByRole('region', { name: '설치 및 연결' }).waitFor();
-            const continueInstall = dialog.getByRole('region', { name: '설치 및 연결' });
-            await continueInstall.getByRole('button', { name: '연결 확인', exact: true }).waitFor();
-            const repeatInstall = dialog.getByRole('button', { name: '다시 받기', exact: true });
-            await repeatInstall.waitFor();
-            assert.equal(await countDownloads(), 3, 'reopening does not request another file');
-            await page.evaluate(() => window.setUpdateBusy(true));
-            await until(() => repeatInstall.isDisabled());
-            await page.evaluate(() => window.setUpdateBusy(false));
-            await until(() => repeatInstall.isEnabled());
-            await repeatInstall.click();
-            await until(async () => await countDownloads() === 4);
-            repeatedDownloads++;
-            for (const changedRelease of [
-                { ...originalRelease, version: '0.1.13' },
-                { ...originalRelease, downloadUrl: `${origin}/downloads/another-test.exe` },
-            ]) {
-                await page.evaluate(release => window.setTestEngineRelease(release), changedRelease);
-                await dialog.getByRole('region', { name: '설치 파일을 받아 실행해 주세요' }).getByRole('button', { name: '파일 받기' }).waitFor();
-                assert.equal(await repeatInstall.count(), 0);
-            }
-            await page.evaluate(release => window.setTestEngineRelease(release), originalRelease);
-            await continueInstall.getByRole('button', { name: '연결 확인', exact: true }).waitFor();
-            await dialog.getByRole('button', { name: '연결 확인', exact: true }).click();
-            assert.deepEqual(await page.evaluate(() => window.__setupActions), ['probe']);
-            assert.equal(await dialog.isVisible(), true, 'a connection check keeps the checklist open');
-            assert.equal(await dialog.getByRole('button', { name: '설치 파일', exact: true }).count(), 0, 'the guide itself is the installer action');
-            // Connecting the new engine must not turn the checklist into the update guide or its consent check.
-            await page.evaluate(row => {
-                window.setUpdateEngineVersion('0.1.8-beta-20261018');
-                window.setUpdateAuthorization('authenticated');
-                window.setSetupRow(row);
-            }, modelsMissing);
-            const requiredModel = dialog.getByRole('group', { name: '음성 인식 모델', exact: true });
-            const optionalModel = dialog.getByRole('group', { name: '기록 정리 모델', exact: true });
-            const modelPrepButton = requiredModel.getByRole('button', { name: '음성 인식 모델 받기', exact: true });
-            await modelPrepButton.waitFor();
-            assert.equal((await modelPrepButton.textContent()).trim(), '모델 받기');
-            await requiredModel.getByText('필수', { exact: true }).waitFor();
-            await optionalModel.getByText('선택', { exact: true }).waitFor();
-            await dialog.getByRole('heading', { name: '분석 준비하기', exact: true }).waitFor();
-            assert.deepEqual(await dialog.boundingBox(), initialLayout[0], 'model setup keeps the install dialog bounds');
-            assert.equal(await dialog.getByRole('heading').count(), 1);
-            assert.equal(await dialog.getByText('설치하고 연결하기').count(), 0);
-            const prepareAction = await modelPrepButton.boundingBox();
-            const optionalDownload = optionalModel.getByRole('button', { name: '기록 정리 모델 받기', exact: true });
-            assert.equal((await optionalDownload.textContent()).trim(), '모델 받기');
-            const summaryAction = await optionalDownload.boundingBox();
-            assert.ok(Math.abs(prepareAction.x + prepareAction.width - summaryAction.x - summaryAction.width) <= 2,
-                'the required and optional buttons share a right edge');
-            assert.ok(prepareAction.y + prepareAction.height < summaryAction.y, 'the required action is first');
-            if (output) await page.screenshot({ path: `${output}/web-install-models.png` });
-            await dialog.getByText('이 PC에 연결됐습니다.').waitFor();
-            assert.equal(await dialog.getByRole('checkbox').count(), 0);
-            assert.equal(await dialog.getByRole('button', { name: '다시 받기', exact: true }).count(), 0, 'nothing to download once connected');
-            await optionalDownload.focus();
-            await page.evaluate(row => window.setSetupRow(row), ready);
-            await requiredModel.getByText('준비가 끝났습니다', { exact: true }).waitFor();
-            assert.equal(await dialog.getByRole('status').textContent(), '준비가 끝났습니다. 영상·음성 파일을 골라 분석할 수 있습니다.');
-            assert.equal(await optionalDownload.evaluate(element => element === document.activeElement), true, 'completion preserves focus on the optional row');
-            assert.equal(await page.locator('.operation-toast').count(), 0, 'the open checklist shows completion itself');
-            if (output) await page.screenshot({ path: `${output}/web-install-ready.png` });
-            await requiredModel.getByRole('button', { name: '완료', exact: true }).click();
-            // A user can close the guide while downloading; finishing afterwards is confirmed once.
-            await page.evaluate(row => {
-                window.setUpdateEngineVersion(undefined);
-                window.setUpdateAuthorization('unpaired');
-                window.setSetupRow(row);
-            }, intro);
-            await page.getByRole('button', { name: '연결 프로그램 설치', exact: true }).click();
-            await dialog.getByRole('heading', { name: '연결 프로그램 설치', exact: true }).waitFor();
-            await page.evaluate(row => {
-                window.setUpdateEngineVersion('0.1.8-beta-20261018');
-                window.setUpdateAuthorization('authenticated');
-                window.setSetupRow(row);
-            }, modelsMissing);
-            await dialog.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).click();
-            const progress = dialog.getByRole('progressbar', { name: '음성 인식 모델 받기 진행률', exact: true });
-            await progress.waitFor();
-            assert.equal(await progress.getAttribute('aria-valuenow'), '42');
-            assert.equal(await page.getByRole('dialog', { name: '설정', exact: true }).count(), 0);
-            await dialog.getByRole('button', { name: '설치 안내 닫기', exact: true }).click();
             await dialog.waitFor({ state: 'hidden' });
-            await page.evaluate(row => window.setSetupRow(row), ready);
-            await page.locator('.operation-toast').filter({ hasText: '준비가 끝났습니다. 이제 분석할 수 있습니다.' }).waitFor();
-            if (output) await page.screenshot({ path: `${output}/web-install-ready-toast.png` });
-            await page.evaluate(() => {
-                window.setSetupRow(null);
-                window.setUpdateEngineVersion(undefined);
-                window.setUpdateAuthorization('unpaired');
-            });
-            await page.getByRole('button', { name: '연결 프로그램 설치', exact: true }).click();
-            await dialog.getByRole('heading', { name: '연결 프로그램 설치', exact: true }).waitFor();
-            await page.keyboard.press('Escape');
+            const installEntry = page.getByRole('button', { name: '연결 프로그램 설치', exact: true });
+            await until(() => installEntry.evaluate(el => el === document.activeElement));
+            await installEntry.click();
+            await checkInstallLayout(receive, initialLayout);
+            assert.equal(await countDownloads(), 3, 'reopening does not download again');
+            await page.evaluate(() => window.setSetupProgress('models-missing'));
+            await dialog.waitFor({ state: 'hidden' });
+            assert.equal(summaryPulls.length, 0);
+            await page.evaluate(() => window.setSetupProgress('ready'));
+            const readyToast = page.locator('.operation-toast').filter({ hasText: '준비가 끝났습니다' });
+            await readyToast.getByRole('button', { name: '알림 닫기' }).click();
+            await page.evaluate(() => window.setSetupProgress('disconnected'));
             // Repair also opens the install guide, but a known installed engine retains its safeguards.
             await page.evaluate(() => {
                 window.setUpdateEngineVersion('0.1.8-beta-20261018');
@@ -491,53 +385,23 @@ try {
             for (const scenario of ['missing', 'installed', 'runtime-missing', 'inventory-unconfirmed']) {
                 summaryScenario = scenario;
                 const previousPulls = summaryPulls.length;
-                await page.evaluate(row => {
-                    window.setUpdateEngineVersion(undefined);
-                    window.setUpdateAuthorization('unpaired');
-                    window.setSetupRow(row);
-                }, intro);
-                await page.getByRole('button', { name: '연결 프로그램 설치', exact: true }).click();
-                await dialog.getByRole('heading', { name: '연결 프로그램 설치', exact: true }).waitFor();
-                const getSummary = dialog.getByRole('button', { name: '기록 정리 모델 받기', exact: true });
-                assert.equal(await getSummary.count(), 0, 'the shortcut requires a connected engine');
-                await page.evaluate(({ row, model }) => {
-                    window.setUpdateEngineVersion('0.1.12-beta-20261026');
-                    window.setUpdateAuthorization('authenticated');
-                    window.setSetupRow(row, model);
-                }, { row: ready, model: ['missing', 'installed'].includes(scenario) ? scenario : 'needs-settings' });
-                await dialog.getByText('준비가 끝났습니다', { exact: true }).waitFor();
-                assert.equal(summaryPulls.length, previousPulls, 'optional preparation never starts on its own');
-                const summaryRow = dialog.getByRole('group', { name: '기록 정리 모델', exact: true });
-                if (scenario === 'installed') {
-                    await summaryRow.getByText('완료', { exact: true }).waitFor();
-                    assert.ok(await summaryRow.locator('svg[aria-hidden="true"]').isVisible());
-                    assert.equal(await summaryRow.getByRole('button').count(), 0, 'installed models have no receive action');
-                    if (output) await dialog.screenshot({ path: `${output}/web-install-summary-installed.png` });
-                    await dialog.getByRole('button', { name: '완료', exact: true }).click();
-                    continue;
-                }
-                if (output && scenario === 'missing') await page.screenshot({ path: `${output}/web-install-optional-summary.png` });
-                if (scenario === 'missing') {
-                    await getSummary.click();
-                } else {
-                    assert.equal(await getSummary.count(), 0, 'unknown inventory cannot offer a download');
-                    await summaryRow.getByRole('button', { name: '기록 정리 모델 설정', exact: true }).click();
-                }
+                await page.getByRole('button', { name: '요약 모델 설정', exact: true }).click();
                 const settings = page.getByRole('dialog', { name: '설정', exact: true });
                 await settings.getByRole('heading', { name: '요약 모델', exact: true }).waitFor();
+                await until(() => settings.locator('#settings-summary-models').evaluate(section => section === document.activeElement));
+                assert.equal(summaryPulls.length, previousPulls, 'opening settings never starts a download');
                 if (scenario === 'missing') {
+                    await settings.getByRole('button', { name: summaryModel + ' AI 모델 받기', exact: true }).click();
                     await settings.getByRole('button', { name: summaryModel + ' 중지', exact: true }).waitFor();
                     assert.deepEqual(summaryPulls.slice(previousPulls), [summaryModel], 'downloads the selected model once');
                 } else {
                     if (scenario === 'runtime-missing') await settings.getByRole('button', { name: 'AI 모델 사용 준비', exact: true }).waitFor();
-                    else await settings.getByRole('button', { name: summaryModel + ' AI 모델 받기', exact: true }).waitFor();
-                    await until(() => settings.locator('#settings-summary-models').evaluate(section => section === document.activeElement));
-                    assert.equal(summaryPulls.length, previousPulls, 'opening settings never starts a download, even if the missing model is then confirmed');
+                    if (scenario === 'inventory-unconfirmed') await settings.getByRole('button', { name: summaryModel + ' AI 모델 받기', exact: true }).waitFor();
                 }
                 await settings.getByRole('button', { name: '설정 닫기', exact: true }).click();
                 await settings.waitFor({ state: 'hidden' });
             }
-            console.log('ok - optional summary model: configured download, installed badge, runtime preparation and unconfirmed inventory');
+            console.log('ok - optional model download only after an explicit selection in settings');
             await page.reload({ waitUntil: 'domcontentloaded' });
             await entry.waitFor();
             await page.evaluate(() => window.setUpdateEngineVersion('0.1.12-beta-20261026'));

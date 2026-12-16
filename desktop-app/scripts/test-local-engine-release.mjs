@@ -48,6 +48,7 @@ test('installer warnings use the actual file metadata and fall back to the confi
   assert.match(notice({}, true), /^시험용 설치 파일/);
   assert.equal(notice({ signed: true, testRelease: false }, true), undefined);
   assert.equal(notice({}), undefined);
+  assert.equal(notice({ signed: false, testRelease: true }), '서명되지 않은 시험용 설치 파일입니다.');
 });
 
 test('metadata requests omit credentials, bypass caches and tolerate errors, invalid JSON and cancellation', async t => {

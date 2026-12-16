@@ -14,7 +14,7 @@ export interface AnalysisResumeDraft {
     selectedTermGlossaryIds?: string[];
     termGlossaries?: TermGlossary[];
     sttHotwords?: string[];
-    sttModel?: 'faster-whisper-large-v3' | 'cohere-transcribe-2.0-nano';
+    sttModel?: 'faster-whisper-large-v3' | 'cohere-transcribe-2.0-nano' | 'cohere-transcribe-2.0';
     sourceFilename: string;
     sourceSize: number;
     sourceLastModified: number;
@@ -107,7 +107,7 @@ export const getResumeDraftKey = (value: AnalysisResumeDraftFileKey): string => 
 export const getResumeCandidateKey = (source: AnalysisResumeDraftFileKey, model: AnalysisResumeDraft['sttModel']): string => {
     const fileKey = getResumeDraftKey(source);
     // Previously stored suppressions belong to the original Whisper flow.
-    return model === 'cohere-transcribe-2.0-nano' ? `${fileKey}::${model}` : fileKey;
+    return model && model !== 'faster-whisper-large-v3' ? `${fileKey}::${model}` : fileKey;
 };
 
 export const canRetireMatchingResumeDraft = (

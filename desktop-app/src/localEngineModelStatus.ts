@@ -70,6 +70,7 @@ interface OllamaConnectionStatus {
 
 export interface ModelsPayload {
     ready: boolean;
+    full_stt_ready?: boolean;
     nano_stt_ready?: boolean;
     models: ModelStatus[];
     errors?: string[];

@@ -322,8 +322,6 @@ try {
         };
         await page.setViewportSize({ width: 422, height: 480 });
         for (const [id, label, fullName, action] of [
-            ['whisper-only', 'Whisper', 'Whisper large-v3', '모델 추가'],
-            ['nano-only', 'Nano', 'Transcribe 2 Nano', '모델 추가'],
             ['resuming-nano', 'Nano', 'Transcribe 2 Nano', null],
             ['missing-resume-model', 'Nano · 미설치', 'Transcribe 2 Nano', '모델 설정'],
         ]) {
@@ -345,32 +343,19 @@ try {
             await checkHint(fullName);
             results.push({ story: 'writer-speech-model--' + id, passed: true });
         }
-        // The previous story can leave the pointer over the first radio on navigation.
-        await page.mouse.move(0, 0);
-        await visit('writer-speech-model--both-installed');
+        for (const [id, label] of [['whisper-only', 'Whisper'], ['nano-only', 'Nano'], ['both-installed', 'Nano'], ['with-transcribe', 'Nano']]) {
+            await visit('writer-speech-model--' + id);
+            const select = page.getByRole('combobox', { name: '음성 인식 모델' });
+            await select.waitFor();
+            assert.equal(await select.locator('option:checked').innerText(), label);
+            if (id === 'with-transcribe' || id === 'both-installed') {
+                await select.selectOption({ label: id === 'with-transcribe' ? 'Transcribe 2' : 'Whisper' });
+                assert.notEqual(await select.inputValue(), 'cohere-transcribe-2.0-nano');
+            }
+            results.push({ story: 'writer-speech-model--' + id, passed: true });
+        }
         const picker = page.getByRole('group', { name: '음성 인식 모델' });
         const nano = picker.getByRole('radio', { name: 'Transcribe 2 Nano' });
-        await nano.waitFor();
-        assert.equal(await picker.getByRole('radio').count(), 2);
-        assert.ok(await nano.isChecked());
-        const row = nano.locator('..');
-        assert.ok(await row.locator('svg').isVisible());
-        const whisper = picker.getByRole('radio', { name: 'Whisper large-v3' }).locator('..');
-        assert.equal((await row.innerText()).trim(), 'Nano');
-        assert.equal((await whisper.innerText()).trim(), 'Whisper');
-        assert.equal(await whisper.locator('svg').isVisible(), false);
-        assert.equal((await row.boundingBox()).y, (await whisper.boundingBox()).y);
-        const selectedBackground = await row.evaluate(el => getComputedStyle(el).backgroundColor);
-        await row.hover();
-        await checkHint('Transcribe 2 Nano');
-        assert.equal(await row.evaluate(el => getComputedStyle(el).backgroundColor), selectedBackground);
-        await nano.focus();
-        await page.keyboard.press('ArrowRight');
-        await checkHint('Whisper large-v3');
-        assert.ok(await whisper.getByRole('radio').isChecked());
-        await nano.click();
-        assert.ok(await nano.isChecked());
-        results.push({ story: 'writer-speech-model--both-installed', passed: true });
         for (const [id, count] of [['three-installed', 3], ['four-installed', 4]]) {
             await visit('writer-speech-model--' + id);
             const radios = picker.getByRole('radio');

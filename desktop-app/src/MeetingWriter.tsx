@@ -82,7 +82,6 @@ import { LocalEngineCodeDialog } from './LocalEngineCodeDialog';
 import { useLocalEngineConnectionControls } from './useLocalEngineConnectionControls';
 import { WriterActionRow } from './WriterActionRow';
 import { useWriterSpeechModelDownload } from './useWriterSpeechModelDownload';
-import { isOllamaSummaryModel } from './modelDownload';
 import { selectWriterStatusRow, type WriterStatusAction } from './writerStatusRow';
 import { useUpdateControls } from './UpdateContext';
 import { LocalProcessingNotice } from './LocalProcessingNotice';
@@ -566,7 +565,7 @@ interface MeetingWriterProps {
 
 export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead, onAnalysisViewChange, analysisStatusTarget, analysisToastTarget, onOpenSettings, analysisStartBlocked = false, analysisStartBlockedReason = '진행 중인 분석이 끝나면 새 회의록을 만들 수 있습니다.', resumeDraftSelectionRequest, onRegisterLeaveGuard, onOpenTroubleshooting, onOpenAnalysisSettings, idleCompanion }) => {
     const appDialog = useAppDialog();
-    const { updateInstalling, reportSetup, setupGuideOpen } = useUpdateControls();
+    const { updateInstalling, reportSetup } = useUpdateControls();
     const { snapshot: localEngineConnection, beginTransportCheck, reportTransport, probeLocalEngine } = useLocalEngineConnection();
     const [webConnectionRecoveryStarted, setWebConnectionRecoveryStarted] = useState(false);
     const [webConnectionCheckPending, setWebConnectionCheckPending] = useState(false);
@@ -1012,7 +1011,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                         setStatusMessage('');
                         setAnalysisPhase('idle');
                     }
-                    if (!setupGuideOpen) return;
+                    return;
                 }
 
                 const downloadPending = check.state === 'missing-models' && (check.models?.models || [])
@@ -1022,10 +1021,9 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                         await sleep(pastDeadline ? READINESS_SLOW_POLL_MS : BACKEND_READY_INTERVAL_MS);
                         continue;
                     }
-                    if (!setupGuideOpen && !downloadPending) return;
+                    if (!downloadPending) return;
                 }
-                if (check.state === 'ready' || check.state === 'missing-models') {
-                    // The checklist also tracks optional models that can finish elsewhere after analysis is ready.
+                if (check.state === 'missing-models') {
                     do {
                         await sleep(READINESS_SLOW_POLL_MS);
                     } while (!superseded() && document.visibilityState === 'hidden');
@@ -1047,7 +1045,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             window.removeEventListener('focus', syncReadiness);
             unsubscribe();
         };
-    }, [localEngineAuthorizedForReadiness, localEngineConnectionRequired, readinessLoopKey, refreshReadiness, setupGuideOpen]);
+    }, [localEngineAuthorizedForReadiness, localEngineConnectionRequired, readinessLoopKey, refreshReadiness]);
 
     const missingRequiredModels = useMemo(
         () => (modelsPayload?.models || []).filter(model => model.required && !model.installed),
@@ -1117,15 +1115,18 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         && !sameSttHotwords(submittedKeyTerms, getMeetingKeyTerms(selectedResumeDraft.termGlossaries));
     const whisperInstalled = Boolean(modelsPayload?.models.some(model => model.key === 'stt_faster_whisper' && model.installed));
     const nanoInstalled = Boolean(nanoModelStatus?.installed);
-    const preferNano = nanoInstalled || (!whisperInstalled && nanoModelStatus?.downloadable);
+    const fullStatus = modelsPayload?.models.find(model => model.key === 'stt_cohere_full');
+    const fullInstalled = Boolean(fullStatus?.installed);
+    const preferNano = nanoInstalled || (!whisperInstalled && !fullInstalled && nanoModelStatus?.downloadable);
     const selectedSttModel = selectedResumeDraft
         ? selectedResumeDraft.sttModel ?? 'faster-whisper-large-v3'
-        : sttModelChoice ?? (preferNano ? 'cohere-transcribe-2.0-nano' : 'faster-whisper-large-v3');
-    const selectedSpeechModelInstalled = selectedSttModel === 'cohere-transcribe-2.0-nano' ? nanoInstalled : whisperInstalled;
+        : sttModelChoice ?? (preferNano ? 'cohere-transcribe-2.0-nano' : fullInstalled ? 'cohere-transcribe-2.0' : 'faster-whisper-large-v3');
+    const isFull = selectedSttModel === 'cohere-transcribe-2.0';
+    const selectedSpeechModelInstalled = isFull ? fullInstalled : selectedSttModel === 'cohere-transcribe-2.0-nano' ? nanoInstalled : whisperInstalled;
     const canStartWithSelectedModel = ANALYSIS_MODE !== 'real' || selectedSpeechModelInstalled;
-    const nanoResumeNeedsModel = Boolean(selectedResumeDraft && selectedSttModel === 'cohere-transcribe-2.0-nano'
-        && modelsPayload && !isModelStatusInspectionFailure(modelsPayload) && !nanoInstalled);
-    const nanoResumeUnavailable = nanoResumeNeedsModel && !nanoModelStatus;
+    const nanoResumeNeedsModel = Boolean(selectedResumeDraft && selectedSttModel !== 'faster-whisper-large-v3'
+        && modelsPayload && !isModelStatusInspectionFailure(modelsPayload) && !selectedSpeechModelInstalled);
+    const nanoResumeUnavailable = nanoResumeNeedsModel && !(isFull ? fullStatus : nanoModelStatus);
     const writerInputSnapshot = JSON.stringify([title, date, meetingPurpose, selectedReportTemplateId, selectedSttModel]);
     const selectedResumeDraftActive = selectedResumeDraft?.status === 'active';
 
@@ -1188,7 +1189,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         writerStatusRef.current = element;
     }, []);
     const diarizationModelMissing = modelsPayload?.models?.some(model => model.key === 'diarization' && model.installed === false);
-    const nanoReady = selectedSttModel === 'cohere-transcribe-2.0-nano' && modelsPayload?.nano_stt_ready === true;
+    const nanoReady = isFull ? modelsPayload?.full_stt_ready === true : selectedSttModel === 'cohere-transcribe-2.0-nano' && modelsPayload?.nano_stt_ready === true;
     const selectedReadinessState = nanoReady && readinessState === 'missing-models' ? 'ready' : readinessState;
     const writerStatusRow = selectWriterStatusRow({
         connection: localEngineConnectionRequired ? connectionControls.view : null,
@@ -1199,18 +1200,19 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         readinessState: selectedReadinessState,
         readinessMessage,
         readinessNoResponse,
-        missingModels: selectedSttModel === 'cohere-transcribe-2.0-nano' && nanoInstalled
+        missingModels: selectedSttModel !== 'faster-whisper-large-v3' && selectedSpeechModelInstalled
             ? missingRequiredModels.filter(model => model.key !== 'stt_faster_whisper')
             : missingRequiredModels,
         diarizationDuringAnalysis: modelsPayload?.diarization_generate_during_analysis === true,
         diarizationModelMissing,
-        gpuUnavailable: selectedSttModel !== 'cohere-transcribe-2.0-nano'
+        gpuUnavailable: selectedSttModel === 'faster-whisper-large-v3'
             && modelsPayload?.selected_stt_device === 'cuda' && modelsPayload?.stt_device_status?.gpu_usable === false,
         installerAvailable: Boolean(connectionControls.installerUrl),
         canOpenModelSettings: Boolean(onOpenSettings),
         canOpenAnalysisSettings: Boolean(onOpenAnalysisSettings),
         updateInstalling: localEngineConnectionRequired && updateInstalling,
         input: {
+            resumeModelLabel: isFull ? 'Transcribe 2' : 'Nano',
             resumeUnavailable: selectedResumeDraftActive ? 'running'
                 : selectedResumeDraft && (selectedResumeDraft.status === 'completed' || selectedResumeDraft.resumeUnavailableReason === 'completed')
                     ? 'completed'
@@ -1227,16 +1229,12 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         },
     });
     const speechModelSetup = writerStatusRow.actions.some(action => action.kind === 'speech-model');
+    const selectedModelKey = isFull ? 'stt_cohere_full'
+        : selectedSttModel === 'cohere-transcribe-2.0-nano' ? 'stt_cohere_nano' : 'stt_faster_whisper';
     const speechDownload = useWriterSpeechModelDownload(
-        speechModelSetup, notifyModelAvailabilityUpdated,
-        selectedSttModel === 'cohere-transcribe-2.0-nano' ? 'stt_cohere_nano' : 'stt_faster_whisper',
+        speechModelSetup, notifyModelAvailabilityUpdated, selectedModelKey,
     );
-    const reportSpeechDownload = speechModelSetup || speechDownload.pending || speechDownload.status?.active;
-    const speechInstalled = whisperInstalled || nanoInstalled;
-    const summaryModel = modelsPayload?.models?.find(model => model.key === 'llm');
-    const setupSummaryModel = summaryModel?.installed ? 'installed'
-        : summaryModel?.inventory_checked === true && isOllamaSummaryModel(summaryModel.configured_model) ? 'missing' : 'needs-settings';
-    const setupInventoryConfirmed = localEngineAuthorizedForReadiness && (readinessState === 'ready' || readinessState === 'missing-models');
+    const speechInstalled = whisperInstalled || nanoInstalled || fullInstalled;
     const uploadSectionRef = useRef<HTMLElement>(null);
     const lastUploadFocus = useRef<HTMLElement | null>(null);
     // Empty required fields point at the list of what is left (#writer-form-error) only while it is on screen.
@@ -1349,21 +1347,20 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         return { state: 'error', message };
     };
 
-    const ensureModelsReady = async (usesNano: boolean): Promise<ReadinessCheck | null> => {
+    const ensureModelsReady = async (usesCohere: boolean): Promise<ReadinessCheck | null> => {
         if (ANALYSIS_MODE !== 'real') return { state: 'ready', message: '' };
 
         setAnalysisPhase('checking-models');
         setStatusMessage('분석 환경을 확인하고 있습니다.');
         const check = await waitForBackendReady(analysisAbortControllerRef.current?.signal);
         if (analysisCancelledRef.current) return null;
-        const modelKey = usesNano ? 'stt_cohere_nano' : 'stt_faster_whisper';
-        if (check.models && !check.models.models.some(model => model.key === modelKey && model.installed)) {
+        if (check.models && !check.models.models.some(model => model.key === selectedModelKey && model.installed)) {
             setStatusMessage('');
             setAnalysisPhase('idle');
             return null;
         }
         if (check.state === 'ready') return check;
-        if (usesNano && check.state === 'missing-models' && check.models?.nano_stt_ready) return check;
+        if (usesCohere && check.state === 'missing-models' && (isFull ? check.models?.full_stt_ready : check.models?.nano_stt_ready)) return check;
 
         if (check.state === 'missing-models') {
             // Keep refreshReadiness' sentence: it already prefers the engine's own reason over the generic one.
@@ -1955,11 +1952,11 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                 setDiarizationDuringAnalysis(latestDiarizationDuringAnalysis);
                 setStorageSettings(latestSettings.privacy);
             }
-            const usesNano = selectedSttModel === 'cohere-transcribe-2.0-nano';
-            const modelsReady = await ensureModelsReady(usesNano);
+            const usesCohere = selectedSttModel !== 'faster-whisper-large-v3';
+            const modelsReady = await ensureModelsReady(usesCohere);
             if (!modelsReady) return;
             if (analysisCancelledRef.current) return;
-            const supportsHotwords = !usesNano && modelsReady.models?.stt_hotwords_supported === true;
+            const supportsHotwords = !usesCohere && modelsReady.models?.stt_hotwords_supported === true;
             // 2026-12-07: key terms are a summary reference only. No measured gain from STT hints (synthetic
             // comparison, docs/audio-performance-improvement-log.md) against slower runs and a token limit, so new
             // analyses send none. A draft started with hints keeps them, so its finished chunks can still resume.
@@ -1996,7 +1993,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                             source_filename: file.name,
                             source_size: file.size,
                             source_last_modified: file.lastModified,
-                            ...(usesNano ? { stt_model: selectedSttModel } : {}),
+                            ...(usesCohere ? { stt_model: selectedSttModel } : {}),
                             ...(supportsHotwords ? { stt_hotwords: hotwords } : {}),
                         }),
                         signal: analysisAbortControllerRef.current?.signal,
@@ -2191,7 +2188,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             formData.append('selected_term_glossary_ids', '[]');
             formData.append('term_glossaries', JSON.stringify(requestTermGlossaries));
             if (supportsHotwords) formData.append('stt_hotwords', JSON.stringify(hotwords));
-            if (usesNano) formData.append('stt_model', selectedSttModel);
+            if (usesCohere) formData.append('stt_model', selectedSttModel);
             formData.append('mode', ANALYSIS_MODE);
             formData.append('job_id', analysisJobId);
             formData.append('file', file as File);
@@ -2211,6 +2208,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                 // The installed engine reports these admission failures as string details before saving the upload.
                 const speechModelRejected = response.status === 409 && (
                     errorInfo.detail === '설정의 모델에서 Whisper를 먼저 받아 주세요.'
+                    || errorInfo.detail === '설정의 모델에서 Transcribe 2를 먼저 받아 주세요.'
+                    || errorInfo.detail === '이 분석 엔진에서 Transcribe 2를 실행할 수 없습니다. Whisper를 선택해 주세요.'
                     || errorInfo.detail === '설정의 모델에서 Transcribe 2 Nano를 먼저 받아 주세요.'
                     || errorInfo.detail === '이 분석 엔진에서 Transcribe 2 Nano를 실행할 수 없습니다. Whisper를 선택해 주세요.'
                 );
@@ -2584,7 +2583,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             // GPU guidance only when this run used the GPU and the engine's own text names it: a host RAM failure
             // (bad_alloc) while 분석 장치 is GPU is not helped by switching to CPU.
             const rawFailureText = error instanceof Error ? error.message : String(error);
-            const failedOnGpuRun = selectedSttModel !== 'cohere-transcribe-2.0-nano' && modelsPayload?.selected_stt_device === 'cuda'
+            const failedOnGpuRun = selectedSttModel === 'faster-whisper-large-v3' && modelsPayload?.selected_stt_device === 'cuda'
                 && (failure.cause === 'gpu' || /cuda|cublas|cudnn|gpu/i.test(rawFailureText));
             await writeFrontendLog(`analysis failed ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
             const failedJobId = analysisResumeDraftIdRef.current;
@@ -2867,18 +2866,12 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         }
     };
 
-    // The first-install guide follows this row and runs its buttons through the same handler.
-    const statusRowActionRef = useRef(handleStatusRowAction);
-    useLayoutEffect(() => { statusRowActionRef.current = handleStatusRowAction; });
-    useEffect(() => {
-        // reportSetup ignores a row that has not changed, so reporting after every render is cheap.
-        if (localEngineConnectionRequired) reportSetup({ row: writerStatusRow,
-            speechDownload: reportSpeechDownload ? speechDownload : undefined,
-            speechInstalled: setupInventoryConfirmed && speechInstalled,
-            summaryModel: setupInventoryConfirmed && modelsPayload ? setupSummaryModel : undefined,
-            runAction: action => statusRowActionRef.current(action) });
-    });
-    useEffect(() => () => reportSetup(null), [reportSetup]);
+    const setupProgress = !localEngineConnectionRequired || writerStatusRow.stage === 'connection' ? 'disconnected'
+        : writerStatusRow.state === 'models-missing' ? 'models-missing'
+            : !speechDownload.pending && !speechDownload.status?.active && (writerStatusRow.stage === 'input' || writerStatusRow.stage === 'ready')
+                ? 'ready' : 'preparing';
+    useEffect(() => { reportSetup(setupProgress); }, [reportSetup, setupProgress]);
+    useEffect(() => () => reportSetup('disconnected'), [reportSetup]);
 
     const handleReturnToAnalysisInput = () => {
         setAnalysisPhase('idle');
@@ -3115,7 +3108,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         />
     );
 
-    const showConnectionAboveFile = writerStatusRow.stage === 'connection';
+    const showConnection = writerStatusRow.stage === 'connection';
     const writerActions = (
         <WriterActionRow
             row={writerStatusRow}
@@ -3127,6 +3120,24 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             refreshingAnalysisStatus={analysisStatusRefreshPending}
             speechDownload={speechDownload}
         >
+            {(file || selectedResumeDraft) && !nanoResumeUnavailable && (speechInstalled || (selectedResumeDraft && modelsPayload)) && (
+                <WriterSpeechModelPicker
+                    value={selectedSttModel}
+                    whisperInstalled={whisperInstalled}
+                    nanoInstalled={nanoInstalled}
+                    fullInstalled={fullInstalled}
+                    disabled={isAnalyzing || Boolean(selectedResumeDraft)}
+                    onChange={setSttModelChoice}
+                    onOpenModelSettings={isAnalyzing ? undefined : selectedResumeDraft
+                        ? selectedSttModel === 'cohere-transcribe-2.0-nano' && onOpenAnalysisSettings
+                            ? () => onOpenAnalysisSettings('nano-model') : isFull && onOpenAnalysisSettings ? () => onOpenAnalysisSettings('speech-model') : onOpenSettings
+                        : onOpenAnalysisSettings && !nanoInstalled && nanoModelStatus?.downloadable
+                            ? () => onOpenAnalysisSettings('nano-model')
+                            : onOpenAnalysisSettings && modelsPayload?.models.some(model =>
+                                (model.key === 'stt_faster_whisper' || model.key === 'stt_cohere_full') && !model.installed && model.downloadable)
+                                ? () => onOpenAnalysisSettings('speech-model') : undefined}
+                />
+            )}
             {showStartAction && <Button
                 variant="run"
                 className="writer-start-button"
@@ -3282,8 +3293,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                         tabIndex={-1}
                         hidden
                     />)}
-                    {showConnectionAboveFile && writerActions}
-                    <div className="writer-file-panel" data-connection={showConnectionAboveFile || undefined}>
+                    <div className="writer-file-panel" data-connection={showConnection || undefined}>
                     {!file ? (
                         <div
                             id="meeting-file-drop"
@@ -3365,23 +3375,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                         </div>}
                     </div>
                     <div className="writer-file-support">
-                    {!nanoResumeUnavailable && (speechInstalled || (selectedResumeDraft && modelsPayload)) && (
-                        <WriterSpeechModelPicker
-                            value={selectedSttModel}
-                            whisperInstalled={whisperInstalled}
-                            nanoInstalled={nanoInstalled}
-                            disabled={isAnalyzing || Boolean(selectedResumeDraft)}
-                            onChange={setSttModelChoice}
-                            onOpenModelSettings={isAnalyzing ? undefined : selectedResumeDraft
-                                ? selectedSttModel === 'cohere-transcribe-2.0-nano' && onOpenAnalysisSettings
-                                    ? () => onOpenAnalysisSettings('nano-model') : onOpenSettings
-                                : onOpenAnalysisSettings && !nanoInstalled && nanoModelStatus?.downloadable
-                                    ? () => onOpenAnalysisSettings('nano-model')
-                                    : onOpenAnalysisSettings && !whisperInstalled && modelsPayload?.models.some(model =>
-                                        model.key === 'stt_faster_whisper' && model.downloadable)
-                                        ? () => onOpenAnalysisSettings('speech-model') : undefined}
-                        />
-                    )}
+                    <div className={showConnection ? 'writer-connection' : undefined}>
                     <div className="writer-privacy" role="note" id="writer-file-privacy">
                         <ShieldCheck size={22} aria-hidden="true" />
                         <div className="writer-local-promise flex items-center gap-1">
@@ -3389,6 +3383,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                             {!desktopApp && <ProcessingInfoButton storageMessage={filePrivacyMessage} />}
                         </div>
                         <p>회의 파일은 외부 AI 서버로 보내지 않습니다.</p>
+                    </div>
+                    {showConnection && writerActions}
                     </div>
                     {selectedFileGuidance && (
                         <div className="detail-inline-note">
@@ -3442,7 +3438,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                             </span>
                         </div>
                     )}
-                    {!showConnectionAboveFile && writerActions}
+                    {!showConnection && writerActions}
                     </div>
                     {stoppedTranscript && (
                         <StatusBanner tone="neutral" action={(

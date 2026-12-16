@@ -288,7 +288,7 @@ export const getLocalEngineConnectionView = ({
             title: installerAvailable ? '이 PC의 연결을 확인해 주세요' : `${withJosa(LOCAL_ENGINE_NAME, '이/가')} 필요합니다`,
             message: snapshot.blockedBy === 'permission-prompt'
                 ? '연결 확인 후 Chrome이 물으면 ‘허용’을 눌러 주세요.'
-                : installerAvailable ? '프로그램을 이미 설치했다면 바로 연결할 수 있습니다.' : '설치했다면 연결 확인을 눌러 주세요.',
+                : installerAvailable ? '' : '설치했다면 연결 확인을 눌러 주세요.',
             primaryAction: 'probe',
             primaryLabel: '연결 확인',
             ...(!rememberedBrowser && installer),

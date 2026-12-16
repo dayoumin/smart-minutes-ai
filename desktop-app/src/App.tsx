@@ -393,7 +393,6 @@ export const App: React.FC = () => {
             busy={analysisStatus.active || remoteAnalysisActive || backendTaskActive}
             isBusy={() => analysisStatus.active || remoteAnalysisActive || backendTaskActive
                 || [...backendTaskSourcesRef.current.values()].some(Boolean)}
-            onOpenSummaryModelSettings={startDownload => openSettings('general', startDownload ? 'summary-model-download' : 'summary-model')}
         >
             <AnalysisRecoveryCoordinator />
             <Layout

@@ -100,7 +100,7 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                     aria-atomic="true"
                     tabIndex={-1}
                 >
-                    {title && !optionalUpdate && (
+                    {title && !firstInstall && !optionalUpdate && (
                         <>
                             <span className="writer-status-icon" aria-hidden="true">
                                 {speechDownloadActive ? <Download size={16} className="text-primary" /> : <StatusIcon row={row} />}

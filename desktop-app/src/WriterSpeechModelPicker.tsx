@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { Check, Plus } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { speechChoices, type Choice, type SpeechModel } from './writerSpeechChoices';
 
 function useModelHint() {
@@ -70,22 +70,23 @@ interface WriterSpeechModelPickerProps {
     value: SpeechModel;
     whisperInstalled: boolean;
     nanoInstalled: boolean;
+    fullInstalled?: boolean;
     disabled?: boolean;
     onChange: (model: SpeechModel) => void;
     onOpenModelSettings?: () => void;
 }
 
 export function WriterSpeechModelPicker({
-    value, whisperInstalled, nanoInstalled, disabled, onChange, onOpenModelSettings,
+    value, whisperInstalled, nanoInstalled, fullInstalled, disabled, onChange, onOpenModelSettings,
 }: WriterSpeechModelPickerProps) {
     const hint = useModelHint();
-    const [nano, whisper] = speechChoices;
-    const selected = value === nano.id ? nano : whisper;
-    const choices = speechChoices.filter(item => item === nano ? nanoInstalled : whisperInstalled);
+    const [nano, whisper, full] = speechChoices;
+    const selected = value === nano.id ? nano : value === full.id ? full : whisper;
+    const choices = speechChoices.filter(item => item === nano ? nanoInstalled : item === full ? fullInstalled : whisperInstalled);
     const selectedInstalled = choices.includes(selected);
     // The writer's download row owns initial setup. A draft still needs its original model.
     if (!choices.length && !disabled) return null;
-    if (disabled || (choices.length === 1 && selectedInstalled)) {
+    if (disabled) {
         return (
             <fieldset className="writer-model-picker">
                 <legend>음성 인식 모델</legend>
@@ -96,11 +97,10 @@ export function WriterSpeechModelPicker({
                         <span>{selected.label}{!selectedInstalled && ' · 미설치'}</span>
                         {hint.bubble(selected)}
                     </span>
-                    {(!selectedInstalled || !disabled) && onOpenModelSettings && (
+                    {!selectedInstalled && onOpenModelSettings && (
                         <button type="button" className="writer-model-option" data-settings-focus-fallback
                             onClick={onOpenModelSettings}>
-                            {selectedInstalled && <Plus size={16} aria-hidden="true" />}
-                            {selectedInstalled ? '모델 추가' : '모델 설정'}
+                            모델 설정
                         </button>
                     )}
                 </div>
@@ -108,5 +108,18 @@ export function WriterSpeechModelPicker({
         );
     }
 
-    return <SpeechModelOptions choices={choices} value={value} onChange={onChange} />;
+    return <label className="writer-model-select">
+        <span>음성 인식</span>
+        <select aria-label="음성 인식 모델" data-settings-focus-fallback
+            value={selectedInstalled ? value : ''} title={selectedInstalled ? selected.fullName : undefined}
+            onChange={event => {
+                const choice = choices.find(item => item.id === event.target.value);
+                if (choice) onChange(choice.id);
+                else if (event.target.value === 'settings') onOpenModelSettings?.();
+            }}>
+            {!selectedInstalled && <option value="" disabled>다시 선택</option>}
+            {choices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+            {onOpenModelSettings && <option value="settings">모델 추가…</option>}
+        </select>
+    </label>;
 }

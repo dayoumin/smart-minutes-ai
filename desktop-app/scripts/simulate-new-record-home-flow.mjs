@@ -181,7 +181,10 @@ const assertManualFieldsAbsent = async page => {
 
 const runEmptyHomeScene = async browser => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  await context.addInitScript(() => localStorage.setItem('writerOptionalInfoOpen', '1'));
+  await context.addInitScript(() => {
+    localStorage.setItem('writerOptionalInfoOpen', '1');
+    Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'Windows' }, configurable: true });
+  });
   const page = await context.newPage();
   let analysisRequests = 0;
   let desktopMetadataRequests = 0;
@@ -189,6 +192,7 @@ const runEmptyHomeScene = async browser => {
   const desktopOrigin = 'https://barorok.ecomarin.workers.dev';
   const desktopCommit = 'a'.repeat(40);
   const desktopFilename = `lmo_audio_install_${desktopCommit}.zip`;
+  const savedFilename = 'LMO_PC_aaaaaaaa.zip';
   await page.route(`${desktopOrigin}/downloads/desktop-install-beta.json`, route => {
     desktopMetadataRequests += 1;
     return route.fulfill({
@@ -203,7 +207,7 @@ const runEmptyHomeScene = async browser => {
   await context.route(`${desktopOrigin}/downloads/${desktopFilename}`, route => {
     desktopArchiveRequests += 1;
     return route.fulfill({
-      headers: { 'content-disposition': `attachment; filename="${desktopFilename}"` },
+      headers: { 'content-disposition': `attachment; filename="${savedFilename}"` },
       contentType: 'application/zip', body: 'test download',
     });
   });
@@ -240,7 +244,7 @@ const runEmptyHomeScene = async browser => {
     assert.equal(desktopMetadataRequests, 0, 'opening the writer does not fetch desktop release metadata');
     await desktopDownload.click();
     const desktopGuide = page.getByRole('dialog', { name: 'PC 버전 받기' });
-    const zipLink = desktopGuide.getByRole('link', { name: 'Windows용 ZIP 받기' });
+    const zipLink = desktopGuide.getByRole('link', { name: '회의록 데스크톱 앱 ZIP 다운로드' });
     await zipLink.waitFor();
     const guideClose = desktopGuide.getByRole('button', { name: 'PC 버전 안내 닫기', exact: true });
     assert.equal((await guideClose.innerText()).trim(), '');
@@ -248,7 +252,7 @@ const runEmptyHomeScene = async browser => {
     assert.ok(desktopMetadataRequests > 0, 'opening the guide fetches desktop release metadata');
     assert.equal(desktopArchiveRequests, 0, 'opening the guide does not download the archive');
     const [download] = await Promise.all([page.waitForEvent('download'), zipLink.click()]);
-    assert.equal(download.suggestedFilename(), desktopFilename);
+    assert.equal(download.suggestedFilename(), savedFilename);
     assert.equal(desktopArchiveRequests, 1);
     await page.keyboard.press('Escape');
     await desktopGuide.waitFor({ state: 'hidden' });

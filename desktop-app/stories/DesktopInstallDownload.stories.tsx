@@ -7,6 +7,7 @@ const meta = {
     id: 'writer-help',
     title: 'Writer/데스크톱 다운로드와 처리 안내',
     component: DesktopDownloadButton,
+    args: { platform: 'Windows' },
     render: args => <>
         <DesktopDownloadButton {...args} />
         <ProcessingInfoButton storageMessage={getMeetingStorageNotice({ preserve_extracted_audio: true, auto_save_hwpx_copy: true })} />
@@ -17,7 +18,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Available: Story = {
-    name: 'Windows용 ZIP 공개',
+    name: '회의록 앱 ZIP 공개',
     args: {
         loadRelease: async () => ({
             status: 'available',
@@ -38,6 +39,34 @@ export const Available: Story = {
         await userEvent.click(within(dialog).getByRole('button', { name: '처리·보관 방식 닫기' }));
         await expect(canvas.getByRole('button', { name: 'PC 버전 받기' })).toBeVisible();
     },
+};
+
+export const WithTrial: Story = {
+    name: '시험용 앱 함께 표시',
+    args: { trialRequest: async () => new Response(null, { status: 403 }), loadRelease: async () => ({
+        status: 'available', reviewTrial: true,
+        release: {
+            commit: 'a'.repeat(40), generatedAt: '2026-12-09T00:00:00Z',
+            downloadUrl: 'data:application/zip;base64,UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==',
+            bytes: 463106588, sha256: 'b'.repeat(64),
+        },
+    }) },
+};
+
+export const WrongPassword: Story = {
+    args: WithTrial.args,
+    play: async ({ canvasElement }) => {
+        await userEvent.click(within(canvasElement).getByRole('button', { name: 'PC 버전 받기' }));
+        const dialog = within(await within(document.body).findByRole('dialog'));
+        await userEvent.click(await dialog.findByRole('button', { name: 'LMO 심사 지원 시스템 다운로드' }));
+        await userEvent.type(dialog.getByLabelText('테스트 다운로드 비밀번호'), 'fixture{Enter}');
+        await expect(await dialog.findByText('비밀번호가 맞지 않습니다.')).toBeVisible();
+    },
+};
+
+export const Incompatible: Story = {
+    name: '지원하지 않는 운영체제',
+    args: { ...WithTrial.args, platform: 'macOS' },
 };
 
 export const CloseActions: Story = {

@@ -2300,6 +2300,35 @@ class AnalyzeApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual([draft["nano_resume_compatible"] for draft in response.json()["drafts"]], [True, False])
 
+    def test_full_stt_draft_recheck_requires_its_own_installed_model_and_config(self) -> None:
+        config = main.normalize_app_config({"paths": {"temp_dir": "."}, "stt": {"language": "ko"}})
+        fingerprints = []
+        for model in (main.FULL_STT_MODEL, main.NANO_STT_MODEL):
+            prepared = copy.deepcopy(config)
+            main._prepare_nano_analysis_config(prepared, model)
+            fingerprints.append(main._analysis_config_fingerprint(prepared))
+        for full_installed in (True, False):
+            with (
+                self.subTest(full_installed=full_installed),
+                patch.object(main, "load_config", return_value=config),
+                patch.object(main, "nano_runtime_available", return_value=True),
+                patch.object(main, "model_exists", side_effect=lambda _, spec: (
+                    spec.key == main.NANO_STT_KEY or full_installed
+                )),
+                patch.object(main, "_load_job_state", side_effect=[
+                    {"config_fingerprint": fingerprint} for fingerprint in (*fingerprints, "different-settings")
+                ]),
+            ):
+                response = self.client.post("/api/analyze/draft-statuses", json={
+                    "job_ids": ["matching-full", "matching-nano", "different-settings"],
+                    "check_full_stt_resume": True, "check_nano_resume": True,
+                })
+                self.assertEqual(response.status_code, 200, response.text)
+                drafts = response.json()["drafts"]
+                self.assertEqual([draft["nano_resume_compatible"] for draft in drafts], [False, True, False])
+                self.assertEqual([draft.get("full_stt_resume_compatible") for draft in drafts],
+                                 [True, False, False] if full_installed else [None, None, None])
+
     def test_summary_readiness_from_status_distinguishes_stopped_runtime(self) -> None:
         config = main.normalize_app_config({"summary": {"enabled": True, "model": "gemma4:e2b"}})
         model_status = {

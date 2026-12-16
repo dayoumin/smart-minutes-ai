@@ -404,6 +404,7 @@ export interface DraftStatusPayload {
         updated_at?: string;
         resume_supported?: boolean;
         nano_resume_compatible?: boolean;
+        full_stt_resume_compatible?: boolean;
         completed_chunk_count?: number;
         last_progress?: {
             message?: string;

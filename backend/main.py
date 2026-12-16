@@ -51,6 +51,7 @@ from config_normalization import (
     DEFAULT_LONG_AUDIO_CHUNK_SECONDS,
     DEFAULT_SUMMARY_MODEL,
     DEFAULT_STT_CHUNK_SECONDS,
+    FULL_STT_MODEL,
     add_summary_user_model,
     get_summary_candidate_models,
     get_summary_model_options,
@@ -7099,12 +7100,16 @@ async def analyze_draft_statuses(payload: dict = Body(...)) -> dict:
     config = load_config()
     temp_dir = resolve_config_path(config["paths"]["temp_dir"])
     drafts: list[dict] = []
-    nano_fingerprint = None
-    if (payload.get("check_nano_resume") is True and nano_runtime_available()
-            and model_exists(BASE_DIR, get_model_spec(NANO_STT_KEY))):
-        nano_config = copy.deepcopy(config)
-        _prepare_nano_analysis_config(nano_config)
-        nano_fingerprint = _analysis_config_fingerprint(nano_config)
+    resume_fingerprints = {}
+    for model, request_field, response_field in (
+        (NANO_STT_MODEL, "check_nano_resume", "nano_resume_compatible"),
+        (FULL_STT_MODEL, "check_full_stt_resume", "full_stt_resume_compatible"),
+    ):
+        if (payload.get(request_field) is True and nano_runtime_available()
+                and model_exists(BASE_DIR, get_model_spec(COHERE_KEYS[model]))):
+            model_config = copy.deepcopy(config)
+            _prepare_nano_analysis_config(model_config, model)
+            resume_fingerprints[response_field] = _analysis_config_fingerprint(model_config)
 
     for raw_job_id in job_ids:
         if not isinstance(raw_job_id, str):
@@ -7119,8 +7124,8 @@ async def analyze_draft_statuses(payload: dict = Body(...)) -> dict:
             drafts.append({"job_id": job_id, "status": "missing"})
             continue
         status = _build_analysis_draft_status(job_id, state)
-        if nano_fingerprint:
-            status["nano_resume_compatible"] = state.get("config_fingerprint") == nano_fingerprint
+        for field, fingerprint in resume_fingerprints.items():
+            status[field] = state.get("config_fingerprint") == fingerprint
         drafts.append(status)
 
     return {"drafts": drafts}

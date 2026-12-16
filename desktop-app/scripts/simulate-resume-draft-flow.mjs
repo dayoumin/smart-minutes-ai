@@ -2675,27 +2675,49 @@ const runPendingCancelledCleanupKeepsGlobalLockScenario = async (browser, fixtur
   }
 };
 
-const runNanoDraftCompatibilityRecovery = async (browser, fixtureUpload) => {
-  const context = await browser.newContext();
+const runCohereDraftCompatibilityRecovery = async (browser, fixtureUpload, full = false) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
   try {
+    const model = full ? 'Transcribe 2' : 'Nano';
+    const requestField = full ? 'check_full_stt_resume' : 'check_nano_resume';
+    const responseField = full ? 'full_stt_resume_compatible' : 'nano_resume_compatible';
     const stale = {
-      sttModel: 'cohere-transcribe-2.0-nano', status: 'unavailable',
+      sttModel: full ? 'cohere-transcribe-2.0' : 'cohere-transcribe-2.0-nano', status: 'unavailable',
       resumeEligible: false, resumeUnavailableReason: 'not-candidate',
     };
-    const compatible = createRecoveryDraft('legacy-nano-compatible', '이어갈 Nano', fixtureUpload, stale);
-    const incompatible = createRecoveryDraft('legacy-nano-incompatible', '설정이 바뀐 Nano', fixtureUpload, stale);
-    const finished = createRecoveryDraft('legacy-nano-finished', '완료한 Nano', fixtureUpload, { sttModel: stale.sttModel });
+    const compatible = createRecoveryDraft('cohere-compatible', `이어갈 ${model}`, fixtureUpload, stale);
+    const incompatible = createRecoveryDraft('cohere-incompatible', `설정이 바뀐 ${model}`, fixtureUpload, stale);
+    const finished = createRecoveryDraft('cohere-finished', `완료한 ${model}`, fixtureUpload, stale);
+    let compatibleSettings = false;
     await context.addInitScript(drafts => {
       window.localStorage.setItem('analysisResumeDrafts', JSON.stringify(drafts));
     }, [finished, compatible, incompatible]);
+    await context.route('**/*', (route) => {
+      const url = new URL(route.request().url());
+      return url.origin === new URL(APP_URL).origin && !url.pathname.startsWith('/api/')
+        ? route.continue() : route.abort();
+    });
     const page = await context.newPage();
     await installBaseRoutes(page);
+    await page.route('**/api/models/status', route => route.fulfill({ json: {
+      ready: true, nano_stt_ready: true, full_stt_ready: true,
+      models: [
+        { key: 'stt_faster_whisper', installed: true, required: true },
+        { key: 'stt_cohere_nano', installed: true, required: false },
+        { key: 'stt_cohere_full', installed: true, required: false },
+      ],
+    } }));
     await page.route('**/api/analyze/draft-statuses', route => {
-      assert.ok(route.request().postDataJSON().check_nano_resume);
-      return route.fulfill({ json: { drafts: [finished, compatible, incompatible].map(draft => ({
+      const request = route.request().postDataJSON();
+      assert.equal(request[requestField], true);
+      assert.ok(request.job_ids.includes(compatible.jobId));
+      return route.fulfill({ json: { drafts: [finished, compatible, incompatible]
+        .filter(draft => request.job_ids.includes(draft.jobId)).map(draft => ({
         job_id: draft.jobId, status: draft === finished ? 'completed' : 'stopped', resume_supported: draft !== finished,
         completed_chunk_count: 1,
-        nano_resume_compatible: draft === compatible,
+        [responseField]: draft === compatible && compatibleSettings,
+        // An affirmative result for the other model must never unlock this draft.
+        [full ? 'nano_resume_compatible' : 'full_stt_resume_compatible']: true,
       })) } });
     });
     await page.route(`**/api/analyze/${finished.jobId}/recoverable-result`, route => route.fulfill({ json: {
@@ -2704,13 +2726,27 @@ const runNanoDraftCompatibilityRecovery = async (browser, fixtureUpload) => {
       outputs: { job_id: finished.jobId },
     } }));
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.waitForFunction((id) => {
+      const drafts = JSON.parse(window.localStorage.getItem('analysisResumeDrafts') || '[]');
+      return drafts.some(draft => draft.jobId === id && draft.status === 'completed');
+    }, finished.jobId);
+    const resumeList = page.getByRole('button', { name: /이어서 할 분석 \d+건/ });
+    assert.equal(await resumeList.count(), 0);
+    compatibleSettings = true;
+    await page.evaluate((eventName) => window.dispatchEvent(new Event(eventName)),
+      full ? 'analysis:settings-updated' : 'analysis:model-availability-updated');
     await page.waitForFunction(({ good, bad, done }) => {
       const drafts = JSON.parse(window.localStorage.getItem('analysisResumeDrafts') || '[]');
       return drafts.some(draft => draft.jobId === good && draft.status === 'stopped' && draft.resumeEligible)
         && drafts.some(draft => draft.jobId === bad && draft.status === 'unavailable' && !draft.resumeEligible)
         && drafts.some(draft => draft.jobId === done && draft.status === 'completed');
     }, { good: compatible.jobId, bad: incompatible.jobId, done: finished.jobId });
-    console.log('ok - only the Nano draft with compatible engine settings becomes resumable again');
+    await selectSidebarResumeDraft(page, compatible.title);
+    const resumeButton = page.locator('.writer-panel').getByRole('button', { name: '이어하기', exact: true });
+    await page.setInputFiles('#meeting-file-input', fixtureUpload.path);
+    await resumeButton.waitFor({ state: 'visible' });
+    assert.equal(await resumeButton.isEnabled(), true);
+    console.log(`ok - only the ${model} draft with compatible engine settings becomes resumable again`);
   } finally {
     await context.close();
   }
@@ -3136,7 +3172,8 @@ const run = async () => {
     ['cancelled-draft-immediate-delete', runCancelledDraftImmediateDeleteScenario],
     ['pending-cancelled-cleanup-keeps-global-lock', runPendingCancelledCleanupKeepsGlobalLockScenario],
     ['completed-job-preserves-same-file-active-job', runCompletedJobPreservesSameFileActiveJobScenario],
-    ['nano-draft-compatibility-recovery', runNanoDraftCompatibilityRecovery],
+    ['nano-draft-compatibility-recovery', runCohereDraftCompatibilityRecovery],
+    ['full-stt-draft-compatibility-recovery', (browser, fixture) => runCohereDraftCompatibilityRecovery(browser, fixture, true)],
     ['active-resume-preserves-previous-checkpoint', (browser, fixture) => runCompletedJobPreservesSameFileActiveJobScenario(browser, fixture, true)],
     ['stale-missing-after-restart', (browser, fixture) => runStaleRecoveryResponseScenario(browser, fixture, 'missing')],
     ['stale-cancel-after-restart', (browser, fixture) => runStaleRecoveryResponseScenario(browser, fixture, 'cancelled')],

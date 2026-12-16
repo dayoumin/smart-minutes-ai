@@ -20,6 +20,7 @@ import { ANALYSIS_RECOVERY_SYNC_REQUESTED_EVENT, setAnalysisResumeSyncState } fr
 import { ANALYSIS_JOB_CLAIMS_UPDATED_EVENT, isAnalysisJobClaimed, queueAnalysisJobMutation } from './analysisJobRuntime';
 import { writeFrontendLog } from './apiBase';
 import { localEngineClient } from './localEngineClient';
+import { subscribeToModelStatusChanges } from './localEngineModelStatus';
 import { flushPendingMeetingOutputCleanups, listPendingMeetingOutputCleanups } from './meetingDeletion';
 import { listMeetingDeletionIntents, readMeetingDeletionIntent } from './meetingDeletionIntents';
 import {
@@ -36,10 +37,13 @@ const ACTIVE_SYNC_INTERVAL_MS = 10_000;
 const isRecoveryBlocked = (jobId: string): boolean => (
     isAnalysisJobClaimed(jobId) || Boolean(readMeetingDeletionIntent(jobId))
 );
+const canRecheckDraft = (draft: AnalysisResumeDraft): boolean => (
+    draft.status === 'unavailable' && draft.resumeUnavailableReason === 'not-candidate'
+    && (draft.sttModel === 'cohere-transcribe-2.0-nano' || draft.sttModel === 'cohere-transcribe-2.0')
+);
 const canSyncDraft = (draft: AnalysisResumeDraft): boolean => (
     draft.status !== 'completed'
-    && (draft.status !== 'unavailable'
-        || (draft.sttModel === 'cohere-transcribe-2.0-nano' && draft.resumeUnavailableReason === 'not-candidate'))
+    && (draft.status !== 'unavailable' || canRecheckDraft(draft))
 );
 
 const dispatchMeetingsUpdated = (id: string): void => {
@@ -151,12 +155,14 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                 ));
                 if (localDrafts.length > 0) {
                     const requestedDrafts = new Map(localDrafts.map(draft => [draft.jobId, draft]));
+                    const recheckModels = new Set(localDrafts.filter(canRecheckDraft).map(draft => draft.sttModel));
                     const response = await localEngineClient.request('/api/analyze/draft-statuses', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                             job_ids: localDrafts.map(draft => draft.jobId),
-                            ...(localDrafts.some(draft => draft.status === 'unavailable') ? { check_nano_resume: true } : {}),
+                            ...(recheckModels.has('cohere-transcribe-2.0-nano') ? { check_nano_resume: true } : {}),
+                            ...(recheckModels.has('cohere-transcribe-2.0') ? { check_full_stt_resume: true } : {}),
                         }),
                     });
                     if (!response.ok) {
@@ -173,8 +179,11 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
                         if (!currentDraft) continue;
 
                         const remote = remoteDraftByJobId.get(draft.jobId);
-                        if (currentDraft.status === 'unavailable' && remote?.status !== 'completed'
-                            && (remote?.nano_resume_compatible !== true || remote.status === 'cancelled')) continue;
+                        if (currentDraft.status === 'unavailable' && remote?.status !== 'completed') {
+                            const compatible = currentDraft.sttModel === 'cohere-transcribe-2.0'
+                                ? remote?.full_stt_resume_compatible : remote?.nano_resume_compatible;
+                            if (compatible !== true || remote?.status === 'cancelled') continue;
+                        }
                         // A resumed upload may still expose the previous run's terminal checkpoint.
                         if (remote?.active === true && remote.status !== 'active') continue;
                         if (!remote || remote.status === 'missing') {
@@ -369,6 +378,9 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
         const handleDraftsUpdated = () => {
             if (ownDraftWriteDepthRef.current === 0) void syncRecovery();
         };
+        const unsubscribeFromModelStatus = subscribeToModelStatusChanges(() => {
+            if (listAnalysisResumeDrafts().some(canRecheckDraft)) void syncRecovery();
+        });
         const intervalId = window.setInterval(() => {
             if (
                 listAnalysisResumeDrafts().some(draft => draft.status === 'active')
@@ -389,6 +401,7 @@ export const AnalysisRecoveryCoordinator: React.FC = () => {
         return () => {
             mountedRef.current = false;
             window.clearInterval(intervalId);
+            unsubscribeFromModelStatus();
             window.removeEventListener('focus', handleSync);
             window.removeEventListener(ANALYSIS_RESUME_DRAFTS_UPDATED_EVENT, handleDraftsUpdated);
             window.removeEventListener(ANALYSIS_RECOVERY_SYNC_REQUESTED_EVENT, handleSync);

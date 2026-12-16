@@ -4210,7 +4210,12 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                     ) : (
                                         <InlineStateNote>
                                             {/* While a stopped or failed analysis still owns 처리 상태, its card names the cause and the next step; do not send the user elsewhere. */}
-                                            {isFiltering ? '검색과 일치하는 대화록이 없습니다. 검색어를 바꾸거나 지워 주세요.' : analysisRunning ? '대화록을 만들고 있습니다.' : (analysisLocked || (analysisFailed && analysisMeeting?.id === selectedMeeting.id)) ? '분석을 마치지 못해 대화록이 없습니다. 처리 상태의 안내를 확인해 주세요.' : '대화록 내용이 없습니다. 새 회의록에서 음성 파일을 다시 분석해 주세요.'}
+                                            {isFiltering ? '검색과 일치하는 대화록이 없습니다. 검색어를 바꾸거나 지워 주세요.' : analysisRunning ? (
+                                                <span className="flex items-center gap-2" role="status">
+                                                    <Loader2 size={16} className="shrink-0 text-primary motion-safe:animate-spin" aria-hidden="true" />
+                                                    <span>대화록을 만들고 있습니다.</span>
+                                                </span>
+                                            ) : (analysisLocked || (analysisFailed && analysisMeeting?.id === selectedMeeting.id)) ? '분석을 마치지 못해 대화록이 없습니다. 처리 상태의 안내를 확인해 주세요.' : '대화록 내용이 없습니다. 새 회의록에서 음성 파일을 다시 분석해 주세요.'}
                                         </InlineStateNote>
                                     )}
                                 </section>

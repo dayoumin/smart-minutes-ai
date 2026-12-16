@@ -173,6 +173,18 @@ try {
         if (includes('detail') || iconActionsOnly) {
         await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
         await page.setViewportSize({ width: 1000, height: 720 });
+        if (includes('detail')) {
+            await visit('meeting-detail--transcript-processing');
+            const loader = page.getByText('대화록을 만들고 있습니다.', { exact: true }).locator('..').locator('svg');
+            await loader.waitFor();
+            const animationName = () => loader.evaluate(element => getComputedStyle(element).animationName);
+            await page.emulateMedia({ reducedMotion: 'no-preference' });
+            assert.equal(await animationName(), 'spin');
+            await page.emulateMedia({ reducedMotion: 'reduce' });
+            assert.equal(await animationName(), 'none');
+            await page.emulateMedia({ reducedMotion: 'no-preference' });
+            results.push({ story: 'meeting-detail--transcript-processing', passed: true });
+        }
         await visit('meeting-detail--transcript');
         const save = page.getByRole('button', { name: '대화록 TXT 저장', exact: true });
         await assertIconAction(save, '대화록 TXT 저장');

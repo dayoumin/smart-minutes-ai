@@ -136,6 +136,23 @@ export const Transcript: Story = {
     },
 };
 
+const processingMeeting = {
+    ...meeting, id: `${meeting.id}-processing`, analysisStatus: undefined, segments: [],
+};
+
+export const TranscriptProcessing: Story = {
+    name: '대화록 · 분석 진행 중',
+    args: { analysisRunning: true, analysisMeeting: processingMeeting, selectedMeetingId: processingMeeting.id },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        const message = await canvas.findByText('대화록을 만들고 있습니다.');
+        const status = message.closest('[role="status"]');
+        await expect(status).toBeVisible();
+        await expect(status?.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+        await expect(canvas.getByRole('button', { name: '대화록 복사' })).toBeDisabled();
+    },
+};
+
 export const MissingSummaryModel: Story = {
     name: '기록 정리 · 요약 모델 받기',
     args: { ...detailArgs('missing-summary-model', 'summary'), onOpenSettings: fn() },

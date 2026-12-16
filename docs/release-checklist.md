@@ -856,7 +856,7 @@ Windows의 push 전 자동 검사는 각 체크아웃에서 `git config core.hoo
 
 프론트 Node 그룹은 `scripts/test-api-auth-boundary.mjs`·`test-desktop-release.mjs`·`test-update-activity.mjs`, 백엔드 그룹은 `backend.test_analysis_errors`·`test_brand`·`test_job_checkpoints`·`test_storage_preflight`·`test_update_activity`다. 일반 프론트 소스와 위 독립 백엔드의 소유를 확인한 범위만 축소하며, API·저장·브랜드·네이티브 경계와 미확인 파일은 기존 양쪽 검사를 유지한다.
 
-다음 범위는 양쪽 기본 검사에 해당 회귀 검사(regression test)를 더한다. [검사 선택 함수](../scripts/check_pre_push.ps1)의 `Get-PrePushCheckPlan`에서 실제 전송 경로 전체를 대조해 같은 검사는 한 번만 실행한다. 검사 자체를 바꾸면 해당 범위를 포함한다. 훅 자체 회귀를 실행하는 경우에는 아래 네 범위를 모두 포함한다.
+다음 범위는 양쪽 기본 검사에 해당 회귀 검사(regression test)를 더한다. [검사 선택 함수](../scripts/check_pre_push.ps1)의 `Get-PrePushCheckPlan`에서 실제 전송 경로 전체를 대조해 같은 검사는 한 번만 실행한다. 검사 자체를 바꾸면 해당 범위를 포함한다. 훅 자체 회귀를 실행하는 경우에는 아래 범위를 모두 포함한다.
 
 | 변경 영역 | 추가 검사 |
 | --- | --- |
@@ -864,6 +864,7 @@ Windows의 push 전 자동 검사는 각 체크아웃에서 `git config core.hoo
 | 데스크톱 시작 시 읽기 재시도, 회의록 모델 조회·오디오 재생, 엔진 클라이언트 | `test-desktop-startup-read.mjs` |
 | 모델 관리자, 포터블 모델 구성·패키징·업데이트 검사 | `backend.test_model_manager` |
 | 요약 생성, 결정·후속 작업 추출 | `tests.test_summarize_followups`, `tests.test_summary_generation_limits` |
+| Windows Python 버전 정책, 소스 시작, 검사·빌드 실행기, Windows 빌드 워크플로 | `tests.test_source_python_runtime` |
 
 새 경로가 같은 규칙을 쓰면 선택 함수와 [경로별 검사 사례](../tests/test_pre_push_hook.py)를 함께 갱신한다. 브라우저에서 응답 순서를 바꾸는 검사, 실제 음성 분석과 설치본 검증은 각각 별도 증거를 남긴다.
 
@@ -893,7 +894,7 @@ corepack pnpm check:portable
 
 - 각 명령은 검사 하나가 실패해도 나머지 검사를 이어서 실행한다. 실패가 있으면 마지막에 실패 목록을 출력하고 exit 1로 끝난다. 로그의 `FAIL` 줄과 마지막 목록을 함께 본다.
 - `check:quick`: 여러 영역을 함께 빠르게 확인할 때 실행한다. 프론트 타입체크·린트, 백엔드 unittest, 배포 스크립트 계약 테스트를 묶어서 실행한다. 일상적인 수정에는 변경 경로의 집중 검사를 사용하고, 전송 범위에 해당하는 공통 검사는 실제 푸시 훅에서 실행한다.
-- `check:release`: 배포 후보에서 실행한다. `check:quick` 범위에 백엔드 API·업데이트 작업 상태·요약 생성 한도 unittest, hook 자체 회귀, 업데이트 패키지 테스트, 위 Node 계약 5모듈과 사용자 흐름 시뮬레이션을 추가한다. push의 모든 검사 그룹을 포함하며 `-SkipFrontend`·`-SkipBackend`·`-SkipSimulations`로 일부를 생략한 결과는 부분 검증으로 기록한다.
+- `check:release`: 배포 후보에서 실행한다. `check:quick` 범위에 백엔드 API·업데이트 작업 상태·요약 생성 한도 unittest, hook 자체 회귀, Windows Python 보안 검사, 업데이트 패키지 테스트, 위 Node 계약 5모듈과 사용자 흐름 시뮬레이션을 추가한다. push의 모든 검사 그룹을 포함하며 `-SkipFrontend`·`-SkipBackend`·`-SkipSimulations`로 일부를 생략한 결과는 부분 검증으로 기록한다.
 - `check:portable`: 이미 `releases\lmo_audio`를 만든 뒤 실행한다. `check:release` 범위에 portable 폴더의 읽기 전용 무결성 검사(`-ExistingInstallation`)를 추가한다. 앱 실행 smoke는 빌드 중 깨끗한 중간 빌드 폴더에서 이미 실행하며, 사용자 기록이 있을 수 있는 deploy 폴더에서는 다시 실행하지 않는다.
 - 실제 모델을 사용하는 STT smoke는 기본 자동 게이트에서 제외한다. 필요할 때 `scripts\run_release_checks.ps1 -Tier release -IncludeModelSmoke`로 별도 실행한다.
 - `check:release`·`check:portable`은 Node 22.6 이상이 필요하다(2026-10-20). `test:generation-flow`·`test:topic-generation-ui`가 `node --experimental-strip-types`로 TypeScript를 바로 불러오기 때문이고, 더 낮은 Node에서는 `bad option: --experimental-strip-types`로 실패한다. 빌드 PC에서 먼저 `node --version`을 확인한다.

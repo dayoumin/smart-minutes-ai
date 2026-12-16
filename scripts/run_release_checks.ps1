@@ -37,6 +37,7 @@ $BackendReleaseModules = @(
     "backend.test_ollama_runtime_update",
     "backend.test_update_activity",
     "tests.test_pre_push_hook",
+    "tests.test_source_python_runtime",
     "tests.test_update_package_scripts"
 )
 

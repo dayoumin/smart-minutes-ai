@@ -150,12 +150,13 @@ class PrePushHookTest(unittest.TestCase):
         startup = "scripts/test-desktop-startup-read.mjs"
         models = "backend.test_model_manager"
         summary = ["tests.test_summarize_followups", "tests.test_summary_generation_limits"]
+        runtime = "tests.test_source_python_runtime"
         cases = [
             (["docs/readme.md"], [], []),
             (["desktop-app/src/Layout.tsx"], [], []),
             (["desktop-app/src/meetingRecovery.ts", "desktop-app/src/meetingRepository.ts"], [deletion], []),
             (["desktop-app/src/meetingDeletionIntents.ts"], [deletion], []),
-            (["backend/main.py"], [deletion, startup], []),
+            (["backend/main.py"], [deletion, startup], [runtime]),
             (["desktop-app/scripts/test-meeting-deletion-policy.mjs"], [deletion], []),
             (["desktop-app/src/useMeetingModelStatus.ts"], [startup], []),
             (["desktop-app/src/localEngineClientCore.ts"], [startup], []),
@@ -165,9 +166,13 @@ class PrePushHookTest(unittest.TestCase):
             (["backend/generation_gateway.py"], [], summary),
             (["backend/config_normalization.py"], [], [models, *summary]),
             (["tests/test_summary_generation_limits.py"], [], summary),
+            (["scripts/python_security.py", "scripts/Resolve-SecurePython.ps1", "scripts/prepare_ci_python.ps1"], [], [runtime]),
+            ([".github/workflows/cloud-build-jobs.yml"], [], [runtime]),
+            (["scripts/start_dev_backend.ps1"], [], [runtime]),
+            (["tests/test_source_python_runtime.py"], [], [runtime]),
             (["desktop-app/src/meetingDeletion.ts", "desktop-app/src/desktopStartupRead.ts",
               "backend/pipeline/summarize.py", "scripts/portable_data_safety.ps1"], [deletion, startup], [models, *summary]),
-            ([], [deletion, startup], [models, *summary]),
+            ([], [deletion, startup], [models, *summary, runtime]),
         ]
         payload = json.dumps([paths for paths, _, _ in cases])
         result = run_powershell(

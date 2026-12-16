@@ -197,6 +197,12 @@ function Get-PrePushCheckPlan($Scope) {
             $paths -match '^tests/test_(summarize_followups|summary_generation_limits)\.py$') {
             $extraPython += "tests.test_summarize_followups", "tests.test_summary_generation_limits"
         }
+        if ($hook -or $paths -contains 'backend/main.py' -or $paths -contains '.github/workflows/cloud-build-jobs.yml' -or
+            $paths -contains 'tests/test_source_python_runtime.py' -or
+            $paths -match '^scripts/(python_security|run_asr_benchmark)\.py$' -or
+            $paths -match '^scripts/(Resolve-SecurePython|run-python|start_dev_backend|prepare_ci_python|ensure_backend_build_env|setup_asr_benchmark_env|setup_llama_cpp_env|package_backend_sidecar|release_portable|build_installer_diagnostic_report|build_web_local_engine_(installer_helper|installer_poc|poc))\.ps1$') {
+            $extraPython += "tests.test_source_python_runtime"
+        }
         if ($extraNode.Count -or $extraPython.Count) {
             $frontend = $true; $backend = $true
         }

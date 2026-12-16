@@ -48,6 +48,9 @@ class SourcePythonRuntimeTests(unittest.TestCase):
     def test_dev_launcher_reuses_only_matching_mode(self):
         probe = r"""
 $ErrorActionPreference = 'Stop'
+$venv = Join-Path $env:RUNNER_TEMP 'backend\.venv\Scripts'
+New-Item -ItemType Directory -Path $venv -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $venv 'python.exe') -Value 'fixture'
 function Get-NetTCPConnection { [pscustomobject]@{ LocalPort = 17863 } }
 function Start-Process { throw 'Unexpected process start' }
 function Stop-Process { throw 'Unexpected process stop' }
@@ -65,7 +68,7 @@ foreach ($requested in @('', 'mock')) {
         $env:ANALYSIS_MODE = $requested
         $expected = if ($requested) { $requested } else { 'real' }
         $accepted = $true
-        try { & .\scripts\start_dev_backend.ps1 }
+        try { & .\start_dev_backend.ps1 }
         catch {
             if ($_.Exception.Message -notmatch 'unverified') { throw }
             $accepted = $false
@@ -74,8 +77,7 @@ foreach ($requested in @('', 'mock')) {
     }
 }
 """
-        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
-                        "Bypass", "-Command", probe], cwd=ROOT, check=True, timeout=30)
+        self.run_fixture("start_dev_backend.ps1", probe, "python_security.py")
 
     def test_runtime_identifier_distinguishes_environments(self):
         identify = runpy.run_path(str(POLICY))["runtime_id"]
@@ -131,14 +133,15 @@ if ((Get-Content (Join-Path $backup.FullName 'marker')) -ne 'old') { throw 'Lost
 """
         self.run_fixture("setup_asr_benchmark_env.ps1", probe)
 
-    def run_fixture(self, script, probe):
+    def run_fixture(self, script, probe, *dependencies):
         import os
         import shutil
 
         with tempfile.TemporaryDirectory() as folder:
             scripts = Path(folder, "scripts")
             scripts.mkdir()
-            shutil.copy(ROOT / "scripts" / script, scripts)
+            for name in (script, *dependencies):
+                shutil.copy(ROOT / "scripts" / name, scripts)
             (scripts / "Resolve-SecurePython.ps1").write_text(
                 "param($Candidate)\nif ($Candidate -and !(Test-Path $Candidate)) { throw 'Missing candidate' }\n"
                 "return $env:TEST_PYTHON\n", encoding="utf-8")

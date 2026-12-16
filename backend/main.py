@@ -88,6 +88,7 @@ from job_checkpoints import (
 )
 from model_manager import (
     NANO_STT_KEY, NANO_STT_MODEL, COHERE_KEYS, COHERE_REVISIONS, FULL_STT_KEY,
+    candidate_paths,
     get_model_status,
     model_exists,
     get_model_spec,
@@ -1111,6 +1112,7 @@ async def models_status() -> dict:
             if key in {"stt_faster_whisper", *COHERE_REVISIONS}:
                 # The unqualified analysis contract used by older clients defaults to Whisper.
                 model["required"] = key == "stt_faster_whisper"
+                model["removable"] = bool(model.get("installed") and _speech_weight(key))
             elif key == "diarization":
                 model["required"] = diarization_during_analysis and not DESKTOP_ACTION_TOKEN
         required_models = [model for model in status.get("models", []) if model.get("required")]
@@ -2839,6 +2841,42 @@ async def stop_ollama_model_pull(payload: dict = Body(...)) -> dict:
 async def get_ollama_model_pull_status(model: str) -> dict:
     model_name = _validate_ollama_model_name(model)
     return _ollama_pull_snapshot(model_name)
+
+
+def _speech_weight(key: str) -> Path | None:
+    """Only the catalog weight in the standard directory, never aliases or linked paths."""
+    spec = get_model_spec(key)
+    folder = Path(candidate_paths(BASE_DIR, spec)[0])
+    weight = folder / ("model.safetensors" if key in COHERE_REVISIONS else "model.bin")
+    try:
+        if weight.resolve(strict=True) != weight or not weight.is_file():
+            return None
+        if Path(resolve_model_path(BASE_DIR, spec)) != folder:
+            return None
+        return weight
+    except (OSError, RuntimeError):
+        return None
+
+
+@app.delete("/api/models/speech")
+async def delete_speech_model(request: Request, payload: dict = Body(...)) -> dict:
+    _require_desktop_action_token(request)
+    key = _validate_downloadable_model_key(str(payload.get("key") or ""))
+    keep = _validate_downloadable_model_key(str(payload.get("keep") or ""))
+    with MODEL_DOWNLOAD_STATUS_LOCK:
+        if key == keep or not model_exists(BASE_DIR, get_model_spec(keep)):
+            raise HTTPException(409, "먼저 다른 설치된 모델을 선택해 주세요.")
+        if ANALYSIS_JOBS.has_active() or any(MODEL_DOWNLOAD_STATUS.get(k, {}).get("active") for k in (key, keep)):
+            raise HTTPException(409, "분석과 모델 받기가 끝난 뒤 다시 시도해 주세요.")
+        weight = _speech_weight(key)
+        if not weight or not model_exists(BASE_DIR, get_model_spec(key)):
+            raise HTTPException(409, "앱의 기본 폴더에 설치된 모델만 삭제할 수 있습니다.")
+        try:
+            weight.unlink()
+        except OSError as exc:
+            raise HTTPException(409, "모델 파일을 삭제할 수 없습니다. 사용 중인지 확인해 주세요.") from exc
+        MODEL_DOWNLOAD_STATUS.pop(key, None)
+    return {"removed": key}
 
 
 @app.post("/api/models/download")

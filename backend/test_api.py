@@ -134,6 +134,46 @@ class ConfigStorageTest(unittest.TestCase):
 
 
 class AnalyzeApiTest(unittest.TestCase):
+    def test_speech_weight_removal_is_scoped(self) -> None:
+        root = Path(self.temp_dir).parent.resolve()
+        folder = root / "models" / "faster-whisper-large-v3"
+        folder.mkdir(parents=True)
+        weight = folder / "model.bin"
+        weight.write_bytes(b"fixture")
+        other = folder / "notes.txt"
+        other.write_bytes(b"keep")
+        key = "stt_faster_whisper"
+
+        def remove(target=key, keep=main.NANO_STT_KEY, token="test"):
+            return self.client.request("DELETE", "/api/models/speech", json={"key": target, "keep": keep},
+                                       headers={main.DESKTOP_ACTION_TOKEN_HEADER: token})
+
+        with (
+            patch.object(main, "BASE_DIR", str(root / "backend")),
+            patch.object(main, "DESKTOP_ACTION_TOKEN", "test"),
+            patch.object(main, "MODEL_DOWNLOAD_STATUS", {}),
+            patch.object(main, "model_exists", return_value=True) as exists,
+            patch.object(main.ANALYSIS_JOBS, "has_active", return_value=False) as busy,
+        ):
+            self.assertEqual(remove(token="").status_code, 403)
+            self.assertEqual(remove("../notes.txt").status_code, 400)
+            self.assertEqual(remove(keep=key).status_code, 409)
+            exists.return_value = False
+            self.assertEqual(remove().status_code, 409)
+            exists.return_value = True
+            busy.return_value = True
+            self.assertEqual(remove().status_code, 409)
+            busy.return_value = False
+            main.MODEL_DOWNLOAD_STATUS[key] = {"active": True}
+            self.assertEqual(remove().status_code, 409)
+            main.MODEL_DOWNLOAD_STATUS.clear()
+            with patch.object(main, "resolve_model_path", return_value=str(root / "alias")):
+                self.assertEqual(remove().status_code, 409)
+            self.assertTrue(weight.exists())
+            self.assertEqual(remove().status_code, 200)
+            self.assertFalse(weight.exists())
+            self.assertEqual(other.read_bytes(), b"keep")
+
     def test_summary_catalog_search_returns_results_without_starting_runtime(self) -> None:
         result = {"models": [{"model": "llama3.2:3b", "size": "2.0GB"}], "has_more": False}
         with (

@@ -18,6 +18,15 @@ class SummaryPreparationTest(unittest.TestCase):
     def setUp(self):
         self.config = main.normalize_app_config({"summary": {"enabled": True, "model": "gemma4:e2b"}})
 
+    def test_only_automatic_summary_preparation_gets_the_longer_watchdog(self):
+        progress = {"stage": "summary", "progress": 85, "summary_preparing": True}
+        for event in (progress, main.make_analysis_heartbeat(progress)):
+            self.assertGreater(main.get_analysis_stall_timeout_seconds(event), main.SUMMARY_PREPARATION_SECONDS)
+        self.assertEqual(
+            main.get_analysis_stall_timeout_seconds({"stage": "summary", "progress": 85}),
+            main.ANALYSIS_STALL_ERROR_SECONDS,
+        )
+
     def test_cancel_after_preparation_skips_inventory(self):
         cancel = threading.Event()
 
@@ -58,6 +67,41 @@ class SummaryPreparationTest(unittest.TestCase):
                 self.assertNotIn("분석이 완료되었습니다", text)
                 if expected:
                     self.assertIn(expected, text)
+
+    def test_recovery_and_export_hide_legacy_guidance_without_editing_saved_content(self):
+        from pipeline.export_markdown import export_markdown
+
+        guidance = "대화록 생성이 완료되었습니다. 정리는 회의 기록에서 별도로 실행해 주세요."
+        failure = main.failure_for_code("model_missing")
+        for state, text, error, expected in (
+            ("skipped", guidance, None, ""),
+            ("failed", failure.user_message, failure.as_detail("summary"), ""),
+            ("completed", guidance, None, guidance),
+            ("skipped", "예산 재검토", None, "예산 재검토"),
+        ):
+            with self.subTest(state=state, text=text), tempfile.TemporaryDirectory() as folder:
+                summary = main._skipped_summary()
+                summary.update(overview=text, needs_check=[text], generation_error=error)
+                summary["generation_status"]["summary"] = state
+                result = {"summary": summary, "segments": []}
+                before = copy.deepcopy(result)
+                recovered = main._analysis_saved_result_for_ui("test", result, partial=False)
+                self.assertEqual(recovered["summary"], expected)
+                self.assertEqual(recovered["needs_check"], [expected] if expected else [])
+                self.assertEqual(recovered["generation_status"]["summary"], state)
+                payload = {"title": "회의", "summary": recovered["summary"], "needsCheck": recovered["needs_check"], "segments": []}
+                synced = main._apply_payload_organized_override(copy.deepcopy(result), payload)
+                self.assertEqual(synced["summary"]["overview"], expected)
+                self.assertEqual(synced["summary"]["needs_check"], recovered["needs_check"])
+                exports = (
+                    main._meeting_record_to_export_result(payload),
+                    main._without_legacy_summary_guidance(result),
+                )
+                for exported in exports:
+                    path = Path(folder, "record.md")
+                    export_markdown(exported, str(path))
+                    self.assertEqual(text in path.read_text(encoding="utf-8"), bool(expected))
+                self.assertEqual(result, before)
 
     def test_explicit_preparation_selects_fallback_from_one_inventory(self):
         with (

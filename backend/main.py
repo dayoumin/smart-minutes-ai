@@ -208,6 +208,7 @@ SUPPORT_EMAIL_PERSONAL = "ecomarin@naver.com"
 SUPPORT_EMAIL_PERSONAL_FROM = datetime(2027, 4, 1).date()
 ANALYSIS_HEARTBEAT_SECONDS = 15
 ANALYSIS_STALL_ERROR_SECONDS = 180
+SUMMARY_PREPARATION_SECONDS = 300
 ANALYSIS_STALL_ERROR_SECONDS_PREPROCESS = 600
 ANALYSIS_STALL_ERROR_SECONDS_PREPARE = 300
 ANALYSIS_STALL_ERROR_SECONDS_TRANSCRIBE = 600
@@ -850,6 +851,9 @@ def _is_diarization_progress(last_progress: dict) -> bool:
 def get_analysis_stall_timeout_seconds(last_progress: dict) -> int:
     message = str(last_progress.get("message") or "")
     progress_value = int(last_progress.get("progress") or 0)
+    if last_progress.get("stage") == "summary" and last_progress.get("summary_preparing") is True:
+        # The readiness wait is followed by one model inventory request (up to five seconds).
+        return SUMMARY_PREPARATION_SECONDS + ANALYSIS_HEARTBEAT_SECONDS
     if _is_diarization_progress(last_progress):
         duration = last_progress.get("total_audio_seconds")
         eta = last_progress.get("eta_seconds")
@@ -3451,7 +3455,7 @@ def _refresh_hwpx_output_if_needed(output_dir: str, job_id: str, hwpx_path: str)
     temp_path = f"{hwpx_path}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
         with open(json_path, "r", encoding="utf-8") as f:
-            export_hwpx(json.load(f), temp_path)
+            export_hwpx(_without_legacy_summary_guidance(json.load(f)), temp_path)
         if _hwpx_needs_regeneration(temp_path):
             raise RuntimeError("Regenerated HWPX did not pass package validation")
         os.replace(temp_path, hwpx_path)
@@ -3614,9 +3618,6 @@ def _summary_model_readiness_from_status(config: dict, status: dict, ollama_conn
     }
 
 
-SUMMARY_PREPARATION_SECONDS = 300
-
-
 def _summary_model_readiness(
     config: dict, *, start_ollama: bool = True, preparation_timeout_seconds: float = 10,
     cancel_event: threading.Event | None = None,
@@ -3707,6 +3708,37 @@ def _skipped_summary() -> dict:
             "meeting_report": "skipped",
         },
     }
+
+
+def _without_legacy_summary_guidance(result_data: dict) -> dict:
+    """Hide the synthetic overview/check item written by older engines."""
+    summary = result_data.get("summary")
+    if not isinstance(summary, dict):
+        return result_data
+    overview = summary.get("overview")
+    if not isinstance(overview, str) or not overview or summary.get("needs_check") != [overview]:
+        return result_data
+    state = _canonical_generation_status(summary.get("generation_status")).get("summary")
+    error = summary.get("generation_error")
+    if state == "failed" and isinstance(error, dict) and overview == error.get("message"):
+        return {**result_data, "summary": {**summary, "overview": "", "needs_check": []}}
+    if state != "skipped":
+        return result_data
+    skipped_messages = {
+        "대화록 생성이 완료되었습니다. 정리는 회의 기록에서 별도로 실행해 주세요.",
+        "요약 AI 설정이 없어 대화록만 생성했습니다.",
+        "요약 AI 모델 파일이 없어 대화록만 생성했습니다.",
+        "요약 기능이 꺼져 있어 대화록만 생성했습니다.",
+        *(failure_for_code(code).user_message for code in (
+            "summary_model_not_local", "summary_runtime_not_local", "runtime_missing", "runtime_preparing", "server_unreachable",
+        )),
+    }
+    if overview in skipped_messages or (
+        overview.startswith("요약 AI가 준비되지 않아 대화록만 생성했습니다. 요약을 사용하려면 Ollama에 ")
+        and overview.endswith(" 모델을 준비해 주세요.")
+    ):
+        return {**result_data, "summary": {**summary, "overview": "", "needs_check": []}}
+    return result_data
 
 
 def _failed_summary(failure) -> dict:
@@ -4142,6 +4174,7 @@ def _refresh_summary_exports(job_id: str, result_data: dict) -> dict:
         if not path.startswith(output_dir + os.sep):
             raise HTTPException(status_code=400, detail="Invalid export path")
 
+    result_data = _without_legacy_summary_guidance(result_data)
     export_markdown(result_data, md_path)
     export_docx(result_data, docx_path)
     export_hwpx(result_data, hwpx_path)
@@ -7081,7 +7114,7 @@ async def analyze_draft_statuses(payload: dict = Body(...)) -> dict:
 
 def _analysis_content_for_ui(result_data: dict, *, partial: bool) -> dict:
     """Shared by completion events, recovery and record import."""
-    summary = result_data.get("summary")
+    summary = _without_legacy_summary_guidance(result_data).get("summary")
     if not isinstance(summary, dict):
         summary = {}
     overview = summary.get("overview")
@@ -8477,7 +8510,7 @@ def process_audio_pipeline(
             _report_progress(message, 85)
             summary_data = _skipped_summary()
         else:
-            _report_progress("요약 프로그램을 준비하고 있습니다.", 85)
+            _report_progress("요약 프로그램을 준비하고 있습니다.", 85, summary_preparing=True)
             readiness = _summary_model_readiness(
                 config, preparation_timeout_seconds=SUMMARY_PREPARATION_SECONDS, cancel_event=cancel_event,
             )

@@ -5638,6 +5638,11 @@ class AnalyzeApiTest(unittest.TestCase):
             diarize_mock.assert_not_called()
 
     def test_pipeline_marks_summary_skipped_when_summary_model_is_not_ready(self) -> None:
+        progress_events = []
+
+        def collect_progress(_message, _progress, metadata):
+            progress_events.append(metadata)
+
         with tempfile.TemporaryDirectory() as work_dir:
             config = {
                 "paths": {
@@ -5675,9 +5680,17 @@ class AnalyzeApiTest(unittest.TestCase):
                 patch("pipeline.export_docx.export_docx"),
                 patch("pipeline.export_hwpx.export_hwpx"),
             ):
-                result = process_audio_pipeline(TEST_AUDIO_PATH, "unit_summary_model_skip", config)
+                result = process_audio_pipeline(
+                    TEST_AUDIO_PATH, "unit_summary_model_skip", config, progress_callback=collect_progress,
+                )
 
             self.assertEqual(readiness.call_args.kwargs["preparation_timeout_seconds"], 300)
+            preparation, unavailable = [event for event in progress_events if event["stage"] == "summary"]
+            self.assertGreater(
+                main.get_analysis_stall_timeout_seconds(preparation),
+                readiness.call_args.kwargs["preparation_timeout_seconds"],
+            )
+            self.assertEqual(main.get_analysis_stall_timeout_seconds(unavailable), main.ANALYSIS_STALL_ERROR_SECONDS)
             summarize_mock.assert_not_called()
             summary = result["result_data"]["summary"]
             self.assertEqual(summary["generation_status"]["summary"], "skipped")

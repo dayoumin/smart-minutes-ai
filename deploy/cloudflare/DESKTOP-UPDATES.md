@@ -36,7 +36,7 @@
 
 신규 PC에는 `corepack pnpm package:handoff`로 만든 **신규 설치 패키지(ZIP)**를 제공한다. 기존 설치를 갱신하는 업데이트 패키지와 목적·메타데이터·주소를 구분한다. 현재 신규 설치 ZIP에는 기본 설정과 화자 구분 모델이 들어가며 Whisper·Ollama 실행 파일·요약 모델은 따로 준비한다. 사용자 자료가 들어 있는 `releases/lmo_audio` 전체를 압축하지 않는다.
 
-웹 새 회의록 오른쪽 위의 `데스크톱 앱 받기`는 신규 설치 feed에 연결된다. 안내창을 열면 공개 정보를 조회하고 `Windows용 ZIP 받기`를 누르면 ZIP을 요청한다.
+웹 사이드바의 `PC 버전 받기`를 열면 신규 설치 feed를 조회한다. 회의록 데스크톱 앱의 `다운로드`를 누르면 ZIP을 요청한다. 지원하지 않는 운영체제로 확인되면 두 앱의 다운로드 버튼이 비활성화된다.
 
 ### GitHub Actions에서 데스크톱 신규 설치 후보 만들기
 
@@ -71,6 +71,8 @@
 | 데스크톱 신규 설치 | `desktop-install-release.json`, `/downloads/desktop-install-beta.json`, `type: portable-install` | `lmo_audio_install_<전체 commit>.zip`, `/downloads/` 아래 같은 이름 |
 | 기존 데스크톱 업데이트 | `desktop-release.json`, `/downloads/desktop-beta.json`, `type: portable-update` | `lmo_audio_update_<전체 commit>.zip`, `/downloads/` 아래 같은 이름 |
 | 웹 연결용 엔진 | `release.json`, `/downloads/engine-beta.json` | `Barorok-Local-Engine-Setup-<engineVersion>.exe`, `/downloads/` 아래 같은 이름 |
+
+브라우저가 저장하는 신규 설치 ZIP 이름은 `LMO_PC_<commit 앞 8자리>.zip`이다. Worker가 `Content-Disposition`으로 지정한다. 다운로드 경로와 R2 키에는 전체 commit을 유지하고, 검증에는 전체 commit과 SHA-256을 사용한다. 업데이트 ZIP과 엔진 EXE의 저장 이름은 기존 경로의 파일명과 같다.
 
 신규 설치 descriptor는 위 업데이트 예시에서 `type`을 `portable-install`, `downloadPath`를 `/downloads/lmo_audio_install_<전체 commit>.zip`으로 바꾼다. 나머지 필드·검증 규칙은 같다. 로컬 신규 설치 ZIP 이름은 `lmo_audio_no_ollama_no_whisper_<7자리 commit>.zip`이며, 업로드할 때만 전체 commit 기반 객체 키를 사용한다. 두 desktop descriptor의 `release:null`은 각각 404다. 엔진 설치 EXE·신규 설치 ZIP을 업데이트 feed로 제공하면 안 된다. 이 경로 추가는 다운로드 페이지의 버튼 추가나 실제 공개를 뜻하지 않는다.
 

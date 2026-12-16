@@ -160,7 +160,7 @@ assert.deepEqual(await installFeed.json(), installPayload);
 assert.equal(await (await installCall(installFeedPath, { method: 'HEAD' })).text(), '');
 const installFull = await installCall(installPayload.downloadPath);
 assert.equal(installFull.status, 200);
-assert.ok(installFull.headers.get('content-disposition').includes(installKey));
+assert.equal(installFull.headers.get('content-disposition'), 'attachment; filename="LMO_PC_dddddddd.zip"');
 assert.deepEqual(Buffer.from(await installFull.arrayBuffer()), data);
 const installRange = await installCall(installPayload.downloadPath, { headers: { Range: 'bytes=8-15' } });
 assert.equal(installRange.status, 206);
@@ -179,9 +179,9 @@ assert.equal((await installCall(installPayload.downloadPath)).status, 503);
 
 // Check the actual canonical route wiring with matching R2 metadata as well as
 // the independent, explicit unpublished contracts above. No large fixture body is needed.
-for (const [publication, parse, path] of [
-    [desktopPublication, parseDesktopRelease, feedPath],
-    [desktopInstallPublication, parseDesktopInstallRelease, installFeedPath],
+for (const [kind, publication, parse, path] of [
+    ['update', desktopPublication, parseDesktopRelease, feedPath],
+    ['install', desktopInstallPublication, parseDesktopInstallRelease, installFeedPath],
 ]) {
     if (publication.release === null) continue;
     const parsed = parse(publication.release);
@@ -198,6 +198,28 @@ for (const [publication, parse, path] of [
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('access-control-allow-origin'), '*');
     assert.deepEqual(await response.json(), publication.release);
+
+    const points = [];
+    const zipUrl = `${parsed.downloadUrl}?example=not-recorded`;
+    const object = { size: parsed.bytes, customMetadata: { sha256: parsed.sha256 } };
+    const metricEnv = {
+        ...canonicalEnv,
+        DESKTOP_DOWNLOADS: { writeDataPoint: point => points.push(point) },
+        RELEASES: { ...canonicalEnv.RELEASES, get: async () => ({ ...object, body: new Response('z').body }) },
+    };
+    const head = await handler.fetch(new Request(zipUrl, { method: 'HEAD' }), metricEnv);
+    assert.equal(head.status, 200);
+    const partial = new Request(zipUrl, { headers: { Range: 'bytes=0-0' } });
+    assert.equal((await handler.fetch(partial, metricEnv)).status, 206);
+    assert.equal((await handler.fetch(partial, { ...metricEnv, RELEASES: { head: async () => null } })).status, 503);
+    assert.equal((await handler.fetch(new Request(`https://barorok.ecomarin.workers.dev${path}`), metricEnv)).status, 200);
+    assert.deepEqual(points, [['HEAD', 200], ['GET', 206], ['GET', 503]].map(([method, status]) => ({
+        indexes: [kind], blobs: [method, publication.release.commit], doubles: [status],
+    })));
+    assert.equal((await handler.fetch(partial, {
+        ...metricEnv,
+        DESKTOP_DOWNLOADS: { writeDataPoint() { throw new Error('Analytics unavailable'); } },
+    })).status, 206);
 }
 console.log('Download HTTP/range/metadata checks passed (engine, desktop update and first install)');
 

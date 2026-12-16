@@ -58,7 +58,8 @@ async function checkDownload(release, signature) {
     assert.equal(head.status, 200, release.downloadPath);
     assert.equal(Number(head.headers.get('content-length')), release.bytes);
     assert.equal(head.headers.get('etag'), `"sha256-${release.sha256}"`);
-    assert.equal(head.headers.get('content-disposition'), `attachment; filename="${release.downloadPath.split('/').at(-1)}"`);
+    const filename = release.type === 'portable-install' ? `LMO_PC_${release.commit.slice(0, 8)}.zip` : release.downloadPath.split('/').at(-1);
+    assert.equal(head.headers.get('content-disposition'), `attachment; filename="${filename}"`);
     const first = await readRange(release, 0, signature.length - 1);
     assert.deepEqual(first, signature, release.downloadPath);
 }
@@ -108,6 +109,10 @@ async function checkBrowser() {
     const browser = await chromium.launch({ headless: true });
     try {
         const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
+        // Exercise the supported desktop download even on a non-Windows test host.
+        await context.addInitScript(() => {
+            Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'Windows' }, configurable: true });
+        });
         await context.route(/^https?:\/\/(127\.0\.0\.1|localhost)(?=[:/])/, route => route.abort());
         await context.route(`${origin}/**`, route => {
             const path = new URL(route.request().url()).pathname;
@@ -130,7 +135,7 @@ async function checkBrowser() {
         await page.getByRole('button', { name: 'PC 버전 받기', exact: true }).click();
         const dialog = page.getByRole('dialog', { name: 'PC 버전 받기' });
         if (install) {
-            const link = dialog.getByRole('link', { name: 'Windows용 ZIP 받기', exact: true });
+            const link = dialog.getByRole('link', { name: '회의록 데스크톱 앱 ZIP 다운로드', exact: true });
             await link.waitFor();
             assert.equal(await link.getAttribute('href'), origin + install.downloadPath);
         } else {

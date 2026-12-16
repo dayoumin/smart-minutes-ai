@@ -260,11 +260,12 @@ async function workerBundle(source, target, installerChanges, desktopVerified, t
     const dir = await mkdtemp(join(tempRoot, 'worker-'));
     const out = join(dir, 'out');
     const config = join(dir, 'wrangler.json');
-    const { assets, $schema, ...bundledConfig } = base;
+    const { assets, $schema, analytics_engine_datasets, ...bundledConfig } = base;
     await writeFile(config, JSON.stringify({ ...bundledConfig, name: target,
         main: join(deploymentDir, trialDesktop ? 'handoff/trial-desktop.mjs' : base.main), r2_buckets: [{
             binding: 'RELEASES', bucket_name: target === production ? releasesBucket : stagingBucket,
         }],
+        ...(target === production && { analytics_engine_datasets }),
     }));
     run(process.execPath, [wrapper, 'versions', 'upload', '--dry-run', '--config', config, '--outdir', out]);
     const modules = (await readdir(out)).filter(name => name.endsWith('.js'));
@@ -378,7 +379,9 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
             } },
             bindings: [{ type: 'assets', name: 'ASSETS' }, {
                 type: 'r2_bucket', name: 'RELEASES', bucket_name: isTrial ? stagingBucket : releasesBucket,
-            }],
+            }, ...(!isTrial ? (base.analytics_engine_datasets ?? []).map(({ binding, dataset }) => ({
+                type: 'analytics_engine', name: binding, dataset,
+            })) : [])],
         };
         if (trialDesktop) metadata.bindings.push({ type: 'plain_text', name: 'TRIAL_DESKTOP', text: JSON.stringify(trialDesktop) });
         form.set('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }), 'metadata.json');

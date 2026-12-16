@@ -6,6 +6,7 @@
   "workers_dev": true,
   "main": "src/index.ts",
   "r2_buckets": [{ "binding": "RELEASES", "bucket_name": "barorok-releases" }],
+  "analytics_engine_datasets": [{ "binding": "DESKTOP_DOWNLOADS", "dataset": "barorok_desktop_downloads" }],
   "assets": {
     "directory": "../../.tmp/cloudflare-web/dist",
     "binding": "ASSETS",

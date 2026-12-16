@@ -5,24 +5,36 @@ import desktopInstallPublication from '../desktop-install-release.json' with { t
 import { parseDesktopRelease } from '../../../desktop-app/src/desktopRelease.ts';
 import { parseDesktopInstallRelease } from './desktopInstallRelease.ts';
 
+type DownloadEnv = Env & { DESKTOP_DOWNLOADS?: AnalyticsEngineDataset };
+
 const notPrepared = () => new Response('Download is being prepared', {
     status: 503, headers: { 'Cache-Control': 'no-store' },
 });
 
 // An unpublished descriptor stays honest: no desktop download is offered until a verified ZIP exists.
-export async function serveDesktopDownload(request: Request, env: Env, publication: unknown, kind: 'update' | 'install' = 'update'): Promise<Response> {
+export async function serveDesktopDownload(request: Request, env: DownloadEnv, publication: unknown, kind: 'update' | 'install' = 'update'): Promise<Response> {
     const response = request.method !== 'GET' && request.method !== 'HEAD'
         ? new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } })
         : await createDesktopDownloadResponse(request, env, publication, kind);
-    if (new URL(request.url).pathname === '/downloads/desktop-beta.json'
-        || new URL(request.url).pathname === '/downloads/desktop-install-beta.json') {
+    const pathname = new URL(request.url).pathname;
+    if (pathname === '/downloads/desktop-beta.json' || pathname === '/downloads/desktop-install-beta.json') {
         // This public, credential-free feed is also read by the packaged Tauri WebView.
         response.headers.set('Access-Control-Allow-Origin', '*');
+    }
+    const zip = /^\/downloads\/lmo_audio_(install|update)_([a-f0-9]{40})\.zip$/.exec(pathname);
+    if (zip && (request.method === 'GET' || request.method === 'HEAD')) {
+        try {
+            env.DESKTOP_DOWNLOADS?.writeDataPoint({
+                indexes: [kind], blobs: [request.method, zip[2]], doubles: [response.status],
+            });
+        } catch {
+            // A metrics failure must not interrupt a download.
+        }
     }
     return response;
 }
 
-export function serveDesktopInstallDownload(request: Request, env: Env, publication: unknown): Promise<Response> {
+export function serveDesktopInstallDownload(request: Request, env: DownloadEnv, publication: unknown): Promise<Response> {
     return serveDesktopDownload(request, env, publication, 'install');
 }
 
@@ -50,7 +62,8 @@ async function createDesktopDownloadResponse(request: Request, env: Env, publica
                 },
             });
         }
-        return serveArtifact(request, env, { ...desktop, downloadPath });
+        const filename = kind === 'install' ? `LMO_PC_${desktop.commit.slice(0, 8)}.zip` : undefined;
+        return serveArtifact(request, env, { ...desktop, downloadPath }, filename);
     } catch {
         return notPrepared();
     }
@@ -72,11 +85,12 @@ export function parseByteRange(value: string, size: number): { offset: number; l
     return { offset, length: Math.min(end, size - 1) - offset + 1 };
 }
 
-async function serveArtifact(request: Request, env: Env, release: { bytes: number; sha256: string; downloadPath: string }): Promise<Response> {
+async function serveArtifact(request: Request, env: Env, release: { bytes: number; sha256: string; downloadPath: string },
+    filename = release.downloadPath.split('/').pop()): Promise<Response> {
         const etag = `"sha256-${release.sha256}"`;
         const headers = new Headers({
             'Content-Type': 'application/octet-stream',
-            'Content-Disposition': `attachment; filename="${release.downloadPath.split('/').pop()}"`,
+            'Content-Disposition': `attachment; filename="${filename}"`,
             'Cache-Control': 'public, max-age=3600, no-transform',
             'Accept-Ranges': 'bytes',
             'X-Content-Type-Options': 'nosniff',
@@ -118,7 +132,7 @@ async function serveArtifact(request: Request, env: Env, release: { bytes: numbe
 }
 
 export default {
-    async fetch(request, env): Promise<Response> {
+    async fetch(request, env: DownloadEnv): Promise<Response> {
         const pathname = new URL(request.url).pathname;
         if (pathname === '/downloads/review-test') return serveTrial(request, env);
         if (!pathname.startsWith('/downloads/')) return env.ASSETS.fetch(request);
@@ -156,4 +170,4 @@ export default {
         }
         return serveArtifact(request, env, release);
     },
-} satisfies ExportedHandler<Env>;
+} satisfies ExportedHandler<DownloadEnv>;

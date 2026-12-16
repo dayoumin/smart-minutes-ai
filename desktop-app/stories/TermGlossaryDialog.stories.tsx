@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { expect, userEvent, within } from 'storybook/test';
 import { TermGlossaryDialog } from '../src/TermGlossaryDialog';
 import { Button } from '../src/components/common';
 import type { TermGlossary } from '../src/meetingKnowledge';
@@ -34,4 +35,15 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Edit: Story = {};
+export const DeleteConfirmation: Story = {
+    name: '삭제 확인',
+    play: async ({ canvasElement }) => {
+        await userEvent.click(within(canvasElement).getByRole('button', { name: '용어집 편집' }));
+        const body = within(canvasElement.ownerDocument.body);
+        const editor = await body.findByRole('dialog', { name: '용어집 편집' });
+        await userEvent.click(within(editor).getByRole('button', { name: '삭제' }));
+        const confirmation = await body.findByRole('dialog', { name: '용어집 삭제' });
+        await expect(within(confirmation).getByRole('button', { name: '돌아가기' })).toHaveFocus();
+    },
+};
 export const SaveFailure: Story = { name: '저장 실패', args: { failSave: true } };

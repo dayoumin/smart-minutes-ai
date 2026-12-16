@@ -19,6 +19,7 @@ interface TermGlossaryDialogProps {
 
 export function TermGlossaryDialog({ glossary, onClose, onSave, onDelete }: TermGlossaryDialogProps) {
     const titleId = useId();
+    const descriptionId = useId();
     const nameId = useId();
     const dialogRef = useRef<HTMLDialogElement>(null);
     const addedTermRef = useRef<HTMLInputElement>(null);
@@ -69,6 +70,7 @@ export function TermGlossaryDialog({ glossary, onClose, onSave, onDelete }: Term
 
     const toggleDeleteConfirmation = (next: boolean) => {
         focusAfterDeleteToggle.current = true;
+        setError('');
         setConfirmDelete(next);
     };
 
@@ -83,7 +85,7 @@ export function TermGlossaryDialog({ glossary, onClose, onSave, onDelete }: Term
             canonical: normalizeMeetingKeyTerms([entry.canonical])[0] ?? '',
         }));
         const terms = nextEntries.map(entry => entry.canonical);
-        const issue = !name.trim() ? '용어집 이름을 입력해 주세요.'
+        const issue = !name.trim() ? '이름을 입력해 주세요.'
             : terms.includes('') ? '비어 있는 용어를 입력하거나 삭제해 주세요.'
                 : new Set(terms).size !== terms.length ? '같은 용어는 한 번만 넣어 주세요.'
                     : meetingKeyTermsError(terms);
@@ -117,61 +119,75 @@ export function TermGlossaryDialog({ glossary, onClose, onSave, onDelete }: Term
     };
 
     return createPortal(
-        <dialog ref={dialogRef} className="app-dialog glossary-dialog" aria-labelledby={titleId}
+        <dialog ref={dialogRef} className="app-dialog glossary-dialog glossary-editor" aria-labelledby={titleId}
+            aria-describedby={confirmDelete ? descriptionId : undefined}
             // React passes cancel up through portals: a dialog that opened this one must not close as well.
-            onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose(); }}
+            onCancel={event => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (confirmDelete) toggleDeleteConfirmation(false);
+                else onClose();
+            }}
             onKeyDown={event => {
                 if (event.key === 'Tab' || event.key === 'Escape') event.stopPropagation();
             }}>
-            <h2 id={titleId} className="app-dialog-title">{title}</h2>
+            <h2 id={titleId} className="app-dialog-title">{confirmDelete ? '용어집 삭제' : title}</h2>
+            {confirmDelete ? <div className="app-dialog-form">
+                <div id={descriptionId} className="glossary-dialog-body">
+                    <p className="font-medium [overflow-wrap:anywhere]">‘{glossary?.name}’ 용어집을 삭제할까요?</p>
+                    <p className="text-sm text-muted-foreground">삭제한 용어집은 복구할 수 없습니다.<br />회의에 추가한 용어는 남습니다.</p>
+                </div>
+                {error && <p className="app-dialog-error" role="alert">{error}</p>}
+                <div className="app-dialog-actions">
+                    <Button ref={cancelDeleteRef} variant="outline" onClick={() => toggleDeleteConfirmation(false)}>돌아가기</Button>
+                    <Button className="app-dialog-danger" onClick={removeGlossary}>삭제</Button>
+                </div>
+            </div> :
             <form className="app-dialog-form" onSubmit={event => {
                 event.preventDefault();
-                if (!confirmDelete) save();
+                save();
             }} onKeyDown={event => {
                 if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault();
             }}>
-                <label htmlFor={nameId} className="app-dialog-label">용어집 이름</label>
-                <Input id={nameId} value={name} onChange={event => { setName(event.target.value); setError(''); }} />
-                <fieldset className="glossary-dialog-terms">
-                    <legend>용어</legend>
-                    {entries.map((entry, index) => (
-                        <div key={entry.id} className="glossary-dialog-row">
-                            <Input ref={index === entries.length - 1 ? addedTermRef : undefined}
-                                aria-label={`용어 ${index + 1}`} value={entry.canonical}
-                                onChange={event => {
-                                    setEntries(current => current.map(item => item.id === entry.id
-                                        ? { ...item, canonical: event.target.value } : item));
-                                    setError('');
-                                }} />
-                            <IconButton variant="ghost" aria-label={`용어 ${index + 1} 삭제`} icon={<X size={16} />}
-                                onClick={() => {
-                                    focusAddButton.current = true;
-                                    setEntries(current => current.filter(item => item.id !== entry.id));
-                                    setError('');
-                                }} />
-                        </div>
-                    ))}
-                    <Button ref={addButtonRef} variant="outline" type="button" disabled={entries.length >= MAX_MEETING_KEY_TERMS}
-                        onClick={addTerm}><Plus size={16} aria-hidden="true" />용어 추가</Button>
-                </fieldset>
-                {error && <p className="app-dialog-error" role="alert">{error}</p>}
-                {confirmDelete && (
-                    <div className="glossary-delete-confirm">
-                        <p>이 용어집을 삭제할까요?</p>
-                        <Button ref={cancelDeleteRef} variant="outline" type="button" onClick={() => toggleDeleteConfirmation(false)}>삭제 취소</Button>
-                        <Button variant="outline" type="button" onClick={removeGlossary}>용어집 삭제 확인</Button>
+                <div className="glossary-dialog-body">
+                    <div className="flex items-center gap-3">
+                        <label htmlFor={nameId} className="app-dialog-label w-7 shrink-0">이름</label>
+                        <Input id={nameId} className="min-w-0 flex-1" value={name} onChange={event => { setName(event.target.value); setError(''); }} />
                     </div>
-                )}
+                    <fieldset className="glossary-dialog-terms">
+                        <legend>용어</legend>
+                        {entries.map((entry, index) => (
+                            <div key={entry.id} className="glossary-dialog-row">
+                                <Input ref={index === entries.length - 1 ? addedTermRef : undefined}
+                                    aria-label={`용어 ${index + 1}`} value={entry.canonical}
+                                    onChange={event => {
+                                        setEntries(current => current.map(item => item.id === entry.id
+                                            ? { ...item, canonical: event.target.value } : item));
+                                        setError('');
+                                    }} />
+                                <IconButton variant="ghost" aria-label={`용어 ${index + 1} 삭제`} icon={<X size={16} />}
+                                    onClick={() => {
+                                        focusAddButton.current = true;
+                                        setEntries(current => current.filter(item => item.id !== entry.id));
+                                        setError('');
+                                    }} />
+                            </div>
+                        ))}
+                        <Button ref={addButtonRef} variant="outline" type="button" disabled={entries.length >= MAX_MEETING_KEY_TERMS}
+                            onClick={addTerm}><Plus size={16} aria-hidden="true" />용어 추가</Button>
+                    </fieldset>
+                </div>
+                {error && <p className="app-dialog-error" role="alert">{error}</p>}
                 <div className="app-dialog-actions">
-                    {glossary && !glossary.builtIn && !confirmDelete && (
+                    {glossary && !glossary.builtIn && (
                         <Button ref={deleteTriggerRef} className="glossary-delete-trigger" variant="ghost" type="button" onClick={() => toggleDeleteConfirmation(true)}>
                             <Trash2 size={16} aria-hidden="true" />삭제
                         </Button>
                     )}
                     <Button variant="outline" type="button" onClick={onClose}>취소</Button>
-                    <Button type="submit" disabled={confirmDelete}>저장</Button>
+                    <Button type="submit">저장</Button>
                 </div>
-            </form>
+            </form>}
         </dialog>,
         document.body,
     );

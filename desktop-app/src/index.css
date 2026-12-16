@@ -3924,29 +3924,49 @@
     @apply m-auto;
     width: calc(100% - 2rem);
   }
+  .glossary-editor {
+    height: 22rem;
+  }
+
+  .glossary-editor[open] {
+    @apply flex flex-col;
+  }
+
+  .glossary-editor .app-dialog-form {
+    @apply min-h-0 flex-1;
+  }
+
+  .glossary-dialog-body {
+    @apply flex flex-1 flex-col gap-2 overflow-y-auto p-1 -m-1;
+  }
+
+  .glossary-dialog-body > * {
+    @apply shrink-0;
+  }
+
 
   .glossary-dialog::backdrop {
     background: var(--bg-overlay);
   }
 
   .glossary-dialog-terms {
-    @apply grid min-w-0 gap-2;
+    @apply relative grid min-w-0 gap-2 pl-10;
   }
 
   .glossary-dialog-terms legend {
-    @apply mb-1 text-sm font-medium;
+    @apply absolute left-0 top-2.5 text-sm font-medium;
   }
 
   .glossary-dialog-row {
-    @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2;
+    @apply relative;
   }
 
-  .glossary-delete-confirm {
-    @apply flex flex-wrap items-center gap-2 text-sm;
+  .glossary-dialog-row .input-field {
+    @apply pr-11;
   }
 
-  .glossary-delete-confirm p {
-    @apply w-full;
+  .glossary-dialog-row .icon-button {
+    @apply absolute right-1 top-1/2 -translate-y-1/2;
   }
 
   .glossary-delete-trigger {

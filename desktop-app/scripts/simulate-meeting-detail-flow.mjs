@@ -9,6 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 import { installAppDialogs } from './appDialogHarness.mjs';
+import { assertNoDialogScroll } from './dialogLayout.mjs';
 
 let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173';
 const shouldStartServer = !process.env.APP_URL;
@@ -2718,17 +2719,45 @@ const run = async () => {
     // A saved glossary adds its terms.
     await keyTermsDialog.getByRole('button', { name: '새 용어집', exact: true }).click();
     const glossaryDialog = page.getByRole('dialog', { name: '새 용어집' });
-    await glossaryDialog.getByLabel('용어집 이름').fill('기술 회의');
+    await glossaryDialog.getByLabel('이름', { exact: true }).fill('기술 회의');
     await glossaryDialog.getByRole('button', { name: '용어 추가' }).click();
     await glossaryDialog.getByRole('textbox', { name: '용어 1', exact: true }).fill('1,000톤');
     await glossaryDialog.getByRole('button', { name: '저장', exact: true }).click();
     await glossaryDialog.waitFor({ state: 'hidden' });
     assert.deepEqual(await keyTermChips.allTextContents(), ['수산과학원', '연근해 자원조사', '1,000톤']);
-    // Escape in the nested glossary dialog closes only that dialog; the key-term edits stay.
-    await keyTermsDialog.getByRole('button', { name: '용어집 편집', exact: true }).click();
-    await page.getByRole('dialog', { name: '용어집 편집' }).waitFor();
+    const editGlossary = keyTermsDialog.getByRole('button', { name: '용어집 편집', exact: true });
+    await editGlossary.click();
+    const editor = page.getByRole('dialog', { name: '용어집 편집' });
+    const confirm = page.getByRole('dialog', { name: '용어집 삭제' });
+    const remove = editor.getByRole('button', { name: '삭제', exact: true });
+    const nameInput = editor.getByLabel('이름', { exact: true });
+    await nameInput.fill('변경 중인 이름');
+    const editBox = await editor.boundingBox();
+    await assertNoDialogScroll(editor);
+    for (const back of ['돌아가기', 'Escape']) {
+      await remove.click();
+      const cancel = confirm.getByRole('button', { name: '돌아가기' });
+      await cancel.waitFor();
+      assert.deepEqual(await confirm.boundingBox(), editBox);
+      await assertNoDialogScroll(confirm);
+      assert.deepEqual(await confirm.getByRole('button').allTextContents(), ['돌아가기', '삭제']);
+      assert.match(await confirm.innerText(), /기술 회의/);
+      assert.ok(await cancel.evaluate(el => el === document.activeElement));
+      if (back === 'Escape') await page.keyboard.press('Escape');
+      else await cancel.click();
+      assert.equal(await nameInput.inputValue(), '변경 중인 이름');
+      assert.ok(await remove.evaluate(el => el === document.activeElement));
+      assert.deepEqual(await editor.boundingBox(), editBox);
+    }
+    // Escape from editing closes only the editor. Confirming removes the glossary, not the terms.
     await page.keyboard.press('Escape');
-    await page.getByRole('dialog', { name: '용어집 편집' }).waitFor({ state: 'hidden' });
+    await editor.waitFor({ state: 'hidden' });
+    await editGlossary.click();
+    assert.equal(await nameInput.inputValue(), '기술 회의');
+    await remove.click();
+    await confirm.getByRole('button', { name: '삭제', exact: true }).click();
+    await confirm.waitFor({ state: 'hidden' });
+    assert.equal(await keyTermsDialog.locator('option').filter({ hasText: '기술 회의' }).count(), 0);
     assert.equal(await keyTermsDialog.isVisible(), true, 'the key-term dialog stays open');
     assert.deepEqual(await keyTermChips.allTextContents(), ['수산과학원', '연근해 자원조사', '1,000톤']);
     // 취소 keeps the meeting unchanged.

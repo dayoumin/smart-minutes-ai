@@ -41,6 +41,10 @@ try {
     if (req.url() === origin) return route.fulfill({ contentType: 'text/html', body: '<title>LMO Review fixture</title><div id="root"></div>' });
     if (req.url() !== origin + 'downloads/review-test') return route.abort();
     assert.equal(req.method(), 'POST');
+    assert.equal(req.headers().origin, 'https://fixture.invalid');
+    const headers = await req.allHeaders();
+    assert.equal(headers.cookie, undefined);
+    assert.equal(headers.authorization, undefined);
     assert.equal(req.postData(), 'password=fixture');
     assert.match(req.headers()['content-type'], /^application\/x-www-form-urlencoded/);
     requests++;
@@ -52,6 +56,7 @@ try {
     } });
     return route.fulfill({ status: scenario === 'wrong' ? 403 : scenario === 'html' ? 200 : 404, body: 'mock' });
   });
+  await context.addCookies([{ url: origin, name: 'fixture', value: 'must-not-send' }]);
   await page.goto(origin);
   assert.equal(await page.title(), 'LMO Review fixture');
   await page.evaluate(() => {

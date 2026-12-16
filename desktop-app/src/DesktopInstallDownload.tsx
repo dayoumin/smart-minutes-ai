@@ -4,6 +4,7 @@ import { AudioLines, ChevronRight, Download, FileSearch, MonitorDown, X } from '
 import { Button, StatusBanner, TooltipIconButton } from './components/common';
 import { fetchDesktopInstallRelease, type DesktopInstallLookup } from './desktopRelease';
 import { LocalProcessingNotice } from './LocalProcessingNotice';
+import { requestTrial } from './reviewTrialDownload';
 
 type LoadRelease = typeof fetchDesktopInstallRelease;
 
@@ -16,10 +17,7 @@ function browserPlatform() {
     return userAgentData?.platform || navigator.platform;
 }
 
-type TrialRequest = (body: URLSearchParams, signal: AbortSignal) => Promise<Response>;
-const requestTrial: TrialRequest = (body, signal) => fetch('/downloads/review-test', {
-    method: 'POST', body, signal, redirect: 'error', mode: 'same-origin', cache: 'no-store',
-});
+type TrialRequest = typeof requestTrial;
 
 function ReviewTrialDownload({ disabled, request }: { disabled: boolean; request: TrialRequest }) {
     const pending = useRef<AbortController | null>(null);
@@ -33,12 +31,12 @@ function ReviewTrialDownload({ disabled, request }: { disabled: boolean; request
         if (pending.current || !input.current) return;
         const controller = new AbortController();
         pending.current = controller;
-        const body = new URLSearchParams({ password: input.current.value });
+        const password = input.current.value;
         input.current.value = '';
         setBusy(true);
         setError('');
         try {
-            const response = await request(body, controller.signal);
+            const response = await request(password, controller.signal);
             if (controller.signal.aborted) return;
             if (response.status === 403) {
                 setError('비밀번호가 맞지 않습니다.');

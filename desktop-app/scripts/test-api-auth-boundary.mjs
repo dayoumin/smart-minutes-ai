@@ -22,6 +22,7 @@ await test('all frontend HTTP transports stay within explicit engine and public-
     ['localEngineClientCore.ts', 1], // The injected common transport.
     ['localEngineRelease.ts', 1], // Public same-origin release metadata; no engine/session credentials.
     ['desktopRelease.ts', 2], // Public update/install metadata; fixed origin, no credentials.
+    ['reviewTrialDownload.ts', 1], // Same-origin trial password only, never engine credentials.
   ]);
   const found = new Map();
   const files = [...sourceFiles(src), new URL('../public/local-audio-worker.js', import.meta.url)];
@@ -31,6 +32,21 @@ await test('all frontend HTTP transports stay within explicit engine and public-
     const visit = node => {
       if (ts.isCallExpression(node) && memberName(node.expression) === 'fetch') {
         assert.ok(allowed.has(name), `${name}: direct fetch bypasses common authorization`);
+        if (name === 'reviewTrialDownload.ts') {
+          const [url, options] = node.arguments;
+          assert.equal(node.arguments.length, 2);
+          assert.equal(url.getText(tree), "'/downloads/review-test'");
+          assert.ok(ts.isObjectLiteralExpression(options));
+          const expected = {
+            method: "'POST'", mode: "'same-origin'", credentials: "'omit'", redirect: "'error'",
+            cache: "'no-store'", referrerPolicy: "'origin'", body: 'new URLSearchParams({ password })', signal: 'signal',
+          };
+          assert.equal(options.properties.length, Object.keys(expected).length);
+          assert.deepEqual(Object.fromEntries(options.properties.map(prop => {
+            assert.ok(ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name));
+            return [prop.name.text, prop.initializer.getText(tree)];
+          })), expected);
+        }
         if (name === 'localEngineRelease.ts' || name === 'desktopRelease.ts') {
           const [url, options] = node.arguments;
           if (name === 'localEngineRelease.ts') {

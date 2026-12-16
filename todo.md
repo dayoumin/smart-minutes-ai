@@ -48,15 +48,27 @@
 
 ## 집 PC에서 이어서 · 2026-12-16
 
+설치된 앱만 사용하면 PC의 Python을 따로 설치하거나 바꿀 필요가 없다. 아래 환경 점검은 Windows에서 소스를 실행하거나 빌드·검사할 때 적용한다.
+
+- [ ] **소스 동기화**. 저장소 루트에서 `git status -sb`로 로컬 작업을 먼저 확인한다. 깨끗한 `main`에서 `git pull --ff-only origin main` 후 `git merge-base --is-ancestor c5361d94 HEAD`의 종료 코드가 0인지 확인한다. 개인 설정·가상환경·모델은 Git으로 동기화되지 않는다.
+- [ ] **집 PC의 프로젝트 Python 확인**. PowerShell에서 `.\scripts\run-python.ps1 -B --version`으로 `backend\.venv-desktop`을 검사한다. `backend\.venv`도 있으면 개발 서버가 이쪽을 우선하므로 `.\scripts\Resolve-SecurePython.ps1 .\backend\.venv\Scripts\python.exe`도 확인한다. [현재 기준](scripts/python_security.py)은 **3.12.16 이상인 3.12 정식판**이다. 통과하면 그대로 쓴다. 실패하면 기존 폴더와 설정을 보존하고 해당 환경만 호환되는 3.12로 준비한 뒤 재검사한다. 시스템 Python만 바꿔서는 기존 가상환경이 바뀌지 않는다.
+- [ ] **개발 환경 검증**. `.\scripts\run-python.ps1 -B -m pip check`와 `.\scripts\run-python.ps1 -B -m unittest tests.test_source_python_runtime`을 실행한다. 모델 시험에 사용할 환경에서 [데스크톱 의존성](backend/requirements-desktop.txt)과 `transformers` 로딩도 확인한다. 직접 빌드할 때는 [Rust 버전](docs/release-checklist.md#빌드-pc의-rust-버전)도 확인한다.
+- [ ] **새 버전 화면 확인**. 아래 Chrome 설치·연결 절차를 확인한다. PC 버전 받기에서 지원하지 않는 운영체제는 같은 크기로 Windows 전용 표시와 비활성 버튼을 보여야 한다. 용어집 편집 → 삭제 → 돌아가기와 시험 항목 삭제까지 눌러 크기·스크롤·초점 복귀를 확인한다.
 - [ ] **LMO 심사 지원 시스템 시험용 다운로드 비밀번호 재발급**. 집에서 다음 빌드·배포를 준비할 때 새 비밀번호를 한 번 발급한다. 회의록 앱 빌드만으로 바뀌지 않는다. 시험용 파일 게시 절차에서 영문 대소문자·숫자·`_`·`-` 중 24자를 무작위로 생성하고 원문은 비밀번호 관리자에만 보관한다. 저장소·로그·작업 기록에 남기지 않는다. 승인된 게시 절차에서 검증된 설치 파일과 대응하는 `private/review-test/grant.json`의 `passwordHash`에 SHA-256 해시를 반영한다. 새 비밀번호로 다운로드가 시작되고 틀린 비밀번호는 새 창 없이 기존 팝업에 오류가 표시되면 완료한다.
 - [ ] **Cohere Transcribe 2 실물 검증**. 집 PC에서만 설정의 모델 받기와 실제 분석·이어하기를 확인한다. Nano와 별도 설치되고 기존 기록이 유지되는지 확인한다. 핫스팟 PC에서는 모의 응답만 사용한다.
+  - 받기 → 중지 → 이어받기 → 재시작 후 설치 상태를 확인한다. 두 모델이 있으면 파일 선택 후 Nano가 기본인지, 분석 시작 옆에서 Transcribe 2로 바꿔 실제 분석과 내보내기가 되는지 확인한다. 이어하기는 기록의 원래 모델을 유지해야 한다.
+
+**이전부터 남은 집 PC 검증**은 [회의록 100건 검색·복구·삭제](#home-records), [Nano·참석자 구분](#home-audio), [설치본 재시작·자료 보존](#home-install)에서 진행 상황을 갱신한다. 이전 후보의 버전과 경로는 당시 기록이다. 새 후보는 실제 버전과 커밋을 대조한다.
+
+**별도 개발·배포 과제**. 집 PC 환경 준비와 구분한다. 다음 수동 Windows 후보의 Python·DLL 버전과 자료 보존은 [릴리스 체크리스트](docs/release-checklist.md)에서 확인한다. 회사 PC의 개인 설정과 설치본 확인은 아래 회사 PC 항목에 남아 있다.
+
 - [ ] **원격 모델 목록**. Cloudflare에 호환 모델의 버전·용량·공식 출처·검증값을 게시하고 엔진에서 확인하는 구조는 설계 단계다. 호환 모델은 앱 재설치 없이 추가하고, 목록 조회 실패 시 이미 설치한 모델을 유지하는지 검증한다.
 
 ## 2026-12-16 · 연결 프로그램 설치 팝업 확인
 
 - [ ] **실제 Chrome에서 첫 설치와 연결 권한 안내를 확인한다.** 12월 15일 설치 팝업 개선안을 적용했다. 이 PC에서 엔진을 재설치할 때 시험용 Chromium은 연결 권한을 미리 허용했다.
-  - 변경 전 `.tmp/qa122/installation.html`과 변경 후 `.tmp/popup-new/`를 참고한다. 파일 받기 전·후와 모델 준비 화면에서 창 크기와 버튼 위치, 미서명 안내의 가독성을 비교한다.
-  - 설치 완료 후 ‘분석 준비하기’와 연결 완료 표시가 한 번씩 나타나고, 필수·선택 모델의 동작이 구분되는지 확인한다.
+  - 작성 화면의 ‘이 PC에서 분석’ → ‘연결 프로그램 설치’에서 보안 경고가 항상 보이고 ‘파일 받기’만 제공되는지 확인한다. 설치 창에서 연결 확인이나 모델 준비를 요구하지 않는다.
+  - 설치 후 작성 화면의 ‘연결 확인’을 누른다. Chrome 권한 허용과 거부 후 재시도, 연결 성공 후 안내가 사라지는지 확인한다. 미설치 모델은 작성 화면에서 준비한다. 파일 선택과 입력값이 유지되고 새 창이나 불필요한 스크롤이 생기지 않아야 한다.
 
 ## 회사 PC에서 이어서 할 일 · 2026-12-14
 
@@ -127,6 +139,8 @@
 - [ ] **P3 · 분석 결과 화면의 선택 업데이트 진입점.** 작성 화면과 결과 화면의 노출을 구분하고, 각 화면에서 안내 진입점이 하나인지 확인한다.
 - P2 재현은 `.tmp/writer-recovery-20261208/rereview/update/simulation-report.json`, 수정 후 검사는 `.tmp/writer-recovery-20261208/p2-followup/`에 있다. 실제 설치형 엔진의 새 설치·업데이트·자료 보존 검증은 [릴리스 체크리스트](docs/release-checklist.md)를 따른다.
 
+<a id="home-records"></a>
+
 ## 집에서 이어서 — 회의록 100건 후보 실물 시험 (2026-12-08)
 
 현재 후보는 `345e8350`의 `0.1.18-beta-20261208`이다. 아래 `0.1.17` 빌드 정보는 이전 후보 기록이다. 같은 시험을 새 후보로 진행할 때 설치 파일 크기와 SHA-256은 해당 실행의 산출물과 대조한다. [현재 후보 실행](https://github.com/dayoumin/smart-minutes-ai/actions/runs/48080261179)
@@ -150,6 +164,8 @@
 - [ ] **실제 실행 환경 확인.** 이번 검증은 Vite와 가짜 API 기준이다. 설치형 로컬 엔진·운영 HTTPS·Tauri EXE에서는 보지 않았다. 보고서 탭의 실제 엔진 출력(문단 구분)도 미확인이다.
 - 2~4단계(첫 실행 준비, 분석 대기·실패·완료, 결과 탭·내보내기, 창 크기 양 끝, 10월 점검의 남은 단계)는 시안과 사용자 승인 뒤 진행한다. 2-A는 `design.md` 101줄(2026-10-23 결정)의 막힌 상태 모양을 바꾸므로 별도 승인이 필요하다.
 
+<a id="home-audio"></a>
+
 ## 집에서 이어서 — 전사·참석자 구분 라이브러리 점검 (2026-11-20)
 
 - [ ] **선택형 Cohere Transcribe 2 Nano의 설치 후보 검증 (2026-12-10).** 소스에서 CPU 실행으로 연결했다. 두 모델이 설치된 새 분석은 Nano가 기본이다. 기존 한국어 회의 네 구간의 RTX 5080 전사에서 Nano 5.40초, Whisper large-v3 45.53초였고 글자 오류율은 각각 12.81%, 10.14%였다. 설치형 Windows 엔진의 첫 로딩과 긴 회의 전체 시간, 이름·전문 용어·겹말, 참석자 구분 및 반복 분석 RAM을 [릴리스 체크리스트](docs/release-checklist.md) 기준으로 확인한다. 취소 후 네이티브 전사가 오래 남거나 RAM 회수가 반복적으로 지연되면 별도 전사 프로세스로 실행을 격리하는 방안을 검토한다.
@@ -160,6 +176,8 @@
 - [ ] **pyannote.audio `4.0.4 → 4.1.1` 비교는 증상 재현 시 진행.** 같은 로컬 `Community-1`로 파일 끝에 발화가 있는 짧은 음성의 완료 여부와 마지막 화자 구간을 비교한다. 화자 수 범위를 직접 지정한 환경이라면 짧은 음성에 최소 화자 수를 높게 잡은 사례도 확인한다. Windows에서 TorchCodec이 오디오를 열지 못한 공개 사례가 있다. LMO 회의록은 `soundfile`로 먼저 읽은 파형을 넘기므로 집에서도 앱의 실제 입력 경로로 확인한다. [4.1.0 변경](https://github.com/pyannote/pyannote-audio/releases/tag/4.1.0) · [4.1.1 변경](https://github.com/pyannote/pyannote-audio/releases/tag/4.1.1) · [Windows 사용 사례](https://github.com/alexmonegrop/video-extraction-tool#readme)
 - 2026-11-20 기준 이 PC의 `.venv-desktop` 설치 용량은 CTranslate2 60.97 MiB, pyannote.audio 2.45 MiB, PyTorch 폴더 447.52 MiB다. 포터블의 별도 모델 폴더는 `large-v3` 2.88 GiB, `Community-1` 32.13 MiB다. PyPI 설치 파일(wheel)은 Windows x64·Python 3.12의 CTranslate2 18.84 → 20.41 MB, pyannote.audio 약 0.89 → 0.90 MB다. [CTranslate2 배포 파일](https://pypi.org/project/ctranslate2/4.9.0/#files) · [pyannote.audio 배포 파일](https://pypi.org/pypi/pyannote-audio/4.1.1/json)
 - 완료 조건은 동일 조건의 실행 결과와 채택·유지 판단을 [오디오 성능 기록](docs/audio-performance-improvement-log.md)에 남기는 것이다. 정기 점검은 2개월마다 실제 사용 버전, 공식 변경, Windows 사용자 보고를 확인해 앱에 영향이 있는 항목만 추린다.
+
+<a id="home-install"></a>
 
 ## 집에서 이어서 — 2026-11-19
 

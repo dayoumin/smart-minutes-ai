@@ -9,6 +9,23 @@
 - [2026-05-12 ~ 2026-12-04](todo_history-archive-2026-05-12-to-2026-12-04.md) · 화면 구성, 분석 복구, 모델 경로와 디자인 결정
 - [2026-04-26 ~ 2026-10-20](todo_history-archive-2026-04-26-to-2026-10-20.md) · 초기 개발, 전처리 비교, 저장소와 패키징
 
+## 2026-12-16
+
+- 작성 화면에서 연결 안내를 파일 옆에 합치고 모델 선택을 분석 시작 옆에 배치했다. `MeetingWriter.tsx`에서 Transcribe 2의 받기·준비 확인 키를 통일하고 미설치 시 이어하기 기록을 보호했다. `UpdateProvider.tsx`에서 업데이트 버튼이 사라지면 시작 버튼에 초점을 돌리고, 좁은 폭에서 모델 이름만 남겨 위치를 유지했다. 모의 Vite의 `simulate-local-engine-update`(760·1280px), `simulate-analysis-stop-flow`의 nano-diarization, 이어하기 3경로, Python 18개 검사와 독립 재검토를 마쳤다. 실제 모델 검증은 todo.md에 남겼다.
+
+- LMO 심사 지원 시스템의 시험용 다운로드 폼이 새 탭으로 오류를 열던 동작을 `DesktopInstallDownload.tsx`에서 팝업 내 안내로 변경했다. `simulate-review-trial.mjs`에서 잘못된 비밀번호, 미공개, 잘못된 응답, 연결 실패, 길이 정보 유무에 따른 모의 저장, 취소·닫기와 새 창 미생성을 확인했다. 실제 파일과 운영 서버는 사용하지 않았다.
+
+- [x] **첫 설치와 연결 확인 분리** — `UpdateProvider`의 설치창에는 보안 정보와 파일 받기만 남겼다. 연결·재시도와 음성 인식 모델 준비는 `MeetingWriter`에서 진행한다. `simulate-update-guide`는 360px·860px 창, 보안 안내와 다운로드 후 복귀, 재설치 보호를 확인한다. `simulate-local-engine-update`는 설치 파일 요청과 작성 화면에서 시작하는 연결 요청을 구분한다.
+- [x] **용어집 편집과 삭제 확인** — `TermGlossaryDialog`의 이름·용어 입력칸과 추가 버튼을 정렬하고, 삭제 확인은 같은 크기에서 돌아가기·삭제만 표시한다. 고정 높이는 편집창에만 적용해 주요 용어의 긴 항목도 지울 수 있다. Windows Vite·Chromium에서 `simulate-meeting-detail-flow`로 40자 용어 삭제와 초안 복귀·삭제 확정을 확인했다. `assertNoDialogScroll`로 짧은 단계의 내부 스크롤을 검사한다.
+
+## 2026-12-15
+
+- [x] **전체 요약 실패 뒤 주제별·참석자별 정리 실행** — `getMeetingGenerationAvailability`와 엔진의 생성 요청에서 전체 요약을 선행 조건에서 뺐다. 저장된 대화록으로 두 정리를 각각 실행할 수 있고, 첫 주제 생성은 이미 만든 참석자별 결과를 보존한다. 같은 회의록의 두 정리가 겹치거나 오래된 화면이 기존 결과를 덮으려 할 때는 저장을 보호한다. `test_topic_and_speaker_generation_can_start_without_whole_summary`와 `test:organize-ui`에서 실패·건너뜀·저장 보호를 확인했다. [실제 후보 확인](docs/release-checklist.md#최신-웹설치-엔진-조합-검증--2026-10-26)은 대기 중이다.
+
+- [x] **개발 PC별 설정 이전과 저장 격리** — `load_config`에서 일반 UTF-8과 Windows 저장 도구가 BOM을 붙인 UTF-8을 읽는다. `ConfigStorageTest`에서 집·회사 설정을 각각 저장하고 다시 읽었으며, 반대쪽 개인 파일과 두 공통 파일이 보존됐다. 손상된 JSON은 덮어쓰지 않고 설치본은 기존 설정 파일을 사용한다. [실제 회사 PC의 이전·재시작 확인](todo.md#회사-pc에서-이어서-할-일--2026-12-14)은 대기 중이다.
+- [x] **병합 직후 발견한 요약 시간 제한과 포터블 업데이트 회귀 수정** — `get_analysis_stall_timeout_seconds`가 자동 요약 준비 단계의 대기 시간을 반영한다. 복구와 새 내보내기는 구형 결과의 합성 안내 문구만 제외한다. 일반판 업데이트의 설치 정보 처리를 바꾸면서 체험판 차단까지 빠져 기록 접근이 끊길 수 있었다. 12월 16일 `update_lmo_audio.ps1`에서 배포된 체험판의 실행 파일과 설치 정보 검사를 복원했다. `test_trial_executable_is_rejected_without_valid_manifest`로 설치 정보가 없거나 손상돼도 파일을 변경하지 않는지 확인한다. 일반판 업데이트는 설치 정보가 없거나 손상돼도 `Get-PortablePackageEntries`로 파일 소유권을 보수적으로 판정한다. 모델 준비·취소·복구, 구형 결과, 손상된 설치 정보와 사용자 파일 보존을 격리 검사로 확인했다. [실제 후보 검증과 이전 배포 이력](docs/release-checklist.md#2026-12-15-windows-데스크톱-일반판-복귀).
+- [x] **설치 확인과 실패 안내 정리** — 첫 설치 화면에서 이미 설치한 사용자가 `연결 확인`을 누를 수 있게 안내하고, 필요한 브라우저 권한 설명을 함께 표시한다. 설치 프로그램은 임시 폴더 정리에 실패한 경우 설치 기록을 안내한다. Windows NSIS 3.13의 잠금·교체 복구·진단·패키징 격리 검사 20건이 통과했다. 모의 브라우저에서 설치·연결 12개 시나리오, 공개 주소 역할의 권한 요청·닫기·허용, 설정 재시작과 회의록 복구 5개 시나리오를 확인했다. [설치 후보 검증](docs/release-checklist.md#6-1-배포업데이트전달-스크립트를-바꿀-때-데이터-안전-체크)은 대기 중이다.
+
 ## 2026-12-14
 
 - [x] **같은 분석 파일을 쓰는 회의록의 삭제·복구 규칙 통합과 검사 보강** — `47358a4f`에서 공유 기록 보호를 다뤘다. 수정 전 `152c3728`의 삭제·복구 경로도 유효한 `id`와 `jobId`를 모두 보호했다. 이 사례는 재발 증거가 없어 예방 개선으로 분류했다. `meetingRepository.ts`의 `analysisIdsForRecord`와 `hasAnalysisReference`로 참조 판단을 통일했다. `test:meeting-cleanup-flow`의 기본·복구 시나리오와 `test:meeting-archive-flow`에서 [파일 보호와 삭제 대기열](docs/frontend-simulation-testing.md)을 확인했다.

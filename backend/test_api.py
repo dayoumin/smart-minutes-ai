@@ -2231,6 +2231,10 @@ class AnalyzeApiTest(unittest.TestCase):
                 models = {entry["key"]: entry for entry in status["models"]}
                 self.assertEqual(status["nano_stt_ready"], supported)
                 self.assertEqual(main.NANO_STT_KEY in models, supported)
+                self.assertEqual(status["full_stt_ready"], supported)
+                self.assertEqual(main.FULL_STT_KEY in models, supported)
+                if supported:
+                    self.assertTrue(models[main.FULL_STT_KEY]["downloadable"])
                 self.assertTrue(models["stt_faster_whisper"]["installed"])
                 self.assertTrue(models["stt_faster_whisper"]["downloadable"])
 
@@ -4706,6 +4710,18 @@ class AnalyzeApiTest(unittest.TestCase):
                     self.assertEqual(saved.json()["stt_hotwords"], terms)
                 self.assertEqual(old_chunk.read_bytes(), old_bytes)
 
+    def test_full_cohere_separates_nano_checkpoints(self):
+        full = main.load_config()
+        nano = copy.deepcopy(full)
+        main._prepare_nano_analysis_config(nano)
+        model = main._validate_analysis_stt_model("cohere-transcribe-2.0")
+        main._prepare_nano_analysis_config(full, model)
+        full = normalize_stt_config(full)
+        self.assertEqual(full["stt"]["selected_model"], model)
+        self.assertTrue(full["paths"]["stt_model"].endswith(model))
+        self.assertNotIn(main._analysis_config_fingerprint(nano), main._analysis_compatible_config_fingerprints(full))
+        self.assertEqual(main._validate_downloadable_model_key("stt_cohere_full"), main.FULL_STT_KEY)
+
     def test_nano_job_configuration_cannot_reuse_whisper_checkpoints(self) -> None:
         whisper = normalize_stt_config({})
         nano = copy.deepcopy(whisper)
@@ -4717,6 +4733,24 @@ class AnalyzeApiTest(unittest.TestCase):
         self.assertTrue(nano["paths"]["stt_model"].endswith(main.NANO_STT_MODEL))
         self.assertTrue(main._analysis_compatible_config_fingerprints(whisper).isdisjoint(
             main._analysis_compatible_config_fingerprints(nano)))
+
+    def test_full_cohere_unavailable_before_upload(self) -> None:
+        for supported, detail in (
+            (False, "이 분석 엔진에서 Transcribe 2를 실행할 수 없습니다. Whisper를 선택해 주세요."),
+            (True, "설정의 모델에서 Transcribe 2를 먼저 받아 주세요."),
+        ):
+            with (
+                self.subTest(supported=supported),
+                patch.object(main, "nano_runtime_available", return_value=supported),
+                patch.object(main, "model_exists", return_value=False),
+                patch.object(main, "save_analysis_upload") as save,
+            ):
+                response = self.client.post("/api/analyze", data={
+                    "title": "Transcribe 2", "date": "2026-12-16", "stt_model": "cohere-transcribe-2.0",
+                }, files={"file": ("fixture.wav", _pcm_wav_fixture(), "audio/wav")})
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertEqual(response.json()["detail"], detail)
+                save.assert_not_called()
 
     def test_nano_requested_without_model_rejects_before_upload(self) -> None:
         with (

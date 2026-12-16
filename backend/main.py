@@ -77,7 +77,7 @@ from job_checkpoints import (
     load_json_checkpoint,
 )
 from model_manager import (
-    NANO_STT_KEY, NANO_STT_MODEL, NANO_STT_REVISION,
+    NANO_STT_KEY, NANO_STT_MODEL, COHERE_KEYS, COHERE_REVISIONS, FULL_STT_KEY,
     get_model_status,
     model_exists,
     get_model_spec,
@@ -177,6 +177,7 @@ MODEL_DOWNLOAD_STATUS: dict[str, dict] = {}
 MODEL_DOWNLOAD_EXPECTED_BYTES = {
     "stt_faster_whisper": STT_MODEL_BYTES,
     NANO_STT_KEY: 920_000_000,
+    FULL_STT_KEY: 4_320_000_000,
 }
 MODEL_DOWNLOAD_FREE_SPACE_BUFFER_BYTES = DOWNLOAD_FREE_SPACE_BUFFER_BYTES
 OLLAMA_RUNTIME_DOWNLOAD_KEY = "ollama_runtime"
@@ -378,7 +379,7 @@ def _analysis_prepared_legacy_config(config: dict) -> dict:
 
 
 def _analysis_compatible_config_fingerprints(config: dict) -> set[str]:
-    if config.get("stt", {}).get("selected_model") == NANO_STT_MODEL:
+    if config.get("stt", {}).get("selected_model") in COHERE_KEYS:
         return {_analysis_config_fingerprint(config)}
     prepared_legacy = _analysis_prepared_legacy_config(config)
     previous_auto = copy.deepcopy(config)
@@ -1096,16 +1097,18 @@ async def models_status() -> dict:
         memory_gb = _system_memory_gb()
         for model in status.get("models", []):
             key = model.get("key")
-            if key in {"stt_faster_whisper", NANO_STT_KEY}:
+            if key in {"stt_faster_whisper", *COHERE_REVISIONS}:
                 # The unqualified analysis contract used by older clients defaults to Whisper.
                 model["required"] = key == "stt_faster_whisper"
             elif key == "diarization":
                 model["required"] = diarization_during_analysis and not DESKTOP_ACTION_TOKEN
         required_models = [model for model in status.get("models", []) if model.get("required")]
         status["ready"] = all(model.get("installed") for model in required_models)
-        status["nano_stt_ready"] = NANO_STT_KEY in installed_keys and all(
+        other_models_ready = all(
             model.get("installed") for model in required_models if model.get("key") != "stt_faster_whisper"
         )
+        status["nano_stt_ready"] = NANO_STT_KEY in installed_keys and other_models_ready
+        status["full_stt_ready"] = FULL_STT_KEY in installed_keys and other_models_ready
         status["selected_stt_model"] = "faster-whisper-large-v3"
         status["selected_stt_device"] = selected_device
         status["stt_hotwords_supported"] = True
@@ -1262,7 +1265,7 @@ def _validate_local_summary_model_name(model_name: str) -> str:
     return model_name
 
 
-DOWNLOADABLE_MODEL_KEYS = {"stt_faster_whisper", NANO_STT_KEY}
+DOWNLOADABLE_MODEL_KEYS = {"stt_faster_whisper", *COHERE_REVISIONS}
 STT_EXECUTION = SpeechExecutionGate()
 
 
@@ -1410,8 +1413,8 @@ def _download_huggingface_snapshot(repo_id: str, target_dir: str, model_key: str
     # The HF client can block inside a network read. An owned worker makes Stop prompt.
     command = ([sys.executable, "--download-model"] if getattr(sys, "frozen", False)
                else [sys.executable, "-B", str(Path(__file__).with_name("model_download_worker.py"))])
-    if model_key == NANO_STT_KEY:
-        command += ["--revision", NANO_STT_REVISION]
+    if model_key in COHERE_REVISIONS:
+        command += ["--revision", COHERE_REVISIONS[model_key]]
         for pattern in get_model_spec(model_key).marker_files:
             command += ["--allow", pattern]
     with tempfile.TemporaryDirectory(prefix="lmo-model-download-") as worker_dir, tempfile.TemporaryFile(mode="w+b") as output:
@@ -1531,7 +1534,7 @@ def _run_model_download(model_key: str) -> None:
         if _model_download_cancel_requested(model_key):
             _mark_model_download_cancelled(model_key, target_path)
             return
-        if model_key == NANO_STT_KEY:
+        if model_key in COHERE_REVISIONS:
             _download_huggingface_snapshot(str(spec.repo_id), target_path, model_key)
         else:
             _download_huggingface_snapshot(str(spec.repo_id), target_path)
@@ -1567,8 +1570,8 @@ def _run_model_download(model_key: str) -> None:
 
 def _start_model_download(model_key: str) -> dict:
     model_key = _validate_downloadable_model_key(model_key)
-    if model_key == NANO_STT_KEY:
-        _require_nano_runtime()
+    if model_key in COHERE_REVISIONS:
+        _require_cohere_runtime(model_key)
     spec = get_model_spec(model_key)
     target_path = resolve_model_path(BASE_DIR, spec)
 
@@ -6807,8 +6810,8 @@ async def analyze_meeting(
     term_glossaries_payload = _parse_json_form_field(term_glossaries, [])
     hotwords = _parse_analysis_hotwords(stt_hotwords, from_form=True)
     stt_model = _validate_analysis_stt_model(stt_model)
-    if stt_model == NANO_STT_MODEL and hotwords:
-        raise HTTPException(422, detail="Nano는 음성 인식 용어 힌트를 지원하지 않습니다.")
+    if stt_model in COHERE_KEYS and hotwords:
+        raise HTTPException(422, detail=f"{get_model_spec(COHERE_KEYS[stt_model]).label}는 음성 인식 용어 힌트를 지원하지 않습니다.")
     if mode not in {"mock", "real"}:
         raise HTTPException(status_code=400, detail="mode must be 'mock' or 'real'")
 
@@ -6832,8 +6835,8 @@ async def analyze_meeting(
         upload_started = False
         try:
             config = load_config()
-            if stt_model == NANO_STT_MODEL:
-                _prepare_nano_analysis_config(config, require_installed=True)
+            if stt_model in COHERE_KEYS:
+                _prepare_nano_analysis_config(config, stt_model, require_installed=True)
             elif not model_exists(BASE_DIR, get_model_spec("stt_faster_whisper")):
                 raise HTTPException(409, detail="설정의 모델에서 Whisper를 먼저 받아 주세요.")
             _check_analysis_hotword_ownership(config, analysis_job_id, hotwords_fingerprint)
@@ -7026,23 +7029,23 @@ async def analyze_stt_hotwords_check(payload: dict = Body(...)) -> dict:
 def _validate_analysis_stt_model(value: object) -> str:
     if not isinstance(value, str):
         return "faster-whisper-large-v3"
-    if value not in {"faster-whisper-large-v3", NANO_STT_MODEL}:
+    if value not in {"faster-whisper-large-v3", *COHERE_KEYS}:
         raise HTTPException(422, detail="사용할 수 없는 음성 인식 모델입니다.")
     return value
 
 
-def _require_nano_runtime() -> None:
+def _require_cohere_runtime(key: str) -> None:
     if not nano_runtime_available():
-        raise HTTPException(409, detail="이 분석 엔진에서 Transcribe 2 Nano를 실행할 수 없습니다. Whisper를 선택해 주세요.")
+        raise HTTPException(409, detail=f"이 분석 엔진에서 {get_model_spec(key).label}를 실행할 수 없습니다. Whisper를 선택해 주세요.")
 
 
-def _prepare_nano_analysis_config(config: dict, *, require_installed: bool = False) -> None:
-    spec = get_model_spec(NANO_STT_KEY)
+def _prepare_nano_analysis_config(config: dict, model: str = NANO_STT_MODEL, *, require_installed: bool = False) -> None:
+    spec = get_model_spec(COHERE_KEYS[model])
     if require_installed:
-        _require_nano_runtime()
+        _require_cohere_runtime(spec.key)
         if not model_exists(BASE_DIR, spec):
-            raise HTTPException(409, detail="설정의 모델에서 Transcribe 2 Nano를 먼저 받아 주세요.")
-    config.setdefault("stt", {})["selected_model"] = NANO_STT_MODEL
+            raise HTTPException(409, detail=f"설정의 모델에서 {spec.label}를 먼저 받아 주세요.")
+    config.setdefault("stt", {})["selected_model"] = model
     # The shipped Whisper CUDA runtime does not imply a CUDA-enabled PyTorch build.
     config["stt"]["device"] = "cpu"
     config["paths"]["stt_model"] = resolve_model_path(BASE_DIR, spec)
@@ -7055,9 +7058,10 @@ async def analyze_resume_candidates(payload: dict = Body(...)) -> dict:
         raise HTTPException(status_code=400, detail="source_filename is required")
 
     config = load_config()
-    if _validate_analysis_stt_model(payload.get("stt_model")) == NANO_STT_MODEL:
-        _require_nano_runtime()
-        _prepare_nano_analysis_config(config)
+    stt_model = _validate_analysis_stt_model(payload.get("stt_model"))
+    if stt_model in COHERE_KEYS:
+        _require_cohere_runtime(COHERE_KEYS[stt_model])
+        _prepare_nano_analysis_config(config, stt_model)
     has_hotwords = "stt_hotwords" in payload
     hotwords = _parse_analysis_hotwords(payload.get("stt_hotwords", []))
     candidates = _find_resume_candidates(
@@ -7389,10 +7393,10 @@ async def stream_real_analysis(
         _apply_analysis_request_diarization_mode(config, diarization_during_analysis)
 
         report_progress("음성 인식 모델 확인 중", 6)
-        if stt_model == NANO_STT_MODEL:
-            _prepare_nano_analysis_config(config)
+        if stt_model in COHERE_KEYS:
+            _prepare_nano_analysis_config(config, stt_model)
         config.setdefault("stt", {})["selected_model"] = stt_model
-        stt_spec = get_model_spec(NANO_STT_KEY if stt_model == NANO_STT_MODEL else "stt_faster_whisper")
+        stt_spec = get_model_spec(COHERE_KEYS.get(stt_model, "stt_faster_whisper"))
         if not model_exists(BASE_DIR, stt_spec):
             raise RuntimeError(
                 f"선택한 음성 인식 모델이 없습니다: {stt_spec.label}. "
@@ -7973,7 +7977,7 @@ def process_audio_pipeline(
     _set_stage("stt_preparing")
     _report_progress("Preparing audio chunks...", 25)
     stt_model_path = config["paths"]["stt_model"]
-    use_nano = config["stt"].get("selected_model") == NANO_STT_MODEL
+    use_nano = config["stt"].get("selected_model") in COHERE_KEYS
     if stt_model_path.startswith((".", "..")):
         stt_model_path = resolve_config_path(stt_model_path)
 

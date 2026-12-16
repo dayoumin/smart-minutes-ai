@@ -6,7 +6,7 @@ from typing import Dict, Optional
 
 from config_normalization import (
     DEFAULT_SUMMARY_MODEL,
-    NANO_STT_MODEL,
+    NANO_STT_MODEL, FULL_STT_MODEL,
     get_summary_candidate_models,
     get_summary_model_options,
     get_summary_option_models,
@@ -53,7 +53,12 @@ class ModelSpec:
 NANO_STT_KEY = "stt_cohere_nano"
 NANO_STT_REVISION = "5c711e69110b7a9759876fe2e1ad4d831ab7bdc8"
 
+FULL_STT_KEY = "stt_cohere_full"
+COHERE_KEYS = {NANO_STT_MODEL: NANO_STT_KEY, FULL_STT_MODEL: FULL_STT_KEY}
+COHERE_REVISIONS = {NANO_STT_KEY: NANO_STT_REVISION, FULL_STT_KEY: "e7a14c47621a0b2f905fe22e42f601ac0e218201"}
+
 MODEL_MARKER_MIN_BYTES = {
+    FULL_STT_KEY: {"model.safetensors": 4_294_823_566},
     NANO_STT_KEY: {"model.safetensors": 900_000_000},
     "stt_faster_whisper": {
         "model.bin": 1_000_000_000,
@@ -79,18 +84,18 @@ MODEL_SPECS = [
             "models\\faster-whisper-large-v3 폴더에 넣어 주세요."
         ),
     ),
-    ModelSpec(
-        key=NANO_STT_KEY,
-        label="Transcribe 2 Nano",
-        repo_id=f"CohereLabs/{NANO_STT_MODEL}",
-        local_dir=f"../models/{NANO_STT_MODEL}",
+    *[ModelSpec(
+        key=key,
+        label="Transcribe 2 Nano" if key == NANO_STT_KEY else "Transcribe 2",
+        repo_id=f"CohereLabs/{model}",
+        local_dir=f"../models/{model}",
         marker_files=("model.safetensors", "config.json", "processor_config.json", "generation_config.json",
                       "chat_template.jinja", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json",
                       "alignment_tokenizer/tokenizer.json", "alignment_tokenizer/tokenizer_config.json"),
         required=False,
         license_name="Apache 2.0",
-        license_url=f"https://huggingface.co/CohereLabs/{NANO_STT_MODEL}",
-    ),
+        license_url=f"https://huggingface.co/CohereLabs/{model}",
+    ) for model, key in COHERE_KEYS.items()],
     ModelSpec(
         key="diarization",
         label="참석자 구분 모델",
@@ -154,7 +159,7 @@ def directory_has_model_payload(path: str) -> bool:
 
 def path_has_model_payload(path: str, spec: Optional[ModelSpec] = None) -> bool:
     if os.path.isfile(path):
-        return (spec is None or spec.key != NANO_STT_KEY) and os.path.getsize(path) > 0
+        return (spec is None or spec.key not in COHERE_REVISIONS) and os.path.getsize(path) > 0
     if os.path.isdir(path):
         if spec and spec.marker_files:
             marker_min_bytes = MODEL_MARKER_MIN_BYTES.get(spec.key, {})
@@ -343,7 +348,7 @@ def _summary_model_status(base_dir: str, config: Optional[dict], *, start_ollama
 def get_model_status(base_dir: str, config: Optional[dict] = None, *, start_ollama: bool = True) -> Dict:
     models = []
     for spec in MODEL_SPECS:
-        if spec.key == NANO_STT_KEY and not nano_runtime_available():
+        if spec.key in COHERE_REVISIONS and not nano_runtime_available():
             continue
         if spec.key == "diarization":
             diarization_path = resolve_diarization_model_path(base_dir, config)
@@ -368,7 +373,7 @@ def get_model_status(base_dir: str, config: Optional[dict] = None, *, start_olla
             "install_url": spec.install_url,
             "install_command": spec.install_command,
             "install_options": list(spec.install_options),
-            "downloadable": spec.key in {"stt_faster_whisper", NANO_STT_KEY},
+            "downloadable": spec.key in {"stt_faster_whisper", *COHERE_REVISIONS},
         })
     models.append(_summary_model_status(base_dir, config, start_ollama=start_ollama))
 

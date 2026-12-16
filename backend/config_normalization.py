@@ -7,7 +7,9 @@ from typing import Any
 
 DEFAULT_STT_MODEL = "faster-whisper-large-v3"
 NANO_STT_MODEL = "cohere-transcribe-2.0-nano"
-SUPPORTED_STT_MODELS = {DEFAULT_STT_MODEL, NANO_STT_MODEL}
+FULL_STT_MODEL = "cohere-transcribe-2.0"
+COHERE_MODELS = {NANO_STT_MODEL, FULL_STT_MODEL}
+SUPPORTED_STT_MODELS = {DEFAULT_STT_MODEL, *COHERE_MODELS}
 DEFAULT_STT_MODEL_PATH = "../models/faster-whisper-large-v3"
 DEFAULT_STT_DEVICE = "cpu"
 DEFAULT_LONG_AUDIO_CHUNK_SECONDS = 30
@@ -261,7 +263,7 @@ def normalize_app_config(config: dict) -> dict:
     selected_model = stt.get("selected_model", DEFAULT_STT_MODEL)
 
     legacy_stt_path = stt_model_path.lower()
-    if selected_model != NANO_STT_MODEL and ("cohere" in legacy_stt_path or "qwen" in legacy_stt_path):
+    if selected_model not in COHERE_MODELS and ("cohere" in legacy_stt_path or "qwen" in legacy_stt_path):
         paths["stt_model"] = DEFAULT_STT_MODEL_PATH
         stt["selected_model"] = DEFAULT_STT_MODEL
 
@@ -277,9 +279,9 @@ def normalize_app_config(config: dict) -> dict:
     stt["device"] = device
 
     normalized_stt_path = str(paths.get("stt_model", "")).replace("\\", "/").rstrip("/").lower()
-    if selected_model == NANO_STT_MODEL and not paths.get("stt_model"):
-        paths["stt_model"] = f"../models/{NANO_STT_MODEL}"
-    elif selected_model != NANO_STT_MODEL and (
+    if selected_model in COHERE_MODELS and not normalized_stt_path.endswith("/" + selected_model):
+        paths["stt_model"] = f"../models/{selected_model}"
+    elif selected_model not in COHERE_MODELS and (
         not paths.get("stt_model")
         or any(marker in str(paths.get("stt_model", "")).lower() for marker in ("cohere", "qwen"))
         or normalized_stt_path in {"../models", "./models", "models"}

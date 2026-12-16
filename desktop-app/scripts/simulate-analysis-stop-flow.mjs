@@ -124,7 +124,7 @@ const createFixtureFile = async () => {
   };
 };
 
-const installBaseRoutes = async (page) => {
+const installBaseRoutes = async (page, { diarizationInstalled = false } = {}) => {
   await page.route('**/api/health', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -139,6 +139,7 @@ const installBaseRoutes = async (page) => {
       stt_hotwords_supported: true,
       models: [
         { key: 'stt_faster_whisper', label: '음성 인식 기본 모델', installed: true, required: true },
+        ...(diarizationInstalled ? [{ key: 'diarization', label: 'pyannote', installed: true, required: false }] : []),
       ],
     }),
   }));
@@ -1535,7 +1536,7 @@ const runDiarizationContinuityScenario = async (browser, width, stopAction = nul
     for (const key of Object.keys(a)) for (const axis of ['x', 'y']) assert.ok(Math.abs(a[key][axis] - b[key][axis]) <= 1, `${phase}: ${key} ${axis}`);
   };
   try {
-    await installBaseRoutes(page);
+    await installBaseRoutes(page, { diarizationInstalled: true });
     await page.route('**/api/outputs/*/audio', route => route.fulfill({ status: 200, contentType: 'audio/wav', body: audio }));
     await page.route('**/api/outputs/*/generation-progress/diarization', async route => {
       if (route.request().url().includes(`/outputs/${otherId}/`)) {

@@ -92,6 +92,46 @@ class ConfigStorageTest(unittest.TestCase):
                 self.assertEqual(json.loads(self.default.read_bytes())["privacy"]["auto_save_hwpx_copy"], frozen)
                 self.assertEqual(self.local.read_bytes(), b"{}")
 
+    def test_settings_api_keeps_home_and_office_profiles_separate(self):
+        office = self.root / "office"
+        office.mkdir()
+        defaults = self.default.read_bytes()
+        (office / "config.json").write_bytes(defaults)
+        office_local = office / "config.local.json"
+        # A migrated file may have been saved by Windows PowerShell with a BOM.
+        office_local.write_text(json.dumps({
+            "privacy": {"auto_save_hwpx_copy": True},
+            "summary": {"model": "gemma4:e4b"},
+        }), encoding="utf-8-sig")
+        imported = office_local.read_bytes()
+
+        def select_source(root):
+            return patch.multiple(main, BASE_DIR=str(root), __file__=str(root / "main.py"))
+
+        with select_source(self.root), TestClient(app) as client:
+            response = client.get("/api/settings")
+            self.assertEqual(response.status_code, 200)
+            self.assertFalse(response.json()["privacy"]["auto_save_hwpx_copy"])
+            response = client.patch("/api/settings", json={"summary": {"model": "qwen3.5:4b"}})
+            self.assertEqual(response.status_code, 200, response.text)
+        home_settings = self.local.read_bytes()
+
+        with select_source(office), TestClient(app) as client:
+            settings = client.get("/api/settings").json()
+            self.assertTrue(settings["privacy"]["auto_save_hwpx_copy"])
+            self.assertEqual(settings["summary"]["model"], "gemma4:e4b")
+            self.assertEqual(office_local.read_bytes(), imported)
+            response = client.patch("/api/settings", json={"privacy": {"auto_save_hwpx_copy": False}})
+            self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.local.read_bytes(), home_settings)
+
+        for root, model in ((self.root, "qwen3.5:4b"), (office, "gemma4:e4b")):
+            with select_source(root), TestClient(app) as client:
+                settings = client.get("/api/settings").json()
+                self.assertEqual(settings["summary"]["model"], model)
+                self.assertFalse(settings["privacy"]["auto_save_hwpx_copy"])
+                self.assertEqual((root / "config.json").read_bytes(), defaults)
+
 
 class AnalyzeApiTest(unittest.TestCase):
     def test_summary_catalog_search_returns_results_without_starting_runtime(self) -> None:

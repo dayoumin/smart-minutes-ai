@@ -7696,7 +7696,7 @@ def _config_file(config_path: str, *, writing: bool) -> Path:
 
 def load_config(config_path: str = "config.json") -> dict:
     with CONFIG_LOCK:
-        with _config_file(config_path, writing=False).open(encoding="utf-8") as f:
+        with _config_file(config_path, writing=False).open(encoding="utf-8-sig") as f:
             return normalize_app_config(json.load(f))
 
 

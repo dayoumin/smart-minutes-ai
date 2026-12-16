@@ -13,6 +13,7 @@ export interface SummaryModelOption {
 }
 
 export interface ModelStatus {
+    removable?: boolean;
     key: string;
     label: string;
     repo_id: string | null;

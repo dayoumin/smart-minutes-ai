@@ -989,6 +989,11 @@ const verifyRecoveryCompletion = async browser => {
           assert.equal(await recovery.getByText('연결이 확인되었습니다', { exact: true }).count(), 0, 'remaining readiness problems are not presented as complete recovery');
           await recovery.getByRole('button', { name: '모델 설정 열기', exact: true }).click();
           await dialog.locator('#settings-analysis-models[data-settings-highlighted="true"]').waitFor();
+          if (scenario === 'downloadable') {
+            const download = dialog.getByRole('button', { name: '음성 인식 모델 받기', exact: true });
+            await download.waitFor();
+            assert.ok(await download.isEnabled(), 'recovery exposes the download action without another click');
+          }
           assert.ok(await dialog.locator('#settings-general-panel').isVisible(), 'model recovery opens in general settings');
           await dialog.locator('#settings-general-panel').waitFor();
           await page.waitForFunction(() => document.activeElement?.closest('#settings-analysis-models') !== null);

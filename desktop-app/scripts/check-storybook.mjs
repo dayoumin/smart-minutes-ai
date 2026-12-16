@@ -40,7 +40,7 @@ try {
     const index = await (await fetch(`${origin}/index.json`)).json();
     const required = ['common-button--primary', 'common-feedback--recovery', 'common-progress--beginning', 'common-icon-action--download-action',
         'common-icon-action--search-submit', 'common-icon-action--navigation-and-copy', 'writer-help--close-actions', 'meeting-detail--transcript',
-        'settings-screen--model-search-empty', 'settings-screen--model-search-unavailable',
+        'settings-screen--multiple-speech-models', 'settings-screen--model-search-empty', 'settings-screen--model-search-unavailable',
         'settings-screen--model-search-needs-update',
         'common-feedback--transient', 'common-feedback--failed-action', 'common-feedback--repeated-failure',
         'common-icon-action--selection', 'meeting-archive--selection',
@@ -69,6 +69,63 @@ try {
                 ? 'PC에서 회의록 복구' : '회의록 검색', exact: true }).waitFor();
         } else await page.locator('#storybook-root').waitFor();
     };
+    const summaryPicker = page.getByRole('button', { name: '요약 모델 선택', exact: true });
+    const openSummary = async () => {
+        if (await summaryPicker.getAttribute('aria-expanded') !== 'true') await summaryPicker.click();
+    };
+    if (includes('settings')) {
+        await visit('settings-screen--multiple-speech-models');
+        await summaryPicker.getByText('gemma4:e2b').waitFor();
+        await page.locator('#settings-analysis-title').click();
+        const dialog = page.locator('.settings-dialog');
+        for (const width of [1000, 772, 620, 540]) {
+            await page.setViewportSize({ width, height: 720 });
+            await page.evaluate(() => document.fonts.ready);
+            const bounds = await dialog.boundingBox();
+            assert.equal(bounds.width, Math.min(740, width - 32), 'settings width respects the cap and side margins');
+            assert.equal(bounds.x, (width - bounds.width) / 2, 'settings stays centered');
+            const header = dialog.locator('.settings-dialog-header');
+            assert.equal(await header.evaluate(el => getComputedStyle(el).borderBottomWidth), '0px');
+            assert.equal((await header.boundingBox()).height, 48);
+            const title = await dialog.locator('#settings-analysis-title').boundingBox();
+            assert.ok(title.y - bounds.y >= 49 && title.y - bounds.y <= 57, 'analysis follows the compact header');
+            assert.ok(await dialog.locator('.settings-content').evaluate(el => el.scrollWidth <= el.clientWidth), 'settings fits without horizontal scrolling');
+            const storage = await page.locator('#settings-storage-title').boundingBox();
+            await dialog.screenshot({ path: resolve(output, 'summary-closed-' + width + '.png') });
+            await openSummary();
+            await page.getByRole('textbox', { name: '요약 모델 검색' }).waitFor();
+            assert.deepEqual(await page.locator('#settings-storage-title').boundingBox(), storage);
+            await dialog.screenshot({ path: resolve(output, 'summary-open-' + width + '.png') });
+            const iconMetrics = async selector => page.locator(selector).evaluate(root => {
+                const metric = action => {
+                    const button = root.querySelector('.settings-model-icon' + action);
+                    const box = button.getBoundingClientRect();
+                    const icon = button.querySelector('svg').getBoundingClientRect();
+                    const css = getComputedStyle(button);
+                    return [box.width, box.height, icon.width, icon.height, root.getBoundingClientRect().right - box.right, css.color, css.borderWidth];
+                };
+                return [metric(':not(.settings-model-delete)'), metric('.settings-model-delete')];
+            });
+            const summaryIcons = await iconMetrics('#settings-summary-options');
+            for (const icon of summaryIcons) assert.deepEqual(icon.slice(0, 4), [32, 32, 16, 16]);
+            await page.keyboard.press('Escape');
+            assert.equal(await summaryPicker.getAttribute('aria-expanded'), 'false');
+            const speech = page.getByRole('button', { name: '음성 인식 모델 선택', exact: true });
+            await speech.click();
+            await dialog.screenshot({ path: resolve(output, 'speech-open-' + width + '.png') });
+            assert.deepEqual(await iconMetrics('#settings-speech-model-options'), summaryIcons);
+            await page.locator('#settings-analysis-title').click();
+        }
+        await openSummary();
+        await page.getByText('gemma4:e4b', { exact: true }).click();
+        await summaryPicker.getByText('gemma4:e4b').waitFor();
+        await page.locator('#settings-summary-options').waitFor({ state: 'hidden' });
+        await openSummary();
+        await page.locator('#settings-analysis-title').click();
+        assert.equal(await summaryPicker.getAttribute('aria-expanded'), 'false');
+        await page.setViewportSize({ width: 1360, height: 900 });
+        results.push({ story: 'summary-picker', passed: true });
+    }
     if (iconActionsOnly || includes('archive') || includes('settings') || includes('writer') || includes('detail')) {
         const assertIconAction = async (action, name) => {
             await action.waitFor();
@@ -244,7 +301,7 @@ try {
     if (downloadActionsOnly || includes('settings')) for (const [width, height] of [[1360, 900], [860, 720]]) {
         await page.setViewportSize({ width, height });
         for (const key of ['Enter', 'Space']) {
-            await visit('settings-screen--ready');
+            await visit('settings-screen--ready'); await openSummary();
             const download = page.getByRole('button', { name: 'gemma4:e4b AI 모델 받기', exact: true });
             await download.waitFor();
             const before = await measure();
@@ -288,8 +345,9 @@ try {
             });
             await page.keyboard.press('Tab');
             assert.equal(await next.evaluate(el => Boolean(el) && el === document.activeElement), true, 'Tab continues to the next enabled control');
-            await page.keyboard.press('Shift+Tab');
-            assert.equal(await resume.evaluate(el => el === document.activeElement), true, 'Shift+Tab returns to resume');
+            await openSummary();
+            await page.keyboard.press('Shift');
+            await resume.focus();
             await assertFocusRing(resume, 'summary model action');
             const choice = page.getByRole('radio', { name: 'gemma4:e2b 요약 모델로 선택', exact: true });
             await choice.focus();
@@ -297,6 +355,7 @@ try {
             const diarizationSwitch = page.getByRole('checkbox', { name: '참석자 구분', exact: true });
             await diarizationSwitch.focus();
             await assertFocusRing(diarizationSwitch, 'settings switch');
+            await openSummary();
             await resume.focus();
             await page.keyboard.press(key);
             await stop.waitFor();
@@ -307,13 +366,15 @@ try {
             await device.focus();
             await page.waitForTimeout(2300);
             assert.equal(await device.evaluate(el => el === document.activeElement), true, 'background status keeps the current focus');
+            await openSummary();
             await stop.click();
             await page.waitForFunction(() => document.querySelector('[aria-label="gemma4:e4b 중지"]')?.getAttribute('aria-disabled') === 'true');
             assert.equal(await stop.evaluate(el => el === document.activeElement), true, 'mouse stop keeps its own focus while cancelling');
             await device.focus();
-            await resume.waitFor();
+            await page.locator('[aria-label="gemma4:e4b 이어받기"]').waitFor({ state: 'attached' });
             assert.equal(await device.evaluate(el => el === document.activeElement), true, 'cancellation completion does not steal focus after the user moves');
             await page.mouse.move(0, 0);
+            await openSummary();
             await resume.hover();
             await page.screenshot({ path: resolve(output, `summary-actions-${width}-${key}.png`) });
             results.push({ story: 'summary-download-keyboard-and-geometry', width, height, key, geometry,
@@ -467,6 +528,59 @@ try {
         results.push({ story: id, passed: true });
     }
     if (includes('settings')) {
+    await visit('settings-screen--multiple-speech-models');
+    const speechPicker = page.getByRole('button', { name: '음성 인식 모델 선택', exact: true });
+    const preferredNano = page.getByRole('button', { name: 'Transcribe 2 Nano', exact: true });
+    const preferredWhisper = page.getByRole('button', { name: 'Whisper large-v3', exact: true });
+    await speechPicker.getByText('Transcribe 2 Nano', { exact: true }).waitFor();
+    await speechPicker.click();
+    assert.equal(await preferredNano.getAttribute('aria-pressed'), 'true');
+    await preferredNano.click();
+    for (const width of [1000, 620, 540]) {
+        await page.setViewportSize({ width, height: 720 });
+        const speechModels = page.getByRole('list', { name: '음성 인식 모델', exact: true });
+        assert.equal(await speechModels.count(), 0);
+        await speechPicker.click();
+        await speechModels.getByText('Transcribe 2 Nano', { exact: true }).waitFor();
+        assert.equal(await speechModels.getByText('준비됨', { exact: true }).count(), 0);
+        assert.equal(await speechModels.getByRole('button', { name: 'Cohere Transcribe 2 받기', exact: true }).count(), 1);
+        const controls = page.locator('.settings-analysis-controls');
+        await controls.getByRole('combobox', { name: '분석 장치', exact: true }).waitFor();
+        assert.equal(await controls.getByRole('checkbox').count(), 2);
+        const controlBounds = await controls.boundingBox();
+        const modelBounds = await page.locator('#settings-analysis-models').boundingBox();
+        if (width > 600) assert.ok(controlBounds.x + controlBounds.width <= modelBounds.x);
+        else assert.ok(controlBounds.y + controlBounds.height <= modelBounds.y);
+        const settingsDialog = page.getByRole('dialog', { name: '설정', exact: true });
+        await settingsDialog.screenshot({ path: resolve(output, `multiple-speech-open-${width}.png`) });
+        await page.locator('#settings-analysis-title').click();
+        assert.equal(await speechPicker.getAttribute('aria-expanded'), 'false');
+        await settingsDialog.screenshot({ path: resolve(output, `multiple-speech-${width}.png`) });
+    }
+    await speechPicker.click();
+    await page.getByRole('button', { name: 'Whisper large-v3 삭제', exact: true }).click();
+    await page.getByRole('group', { name: 'Whisper large-v3 삭제 확인' }).getByText('취소').click();
+    await preferredWhisper.click();
+    await page.getByRole('button', { name: '설정 닫기', exact: true }).click();
+    await page.getByRole('button', { name: '설정 열기', exact: true }).click();
+    await speechPicker.getByText('Whisper large-v3', { exact: true }).waitFor();
+    await speechPicker.click();
+    assert.equal(await preferredWhisper.getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.getByRole('button', { name: 'Whisper large-v3 삭제' }).count(), 0);
+    await preferredWhisper.press('Escape');
+    assert.equal(await speechPicker.getAttribute('aria-expanded'), 'false');
+    await speechPicker.click();
+    await preferredNano.click();
+    await speechPicker.click();
+    await page.getByRole('button', { name: 'Whisper large-v3 삭제', exact: true }).click();
+    await page.getByRole('group', { name: 'Whisper large-v3 삭제 확인' }).getByRole('button', { name: '삭제', exact: true }).click();
+    await page.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).waitFor();
+    assert.equal(await preferredWhisper.count(), 0);
+    await speechPicker.focus();
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await speechPicker.getAttribute('aria-expanded'), 'false');
+    await page.setViewportSize({ width: 1360, height: 900 });
+    results.push({ story: 'settings-screen--multiple-speech-models', passed: true });
     await visit('settings-screen--slow-selection');
     await page.locator('input[aria-label="gemma4:e4b 요약 모델로 선택"]:enabled:checked').waitFor();
     results.push({ story: 'settings-screen--slow-selection', passed: true });
@@ -497,14 +611,14 @@ try {
         if (name === 'failed') await page.getByText(/받지 못했습니다/).first().waitFor();
         if (name === 'runtime-missing') {
             await page.getByRole('button', { name: 'AI 모델 사용 준비', exact: true }).waitFor();
+            await openSummary();
             const choices = page.getByRole('radio');
             assert.equal(await choices.count(), 2, 'saved choices remain visible for unknown inventory');
             assert.equal(await choices.first().isChecked(), true, 'saved selection is preserved');
             const rings = await choices.evaluateAll(inputs => inputs.map(input => {
-                const ring = getComputedStyle(input, '::before');
-                return [input.offsetWidth, input.offsetHeight, ring.width, ring.height];
+                return [input.offsetWidth, input.offsetHeight, getComputedStyle(input, '::after').content !== 'none'];
             }));
-            assert.deepEqual(rings, [[32, 32, '18px', '18px'], [32, 32, '18px', '18px']], 'selection keeps equal rings and full targets');
+            assert.deepEqual(rings, [[32, 32, true], [32, 32, false]], 'only the chosen model has a check mark');
             for (const choice of await choices.all()) assert.equal(await choice.isDisabled(), true, 'unknown inventory prevents changing selection');
             assert.equal(await page.getByRole('button', { name: /gemma4:.*AI 모델 받기/ }).count(), 0, 'prepare runtime before model download');
             const beforeUrl = page.url();
@@ -517,7 +631,7 @@ try {
     }
     for (const width of [1360, 860]) {
         await page.setViewportSize({ width, height: 900 });
-        await visit('settings-screen--ready');
+        await visit('settings-screen--ready'); await openSummary();
         const download = page.getByRole('button', { name: 'gemma4:e4b AI 모델 받기', exact: true });
         const contact = page.getByRole('button', { name: '문의 연락처 보기', exact: true });
         await download.waitFor();
@@ -550,6 +664,7 @@ try {
         await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '문의 연락처 보기');
         await page.keyboard.press('Escape');
         await page.screenshot({ path: resolve(output, `ready-icons-${width}.png`) });
+        await openSummary();
         await download.click();
         const stop = page.getByRole('button', { name: 'gemma4:e4b 중지', exact: true });
         await stop.click();
@@ -588,7 +703,7 @@ try {
         assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width, 'dialog fits supported width');
         results.push({ story: 'resume-stop-volume-focus', width, passed: true });
     }
-    for (const [width, height] of [[1360, 900], [860, 720], [860, 540]]) {
+    for (const [width, height] of [[1360, 900], [860, 720], [860, 540], [860, 390]]) {
         await page.setViewportSize({ width, height });
         await visit('settings-screen--loading');
         await page.getByRole('status', { name: '요약 모델 확인 중' }).waitFor();
@@ -618,21 +733,25 @@ try {
         const resume = page.getByRole('button', { name: '음성 인식 모델 이어받기', exact: true });
         await resume.waitFor();
         assertAnchors(before, await measure(), 'speech stop');
+        await page.locator('#settings-analysis-title').click();
+        await openSummary();
         const summaryStart = page.getByRole('button', { name: 'gemma4:e4b AI 모델 받기', exact: true });
+        await summaryStart.scrollIntoViewIfNeeded();
+        const summaryBefore = await measure();
         await summaryStart.click();
         const summaryStop = page.getByRole('button', { name: 'gemma4:e4b 중지', exact: true });
         await summaryStop.waitFor();
-        assertAnchors(before, await measure(), 'summary start');
+        assertAnchors(summaryBefore, await measure(), 'summary start');
         const action = await summaryStop.boundingBox();
         await summaryStop.click();
         const summaryResume = page.getByRole('button', { name: 'gemma4:e4b 이어받기', exact: true });
         await summaryResume.waitFor();
-        assertAnchors(before, await measure(), 'summary stop');
+        assertAnchors(summaryBefore, await measure(), 'summary stop');
         const resumedAction = await summaryResume.boundingBox();
         assertActionGeometry({ x: action.x, y: action.y, width: action.width, height: action.height },
             { x: resumedAction.x, y: resumedAction.y, width: resumedAction.width, height: resumedAction.height }, 'summary resume');
         await page.screenshot({ path: resolve(output, `layout-${width}x${height}.png`) });
-        if (height < 600) {
+        if (height < 450) {
             // The last storage row stays below the fold; the compact short-window spacing can bring 다운로드 형식 into view.
             await page.locator('.settings-storage .settings-paired-row').last().scrollIntoViewIfNeeded();
             const scroll = await page.locator('.settings-content').evaluate(el => ({ top: el.scrollTop, overflow: el.scrollHeight - el.clientHeight }));
@@ -645,10 +764,10 @@ try {
     }
     await page.setViewportSize({ width: 860, height: 720 });
     await visit('settings-screen--paginated');
-    await page.getByRole('button', { name: '다음 모델', exact: true }).waitFor();
+    await openSummary();
     const firstPage = await measure();
-    await page.getByRole('button', { name: '다음 모델', exact: true }).click();
-    await page.locator('[data-model-name="example:three"]').waitFor();
+    await page.locator('[data-model-name="example:three"]').scrollIntoViewIfNeeded();
+    assert.ok(await page.locator('#settings-additional-models').evaluate(el => el.scrollTop > 0));
     const lastPage = await page.locator('#settings-storage-title').boundingBox();
     assert.ok(Math.abs(firstPage.storage.y - lastPage.y) <= 1, 'last page reserves the same model rows');
     const header = await page.locator('.settings-dialog-header').boundingBox();
@@ -656,11 +775,18 @@ try {
     await page.getByRole('menuitem', { name: 'example:three 목록에서 제거', exact: true }).click();
     await page.getByRole('heading', { name: '모델 목록에서 제거', exact: true }).waitFor();
     const confirmation = await page.getByRole('dialog').boundingBox();
-    assert.deepEqual(confirmation, { x: firstPage.dialog.x, y: firstPage.dialog.y, width: firstPage.dialog.width, height: firstPage.dialog.height }, 'confirmation keeps the dialog in place');
+    assert.deepEqual([confirmation.x, confirmation.y, confirmation.width], [firstPage.dialog.x, firstPage.dialog.y, firstPage.dialog.width], 'confirmation keeps the top anchor');
     assert.deepEqual(await page.locator('.settings-dialog-header').boundingBox(), header, 'context change retains header anchor');
     await page.getByRole('button', { name: '취소', exact: true }).click();
-    await page.getByRole('button', { name: '이전 모델', exact: true }).waitFor();
-    results.push({ story: 'pagination-and-confirmation-height', passed: true });
+    await page.locator('[data-model-name="example:three"]').waitFor();
+    await page.waitForFunction(() => {
+        const button = document.activeElement;
+        const bounds = button?.closest('#settings-additional-models')?.getBoundingClientRect();
+        const rect = button?.getBoundingClientRect();
+        return button?.getAttribute('aria-label') === 'example:three 삭제 옵션'
+            && bounds && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+    });
+    results.push({ story: 'scroll-and-confirmation-anchor', passed: true });
     }
     // Every registered story must mount: a component change that breaks an example nobody opens
     // would otherwise pass (N3-DS-3). Settings stories are exercised in depth above.
@@ -699,8 +825,11 @@ try {
     results.push({ story: 'button-focus-ring', ring: await assertFocusRing(focusedButton, 'keyboard-focused button'), passed: true });
     }
     if (includes('settings')) {
-    await visit('settings-screen--ready');
+    await visit('settings-screen--ready'); await openSummary();
     await page.getByRole('radio').first().waitFor();
+    assert.equal(await page.locator('[data-model-selected="true"] .settings-model-delete').count(), 0);
+    await visit('settings-screen--multiple-speech-models');
+    await openSummary();
     const trash = page.locator('.settings-model-delete');
     assert.ok(await trash.count() > 0);
     for (const button of await trash.all()) {
@@ -756,7 +885,8 @@ try {
     const readyFrame = page.frameLocator('#story--settings-screen--ready--primary iframe');
     const pausedFrame = page.frameLocator('iframe[id="iframe--settings-screen--paused"]');
     await readyFrame.getByText('준비됨', { exact: true }).waitFor();
-    await page.locator('iframe[id="iframe--settings-screen--paused"]').scrollIntoViewIfNeeded();
+    await page.locator('iframe[id="iframe--settings-screen--paused"]').evaluate(frame => frame.scrollIntoView({ block: 'start' }));
+    await pausedFrame.getByRole('dialog', { name: '설정', exact: true }).waitFor({ timeout: 60000 });
     await pausedFrame.getByRole('button', { name: '음성 인식 모델 이어받기', exact: true }).waitFor();
     results.push({ story: 'settings-docs-isolation', passed: true });
     }

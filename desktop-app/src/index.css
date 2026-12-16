@@ -489,7 +489,7 @@
     --settings-field-width: 16rem;
     --settings-height: 700px;
     height: var(--settings-height);
-    max-width: calc(48rem + 3rem + 2px);
+    max-width: 740px;
     max-height: min(760px, calc(100vh - var(--settings-top-inset) - 16px));
     max-height: min(760px, calc(100dvh - var(--settings-top-inset) - 16px));
     border-radius: var(--radius-dialog);
@@ -497,21 +497,14 @@
   }
 
   .settings-content {
-    @apply min-h-0 overflow-y-auto px-6 py-5;
+    @apply min-h-0 overflow-y-auto px-6 pt-1 pb-5;
     flex: 1;
     background-color: var(--bg-page);
     scrollbar-gutter: stable;
   }
 
-  /* Keep the top anchor and scroll cap. A short catalog needs neither a
-     second row nor paging, but extra speech models may still need the room. */
-  .settings-dialog:has(.settings-summary-model-list[data-model-capacity="2"]) {
-    height: auto;
-    min-height: min(calc(var(--settings-height) - 100px), calc(100dvh - var(--settings-top-inset) - 16px));
-    max-height: min(var(--settings-height), calc(100dvh - var(--settings-top-inset) - 16px));
-  }
-  .settings-dialog:has(.settings-summary-model-list[data-model-capacity="2"]) .settings-content { flex-basis: auto; }
-
+  .settings-dialog:has(.settings-model-column) { height: auto; }
+  .settings-dialog:has(.settings-model-column) .settings-content { flex-basis: auto; }
   .settings-page {
     @apply mx-auto flex w-full max-w-3xl flex-col gap-3;
   }
@@ -620,9 +613,20 @@
   .settings-group-heading { display: flex; align-items: center; gap: 6px; }
   .settings-storage .settings-group-heading { margin-bottom: 3px; }
   .settings-checking { @apply ml-1 inline-flex items-center gap-1 text-xs text-muted-foreground; }
-  .settings-summary-model-list { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--settings-column-gap); margin-inline: calc(-1 * var(--settings-content-inset)); min-height: var(--settings-model-row-height); align-content: start; }
-  .settings-summary-model-list[data-model-capacity="4"] { min-height: calc(2 * var(--settings-model-row-height)); }
-  .settings-summary-model-list > .settings-model-row { min-width: 0; min-height: var(--settings-model-row-height); padding: 8px var(--settings-content-inset); border: 0; }
+  .settings-model-column { min-width: 0; }
+  .settings-model-column .settings-analysis-model-cell { padding-bottom: 4px; }
+  .settings-summary-picker { position: relative; padding: 0 var(--settings-content-inset) 12px; }
+  .settings-summary-picker .settings-analysis-model-status {
+    max-width: none;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .settings-summary-picker .settings-row-title { flex-shrink: 0; }
+  .settings-summary-connection p { line-height: 16px; }
+  .settings-summary-picker .settings-model-footer:empty { display: none; }
+  .settings-summary-model-list { grid-template-columns: minmax(0, 1fr); }
+  .settings-summary-model-list > .settings-model-row { min-width: 0; padding: 3px 0; border: 0; }
+  .settings-summary-model-list .settings-model-row:hover { background: var(--brand-primary-soft); }
   .settings-model-controls { display: flex; gap: 8px; height: 32px; align-items: center; }
   .settings-model-label { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
   .settings-summary-model-list .settings-model-controls { max-width: var(--settings-field-width); }
@@ -649,16 +653,20 @@
   .settings-model-icon:focus-visible, .settings-model-choice input:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 2px; }
   .settings-model-choice { display: inline-flex; flex-shrink: 0; }
   .settings-model-label:has(+ .settings-model-actions input:enabled) label { cursor: pointer; }
-  .settings-model-choice input { appearance: none; margin: 0; border-radius: 50%; color: var(--text-muted); }
+  .settings-model-choice input { appearance: none; margin: 0; color: var(--text-muted); }
   .settings-model-choice input:disabled { cursor: not-allowed; color: var(--text-subtle); }
   .settings-model-choice input:checked, .settings-model-choice input:enabled:hover { color: var(--brand-primary); }
-  .settings-model-choice input::before, .settings-model-choice input:checked::after {
+  .settings-model-choice input:checked::after {
     content: "";
-    grid-area: 1 / 1;
-    border-radius: 50%;
+    width: 7px;
+    height: 13px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: translateY(-2px) rotate(45deg);
   }
-  .settings-model-choice input::before { width: 18px; height: 18px; border: 1px solid currentColor; }
-  .settings-model-choice input:checked::after { width: 10px; height: 10px; background: currentColor; }
+  .settings-summary-panel .settings-model-controls { position: relative; padding-left: 32px; }
+  .settings-summary-panel .settings-model-choice { position: absolute; left: 0; }
+  .settings-summary-panel [data-model-selected="true"] .settings-model-name { color: var(--brand-primary); font-weight: 600; }
   .settings-model-progress { height: 18px; margin-top: 2px; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); }
   .settings-model-progress > :first-child:not(span) { flex: 0 0 24%; }
   .settings-model-progress span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -666,13 +674,16 @@
   .settings-model-search .input-field { min-width: 0; flex: 1; height: 36px; }
   #settings-additional-models { margin-top: 8px; }
   .settings-summary-panel {
-    padding: var(--summary-padding) var(--settings-content-inset);
-    padding-bottom: calc(var(--summary-padding) - 4px);
-    --summary-padding: 16px;
-    --settings-model-row-height: 68px;
+    @apply absolute z-20 rounded-lg border border-border bg-background p-2 shadow-lg;
+    width: calc(100% - 2 * var(--settings-content-inset));
+    max-width: var(--settings-field-width);
+    margin-top: 4px;
   }
-  /* Share the heading's surrounding gaps with its action without moving the list. */
-  .settings-summary-heading { min-height: 32px; margin-block: -8px -4px; }
+  .settings-summary-panel #settings-additional-models { max-height: min(124px, 32dvh); overflow-y: auto; }
+  .settings-summary-panel .settings-model-progress:empty { display: none; }
+  .settings-summary-panel .settings-model-row:first-child { padding-top: 3px; }
+  .settings-summary-panel .settings-model-actions { gap: 2px; }
+  .settings-summary-panel .settings-model-name { flex: 1; line-height: 32px; }
   .settings-summary-connection { display: flex; align-items: center; margin-left: auto; gap: 8px; min-width: 0; }
   .settings-model-footer { display: flex; align-items: center; gap: 12px; }
   .settings-model-footer:empty { display: none; }
@@ -683,21 +694,45 @@
   .settings-model-delete-menu .menu-item { min-height: 36px; font-size: 12px; gap: 8px; }
   .settings-catalog-list { display: flex; flex-direction: column; gap: 8px; }
   .settings-catalog-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; }
-  .settings-dialog-header { min-height: 56px; flex-shrink: 0; }
+  .settings-dialog-header { min-height: 48px; flex-shrink: 0; }
+  .settings-analysis-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--settings-column-gap); align-items: start; }
+  .settings-analysis-controls { min-width: 0; }
+  .settings-analysis-controls .settings-row { align-items: center; border-bottom: 0; }
   .settings-analysis-list .settings-row, .settings-storage .settings-paired-row .settings-row { width: 100%; max-width: calc(var(--settings-field-width) + 2 * var(--settings-content-inset)); min-height: 56px; gap: 12px; padding: 12px var(--settings-content-inset); }
   .settings-analysis-list .select-field, .settings-storage .select-field { height: 32px; padding-block: 4px; }
   .settings-analysis-list .settings-row-select, .settings-storage .settings-row-select { width: 148px; }
   .settings-analysis-model-cell { min-height: 56px; justify-content: flex-start; border-bottom: 0; padding: 12px var(--settings-content-inset); }
-  .settings-analysis-list .settings-paired-row { align-items: start; }
   .settings-analysis-downloads { margin-top: 6px; }
   .settings-analysis-downloads:empty { display: none; }
   .settings-analysis-progress { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text-muted); flex-shrink: 0; }
   .settings-analysis-progress > .progress-track { width: 40px; }
   .settings-analysis-model-status, .settings-analysis-model-detail { display: flex; align-items: center; gap: 12px; max-width: var(--settings-field-width); }
   .settings-analysis-model-status { min-height: 32px; }
+  .settings-analysis-model-detail { min-height: 32px; }
+  .settings-analysis-model-name { padding-block: 3px; }
+  .settings-speech-model-picker, .settings-speech-model-options { width: 100%; max-width: var(--settings-field-width); }
+  .settings-speech-model-picker { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-inline: 10px; background-image: none; text-align: left; }
+  .settings-speech-model-picker svg { flex: none; }
+  .settings-list.settings-analysis-list { overflow: visible; }
+  .settings-analysis-model-cell { position: relative; }
+  .settings-speech-model-options {
+    @apply absolute z-30 rounded-lg border border-border bg-background p-1 shadow-lg;
+    top: 80px;
+    width: calc(100% - 2 * var(--settings-content-inset));
+    min-width: 0;
+    max-height: min(48vh, 320px);
+    overflow-y: auto;
+  }
+  .settings-speech-model-options .settings-analysis-downloads { margin: 0; }
+  .settings-speech-model-options li { @apply rounded-md px-1; }
+  .settings-speech-model-options li:hover { background: var(--brand-primary-soft); }
+  .settings-speech-model-options .settings-analysis-model-name { flex: 1; }
+  .settings-speech-model-options .settings-analysis-model-name:not(:has(button)) { padding-left: 32px; }
+  .settings-speech-model-option { display: flex; align-items: center; gap: 8px; padding-left: 8px; width: 100%; min-height: 32px; font-size: 14px; text-align: left; }
+  .settings-speech-model-option svg { flex: none; }
+  .settings-speech-model-option[aria-pressed=true] { color: var(--brand-primary); font-weight: 600; }
   .settings-analysis-model-status > .settings-row-title, .settings-analysis-model-detail > :first-child { min-width: 0; margin-right: auto; overflow-wrap: anywhere; }
   .settings-analysis-readiness { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
-  .settings-analysis-list .settings-paired-row > .settings-row + .settings-row,
   .settings-storage .settings-paired-row > .settings-row + .settings-row { border-left: 0; }
 
   .settings-model-row:first-child {
@@ -705,7 +740,6 @@
     border-top: 0;
   }
 
-  .settings-summary-model-list > .settings-model-row:first-child { padding-top: 8px; }
 
   .settings-model-note {
     @apply flex items-center gap-2 py-2 text-sm text-muted-foreground;
@@ -943,11 +977,12 @@
 
   @media (max-width: 600px) {
     .settings-dialog { --settings-field-width: 100%; --settings-content-inset: 14px; }
+    .settings-analysis-list { grid-template-columns: minmax(0, 1fr); }
+    .settings-analysis-model-cell { @apply border-t border-border/70; }
     .settings-paired-row > .settings-row { align-items: center; }
     .settings-summary-model-list { grid-template-columns: minmax(0, 1fr); }
     .settings-save-state:empty { display: none; }
     /* Only paged lists need four slots when the last page is short. */
-    #settings-additional-models:has(.settings-model-pagination) .settings-summary-model-list { min-height: calc(4 * var(--settings-model-row-height)); }
     .settings-summary-model-list > .settings-model-row:nth-child(even) { border-left: 0; }
     .settings-paired-row {
       @apply grid-cols-1;
@@ -958,12 +993,11 @@
     }
   }
 
-  /* Short windows (860×720) need about 25px more for a full four-model page; trim the vertical gaps only. */
+  /* Keep the compact top spacing at all window heights. */
   @media (max-height: 760px) {
     .settings-dialog { --settings-height: 668px; }
-    .settings-content { padding-block: 16px; }
+    .settings-content { padding-bottom: 16px; }
     #settings-general-panel, .meeting-cleanup { gap: 12px; }
-    .settings-summary-panel { --summary-padding: 12px; }
   }
 
 

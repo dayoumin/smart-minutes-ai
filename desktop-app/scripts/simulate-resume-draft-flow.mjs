@@ -2691,6 +2691,7 @@ const runCohereDraftCompatibilityRecovery = async (browser, fixtureUpload, full 
     let compatibleSettings = false;
     await context.addInitScript(drafts => {
       window.localStorage.setItem('analysisResumeDrafts', JSON.stringify(drafts));
+      window.localStorage.setItem('smart-minutes-default-speech-model', 'faster-whisper-large-v3');
     }, [finished, compatible, incompatible]);
     await context.route('**/*', (route) => {
       const url = new URL(route.request().url());
@@ -2746,6 +2747,7 @@ const runCohereDraftCompatibilityRecovery = async (browser, fixtureUpload, full 
     await page.setInputFiles('#meeting-file-input', fixtureUpload.path);
     await resumeButton.waitFor({ state: 'visible' });
     assert.equal(await resumeButton.isEnabled(), true);
+    await page.getByRole('group', { name: full ? 'Cohere Transcribe 2' : 'Transcribe 2 Nano', exact: true }).waitFor();
     console.log(`ok - only the ${model} draft with compatible engine settings becomes resumable again`);
   } finally {
     await context.close();

@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom';
 import { AlertCircle, CheckCircle2, CircleHelp, FileAudio, FolderOpen, Loader2, Pause, RefreshCw, Settings, ShieldCheck, Square, Trash2, UploadCloud, X } from 'lucide-react';
 import { ReplaceMeetingFileButton } from './ReplaceMeetingFileButton';
 import { WriterSpeechModelPicker } from './WriterSpeechModelPicker';
+import { getDefaultSpeechModel, useSpeechModelPreference } from './writerSpeechChoices';
 import {
     ANALYSIS_RESUME_DRAFTS_UPDATED_EVENT,
     AnalysisResumeDraft,
@@ -643,6 +644,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     };
     const [modelsPayload, setModelsPayload] = useState<ModelsPayload | null>(null);
     const [sttModelChoice, setSttModelChoice] = useState<AnalysisResumeDraft['sttModel']>();
+    const preferredSpeechModel = useSpeechModelPreference();
     const [completionNotice, setCompletionNotice] = useState<CompletionNotice | null>(null);
     const [analysisViewMeeting, setAnalysisViewMeeting] = useState<MeetingRecord | null>(null);
     const [audioExtractFile, setAudioExtractFile] = useState<File | null>(null);
@@ -1117,10 +1119,12 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const nanoInstalled = Boolean(nanoModelStatus?.installed);
     const fullStatus = modelsPayload?.models.find(model => model.key === 'stt_cohere_full');
     const fullInstalled = Boolean(fullStatus?.installed);
-    const preferNano = nanoInstalled || (!whisperInstalled && !fullInstalled && nanoModelStatus?.downloadable);
     const selectedSttModel = selectedResumeDraft
         ? selectedResumeDraft.sttModel ?? 'faster-whisper-large-v3'
-        : sttModelChoice ?? (preferNano ? 'cohere-transcribe-2.0-nano' : fullInstalled ? 'cohere-transcribe-2.0' : 'faster-whisper-large-v3');
+        : sttModelChoice ?? getDefaultSpeechModel({
+            nanoInstalled, whisperInstalled, fullInstalled, nanoDownloadable: nanoModelStatus?.downloadable,
+            preferred: preferredSpeechModel,
+        });
     const isFull = selectedSttModel === 'cohere-transcribe-2.0';
     const selectedSpeechModelInstalled = isFull ? fullInstalled : selectedSttModel === 'cohere-transcribe-2.0-nano' ? nanoInstalled : whisperInstalled;
     const canStartWithSelectedModel = ANALYSIS_MODE !== 'real' || selectedSpeechModelInstalled;

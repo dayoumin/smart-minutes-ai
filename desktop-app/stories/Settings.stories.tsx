@@ -37,20 +37,34 @@ export const Ready: Story = {
         await expect(await canvas.findByRole('checkbox', { name: '음량 자동 보정' })).toBeChecked();
         await waitFor(() => expect(canvas.getByRole('checkbox', { name: '음량 자동 보정' })).toBeEnabled());
         await expect(canvas.queryByText('음량을 보정하지 않고 분석합니다.')).not.toBeInTheDocument();
-        await expect(await canvas.findByRole('radio', { name: 'gemma4:e2b 요약 모델로 선택' })).toBeChecked();
-        await expect(canvas.getByRole('button', { name: 'gemma4:e2b 삭제 옵션' })).toBeDisabled();
+        await expect(await canvas.findByRole('button', { name: '요약 모델 선택' })).toHaveTextContent('gemma4:e2b');
     },
 };
+
+export const MultipleSpeechModels: Story = {
+    name: '음성 인식 모델 · 한 목록에서 선택과 받기',
+    parameters: { settingsScenario: 'multiple-speech' },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        const picker = await canvas.findByRole('button', { name: '음성 인식 모델 선택' });
+        await expect(picker).toHaveTextContent('Transcribe 2 Nano');
+        await expect(picker).toHaveAttribute('aria-expanded', 'false');
+        await expect(canvas.queryByRole('button', { name: /^모델 관리$/ })).not.toBeInTheDocument();
+    },
+};
+
 export const SlowSelection: Story = {
     name: '모델 선택 저장 중 닫기와 다시 열기',
     parameters: { settingsScenario: 'slow-selection' },
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
+        await userEvent.click(await canvas.findByRole('button', { name: '요약 모델 선택' }));
         const choice = () => canvas.getByRole('radio', { name: 'gemma4:e4b 요약 모델로 선택' });
         await waitFor(() => expect(choice()).toBeEnabled());
         await userEvent.click(choice());
         await userEvent.click(canvas.getByRole('button', { name: '설정 닫기' }));
         await userEvent.click(canvas.getByRole('button', { name: '설정 열기' }));
+        await userEvent.click(await canvas.findByRole('button', { name: '요약 모델 선택' }));
         await waitFor(() => {
             expect(choice()).toBeEnabled();
             expect(choice()).toBeChecked();
@@ -61,6 +75,7 @@ const showModelSearch = (query: string, message: string): NonNullable<Story['pla
     const canvas = within(canvasElement);
     const normalization = await canvas.findByRole('checkbox', { name: '음량 자동 보정' });
     await waitFor(() => expect(normalization).toBeEnabled());
+    await userEvent.click(await canvas.findByRole('button', { name: '요약 모델 선택' }));
     const input = await canvas.findByRole('textbox', { name: '요약 모델 검색' });
     await fireEvent.change(input, { target: { value: query } });
     await expect(input).toHaveValue(query);
@@ -136,11 +151,12 @@ export const Loading: Story = {
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
         await expect(await canvas.findByRole('status', { name: '요약 모델 확인 중' })).toBeVisible();
+        await userEvent.click(canvas.getByRole('button', { name: '요약 모델 선택' }));
         await expect(canvas.getByText('gemma4:e2b')).toBeVisible();
         await expect(canvas.getByRole('radio', { name: 'gemma4:e2b 요약 모델로 선택' })).toBeDisabled();
     },
 };
-export const Paginated: Story = { name: '모델 여러 개 · 페이지 전환', parameters: { settingsScenario: 'many-models' } };
+export const Paginated: Story = { name: '모델 여러 개 · 목록 스크롤', parameters: { settingsScenario: 'many-models' } };
 export const NormalizationOff: Story = {
     name: '음량 보정 끄기 · 인접 안내',
     play: async ({ canvasElement }) => {

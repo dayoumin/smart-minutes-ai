@@ -1141,7 +1141,7 @@ const verifyModelSetup = async page => {
   assert.equal(await summaryModelHint.count(), 0);
   await page.getByRole('button', { name: '전체 요약 정리', exact: true }).click();
   await page.locator('#settings-summary-models:focus').waitFor({ timeout: 10000 });
-  // Since 4578583 (10-27) Settings is one page: the 요약 모델 group lists the offered models as radio choices.
+  // The recovery shortcut opens the summary picker directly.
   const summaryModels = page.getByRole('dialog', { name: '설정' }).locator('#settings-summary-models');
   await summaryModels.getByRole('heading', { name: '요약 모델', exact: true }).waitFor({ timeout: 10000 });
   await summaryModels.getByRole('textbox', { name: '요약 모델 검색', exact: true }).waitFor({ timeout: 10000 });
@@ -1172,11 +1172,13 @@ const verifyModelSetup = async page => {
   await page.getByRole('button', { name: '설정 닫기' }).click();
   await modelHint.waitFor({ state: 'hidden', timeout: 12000 });
   await page.getByRole('complementary').getByRole('button', { name: '설정' }).click();
-  // Single-page Settings (was a 모델 tab note before 4578583): the configured model stays chosen and, once the
-  // status reports an installed model, the other offered model gets its own 받기 action.
-  const readySummaryModels = page.getByRole('dialog', { name: '설정' }).locator('#settings-summary-models');
-  await page.waitForFunction(() => document.querySelector('#settings-summary-models input[aria-label="gemma4:e2b 요약 모델로 선택"]')?.checked === true, undefined, { timeout: 12000 });
-  await readySummaryModels.getByRole('button', { name: 'gemma4:e4b AI 모델 받기', exact: true }).waitFor({ timeout: 12000 });
+  // Ordinary Settings starts collapsed and retains the configured model.
+  const trigger = summaryModels.getByRole('button', { name: '요약 모델 선택', exact: true });
+  await trigger.getByText('gemma4:e2b', { exact: true }).waitFor({ timeout: 12000 });
+  assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+  await trigger.click();
+  await summaryModels.getByRole('radio', { name: 'gemma4:e2b 요약 모델로 선택', checked: true }).waitFor({ timeout: 12000 });
+  await summaryModels.getByRole('button', { name: 'gemma4:e4b AI 모델 받기', exact: true }).waitFor({ timeout: 12000 });
   await page.getByRole('button', { name: '설정 닫기' }).click();
   await selectOrganizeView(page, 'summary');
   console.log('ok - organize opens summary model settings and retains existing results');

@@ -795,19 +795,20 @@ const expectDisabled = async (locator, expected, message) => {
   assert.equal(!(await locator.isEnabled()), expected, message);
 };
 
+const openSummaryPicker = async panel => {
+  const trigger = panel.locator('[aria-controls="settings-summary-options"]');
+  if (await trigger.getAttribute('aria-expanded') === 'true') return;
+  const speech = panel.page().locator('.settings-speech-model-picker[aria-controls="settings-speech-model-options"]');
+  if (await speech.count() && await speech.getAttribute('aria-expanded') === 'true') await speech.click();
+  await trigger.click();
+};
+
 const revealModel = async (summaryPanel, model) => {
-  await summaryPanel.locator('.settings-summary-model-list[aria-busy="false"]').waitFor({ state: 'visible', timeout: 10000 });
+  await openSummaryPicker(summaryPanel);
+  await summaryPanel.locator('.settings-summary-model-list[aria-busy="false"]').waitFor({ timeout: 10000 });
   const row = summaryPanel.locator('[data-model-name="' + model + '"]');
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    if (await row.count()) return row;
-    const next = summaryPanel.getByRole('button', { name: '다음 모델', exact: true });
-    const previous = summaryPanel.getByRole('button', { name: '이전 모델', exact: true });
-    if (await next.count() && await next.isEnabled()) await next.click();
-    else if (await previous.count() && await previous.isEnabled()) {
-      while (await previous.isEnabled()) await previous.click();
-    } else break;
-  }
-  throw new Error('Model is not present in paginated settings list: ' + model);
+  await row.scrollIntoViewIfNeeded();
+  return row;
 };
 
 const waitForHeldRequest = async (promise, message) => {
@@ -887,6 +888,7 @@ const run = async () => {
     const searchInput = () => settingsDialog.getByRole('textbox', { name: '요약 모델 검색', exact: true });
     const searchResults = () => settingsDialog.getByRole('region', { name: '요약 모델 검색 결과', exact: true });
     const search = async query => {
+      if (!await searchResults().isVisible()) await openSummaryPicker(summaryPanel);
       await searchInput().fill(query);
       const submit = settingsDialog.getByRole('button', { name: '검색', exact: true });
       assert.equal((await submit.innerText()).trim(), '', 'model search uses a named icon button');
@@ -917,20 +919,12 @@ const run = async () => {
       return { rows: rows.map(row => {
         const rect = row.getBoundingClientRect();
         return { model: row.dataset.modelName, x: rect.x, y: rect.y, width: rect.width, height: rect.height };
-      }), page: panel.querySelector('.settings-model-pagination')?.textContent.replace(/\s/g, '') || '1/1' };
+      }), scrollTop: panel.querySelector('#settings-additional-models').scrollTop };
     });
     const allModelNames = async () => {
+      await openSummaryPicker(summaryPanel);
       await summaryPanel.locator('.settings-summary-model-list[aria-busy="false"]').waitFor();
-      const previous = summaryPanel.getByRole('button', { name: '이전 모델', exact: true });
-      const next = summaryPanel.getByRole('button', { name: '다음 모델', exact: true });
-      while (await previous.count() && await previous.isEnabled()) await previous.click();
-      const names = [];
-      for (let pageNumber = 0; pageNumber < 20; pageNumber += 1) {
-        names.push(...await summaryPanel.locator('.settings-summary-model-list [data-model-name]').evaluateAll(rows => rows.map(row => row.dataset.modelName)));
-        if (!await next.count() || !await next.isEnabled()) return names;
-        await next.click();
-      }
-      assert.fail('Model pagination did not finish while inspecting the full order');
+      return summaryPanel.locator('[data-model-name]').evaluateAll(rows => rows.map(row => row.dataset.modelName));
     };
     const checkPlainModelLabels = async container => {
       assert.equal(await container.getByRole('img', { name: / 모델 정보 도움말$/ }).count(), 0, 'model lists do not expose optional description tooltip icons');
@@ -981,8 +975,7 @@ const run = async () => {
       }
       await viewInList.click();
       await summaryPanel.waitFor();
-      // The UI itself returns to the new row. Clicking pagination here could
-      // race that automatic page change and conceal a navigation regression.
+      // Do not scroll here. Returning from search must reveal the new row.
       const row = summaryPanel.locator('[data-model-name="' + model + '"]');
       try {
         await waitForSaved(page, async () => await row.count() > 0
@@ -997,6 +990,7 @@ const run = async () => {
     if (process.env.SETTINGS_MODEL_SCENARIO === 'icon-actions') {
       await page.setViewportSize({ width: 860, height: 720 });
       await settingsButton.click();
+      await openSummaryPicker(summaryPanel);
       const submit = settingsDialog.getByRole('button', { name: '검색', exact: true });
       await submit.waitFor();
       assert.equal(await submit.isDisabled(), true);
@@ -1085,11 +1079,14 @@ const run = async () => {
         };
         await page.route('**/api/settings', holdModelChoice);
         try {
+          await openSummaryPicker(summaryPanel);
           await selection('gemma4:e4b').click();
           await waitForSaved(page, () => pending, 'summary selection reaches the engine');
           await page.keyboard.press('Escape');
+          await page.keyboard.press('Escape');
           await settingsDialog.waitFor({ state: 'hidden' });
           await settingsButton.click();
+          await openSummaryPicker(summaryPanel);
           await settingsDialog.waitFor();
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
           assert.ok(await selection('gemma4:e2b').isDisabled(), 'reopening cannot edit the previous model during a pending write');
@@ -1104,6 +1101,8 @@ const run = async () => {
       }
       assert.equal(state.settingsPatches.filter(patch => patch.summary).length, 1);
       console.log('ok - reopened settings wait for the summary selection to succeed or fail');
+      await summaryPanel.locator('[aria-controls="settings-summary-options"]').click();
+      await summaryPanel.locator('#settings-summary-options').waitFor({ state: 'hidden' });
       const autoSave = modelsPanel.getByRole('checkbox', { name: '회의록 HWPX 자동 저장', exact: true });
       const diarization = modelsPanel.getByRole('checkbox', { name: '참석자 구분', exact: true });
       const retry = settingsDialog.getByRole('button', { name: '다시 저장', exact: true });
@@ -1356,30 +1355,26 @@ const run = async () => {
       for (const width of [1360, 860]) {
         await page.setViewportSize({ width, height: 900 });
         const device = await page.locator('#settings-analysis-device .settings-row-title').boundingBox();
-        const speech = await page.locator('.settings-analysis-model-status .settings-row-title').boundingBox();
+        const speech = await speechModelCell.locator('#settings-analysis-models-title').boundingBox();
         assert.ok(Math.abs((device.y + device.height / 2) - (speech.y + speech.height / 2)) <= 1, 'device and speech titles align while progress is visible');
         const stop = await modelsPanel.getByRole('button', { name: '음성 인식 모델 중지', exact: true }).boundingBox();
-        assert.ok(Math.abs((stop.y + stop.height / 2) - (speech.y + speech.height / 2)) <= 1, 'Stop is on the speech model title line');
+        const trigger = await speechModelCell.locator('.settings-speech-model-picker').boundingBox();
+        assert.ok(stop.y >= trigger.y + trigger.height, 'Stop appears below the model picker');
         const progress = await speechModelCell.getByRole('progressbar').boundingBox();
-        assert.ok(Math.abs(progress.y + progress.height / 2 - stop.y - stop.height / 2) <= 1, 'speech progress and Stop share the title line');
-        assert.ok((await speechModelCell.boundingBox()).height <= 56, 'speech progress uses one setting row');
+        assert.ok(Math.abs(progress.y + progress.height / 2 - stop.y - stop.height / 2) <= 1, 'speech progress and Stop share the model row');
+        assert.ok((await speechModelCell.boundingBox()).height <= 88, 'dropdown does not expand the settings grid');
         const panel = await modelsPanel.locator('.settings-analysis-list').boundingBox();
         const deviceSelect = await page.locator('#settings-analysis-device select').boundingBox();
         const rightEdge = box => box.x + box.width;
         const format = await modelsPanel.getByRole('combobox', { name: '다운로드 형식' }).boundingBox();
         const autoSave = await modelsPanel.getByRole('checkbox', { name: '회의록 HWPX 자동 저장' }).boundingBox();
-        const firstActions = await summaryPanel.locator('.settings-model-actions').first().boundingBox();
-        for (const control of [await volume.boundingBox(), format, firstActions]) {
+        const firstActions = await summaryPanel.locator('[aria-controls="settings-summary-options"]').boundingBox();
+        for (const control of [await volume.boundingBox(), format]) {
           assert.ok(Math.abs(rightEdge(deviceSelect) - rightEdge(control)) <= 1, 'first-column controls share a trailing edge');
         }
-        assert.ok(Math.abs(rightEdge(stop) - rightEdge(autoSave)) <= 1, 'second-column actions share a trailing edge');
+        assert.ok(Math.abs(rightEdge(trigger) - rightEdge(autoSave)) <= 1 && Math.abs(rightEdge(trigger) - rightEdge(firstActions)) <= 1, 'second-column actions share a trailing edge');
         assert.ok(deviceSelect.y - panel.y >= 12, 'analysis control has breathing room above it');
         assert.ok(device.x - panel.x >= 20, 'analysis content is inset from the border');
-        const summaryBox = await summaryPanel.locator('.settings-summary-panel').boundingBox();
-        const searchBox = await searchInput().boundingBox();
-        assert.ok(searchBox.y - summaryBox.y >= 16 && searchBox.x - summaryBox.x >= 20, 'summary search is comfortably inset');
-        const dividers = await summaryPanel.locator('.settings-summary-model-list > .settings-model-row').evaluateAll(rows => rows.map(row => ({ top: getComputedStyle(row).borderTopWidth, bottom: getComputedStyle(row).borderBottomWidth })));
-        assert.ok(dividers.every(border => border.top === '0px' && border.bottom === '0px'), 'summary models use spacing instead of row dividers');
         await captureSettings('settings-analysis-aligned-' + width);
       }
       await page.setViewportSize({ width: 640, height: 720 });
@@ -1387,7 +1382,7 @@ const run = async () => {
       const narrowStop = await modelsPanel.getByRole('button', { name: '음성 인식 모델 중지', exact: true }).boundingBox();
       assert.ok(Math.abs(narrowProgress.y + narrowProgress.height / 2 - narrowStop.y - narrowStop.height / 2) <= 1, 'narrow settings keep download progress and Stop together');
       const deviceAt640 = await page.locator('#settings-analysis-device select').boundingBox();
-      assert.ok(Math.abs(deviceAt640.y - narrowStop.y) <= 1, '640px keeps the device and speech model on the same row');
+      assert.ok(Math.abs(deviceAt640.y - (await speechModelCell.locator('.settings-analysis-model-status').boundingBox()).y) <= 1, '640px keeps the device and speech model on the same row');
       await captureSettings('settings-download-640');
       await page.setViewportSize({ width: 390, height: 720 });
       const phonePanel = await modelsPanel.locator('.settings-analysis-list').boundingBox();
@@ -1471,11 +1466,16 @@ const run = async () => {
       await sleep(800);
       assert.equal(state.settingsPatches.length, patchesBeforeGuard);
       assert.deepEqual(state.settingsState.preprocessing, disabledAdvanced, 'advanced settings are not overwritten');
+      const picker = speechModelCell.locator('.settings-speech-model-picker');
+      if (await picker.getAttribute('aria-expanded') === 'false') await picker.click();
       await modelsPanel.getByRole('button', { name: '음성 인식 모델 중지', exact: true }).click();
       state.setSttInstalled(true);
       await refreshModelsOnFocus(page, state);
-      await speechReady().waitFor();
+      await picker.getByText('Whisper large-v3', { exact: true }).waitFor();
+      await speechModelCell.getByRole('button', { name: 'Whisper large-v3', pressed: true, exact: true }).waitFor();
       assert.equal(await speechModelCell.getByRole('progressbar').count(), 0, 'ready models do not show a stale paused download');
+      if (await picker.getAttribute('aria-expanded') === 'true') await picker.click();
+      await speechReady().waitFor();
       await page.setViewportSize({ width: 860, height: 720 });
       await captureSettings('settings-ready-860');
       console.log('ok - focused alignment, normalization on/off, stable guidance and save/close/reopen (mocked APIs)');
@@ -1515,6 +1515,7 @@ const run = async () => {
         await page.keyboard.press('Enter');
         assert.equal(await startModel.getAttribute('aria-disabled'), 'true', 'pending start stays focused and blocks repeats');
         assert.equal(await startModel.evaluate(button => button === document.activeElement), true);
+        await page.keyboard.press('Escape');
         await page.keyboard.press('Escape');
         await settingsDialog.waitFor({ state: 'hidden' });
         await settingsButton.click();
@@ -1574,6 +1575,7 @@ const run = async () => {
     console.log('stage: opening pending settings');
     await settingsButton.click();
     await settingsDialog.waitFor();
+    await openSummaryPicker(summaryPanel);
     console.log('stage: pending settings visible');
     await speechChecking().waitFor();
     const checkingPositions = new Map();
@@ -1606,7 +1608,8 @@ const run = async () => {
     // Compare the same model list, before changing the fixture and reopening Settings.
     for (const [width, height] of [[917, 627], [860, 720], [1360, 900]]) {
       await page.setViewportSize({ width, height });
-      assert.ok(Math.abs(await storageTop() - checkingPositions.get(width).storage) <= 1, width + 'px: storage stays in place after model lookup');
+      const delta = await storageTop() - checkingPositions.get(width).storage;
+      assert.ok(Math.abs(delta) <= 1, width + 'px: storage moved ' + delta + 'px after model lookup');
     }
     assert.equal(await selection('gemma4:e2b').isChecked(), true, 'configured choice remains visible while inventory is unknown');
     assert.equal(await selection('gemma4:e2b').isDisabled(), true, 'unknown inventory cannot change selection');
@@ -1619,12 +1622,14 @@ const run = async () => {
     state.settingsState.summary.user_models = [];
     state.ollamaConnection = { ...originalConnection, status: 'managed_stopped', server_ready: false };
     state.setSttInstalled(true);
+    if (await summaryPanel.locator('#settings-summary-options').isVisible()) await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await settingsDialog.waitFor({ state: 'hidden' });
     let releaseTwoModels;
     state.modelStatusGate = new Promise(resolve => { releaseTwoModels = resolve; });
     await settingsButton.click();
     await summaryPanel.getByRole('status', { name: '요약 모델 확인 중' }).waitFor();
+    await openSummaryPicker(summaryPanel);
     await page.waitForFunction(() => document.querySelectorAll('.settings-summary-model-list [data-model-name]').length === 2);
     const stoppedPositions = new Map();
     for (const [width, height] of [[917, 627], [860, 720], [1360, 900]]) {
@@ -1649,7 +1654,7 @@ const run = async () => {
           rowHeight: firstRow?.height,
           overflowY: content.scrollHeight - content.clientHeight,
           rowCount: rows.length, firstModel: rows[0]?.dataset.modelName,
-          recoveryInHeading: section.querySelector('.settings-summary-heading').contains(button)
+          recoveryInHeading: section.querySelector('.settings-analysis-model-status').contains(button)
             && button.getBoundingClientRect().bottom <= panel.getBoundingClientRect().top,
           footerHeight: footer.getBoundingClientRect().height,
           storageBottom: document.querySelector('[aria-labelledby="settings-storage-title"]').getBoundingClientRect().bottom,
@@ -1657,9 +1662,8 @@ const run = async () => {
       });
       assert.equal(metrics.rowCount, 2, 'real inventory is not padded with mock model names');
       assert.equal(metrics.firstModel, 'gemma4:e2b', 'the first registered option keeps its place despite unknown inventory');
-      // Two models share one row; a reserved blank second row would double the list height.
-      assert.ok(metrics.listHeight <= metrics.rowHeight + 1, width + 'px: two models do not reserve a blank second row, got list ' + metrics.listHeight + ' for row ' + metrics.rowHeight);
-      assert.ok(metrics.panelHeight <= 146, width + 'px: summary panel fits one row, got ' + metrics.panelHeight);
+      assert.ok(metrics.listHeight >= metrics.rowHeight * 2 - 1 && metrics.listHeight <= metrics.rowHeight * 2 + 1, 'two models occupy two rows');
+      assert.ok(metrics.panelHeight <= 160, 'search and two compact rows');
       // docs/design.md: normal 1360×900/860×720 windows fit without scrolling; lower windows (917×627) may scroll the body.
       if (height >= 720) {
         assert.ok(metrics.overflowY <= 2, width + 'px: unknown inventory does not push storage out, got ' + metrics.overflowY);
@@ -1677,7 +1681,7 @@ const run = async () => {
       const afterStart = await settingsDialog.boundingBox();
       assert.ok(Math.abs(afterStart.height - beforeStart.dialog.height) <= 1, width + 'px: showing the start action keeps dialog height');
       assert.ok(afterStart.height <= 601, width + 'px: no unused second row below the storage controls');
-      assert.ok(await storageTop() < checkingPositions.get(width).storage, width + 'px: fewer registered models leave more room for storage');
+      assert.ok(Math.abs(await storageTop() - checkingPositions.get(width).storage) <= 1, 'model count does not move storage');
       assert.ok(Math.abs(readyStatusAtWidth.statusRight - checkingPositions.get(width).statusRight) <= 1, width + 'px: ready and checking use the same right edge');
       const selectAlignment = await modelsPanel.evaluate(panel => {
         const device = panel.querySelector('#settings-analysis-device select')?.getBoundingClientRect();
@@ -1739,7 +1743,8 @@ const run = async () => {
     let releaseSettings;
     state.settingsGate = new Promise(resolve => { releaseSettings = resolve; });
     await settingsButton.click();
-    await summaryPanel.getByText('gemma4:e2b', { exact: true }).waitFor();
+    await openSummaryPicker(summaryPanel);
+    await summaryPanel.locator('.settings-summary-model-list').getByText('gemma4:e2b', { exact: true }).waitFor();
     assert.equal(await summaryPanel.locator('input:checked').count(), 0, 'no selection is guessed before settings arrive');
     assert.ok(await selection('gemma4:e2b').isDisabled());
     state.settingsGate = null;
@@ -1760,7 +1765,8 @@ const run = async () => {
     await settingsDialog.waitFor({ state: 'hidden' });
     state.settingsGate = new Promise(resolve => { releaseSettings = resolve; });
     await settingsButton.click();
-    await summaryPanel.getByText('user-ready:1b', { exact: true }).waitFor();
+    await openSummaryPicker(summaryPanel);
+    await summaryPanel.locator('.settings-summary-model-list').getByText('user-ready:1b', { exact: true }).waitFor();
     assert.ok(await selection('user-ready:1b').isDisabled(), 'previously seen names are read-only until refreshed');
     await search('user-ready:1b');
     await searchResults().getByText('목록 확인 중', { exact: true }).waitFor();
@@ -1788,14 +1794,13 @@ const run = async () => {
           overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
           overflowY: content.scrollHeight - content.clientHeight,
           modelCount: rows.length,
-          paired: rows.length > 1 && Math.abs(rows[0].top - rows[1].top) <= 1 && rows[0].right <= rows[1].left + 1,
+          stacked: rows.length > 1 && rows[0].bottom <= rows[1].top + 1,
         };
       });
       assert.ok(metrics.analysis < metrics.summary && metrics.summary < metrics.storage, width + 'px: settings retain analysis/model/storage order');
       assert.equal(metrics.overflowX, 0, width + 'px: no horizontal overflow');
       assert.ok(metrics.overflowY <= 2, width + 'px: prepared settings fit without scrolling, got ' + metrics.overflowY);
-      assert.equal(metrics.modelCount, 4, width + 'px: model page is bounded at4 rows');
-      assert.equal(metrics.paired, true, width + 'px: models form balanced two-column rows');
+      assert.ok(metrics.modelCount > 4 && metrics.stacked, 'models share a single scrollable column');
       assert.equal(await settingsDialog.getByRole('tab').count(), 0, 'settings no longer manages records');
       assert.equal(await searchInput().count(), 1, 'only one model search appears');
       assert.equal(await summaryPanel.locator('select').count(), 0);
@@ -1812,7 +1817,7 @@ const run = async () => {
     }
     await page.setViewportSize({ width: 1360, height: 900 });
     await revealModel(summaryPanel, 'user-running:1b');
-    assert.equal(await summaryPanel.locator('[data-model-name="gemma4:e2b"]').count(), 0, 'the second page does not grow the model grid');
+    assert.ok(await summaryPanel.locator('#settings-additional-models').evaluate(el => el.scrollTop > 0));
     await revealModel(summaryPanel, 'gemma4:e2b');
     const currentRow = summaryPanel.locator('[data-model-name="gemma4:e2b"]');
     assert.equal(await currentRow.getByRole('radio').isChecked(), true);
@@ -1826,10 +1831,10 @@ const run = async () => {
         clearDot: getComputedStyle(list.querySelector('input[type="radio"]:not(:checked)'), '::after').content };
     });
     assert.equal(selectedAppearance.selectedBackground, selectedAppearance.otherBackground, 'selection is not repeated as a colored row background');
-    assert.equal(selectedAppearance.selectedDot, '10px', 'selected radio has a visible inner dot');
+    assert.equal(selectedAppearance.selectedDot, '7px', 'selected radio has a visible check');
     assert.equal(selectedAppearance.clearDot, 'none', 'unselected radio has no dot');
     const activeDelete = currentRow.getByRole('button', { name: 'gemma4:e2b 삭제 옵션', exact: true });
-    assert.equal(await activeDelete.isDisabled(), true, 'current model cannot be deleted through its trash action');
+    assert.equal(await activeDelete.count(), 0, 'current model cannot be deleted through its trash action');
 
     assert.equal(await modelsPanel.getByRole('checkbox', { name: '음성 정리', exact: true }).count(), 0, 'the retired audio-cleanup switch is absent');
     assert.equal(await modelsPanel.getByRole('checkbox', { name: '음량 자동 보정', exact: true }).isChecked(), false, 'the volume switch reflects the existing disabled setting');
@@ -1909,6 +1914,8 @@ const run = async () => {
     const beforeFirstPageChoice = await visibleModelLayout();
     await selection('gemma4:e4b').click();
     await waitForSaved(page, () => state.settingsState.summary.model === 'gemma4:e4b', 'choosing a ready model saves immediately');
+    await summaryPanel.locator('#settings-summary-options').waitFor({ state: 'hidden' });
+    await openSummaryPicker(summaryPanel);
     await waitForSaved(page, async () => await selection('gemma4:e4b').isChecked() && await selection('gemma4:e4b').isEnabled(), 'ready model choice is reflected after save');
     assert.deepEqual(await visibleModelLayout(), beforeFirstPageChoice, 'choosing e4b preserves the first-page row order, coordinates and page');
 
@@ -1919,16 +1926,19 @@ const run = async () => {
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
     const modelSave = holdNextSettingsResponse(state, 'PATCH', 'gemma4:e2b');
     await diarizationToggle.check();
+    await openSummaryPicker(summaryPanel);
     const beforeFirstPageChoiceBack = await visibleModelLayout();
     await selection('gemma4:e2b').click();
     await waitForHeldRequest(modelSave.arrived, 'summary model PATCH did not arrive');
     await settingsDialog.locator('.settings-save-state').getByText('저장 중', { exact: true }).waitFor();
+    await summaryPanel.locator('[aria-controls="settings-summary-options"]').click();
     await autoSaveToggle.check();
     modelSave.release();
     await page.clock.resume();
     await waitForSaved(page, () => state.settingsState.diarization.generate_during_analysis && state.settingsState.privacy.auto_save_hwpx_copy, 'concurrent analysis/storage edits must save');
     assert.equal(await diarizationToggle.isChecked(), true, 'delayed model save preserves newer analysis edit');
     assert.equal(await autoSaveToggle.isChecked(), true, 'delayed model save preserves newer storage edit');
+    await openSummaryPicker(summaryPanel);
     assert.equal(await selection('gemma4:e2b').isChecked(), true, 'following general save preserves model choice');
     await settingsDialog.locator('.settings-save-state').getByText('저장 중', { exact: true }).waitFor({ state: 'hidden' });
     assert.deepEqual(await visibleModelLayout(), beforeFirstPageChoiceBack, 'choosing e2b again preserves the first-page order, coordinates and page during concurrent saves');
@@ -1959,15 +1969,15 @@ const run = async () => {
     await refreshModelsOnFocus(page, state);
     for (const [model, keyboard] of [['page-ready-2:1b', true], ['page-ready-1:1b', false]]) {
       await revealModel(summaryPanel, model);
-      assert.equal(await summaryPanel.getByRole('button', { name: '이전 모델', exact: true }).isEnabled(), true, 'choice starts on a later model page');
+      assert.ok(await summaryPanel.locator('#settings-additional-models').evaluate(el => el.scrollTop > 0));
       const beforeLaterPageChoice = await visibleModelLayout();
       if (keyboard) await selection(model).press('Space');
       else await selection(model).click();
       await waitForSaved(page, () => state.settingsState.summary.model === model, 'later-page selection reaches the engine');
-      await waitForSaved(page, async () => await selection(model).isVisible()
-        && await selection(model).isChecked() && await selection(model).isEnabled()
-        && await selection(model).evaluate(element => element === document.activeElement),
-      'later-page selection keeps the selected check visible and focused without manual pagination');
+      await summaryPanel.locator('#settings-summary-options').waitFor({ state: 'hidden' });
+      assert.equal(await summaryPanel.locator('#settings-summary-value').innerText(), model);
+      await revealModel(summaryPanel, model);
+      assert.ok(await selection(model).isChecked());
       assert.deepEqual(await visibleModelLayout(), beforeLaterPageChoice, 'later-page selection preserves row order, coordinates and page for keyboard and mouse');
     }
 
@@ -1976,14 +1986,15 @@ const run = async () => {
     const selectionDuringNavigation = holdNextSettingsResponse(state, 'PATCH', 'page-ready-0:1b');
     await selection('page-ready-0:1b').click();
     await waitForHeldRequest(selectionDuringNavigation.arrived, 'held selection before explicit pagination did not arrive');
-    await summaryPanel.getByRole('button', { name: '이전 모델', exact: true }).click();
+    await searchInput().focus();
+    await summaryPanel.locator('#settings-additional-models').evaluate(el => { el.scrollTop = 0; });
     const afterExplicitNavigation = await visibleModelLayout();
     selectionDuringNavigation.release();
     await settingsDialog.locator('.settings-save-state').getByText('저장 중', { exact: true }).waitFor({ state: 'hidden' });
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(state.settingsState.summary.model, 'page-ready-0:1b', 'the held selection is saved even after navigating away');
     assert.deepEqual(await visibleModelLayout(), afterExplicitNavigation, 'a delayed save preserves the page, row order and coordinates chosen by the user meanwhile');
-    assert.equal(await selection('page-ready-0:1b').count(), 0, 'the delayed response does not force the selected model page back into view');
+    assert.ok(await searchInput().evaluate(el => el === document.activeElement));
 
     await revealModel(summaryPanel, 'user-running:1b');
     const beforePull = await getLayoutMetrics(modelsPanel);
@@ -2062,6 +2073,8 @@ const run = async () => {
     assert.equal(state.pullRequests.at(-1), 'new-search:1b');
     assert.equal(state.settingsState.summary.model, selectedBeforeNewDownload, 'downloading a newly added model does not select it');
     await selection('new-search:1b').click();
+    await summaryPanel.locator('#settings-summary-options').waitFor({ state: 'hidden' });
+    await openSummaryPicker(summaryPanel);
     await waitForSaved(page, () => selection('new-search:1b').isChecked(), 'the downloaded model is selected only by the explicit choice action');
     await addModel('broken-model:1b');
     await revealModel(summaryPanel, 'new-search:1b');
@@ -2147,7 +2160,7 @@ const run = async () => {
     await page.clock.resume();
     await revealModel(summaryPanel, 'gemma4:e2b');
     await selection('gemma4:e2b').click();
-    await waitForSaved(page, () => selection('gemma4:e2b').isChecked(), 'new model selection finishes while the post-delete response is held');
+    await summaryPanel.locator('#settings-summary-value').getByText('gemma4:e2b', { exact: true }).waitFor();
     await addModel('added-during-delete:1b');
     deleteSettings.release();
     await waitForSaved(page, () => !state.settingsState.diarization.generate_during_analysis && !state.settingsState.privacy.auto_save_hwpx_copy, 'edits during post-delete settings refresh must save');
@@ -2232,7 +2245,7 @@ const run = async () => {
     await revealModel(summaryPanel, selectedBeforeRuntimeUpdate);
     assert.equal(await selection(selectedBeforeRuntimeUpdate).isDisabled(), true, 'runtime updating locks the current selection control');
     assert.equal(await selection('gemma4:e4b').isDisabled(), true, 'runtime updating blocks choosing another installed model');
-    assert.equal(await summaryPanel.getByRole('button', { name: 'gemma4:e4b 삭제 옵션', exact: true }).isDisabled(), true, 'runtime updating blocks file deletion');
+    assert.equal(await summaryPanel.locator('[aria-label="gemma4:e4b 삭제 옵션"]:enabled').count(), 0, 'runtime updating blocks file deletion');
     await revealModel(summaryPanel, runtimeModel);
     assert.equal(await download(runtimeModel).isDisabled(), true, 'runtime updating blocks a new model download');
     await stopRuntimeUpdate.click();
@@ -2288,7 +2301,7 @@ const run = async () => {
     assert.equal(await selection(runtimeModel).isChecked(), false, 'model download completion does not choose it');
     assert.equal(state.settingsState.summary.model, selectedBeforeRuntimeUpdate);
     await summaryPanel.locator('.settings-model-label').getByText(runtimeModel, { exact: true }).click();
-    await waitForSaved(page, () => state.settingsState.summary.model === runtimeModel && selection(runtimeModel).isChecked(), 'the updated model is chosen only by the explicit selection action');
+    await waitForSaved(page, () => state.settingsState.summary.model === runtimeModel && summaryPanel.locator('#settings-summary-value').evaluate(el => el.textContent).then(value => value === runtimeModel), 'the updated model is chosen only by the explicit selection action');
     await captureSettings('settings-runtime-update-model-selected-860');
     state.runtimeStatusOverride = undefined;
     await page.setViewportSize({ width: 1360, height: 900 });
@@ -2352,6 +2365,7 @@ const run = async () => {
     const savedModelBeforeClose = state.settingsState.summary.model;
     const modelOrderBeforeReopen = await allModelNames();
     await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
     await settingsDialog.waitFor({ state: 'hidden' });
     assert.equal(await settingsButton.evaluate(element => document.activeElement === element), true);
     await settingsButton.click();
@@ -2365,6 +2379,7 @@ const run = async () => {
     assert.equal(await modelsPanel.getByRole('checkbox', { name: '음량 자동 보정', exact: true }).isChecked(), false, 'reopening preserves the existing disabled setting');
     assert.deepEqual(state.settingsState.preprocessing, originalPreprocessing, 'all button and recovery flows leave internal preprocessing unchanged');
     assert.ok(state.settingsPatches.every(patch => !Object.hasOwn(patch, 'preprocessing')), 'later saves and recovery actions also omit hidden preprocessing');
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await settingsDialog.waitFor({ state: 'hidden' });
     console.log('ok - settings search/add/download/select/delete model flow simulation');

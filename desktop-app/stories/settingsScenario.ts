@@ -1,4 +1,4 @@
-export type SettingsScenario = 'ready' | 'missing' | 'downloading' | 'paused' | 'failed' | 'runtime-missing' | 'loading' | 'many-models' | 'nano' | 'stale-inventory' | 'slow-selection';
+export type SettingsScenario = 'ready' | 'missing' | 'downloading' | 'paused' | 'failed' | 'runtime-missing' | 'loading' | 'many-models' | 'nano' | 'multiple-speech' | 'stale-inventory' | 'slow-selection';
 
 type ApiHandler = (url: URL, init: RequestInit) => Promise<Response>;
 let activeHandler: ApiHandler | undefined;
@@ -83,12 +83,13 @@ export const configureSettingsScenario = (scenario?: SettingsScenario) => {
         },
     };
     if (scenario === 'many-models') settings.summary.user_models = ['example:one', 'example:two', 'example:three'].map(model => ({ model, source: 'user' }));
-    let sttInstalled = scenario === 'ready' || scenario === 'runtime-missing' || scenario === 'many-models' || scenario === 'nano' || scenario === 'slow-selection';
+    let sttInstalled = scenario === 'ready' || scenario === 'runtime-missing' || scenario === 'many-models' || scenario === 'nano' || scenario === 'multiple-speech' || scenario === 'slow-selection';
     let inventoryOffline = false;
     const simulateReturnOffline = () => { inventoryOffline = true; };
     if (scenario === 'stale-inventory') document.addEventListener('visibilitychange', simulateReturnOffline);
     const installed = new Set(scenario === 'ready' || scenario === 'many-models' ? ['gemma4:e2b'] : []);
-    if (scenario === 'slow-selection') {
+    if (scenario === 'multiple-speech') settings.summary.model_options.push({ model: 'qwen3:8b', label: '8B', source: 'recommended' });
+    if (scenario === 'slow-selection' || scenario === 'multiple-speech') {
         installed.add('gemma4:e2b');
         installed.add('gemma4:e4b');
     }
@@ -152,13 +153,22 @@ export const configureSettingsScenario = (scenario?: SettingsScenario) => {
             ollama_connection: { status: runtimeAvailable ? 'managed_ready' : 'missing', source: runtimeAvailable ? 'managed' : 'none', executable_available: runtimeAvailable, server_ready: runtimeAvailable, can_auto_start: runtimeAvailable },
             ollama_runtime_status: runtime(),
             models: [
-                { key: 'stt_faster_whisper', label: 'STT', installed: sttInstalled, required: true, downloadable: true },
+                { key: 'stt_faster_whisper', label: 'STT', removable: true, installed: sttInstalled, required: true, downloadable: true },
                 ...(scenario === 'nano' ? [{ key: 'stt_cohere_nano', label: 'Transcribe 2 Nano', installed: nano.status === 'completed', downloadable: true }] : []),
+                ...(scenario === 'multiple-speech' ? [
+                    { key: 'stt_cohere_nano', label: 'Transcribe 2 Nano', removable: true, installed: true, downloadable: true },
+                    { key: 'stt_cohere_full', label: 'Cohere Transcribe 2', installed: false, downloadable: true },
+                ] : []),
                 { key: 'diarization', label: 'Diarization', installed: true, required: true },
                 { key: 'llm', installed: installed.size > 0, configured_model: settings.summary.model, installed_model: [...installed][0], installed_models: [...installed], inventory_checked: runtimeAvailable, ollama_available: runtimeAvailable, install_options: settings.summary.model_options },
             ],
             stt_device_status: { gpu_detected: false, gpu_usable: false },
         });
+        if (path === '/api/models/speech' && method === 'DELETE' && scenario === 'multiple-speech'
+            && body.key === 'stt_faster_whisper' && body.keep === 'stt_cohere_nano') {
+            sttInstalled = false;
+            return json({ removed: body.key });
+        }
         if (path === '/api/models/download-status') {
             if (url.searchParams.get('key') === 'stt_cohere_nano') return json(nano);
             return json(scenario === 'paused' ? stt : observe('stt_faster_whisper', stt));

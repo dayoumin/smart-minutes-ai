@@ -623,7 +623,7 @@
   }
   .settings-summary-picker .settings-row-title { flex-shrink: 0; }
   .settings-summary-connection p { line-height: 16px; }
-  .settings-summary-picker .settings-model-footer:empty { display: none; }
+  .settings-ollama .settings-model-footer:empty { display: none; }
   .settings-summary-model-list { grid-template-columns: minmax(0, 1fr); }
   .settings-summary-model-list > .settings-model-row { min-width: 0; padding: 3px 0; border: 0; }
   .settings-summary-model-list .settings-model-row:hover { background: var(--brand-primary-soft); }
@@ -684,7 +684,10 @@
   .settings-summary-panel .settings-model-row:first-child { padding-top: 3px; }
   .settings-summary-panel .settings-model-actions { gap: 2px; }
   .settings-summary-panel .settings-model-name { flex: 1; line-height: 32px; }
-  .settings-summary-connection { display: flex; align-items: center; margin-left: auto; gap: 8px; min-width: 0; }
+  .settings-analysis-heading { justify-content: space-between; min-height: 28px; margin-block: -3px -4px; }
+  .settings-ollama:has(> .settings-model-footer:only-child:empty) { display: none; }
+  .settings-ollama { grid-column: 1 / -1; min-width: 0; margin: 0 var(--settings-content-inset) 10px; }
+  .settings-summary-connection { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; justify-content: flex-end; }
   .settings-model-footer { display: flex; align-items: center; gap: 12px; }
   .settings-model-footer:empty { display: none; }
   .settings-model-footer > .settings-model-pagination { flex: 1; }
@@ -769,7 +772,8 @@
   }
   .settings-hint-tooltip[data-below="true"]::before { top: 0; transform: translate(-50%, -50%) rotate(45deg); }
   .action-tooltip { pointer-events: auto; }
-  .settings-summary-recovery { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }
+  .settings-summary-recovery { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+  .settings-summary-recovery > :last-child:not(:only-child) { order: -1; }
   .settings-model-unverified { display: inline-flex; min-height: 32px; flex-shrink: 0; align-items: center; font-size: 12px; color: var(--text-muted); }
 
   .settings-row-copy {

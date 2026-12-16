@@ -38,6 +38,7 @@ export const Ready: Story = {
         await waitFor(() => expect(canvas.getByRole('checkbox', { name: '음량 자동 보정' })).toBeEnabled());
         await expect(canvas.queryByText('음량을 보정하지 않고 분석합니다.')).not.toBeInTheDocument();
         await expect(await canvas.findByRole('button', { name: '요약 모델 선택' })).toHaveTextContent('gemma4:e2b');
+        await expect(canvas.queryByText(/Ollama 연결/)).not.toBeInTheDocument();
     },
 };
 

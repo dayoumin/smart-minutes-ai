@@ -9,6 +9,11 @@
 - [2026-05-12 ~ 2026-12-04](todo_history-archive-2026-05-12-to-2026-12-04.md) · 화면 구성, 분석 복구, 모델 경로와 디자인 결정
 - [2026-04-26 ~ 2026-10-20](todo_history-archive-2026-04-26-to-2026-10-20.md) · 초기 개발, 전처리 비교, 저장소와 패키징
 
+## 2026-12-17
+
+- 설정의 Ollama 안내가 모델 사이에서 줄바꿈되던 문제를 수정했다. Settings.tsx에서 연결 문제와 준비 상태만 분석 제목 오른쪽에 표시한다. SettingsHint의 keepInDialog로 실행 안내를 설정창 안에 배치했다. 정상 연결 시 별도 행이 없다.
+- Vite 격리 검사 simulate-settings-model-management.mjs에서 실행 실패·재시도·연결 복구·도움말 경계·업데이트 중 다운로드 잠금을 확인했다. 설정 Storybook 46개, 타입 검사, ESLint와 독립 리뷰를 통과했다. 운영 웹과 데스크톱 배포본 검증은 별도다.
+
 ## 2026-12-16
 
 - Transcribe 2 전체 모델의 중단 기록이 설정 불일치 뒤 계속 숨겨지던 문제를 수정했다. `AnalysisRecoveryCoordinator`가 설정 저장과 모델 상태 변경에서 다시 조회하고, `/api/analyze/draft-statuses`가 전체 모델과 Nano의 저장 설정을 각각 비교한다. `test_full_stt_draft_recheck_requires_its_own_installed_model_and_config`와 Windows Chrome의 이어하기 시뮬레이션에서 호환되는 기록만 다시 열리는 것을 확인했다.

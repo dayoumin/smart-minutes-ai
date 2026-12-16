@@ -2096,8 +2096,8 @@ export const Settings: React.FC<SettingsProps> = ({
         : showOllamaRuntimeAction && ollamaRuntimeStatus?.status === 'cancelled' ? '중지됨'
         : ollamaMissing ? 'AI 모델을 사용하려면 먼저 준비해 주세요.'
         : inventoryConfirmed ? '' : summaryConnectionError || (!models ? ''
-            : ollamaSystemStopped ? 'Windows 시작 메뉴에서 Ollama를 실행해 주세요.'
-                    : ollamaCanAutoStart && !ollamaServerReady ? 'Ollama 꺼짐'
+            : ollamaSystemStopped ? '작업 표시줄 오른쪽의 숨겨진 아이콘에서 Ollama를 확인하세요. 아이콘이 없으면 시작 메뉴에서 Ollama를 실행한 뒤 ‘다시 확인’을 누르세요.'
+                    : ollamaCanAutoStart && !ollamaServerReady ? ''
                         : summaryModelInventoryUnknown && !ollamaMissing ? '받은 모델 목록을 확인하지 못했습니다.' : '');
     const showSummaryConnectionNotice = Boolean(models && summaryModelInventoryUnknown && !ollamaMissing && !ollamaRuntimeActive);
     const showSummaryConnectAction = showSummaryConnectionNotice && !ollamaRuntimePreparing;
@@ -2568,7 +2568,29 @@ export const Settings: React.FC<SettingsProps> = ({
                             />
                         </div>}
                         <section className="settings-group" aria-labelledby="settings-analysis-title">
-                            <h4 id="settings-analysis-title">분석</h4>
+                            <div className="settings-group-heading settings-analysis-heading">
+                                <h4 id="settings-analysis-title">분석</h4>
+                                {!ollamaRuntimeNeedsUpdate && showSummaryConnectionNotice && <div className="settings-summary-connection">
+                                    <span role="status" className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+                                        {isConnectingSummary || ollamaRuntimePreparing
+                                            ? <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                                            : <span aria-hidden="true" className={ollamaServerReady ? 'size-2 rounded-full bg-primary' : 'size-2 rounded-full bg-amber-500'} />}
+                                        {isConnectingSummary ? 'Ollama 연결 중' : ollamaRuntimePreparing ? 'Ollama 준비 중'
+                                            : ollamaServerReady ? '모델 확인 필요' : 'Ollama 연결 안 됨'}
+                                    </span>
+                                    {!ollamaRuntimePreparing && !summaryConnectionError &&
+                                        <SettingsHint keepInDialog label="Ollama 연결" text={summaryModelOllamaHelp || '실행을 누르면 내장 Ollama를 시작합니다.'} />}
+                                    {showSummaryConnectAction && <Button variant="outline" className="h-7 shrink-0 px-2 text-xs"
+                                            aria-label={summaryConnectActionLabel} disabled={isConnectingSummary}
+                                            onClick={() => void handleConnectSummaryModels()}>
+                                            {isConnectingSummary ? <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                                                : summaryConnectActionLabel === 'Ollama 실행' ? <Play size={14} aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
+                                            {isConnectingSummary ? '연결 중' : summaryConnectActionLabel === 'Ollama 실행' ? '실행' : '다시 확인'}
+                                        </Button>}
+                                    {summaryModelOllamaHelp && (ollamaRuntimePreparing || summaryConnectionError) &&
+                                        <p role="status" className="text-xs text-muted-foreground">{summaryModelOllamaHelp}</p>}
+                                </div>}
+                            </div>
                             <div className="settings-list settings-analysis-list">
                                 <div className="settings-analysis-controls">
                                 <label id="settings-analysis-device" className="settings-row" data-settings-highlighted={highlightedSetting === 'settings-analysis-device'}>
@@ -2766,17 +2788,81 @@ export const Settings: React.FC<SettingsProps> = ({
                                         {checkingSummaryModels && !showSummaryConnectionNotice && <span role="status" aria-label="요약 모델 확인 중" className="settings-checking">
                                             <Loader2 size={14} className="animate-spin" aria-hidden="true" />확인 중
                                         </span>}
-                                        {!ollamaRuntimeNeedsUpdate && showSummaryConnectionNotice && <div className="settings-summary-connection">
-                                            <p role="status" className="text-xs text-muted-foreground">{summaryModelOllamaHelp}</p>
-                                            {showSummaryConnectAction && <Button variant="outline" className="h-8 shrink-0 px-3 text-xs"
-                                                aria-label={summaryConnectActionLabel} disabled={isConnectingSummary}
-                                                onClick={() => void handleConnectSummaryModels()}>
-                                                {isConnectingSummary ? <Loader2 size={13} className="animate-spin" aria-hidden="true" />
-                                                    : summaryConnectActionLabel === 'Ollama 실행' ? <Play size={14} aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
-                                                {isConnectingSummary ? '연결 중' : summaryConnectActionLabel === 'Ollama 실행' ? '실행' : '다시 확인'}
-                                            </Button>}
-                                        </div>}
                                     </div>
+                                    <button type="button" ref={summaryTrigger} className="select-field settings-speech-model-picker"
+                                        aria-label="요약 모델 선택" aria-expanded={summaryOpen} aria-controls="settings-summary-options"
+                                        aria-describedby="settings-summary-value" onClick={() => {
+                                            setSpeechModelPickerOpen(false);
+                                            setSummaryOpen(!summaryOpen);
+                                        }}>
+                                        <span id="settings-summary-value" className="truncate">{configuredSummaryModel || (checkingSummaryModels ? '확인 중' : '모델 선택')}</span>
+                                        <ChevronDown size={16} aria-hidden="true" className={summaryOpen ? 'rotate-180' : ''} />
+                                    </button>
+                                    <div hidden={!summaryOpen} id="settings-summary-options" className="settings-summary-panel">
+                                        <div id="settings-model-search">{renderModelSearch(summaryModelSearchRef)}</div>
+                                        <div id="settings-additional-models">
+                                            <div className="settings-model-list settings-summary-model-list" role="radiogroup" aria-label="요약 모델 선택" aria-busy={checkingSummaryModels}>
+                                                {summaryModelOptions.map((option, index) => {
+                                                    const optionModel = normalizeSummaryModelName(option.model);
+                                                    const pullStatus = ollamaPulls[optionModel];
+                                                    const pullActive = Boolean(pullStatus?.active);
+                                                    const pullStarting = startingPulls.includes(optionModel);
+                                                    const pullStopping = pullStatus?.status === 'cancelling';
+                                                    const installed = isSummaryOptionInstalled(optionModel);
+                                                    const selected = optionModel === configuredSummaryModel;
+                                                    const deleting = Boolean(deletingOllamaModels[optionModel]);
+                                                    const canPull = isOllamaSummaryModel(optionModel) && ollamaModelActionsReady;
+                                                    const canRemove = option.source === 'user' && !selected;
+                                                    const canDeleteFiles = installed && canPull && !summaryModelInventoryUnknown;
+                                                    const deleteDisabled = backupBusy || !models || checkingSummaryModels || ollamaRuntimeActive || selected || pullStarting || pullActive || deleting || isSaving || (!canRemove && !canDeleteFiles);
+                                                    const deleteReason = selected ? '사용 중인 모델입니다. 다른 모델을 선택한 뒤 삭제할 수 있습니다.'
+                                                        : pullActive ? '받기를 중지한 뒤 삭제할 수 있습니다.' : deleteDisabled ? '현재 삭제할 수 없는 모델입니다.' : '삭제 옵션';
+                                                    const menuId = `summary-model-menu-${index}`;
+                                                    const choiceId = !pullActive && (summaryModelInventoryUnknown || installed) ? `summary-choice-${index}` : undefined;
+                                                    return <div key={optionModel} className="settings-model-row" tabIndex={-1} data-model-name={optionModel} data-model-selected={selected}>
+                                                        <div className="settings-model-controls">
+                                                            <div className="settings-model-label"><label htmlFor={choiceId} className="settings-model-name" title={optionModel}>{optionModel}</label></div>
+                                                            <div className="settings-model-actions">
+                                                                {choiceId ? <label className="settings-model-choice" title={summaryModelInventoryUnknown ? (selected ? '선택한 요약 모델 · 준비 확인 필요' : '준비 상태를 확인한 뒤 선택할 수 있습니다.') : selected ? '현재 사용 중인 요약 모델' : '요약 모델로 선택'}>
+                                                                            <input id={choiceId} type="radio" name="settings-summary-model" aria-label={`${optionModel} 요약 모델로 선택`} checked={selected}
+                                                                                aria-description={summaryModelInventoryUnknown ? '저장된 선택을 표시합니다. 준비 상태는 아직 확인하지 못했습니다.' : undefined}
+                                                                                disabled={checkingSummaryModels || ollamaRuntimeActive || summaryModelInventoryUnknown || isSaving || deleting} onClick={() => { if (selected) { setSummaryOpen(false); summaryTrigger.current?.focus(); } }}
+                                                                                onChange={() => { if (!selected) void handleSaveSummaryModel(optionModel); }} />
+                                                                        </label>
+                                                                            : <TooltipIconButton className="settings-model-icon"
+                                                                                aria-label={`${optionModel} ${pullActive ? '중지' : pullStatus?.can_resume ? '이어받기' : 'AI 모델 받기'}`}
+                                                                                tooltip={pullStarting ? '받기 준비 중' : pullActive ? (pullStopping ? '중지 중' : '받기 중지') : pullStatus?.can_resume ? '이어받기' : 'AI 모델 받기'}
+                                                                                icon={modelDownloadIcon(pullStarting || pullStopping, pullActive, pullStatus?.can_resume)}
+                                                                                disabled={!pullActive && (checkingSummaryModels || !canPull || deleting)}
+                                                                                aria-busy={pullStarting || pullStopping || undefined}
+                                                                                aria-disabled={pullStarting || pullStopping || undefined}
+                                                                                onClick={() => { if (!pullStarting && !pullStopping) void (pullActive ? handleStopOllamaModelDownload(optionModel) : handleDownloadOllamaModel(optionModel)); }} />}
+                                                                {!selected && (canRemove || canDeleteFiles) && <div data-summary-model-menu-root>
+                                                                    <button type="button" className="settings-model-icon settings-model-delete" aria-label={`${optionModel} 삭제 옵션`} aria-haspopup="menu"
+                                                                        aria-expanded={openSummaryModelMenu === optionModel} aria-controls={menuId} disabled={deleteDisabled} title={deleteReason}
+                                                                        onClick={event => handleSummaryModelMenuToggle(event, optionModel)} onKeyDown={event => handleSummaryModelMenuTriggerKeyDown(event, optionModel)}><Trash2 size={16} aria-hidden="true" /></button>
+                                                                    {openSummaryModelMenu === optionModel && <div id={menuId} role="menu" aria-label={`${optionModel} 삭제 옵션`} tabIndex={-1}
+                                                                        onKeyDown={handleSummaryModelMenuKeyDown} className="menu-panel settings-model-delete-menu" style={menuPosition}>
+                                                                        <button type="button" role="menuitem" tabIndex={-1} className="menu-item" aria-label={`${optionModel} 목록에서 제거`} disabled={!canRemove || deleting}
+                                                                            onClick={() => openModelDeleteConfirmation(optionModel, false)}>목록에서 제거<span className="text-xs text-muted-foreground">PC 파일 유지</span></button>
+                                                                        <button type="button" role="menuitem" tabIndex={-1} className="menu-item menu-item-danger" aria-label={`${optionModel} PC에서 삭제`} disabled={!canDeleteFiles || deleting}
+                                                                            onClick={() => openModelDeleteConfirmation(optionModel, true)}><Trash2 size={14} aria-hidden="true" />PC에서 삭제</button>
+                                                                    </div>}
+                                                                </div>}
+                                                            </div>
+                                                        </div>
+                                                        <div className="settings-model-progress" aria-live="polite">
+                                                            {(pullActive || (!installed && pullStatus?.status === 'cancelled' && pullStatus.can_resume)) && <><ProgressBar value={getOllamaPullProgressPercent(pullStatus)} size="sm" tone="info" label={`${optionModel} 모델 받기 진행률`} /><span>{!pullActive && pullStatus?.status === 'cancelled' ? '중지됨 · ' : ''}{getOllamaPullProgressText(pullStatus)}</span></>}
+                                                            {!pullActive && !installed && pullStatus?.error_code !== 'runtime_update_required' && pullStatus?.status === 'failed' && <span>{getDownloadFailureMessage(pullStatus.message)}</span>}
+                                                        </div>
+                                                    </div>;
+                                                })}
+                                            </div>
+                                        </div>
+                                    </div>
+                                </section>
+                                </div>
+                                <div className="settings-ollama">
                                     {!showSummaryConnectionNotice && (summaryModelOllamaHelp || showOllamaRuntimeAction) && <div className="settings-summary-recovery">
                                         <div className="min-w-0">
                                             {summaryModelOllamaHelp && <p className="text-xs text-muted-foreground">
@@ -2891,78 +2977,6 @@ export const Settings: React.FC<SettingsProps> = ({
                                             {ollamaRuntimeActive && <ProgressBar value={ollamaRuntimeProgressPercent} size="sm" label="Ollama 업데이트 진행률" />}
                                         </div>}
                                     </div>
-                                    <button type="button" ref={summaryTrigger} className="select-field settings-speech-model-picker"
-                                        aria-label="요약 모델 선택" aria-expanded={summaryOpen} aria-controls="settings-summary-options"
-                                        aria-describedby="settings-summary-value" onClick={() => {
-                                            setSpeechModelPickerOpen(false);
-                                            setSummaryOpen(!summaryOpen);
-                                        }}>
-                                        <span id="settings-summary-value" className="truncate">{configuredSummaryModel || (checkingSummaryModels ? '확인 중' : '모델 선택')}</span>
-                                        <ChevronDown size={16} aria-hidden="true" className={summaryOpen ? 'rotate-180' : ''} />
-                                    </button>
-                                    <div hidden={!summaryOpen} id="settings-summary-options" className="settings-summary-panel">
-                                        <div id="settings-model-search">{renderModelSearch(summaryModelSearchRef)}</div>
-                                        <div id="settings-additional-models">
-                                            <div className="settings-model-list settings-summary-model-list" role="radiogroup" aria-label="요약 모델 선택" aria-busy={checkingSummaryModels}>
-                                                {summaryModelOptions.map((option, index) => {
-                                                    const optionModel = normalizeSummaryModelName(option.model);
-                                                    const pullStatus = ollamaPulls[optionModel];
-                                                    const pullActive = Boolean(pullStatus?.active);
-                                                    const pullStarting = startingPulls.includes(optionModel);
-                                                    const pullStopping = pullStatus?.status === 'cancelling';
-                                                    const installed = isSummaryOptionInstalled(optionModel);
-                                                    const selected = optionModel === configuredSummaryModel;
-                                                    const deleting = Boolean(deletingOllamaModels[optionModel]);
-                                                    const canPull = isOllamaSummaryModel(optionModel) && ollamaModelActionsReady;
-                                                    const canRemove = option.source === 'user' && !selected;
-                                                    const canDeleteFiles = installed && canPull && !summaryModelInventoryUnknown;
-                                                    const deleteDisabled = backupBusy || !models || checkingSummaryModels || ollamaRuntimeActive || selected || pullStarting || pullActive || deleting || isSaving || (!canRemove && !canDeleteFiles);
-                                                    const deleteReason = selected ? '사용 중인 모델입니다. 다른 모델을 선택한 뒤 삭제할 수 있습니다.'
-                                                        : pullActive ? '받기를 중지한 뒤 삭제할 수 있습니다.' : deleteDisabled ? '현재 삭제할 수 없는 모델입니다.' : '삭제 옵션';
-                                                    const menuId = `summary-model-menu-${index}`;
-                                                    const choiceId = !pullActive && (summaryModelInventoryUnknown || installed) ? `summary-choice-${index}` : undefined;
-                                                    return <div key={optionModel} className="settings-model-row" tabIndex={-1} data-model-name={optionModel} data-model-selected={selected}>
-                                                        <div className="settings-model-controls">
-                                                            <div className="settings-model-label"><label htmlFor={choiceId} className="settings-model-name" title={optionModel}>{optionModel}</label></div>
-                                                            <div className="settings-model-actions">
-                                                                {choiceId ? <label className="settings-model-choice" title={summaryModelInventoryUnknown ? (selected ? '선택한 요약 모델 · 준비 확인 필요' : '준비 상태를 확인한 뒤 선택할 수 있습니다.') : selected ? '현재 사용 중인 요약 모델' : '요약 모델로 선택'}>
-                                                                            <input id={choiceId} type="radio" name="settings-summary-model" aria-label={`${optionModel} 요약 모델로 선택`} checked={selected}
-                                                                                aria-description={summaryModelInventoryUnknown ? '저장된 선택을 표시합니다. 준비 상태는 아직 확인하지 못했습니다.' : undefined}
-                                                                                disabled={checkingSummaryModels || ollamaRuntimeActive || summaryModelInventoryUnknown || isSaving || deleting} onClick={() => { if (selected) { setSummaryOpen(false); summaryTrigger.current?.focus(); } }}
-                                                                                onChange={() => { if (!selected) void handleSaveSummaryModel(optionModel); }} />
-                                                                        </label>
-                                                                            : <TooltipIconButton className="settings-model-icon"
-                                                                                aria-label={`${optionModel} ${pullActive ? '중지' : pullStatus?.can_resume ? '이어받기' : 'AI 모델 받기'}`}
-                                                                                tooltip={pullStarting ? '받기 준비 중' : pullActive ? (pullStopping ? '중지 중' : '받기 중지') : pullStatus?.can_resume ? '이어받기' : 'AI 모델 받기'}
-                                                                                icon={modelDownloadIcon(pullStarting || pullStopping, pullActive, pullStatus?.can_resume)}
-                                                                                disabled={!pullActive && (checkingSummaryModels || !canPull || deleting)}
-                                                                                aria-busy={pullStarting || pullStopping || undefined}
-                                                                                aria-disabled={pullStarting || pullStopping || undefined}
-                                                                                onClick={() => { if (!pullStarting && !pullStopping) void (pullActive ? handleStopOllamaModelDownload(optionModel) : handleDownloadOllamaModel(optionModel)); }} />}
-                                                                {!selected && (canRemove || canDeleteFiles) && <div data-summary-model-menu-root>
-                                                                    <button type="button" className="settings-model-icon settings-model-delete" aria-label={`${optionModel} 삭제 옵션`} aria-haspopup="menu"
-                                                                        aria-expanded={openSummaryModelMenu === optionModel} aria-controls={menuId} disabled={deleteDisabled} title={deleteReason}
-                                                                        onClick={event => handleSummaryModelMenuToggle(event, optionModel)} onKeyDown={event => handleSummaryModelMenuTriggerKeyDown(event, optionModel)}><Trash2 size={16} aria-hidden="true" /></button>
-                                                                    {openSummaryModelMenu === optionModel && <div id={menuId} role="menu" aria-label={`${optionModel} 삭제 옵션`} tabIndex={-1}
-                                                                        onKeyDown={handleSummaryModelMenuKeyDown} className="menu-panel settings-model-delete-menu" style={menuPosition}>
-                                                                        <button type="button" role="menuitem" tabIndex={-1} className="menu-item" aria-label={`${optionModel} 목록에서 제거`} disabled={!canRemove || deleting}
-                                                                            onClick={() => openModelDeleteConfirmation(optionModel, false)}>목록에서 제거<span className="text-xs text-muted-foreground">PC 파일 유지</span></button>
-                                                                        <button type="button" role="menuitem" tabIndex={-1} className="menu-item menu-item-danger" aria-label={`${optionModel} PC에서 삭제`} disabled={!canDeleteFiles || deleting}
-                                                                            onClick={() => openModelDeleteConfirmation(optionModel, true)}><Trash2 size={14} aria-hidden="true" />PC에서 삭제</button>
-                                                                    </div>}
-                                                                </div>}
-                                                            </div>
-                                                        </div>
-                                                        <div className="settings-model-progress" aria-live="polite">
-                                                            {(pullActive || (!installed && pullStatus?.status === 'cancelled' && pullStatus.can_resume)) && <><ProgressBar value={getOllamaPullProgressPercent(pullStatus)} size="sm" tone="info" label={`${optionModel} 모델 받기 진행률`} /><span>{!pullActive && pullStatus?.status === 'cancelled' ? '중지됨 · ' : ''}{getOllamaPullProgressText(pullStatus)}</span></>}
-                                                            {!pullActive && !installed && pullStatus?.error_code !== 'runtime_update_required' && pullStatus?.status === 'failed' && <span>{getDownloadFailureMessage(pullStatus.message)}</span>}
-                                                        </div>
-                                                    </div>;
-                                                })}
-                                            </div>
-                                        </div>
-                                    </div>
-                                </section>
                                 </div>
                             </div>
                         </section>

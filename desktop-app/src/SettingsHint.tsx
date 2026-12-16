@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Info } from 'lucide-react';
 
 /** Optional explanation without moving the settings layout or toggling its label. */
-export const SettingsHint: React.FC<{ label: string; text: string }> = ({ label, text }) => {
+export const SettingsHint: React.FC<{ label: string; text: string; keepInDialog?: boolean }> = ({ label, text, keepInDialog }) => {
     const id = useId();
     const [anchor, setAnchor] = useState<{ left: number; top: number; bottom: number; width: number; height: number } | null>(null);
     const triggerRef = useRef<HTMLElement | null>(null);
@@ -54,10 +54,13 @@ export const SettingsHint: React.FC<{ label: string; text: string }> = ({ label,
             ref={node => {
                 if (!node) return;
                 const space = node.offsetHeight + 16;
-                const below = anchor.top < space;
+                const dialog = keepInDialog ? triggerRef.current?.closest('.settings-dialog')?.getBoundingClientRect() : undefined;
+                const below = anchor.top < space || (anchor.top - (dialog?.top ?? 0) < space &&
+                    (dialog?.bottom ?? anchor.height) - anchor.bottom >= space);
                 node.dataset.below = String(below);
                 node.style.top = (below ? anchor.bottom + 8 : anchor.top - node.offsetHeight - 8) + 'px';
-                const left = Math.max(8, Math.min(anchor.left - node.offsetWidth / 2, anchor.width - node.offsetWidth - 8));
+                const inset = dialog && dialog.width >= node.offsetWidth + 16 ? dialog : { left: 0, right: anchor.width };
+                const left = Math.max(inset.left + 8, Math.min(anchor.left - node.offsetWidth / 2, inset.right - node.offsetWidth - 8));
                 node.style.left = left + 'px';
                 node.style.setProperty('--hint-tip', (anchor.left - left - 1) + 'px');
             }}>{text}</span>, document.body)}

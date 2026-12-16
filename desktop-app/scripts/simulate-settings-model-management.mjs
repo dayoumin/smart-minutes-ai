@@ -873,6 +873,7 @@ const run = async () => {
     const settingsDialog = page.getByRole('dialog', { name: '설정', exact: true });
     const modelsPanel = page.locator('#settings-general-panel');
     const summaryPanel = modelsPanel.locator('#settings-summary-models');
+    const ollama = modelsPanel.locator('.settings-analysis-heading, .settings-ollama');
     const selection = model => summaryPanel.getByRole('radio', { name: model + ' 요약 모델로 선택', exact: true });
     const download = model => summaryPanel.getByRole('button', { name: model + ' AI 모델 받기', exact: true })
       .or(summaryPanel.getByRole('button', { name: model + ' 이어받기', exact: true }));
@@ -1599,7 +1600,7 @@ const run = async () => {
     assert.equal(await summaryPanel.getByRole('button', { name: /(?:gemma|user|list|search|broken)[^ ]* (?:AI 모델 받기|이어받기)$/ }).count(), 0, 'pending inventory never guesses a missing model');
     state.modelStatusGate = null;
     releaseModelStatus();
-    await summaryPanel.getByRole('button', { name: '연결 다시 확인', exact: true }).waitFor();
+    await ollama.getByRole('button', { name: '연결 다시 확인', exact: true }).waitFor();
     await speechReady().waitFor();
     assert.equal((await speechReady().innerText()).trim(), '준비됨');
     const readyPosition = await speechStatusPosition();
@@ -1638,7 +1639,7 @@ const run = async () => {
     }
     state.modelStatusGate = null;
     releaseTwoModels();
-    await summaryPanel.getByRole('button', { name: 'Ollama 실행', exact: true }).waitFor();
+    await ollama.getByRole('button', { name: 'Ollama 실행', exact: true }).waitFor();
     for (const [width, height] of [[917, 627], [860, 720], [1360, 900]]) {
       await page.setViewportSize({ width, height });
       await checkDialogSize();
@@ -1646,16 +1647,16 @@ const run = async () => {
         const content = section.closest('.settings-content');
         const panel = section.querySelector('.settings-summary-panel');
         const rows = [...section.querySelectorAll('[data-model-name]')];
-        const footer = section.querySelector('.settings-model-footer');
-        const button = section.querySelector('[aria-label="Ollama 실행"]');
+        const footer = content.querySelector('.settings-ollama .settings-model-footer');
+        const button = content.querySelector('[aria-label="Ollama 실행"]');
         const firstRow = rows[0]?.getBoundingClientRect();
         return { panelHeight: panel.getBoundingClientRect().height,
           listHeight: section.querySelector('.settings-summary-model-list').getBoundingClientRect().height,
           rowHeight: firstRow?.height,
           overflowY: content.scrollHeight - content.clientHeight,
           rowCount: rows.length, firstModel: rows[0]?.dataset.modelName,
-          recoveryInHeading: section.querySelector('.settings-analysis-model-status').contains(button)
-            && button.getBoundingClientRect().bottom <= panel.getBoundingClientRect().top,
+          separateStatus: !section.contains(button) && button.closest('.settings-analysis-heading') !== null
+            && button.getBoundingClientRect().bottom <= section.getBoundingClientRect().top,
           footerHeight: footer.getBoundingClientRect().height,
           storageBottom: document.querySelector('[aria-labelledby="settings-storage-title"]').getBoundingClientRect().bottom,
           contentBottom: content.getBoundingClientRect().bottom };
@@ -1669,7 +1670,7 @@ const run = async () => {
         assert.ok(metrics.overflowY <= 2, width + 'px: unknown inventory does not push storage out, got ' + metrics.overflowY);
         assert.ok(metrics.storageBottom <= metrics.contentBottom + 1, width + 'px: storage controls remain visible');
       }
-      assert.equal(metrics.recoveryInHeading, true);
+      assert.equal(metrics.separateStatus, true);
       assert.equal(metrics.footerHeight, 0, 'a single page has no empty footer');
       assert.equal(await selection('gemma4:e2b').isChecked(), true);
       assert.equal(await selection('gemma4:e4b').isDisabled(), true);
@@ -1702,8 +1703,8 @@ const run = async () => {
       state.summaryReason = scenario === 'runtime_preparing' ? 'runtime_preparing' : undefined;
       state.summaryInventoryChecked = scenario === 'runtime_preparing';
       await refreshModelsOnFocus(page, state);
-      await summaryPanel.getByText('AI 모델 사용을 준비하고 있습니다.', { exact: true }).waitFor();
-      assert.equal(await summaryPanel.getByRole('button', { name: /^(Ollama 실행|연결 다시 확인)$/ }).count(), 0, 'preparing is informational and offers no duplicate connection action');
+      await ollama.getByText('AI 모델 사용을 준비하고 있습니다.', { exact: true }).waitFor();
+      assert.equal(await ollama.getByRole('button', { name: /^(Ollama 실행|연결 다시 확인)$/ }).count(), 0, 'preparing is informational and offers no duplicate connection action');
       assert.equal(state.pullRequests.length, pullsBeforePreparing, 'preparing cannot download a model automatically');
       assert.equal(state.ollamaConnectRequests.length, connectsBeforePreparing, 'preparing does not send another connection action');
       await captureSettings('settings-summary-preparing-' + scenario);
@@ -1712,7 +1713,7 @@ const run = async () => {
     state.summaryReason = undefined;
     state.ollamaConnection = originalConnection;
     state.summaryInventoryChecked = true;
-    await summaryPanel.getByText('AI 모델 사용을 준비하고 있습니다.', { exact: true }).waitFor({ state: 'hidden', timeout: 10000 });
+    await ollama.getByText('AI 모델 사용을 준비하고 있습니다.', { exact: true }).waitFor({ state: 'hidden', timeout: 10000 });
     assert.ok(state.modelStatusRequests.length > requestsBeforeAutomaticReady, 'preparing refreshes readiness without a focus event or user action');
     assert.equal(await selection('gemma4:e2b').isEnabled(), true, 'automatic readiness refresh restores model selection');
     assert.equal(await speechModelCell.getByText('GPU 가속을 사용할 수 없습니다.', { exact: false }).count(), 1, 'a separate GPU warning does not stop the summary readiness refresh');
@@ -1890,20 +1891,50 @@ const run = async () => {
     state.summaryInventoryChecked = false;
     state.ollamaConnection = { ...state.ollamaConnection, status: 'managed_stopped', server_ready: false };
     await refreshModelsOnFocus(page, state);
-    const startSummary = summaryPanel.getByRole('button', { name: 'Ollama 실행', exact: true });
+    const trigger = summaryPanel.getByRole('button', { name: '요약 모델 선택', exact: true });
+    if (await trigger.getAttribute('aria-expanded') === 'true') await trigger.click();
+    await ollama.getByText('Ollama 연결 안 됨').waitFor();
+    assert.equal(await summaryPanel.locator('.settings-summary-connection').count(), 0);
+    state.ollamaConnection.status = 'system_stopped';
+    await refreshModelsOnFocus(page, state);
+    const connectionHint = ollama.getByRole('img', { name: 'Ollama 연결 도움말' });
+    await connectionHint.waitFor();
+    const captureDialog = async name => {
+      if (!process.env.SETTINGS_SCREENSHOT_DIR) return;
+      await page.setViewportSize({ width: 1360, height: 860 });
+      await settingsDialog.screenshot({ path: join(process.env.SETTINGS_SCREENSHOT_DIR, name + '.png'), animations: 'disabled' });
+    };
+    await captureDialog('closed');
+    await connectionHint.click();
+    await page.getByRole('tooltip').getByText(/작업 표시줄.*시작 메뉴/).waitFor();
+    const hintBox = await page.getByRole('tooltip').boundingBox();
+    const dialogBox = await settingsDialog.boundingBox();
+    assert.ok(hintBox.x >= dialogBox.x && hintBox.y >= dialogBox.y &&
+      hintBox.x + hintBox.width <= dialogBox.x + dialogBox.width &&
+      hintBox.y + hintBox.height <= dialogBox.y + dialogBox.height, 'Ollama guidance stays inside Settings');
+    await captureDialog('hint');
+    await connectionHint.press('Escape');
+    await trigger.click();
+    await captureDialog('open');
+    await trigger.click();
+    state.ollamaConnection.status = 'managed_stopped';
+    await refreshModelsOnFocus(page, state);
+    const startSummary = ollama.getByRole('button', { name: 'Ollama 실행', exact: true });
     await startSummary.waitFor();
     const storageBeforeConnect = await storageTop();
     state.ollamaConnectFailure = true;
     const downloadsBeforeCheck = state.pullRequests.length;
     await startSummary.click();
-    await summaryPanel.getByText('Ollama에 연결하지 못했습니다. 다시 시도해 주세요.', { exact: true }).waitFor();
-    const checkModels = summaryPanel.getByRole('button', { name: '연결 다시 확인', exact: true });
+    await ollama.getByText('Ollama에 연결하지 못했습니다. 다시 시도해 주세요.', { exact: true }).waitFor();
+    const checkModels = ollama.getByRole('button', { name: '연결 다시 확인', exact: true });
     assert.equal(await checkModels.isEnabled(), true);
     assert.equal(await summaryPanel.getByRole('button', { name: /(?:gemma|user|list|search|broken)[^ ]* (?:AI 모델 받기|이어받기)$/ }).count(), 0);
     state.ollamaConnectFailure = false;
     await checkModels.click();
-    await summaryPanel.getByRole('button', { name: /^(Ollama 실행|연결 다시 확인)$/ }).waitFor({ state: 'hidden' });
+    await ollama.getByRole('button', { name: /^(Ollama 실행|연결 다시 확인)$/ }).waitFor({ state: 'hidden' });
     assert.ok(Math.abs(await storageTop() - storageBeforeConnect) <= 1, 'storage stays in place when the connection action disappears');
+    await modelsPanel.locator('.settings-summary-connection').waitFor({ state: 'hidden' });
+    await captureDialog('ready');
     assert.equal(state.ollamaConnectRequests.length, 2);
     assert.equal(state.pullRequests.length, downloadsBeforeCheck, 'recovery check cannot download a model');
     await revealModel(summaryPanel, 'gemma4:e4b');
@@ -2230,10 +2261,10 @@ const run = async () => {
     await page.setViewportSize({ width: 860, height: 720 });
     await addModel(runtimeModel);
     await download(runtimeModel).click();
-    const updateRuntime = summaryPanel.getByRole('button', { name: 'Ollama 업데이트', exact: true });
-    const stopRuntimeUpdate = summaryPanel.getByRole('button', { name: 'Ollama 업데이트 중지', exact: true });
+    const updateRuntime = ollama.getByRole('button', { name: 'Ollama 업데이트', exact: true });
+    const stopRuntimeUpdate = ollama.getByRole('button', { name: 'Ollama 업데이트 중지', exact: true });
     await updateRuntime.waitFor();
-    assert.equal(await summaryPanel.getByText('이 모델을 받으려면 Ollama를 업데이트해 주세요.', { exact: true }).count(), 1, 'compatibility failure appears once next to its recovery action');
+    assert.equal(await ollama.getByText('이 모델을 받으려면 Ollama를 업데이트해 주세요.', { exact: true }).count(), 1, 'compatibility failure appears once next to its recovery action');
     assert.equal(await summaryPanel.locator('.settings-model-progress').getByText('이 모델을 받으려면 Ollama를 업데이트해 주세요.', { exact: true }).count(), 0, 'compatibility guidance is not duplicated under the model row');
     assert.equal(await settingsDialog.getByText('설정 확인 실패', { exact: true }).count(), 0, 'compatibility recovery does not add a generic error banner');
     assert.equal(state.runtimeUpdateRequests.length, 0, 'a compatibility failure never starts a runtime update automatically');
@@ -2258,7 +2289,7 @@ const run = async () => {
     state.runtimeStatusOverride = { ...state.runtimeStatusOverride, active: false, status: 'failed', update_required: true,
       message: '요약 프로그램 업데이트에 실패했습니다. 다시 시도해 주세요.' };
     await updateRuntime.waitFor();
-    await summaryPanel.getByText('요약 프로그램 업데이트에 실패했습니다. 다시 시도해 주세요.', { exact: true }).waitFor();
+    await ollama.getByText('요약 프로그램 업데이트에 실패했습니다. 다시 시도해 주세요.', { exact: true }).waitFor();
     assert.equal(await updateRuntime.isEnabled(), true, 'a failed update leaves the explicit retry available');
     assert.equal(state.runtimeUpdateRequests.length, 2, 'the failure does not retry updating automatically');
     assert.equal(state.settingsState.summary.model, selectedBeforeRuntimeUpdate);
@@ -2268,6 +2299,7 @@ const run = async () => {
     state.runtimeStatusOverride = { ...state.runtimeStatusOverride, active: true, status: 'installing', update_required: true,
       message: '요약 프로그램 업데이트를 적용하고 있습니다.', progress_percent: 95 };
     await waitForSaved(page, () => stopRuntimeUpdate.isDisabled(), 'the update cannot be stopped during installation');
+    await revealModel(summaryPanel, runtimeModel);
     assert.equal(await download(runtimeModel).isDisabled(), true, 'installation keeps model downloads locked');
     assert.equal(state.pullRequests.length, pullsBeforeRuntimeUpdate);
     await captureSettings('settings-runtime-update-installing-860');

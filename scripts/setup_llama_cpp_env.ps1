@@ -1,6 +1,6 @@
 param(
     [string]$VenvDir = "C:\tmp\lmo-llama-venv",
-    [string]$Python = "python",
+    [string]$Python = "",
     [switch]$SkipLongPathCheck
 )
 
@@ -33,13 +33,24 @@ function Invoke-Native {
     }
 }
 
+$resolve = Join-Path $PSScriptRoot 'Resolve-SecurePython.ps1'
+$venvPython = Join-Path $resolvedVenv "Scripts\python.exe"
+$exists = Test-Path -LiteralPath $resolvedVenv
+if ($exists) {
+    $venvPython = & $resolve $venvPython
+} else {
+    $Python = & $resolve $Python
+}
+
 $shortTemp = "C:\tmp\lmo-pip-temp"
 New-Item -ItemType Directory -Force -Path $shortTemp | Out-Null
 $env:TEMP = $shortTemp
 $env:TMP = $shortTemp
 
-Invoke-Native $Python @("-m", "venv", $resolvedVenv)
-$venvPython = Join-Path $resolvedVenv "Scripts\python.exe"
+if (!$exists) {
+    Invoke-Native $Python @("-m", "venv", $resolvedVenv)
+    $venvPython = & $resolve $venvPython
+}
 Invoke-Native $venvPython @("-m", "pip", "install", "--upgrade", "pip")
 Invoke-Native $venvPython @(
     "-m",

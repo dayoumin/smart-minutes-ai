@@ -451,4 +451,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32":
+        import runpy
+
+        runpy.run_path(str(Path(__file__).with_name("python_security.py")))["check"]()
     raise SystemExit(main())

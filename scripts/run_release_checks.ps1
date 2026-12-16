@@ -171,7 +171,8 @@ else {
 if (-not $SkipBackend) {
     $python = $null
     Invoke-Step "backend python runtime" {
-        $script:python = Get-CheckPython
+        $script:python = $null
+        $script:python = & (Join-Path $PSScriptRoot 'Resolve-SecurePython.ps1') (Get-CheckPython)
         Write-Host "Python: $script:python"
     }
     $python = $script:python

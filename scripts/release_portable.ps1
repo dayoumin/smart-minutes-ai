@@ -463,6 +463,7 @@ Assert-PortableDataLayout $DeployPath
 $PythonCommand = Resolve-PythonCommand $Python
 
 if (-not $SkipSidecarBuild) {
+    $PythonCommand = & (Join-Path $PSScriptRoot 'Resolve-SecurePython.ps1') $PythonCommand
     Assert-PythonRuntime $PythonCommand
     Assert-PythonBuildRequirements $PythonCommand
 }

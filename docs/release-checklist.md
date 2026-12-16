@@ -4,6 +4,8 @@
 
 공개 후 다운로드 집계와 장애 확인은 [운영 체크리스트](operations.md)를 따른다.
 
+**Windows Python 전환 확인 대기 · 2026-12-16**. 이전 [엔진 빌드](https://github.com/dayoumin/smart-minutes-ai/actions/runs/49549379544)는 Python 3.12.10을 사용했다. 새 Windows 엔진·데스크톱 작업은 [Astral의 3.12.16 x64 배포본](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215)을 `scripts/prepare_ci_python.ps1`에서 SHA-256으로 검증한다. 로컬에서는 모의 검증과 버전 거부·허용을 확인했다. 다음 수동 후보에서 두 작업의 실행 링크와 소스 SHA, Python 버전 및 패키지의 python312.dll 버전을 기록한다. 두 후보 모두 3.12.16 이상인 3.12 정식판을 사용하고 재시작·기존 자료 보존과 실제 음성 분석을 통과하면 완료한다.
+
 | 배포 대상 | 이 문서에서 확인할 내용 | 상세 절차·상태 |
 | --- | --- | --- |
 | HTTPS 웹 화면 | 화면·엔진 호환성, 연결 실패·복구, 브라우저 기록 보존, 6-1절의 웹 배포 데이터 안전 | [웹 실행 계획의 배포 준비·남은 QA](web-local-engine-followup-plan.md#11-cloudflare-배포-준비--2026-10-18) |

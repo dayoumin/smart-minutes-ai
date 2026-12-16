@@ -212,7 +212,7 @@ function Get-PrePushCheckPlan($Scope) {
 function Get-PrePushPython {
     foreach ($relative in @("backend\.venv-desktop\Scripts\python.exe", "backend\.venv\Scripts\python.exe")) {
         $candidate = Join-Path $PrePushRepoRoot $relative
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return (& (Join-Path $PSScriptRoot 'Resolve-SecurePython.ps1') $candidate) }
     }
     throw "Pre-push requires an existing Windows backend virtual environment."
 }

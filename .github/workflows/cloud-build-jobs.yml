@@ -91,12 +91,10 @@ jobs:
             }
           }
           "ENGINE_VERSION=$version" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8NoBOM
-      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        with:
-          python-version: '3.12'
-          architecture: x64
+      - name: Prepare verified Windows Python
+        run: ./scripts/prepare_ci_python.ps1
       - name: Install Python build dependencies
-        run: ./scripts/ensure_backend_build_env.ps1 -Python (Get-Command python.exe).Source
+        run: ./scripts/ensure_backend_build_env.ps1 -Python $env:LMO_BUILD_PYTHON
       - name: Prepare FFmpeg and NSIS
         run: |
           $version = $env:FFMPEG_VERSION
@@ -198,10 +196,8 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
-      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        with:
-          python-version: '3.12'
-          architecture: x64
+      - name: Prepare verified Windows Python
+        run: ./scripts/prepare_ci_python.ps1
       - name: Prepare build tools
         run: |
           corepack install --global pnpm@10.33.2
@@ -210,7 +206,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not install desktop dependencies.' }
           rustc --version
           if ($LASTEXITCODE -ne 0) { throw 'The Windows Rust toolchain is missing.' }
-          ./scripts/ensure_backend_build_env.ps1 -Python (Get-Command python.exe).Source
+          ./scripts/ensure_backend_build_env.ps1 -Python $env:LMO_BUILD_PYTHON
       - name: Prepare verified FFmpeg and model inputs
         run: |
           $version = $env:FFMPEG_VERSION
@@ -274,7 +270,7 @@ jobs:
           $archivePath = "$packagePath.zip"
           [IO.Compression.ZipFile]::CreateFromDirectory($packagePath, $archivePath, [IO.Compression.CompressionLevel]::Optimal, $false)
           $installationZip = "releases/handoff/lmo_audio_install_$env:GITHUB_SHA.zip"
-          python -B -X utf8 ./scripts/check_desktop_zip_size.py $installationZip $archivePath
+          & $env:LMO_BUILD_PYTHON -B -X utf8 ./scripts/check_desktop_zip_size.py $installationZip $archivePath
           if ($LASTEXITCODE -ne 0) { throw 'Desktop ZIP size or duplicate DLL verification failed.' }
           ./scripts/verify_desktop_update_ci.ps1 -UpdateZip $archivePath `
             -ScratchRoot (Join-Path $env:RUNNER_TEMP 'desktop-update-qa') `

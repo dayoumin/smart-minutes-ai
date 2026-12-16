@@ -32,6 +32,7 @@ else {
     $Python
 }
 
+$PythonCommand = & (Join-Path $PSScriptRoot 'Resolve-SecurePython.ps1') $PythonCommand
 $ResolvedFfmpegPath = if ([System.IO.Path]::IsPathRooted($FfmpegPath)) {
     [System.IO.Path]::GetFullPath($FfmpegPath)
 }

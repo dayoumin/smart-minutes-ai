@@ -79,7 +79,7 @@ cd desktop-app
 corepack pnpm run dev
 ```
 
-백엔드 스크립트는 `backend\.venv`에서 `fastapi`, `uvicorn`, `faster_whisper` import를 먼저 확인한 뒤 `http://127.0.0.1:17863` 백엔드를 시작합니다. `npm run dev` 또는 `pnpm run dev`만 실행하면 프론트만 뜨고 실제 분석 백엔드는 시작되지 않습니다.
+백엔드 스크립트는 `backend\.venv`를 우선 사용하며 이 폴더가 없을 때만 `backend\.venv-desktop`을 사용합니다. `scripts/python_security.py`에서 정한 Python 3.12 정식판 기준을 충족하지 않거나 기존 환경이 손상되면 중단합니다. `http://127.0.0.1:17863`에 같은 프로젝트와 Python으로 시작한 서버가 있고 분석 모드(`ANALYSIS_MODE`, 기본값 `real`)도 일치하면 재사용합니다. 그 밖의 서버는 종료하지 않으며 비어 있는 포트를 `-Port`로 지정할 수 있습니다. 새로 실행할 때는 `fastapi`, `uvicorn`, `faster_whisper`를 먼저 확인합니다. `npm run dev` 또는 `pnpm run dev`만 실행하면 프론트만 뜨고 실제 분석 백엔드는 시작되지 않습니다.
 
 요약 기본 경로는 Ollama입니다. `llama-cpp-python`은 GGUF 파일을 Python에서 직접 실행할 때만 필요한 선택 의존성이라 기본 `backend\.venv`에는 넣지 않습니다. 필요하면 Windows 긴 경로 문제를 피하기 위해 짧은 경로에 별도 환경을 만듭니다.
 현재 PC에서 `llama-cpp-python`을 소스 설치하려면 Windows 긴 경로 설정(`LongPathsEnabled=1`)이 필요합니다. 이 값이 꺼져 있으면 아래 스크립트는 시작 전에 실패 이유를 알려줍니다.

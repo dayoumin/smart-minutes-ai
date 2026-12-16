@@ -65,7 +65,7 @@ function Invoke-PythonCommand([string]$PythonCommand, [string[]]$PythonArgs) {
 function Assert-PythonRuntime([string]$PythonCommand) {
     $probeOutput = $null
     try {
-        $probeOutput = Invoke-PythonCommand $PythonCommand -PythonArgs @("-c", "import sys; print(sys.executable)")
+        $probeOutput = Invoke-PythonCommand $PythonCommand -PythonArgs @("-I", "-B", "-S", "-c", "import sys; print(sys.executable)")
     }
     catch {
         throw "Python runtime is not usable: $PythonCommand. $($_.Exception.Message)"
@@ -75,6 +75,7 @@ function Assert-PythonRuntime([string]$PythonCommand) {
         throw "Python runtime probe failed: $PythonCommand"
     }
 
+    $null = & (Join-Path $PSScriptRoot 'Resolve-SecurePython.ps1') $probeOutput
     Write-Host "Using base Python runtime: $probeOutput"
 }
 
@@ -120,7 +121,7 @@ function Get-VenvStatus([string]$ResolvedVenvPath) {
     }
 
     try {
-        $null = & $status.pythonPath -c "import sys; print(sys.executable)" 2>$null
+        $null = & $status.pythonPath -I -B -S -c "import sys; print(sys.executable)" 2>$null
         if ($LASTEXITCODE -ne 0) {
             $status.reason = "venv python probe failed"
             return [pscustomobject]$status
@@ -131,6 +132,8 @@ function Get-VenvStatus([string]$ResolvedVenvPath) {
         return [pscustomobject]$status
     }
 
+    try { $null = & (Join-Path $PSScriptRoot 'Resolve-SecurePython.ps1') $status.pythonPath }
+    catch { throw "Keep the existing environment for recovery and use -Python with a new -VenvPath. $_" }
     $status.healthy = $true
     $status.reason = "ok"
     return [pscustomobject]$status
@@ -146,6 +149,10 @@ function Assert-SafeVenvPath([string]$ResolvedVenvPath) {
 }
 
 $ResolvedVenvPath = Assert-SafeVenvPath (Resolve-InRepoPath $VenvPath)
+$existingPython = Join-Path $ResolvedVenvPath 'Scripts\python.exe'
+if (!$Python -and !$RecreateBroken -and (Test-Path -LiteralPath $existingPython -PathType Leaf)) {
+    $Python = $existingPython
+}
 $PythonCommand = Resolve-PythonCommand $Python
 Assert-PythonRuntime $PythonCommand
 
@@ -177,6 +184,7 @@ if (-not (Test-Path -LiteralPath $VenvPython)) {
     throw "Build venv python was not created: $VenvPython"
 }
 
+$VenvPython = & (Join-Path $PSScriptRoot 'Resolve-SecurePython.ps1') $VenvPython
 if (-not $SkipInstall) {
     $RequirementsFile = Join-Path $RepoRoot "backend\requirements-desktop.txt"
     Write-Host "Installing backend desktop requirements from: $RequirementsFile"

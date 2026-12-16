@@ -1,5 +1,7 @@
 # LMO 회의록 작업 지침
 
+- Windows 로컬 Python 작업은 [scripts/run-python.ps1](scripts/run-python.ps1)에서 확인하는 프로젝트 전용 환경과 같은 보안 기준을 사용한다. 기존 전용 실행기와 작업별 의존성 조건을 유지한다. 구버전이면 실행을 멈추고 playbook의 stack/python-security.md를 확인한다.
+
 ## 작업 기록 관리
 
 - 여러 PC에서 병합·충돌 해결·파일 인계 후 작업을 이어갈 때는 [점검 원본과 보고서 대조](docs/structure-history-review.md#병합-후-점검-인계)를 따른다.

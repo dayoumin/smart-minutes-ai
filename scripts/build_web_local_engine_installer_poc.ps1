@@ -47,6 +47,7 @@ elseif ($Python -match '[\\/]') {
 else {
     $Python
 }
+$PythonCommand = & (Join-Path $PSScriptRoot 'Resolve-SecurePython.ps1') $PythonCommand
 & $PythonCommand -c "import PyInstaller"
 if ($LASTEXITCODE -ne 0) {
     throw "Python with PyInstaller is required before replacing installer output."

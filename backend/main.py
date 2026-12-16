@@ -25,6 +25,15 @@ from typing import AsyncIterator, Iterator
 from uuid import UUID, uuid4
 from xml.etree import ElementTree
 
+# Packaged executables use the interpreter checked by the build scripts.
+_runtime_id = None
+if sys.platform == "win32" and not getattr(sys, "frozen", False):
+    import runpy
+
+    _policy = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "python_security.py"))
+    _policy["check"]()
+    _runtime_id = _policy["runtime_id"]()
+
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse, JSONResponse
@@ -983,6 +992,7 @@ async def health_check() -> dict:
         "service": "NIFS AI Meeting API",
         "backend_dir": BASE_DIR,
         "python_executable": sys.executable,
+        **({"runtime_id": _runtime_id} if _runtime_id else {}),
     }
 
 

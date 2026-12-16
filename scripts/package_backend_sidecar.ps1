@@ -1,5 +1,5 @@
 param(
-    [string]$Python = "python",
+    [string]$Python = "backend\.venv-desktop\Scripts\python.exe",
     [string]$TargetTriple = "x86_64-pc-windows-msvc",
     [string]$EntryPoint = "desktop_server.py",
     [string]$ExecutableBaseName = "meeting-backend",
@@ -162,6 +162,7 @@ function Get-PeSubsystem {
 }
 
 $PythonCommand = Resolve-PythonCommand $Python
+$PythonCommand = & (Join-Path $PSScriptRoot 'Resolve-SecurePython.ps1') $PythonCommand
 Assert-PythonRuntime $PythonCommand
 $SslRuntimeDataArgs = @(Get-SslRuntimeDataArgs $PythonCommand)
 Assert-PythonBuildRequirements $PythonCommand

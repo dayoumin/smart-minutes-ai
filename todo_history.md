@@ -11,6 +11,8 @@
 
 ## 2026-12-16
 
+- Windows 개발 서버·검사·빌드의 Python 3.12 정식판 기준을 `scripts/python_security.py`로 통합했다. Windows 빌드 두 경로는 검증한 3.12.16을 사용하도록 지정했다. 개발 서버 재사용과 구버전 차단, 평가 환경 복구, 설치 파일 검증값 불일치 거부를 `tests/test_source_python_runtime.py`에서 확인했다. 실제 후보 검증은 [릴리스 체크리스트](docs/release-checklist.md)에 남겼다.
+
 - 작성 화면에서 연결 안내를 파일 옆에 합치고 모델 선택을 분석 시작 옆에 배치했다. `MeetingWriter.tsx`에서 Transcribe 2의 받기·준비 확인 키를 통일하고 미설치 시 이어하기 기록을 보호했다. `UpdateProvider.tsx`에서 업데이트 버튼이 사라지면 시작 버튼에 초점을 돌리고, 좁은 폭에서 모델 이름만 남겨 위치를 유지했다. 모의 Vite의 `simulate-local-engine-update`(760·1280px), `simulate-analysis-stop-flow`의 nano-diarization, 이어하기 3경로, Python 18개 검사와 독립 재검토를 마쳤다. 실제 모델 검증은 todo.md에 남겼다.
 
 - LMO 심사 지원 시스템의 시험용 다운로드 폼이 새 탭으로 오류를 열던 동작을 `DesktopInstallDownload.tsx`에서 팝업 내 안내로 변경했다. `simulate-review-trial.mjs`에서 잘못된 비밀번호, 미공개, 잘못된 응답, 연결 실패, 길이 정보 유무에 따른 모의 저장, 취소·닫기와 새 창 미생성을 확인했다. 실제 파일과 운영 서버는 사용하지 않았다.

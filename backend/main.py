@@ -3488,7 +3488,13 @@ def _hwpx_needs_regeneration(file_path: str) -> bool:
                 )
                 for entry in manifest_root.findall("./manifest:file-entry", manifest_ns)
             }
-            return media_types.get("Contents/content.hpf") != "application/hwpml-package+xml"
+            if media_types.get("Contents/content.hpf") != "application/hwpml-package+xml":
+                return True
+            section = ElementTree.fromstring(archive.read("Contents/section0.xml"))
+            return section.find(
+                "./hp:p/hp:run/hp:secPr/hp:pagePr/hp:margin",
+                {"hp": "http://www.hancom.co.kr/hwpml/2011/paragraph"},
+            ) is None
     except (ElementTree.ParseError, KeyError, OSError, zipfile.BadZipFile):
         return True
 

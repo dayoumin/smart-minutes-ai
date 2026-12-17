@@ -153,7 +153,7 @@ class ExportRecordTest(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(hwpx_response.content)) as archive:
             section_xml = archive.read("Contents/section0.xml").decode("utf-8")
             preview_text = archive.read("Preview/PrvText.txt").decode("utf-8")
-        self.assertIn("[문서 정보]", preview_text)
+        self.assertNotIn("[문서 정보]", preview_text)
         self.assertIn("보고 양식  생성 당시 보고 양식", preview_text)
         self.assertNotIn("현재 선택 보고 양식", preview_text)
         self.assertIn("보고서 개요", preview_text)
@@ -426,6 +426,94 @@ class ExportRecordTest(unittest.TestCase):
         self.assertEqual(saved_result["summary"]["overview"], "현재 화면 요약")
         self.assertEqual(saved_result["summary"]["topic_sections"][0]["topic"], "현재")
         self.assertEqual(saved_result["meeting_report"]["templateId"], "fresh-report-api")
+
+    def test_print_date_spacing_preserves_other_words(self):
+        from pipeline.export_layout import display_time
+
+        self.assertEqual(display_time("2026 년 12 월 21 일 오전 10 시 30 분부터"),
+                         "2026년 12월 21일 오전 10시 30분부터")
+        unchanged = "10 시간, 3 일자리, 4 월급, 2 분기, 99 월, 10\n시, 12월 21일"
+        self.assertEqual(display_time(unchanged), unchanged)
+
+    def test_print_layout_across_scopes(self):
+        from docx import Document
+
+        hp = {"p": "http://www.hancom.co.kr/hwpml/2011/paragraph"}
+        for scope in ("organized", "report", "transcript", "full"):
+            with self.subTest(scope=scope):
+                payload = {
+                    "title": "A & B <준비>",
+                    "exportScope": scope,
+                    "summary": "회의 개요입니다.",
+                    "decisions": ["12 월 21 일 오전 10 시로 결정"],
+                    "segments": [{"start": i, "end": i + 1, "text": f"발언 {i}"} for i in range(160)],
+                    "meetingReport": {"content": "보고서 원문"},
+                }
+                path = Path(self.temp_dir.name) / "layout.hwpx"
+                main._export_record_to_path("hwpx", payload, str(path))
+                self.assertFalse(main._hwpx_needs_regeneration(str(path)))
+                with zipfile.ZipFile(path) as archive:
+                    section = ElementTree.fromstring(archive.read("Contents/section0.xml"))
+                    header = ElementTree.fromstring(archive.read("Contents/header.xml"))
+                    preview = archive.read("Preview/PrvText.txt").decode()
+                chars = header.findall(".//{*}charPr")
+                self.assertEqual([c.get("height") for c in chars], ["1000", "1800", "1300"])
+                self.assertEqual(chars[0].find("{*}relSz").get("hangul"), "100")
+                styles = header.findall(".//{*}paraPr")
+                self.assertEqual([p.find("{*}lineSpacing").get("value") for p in styles], ["150"] * 4)
+                self.assertLess(int(styles[3].find(".//{*}intent").get("value")), 0)
+                self.assertIn("원본 파일　", preview)
+                self.assertNotIn("[문서 정보]", preview)
+                if scope in ("organized", "full"):
+                    self.assertTrue(section.findall("./p:p[@paraPrIDRef='3']", hp))
+                self.assertEqual(styles[2].find(".//{*}prev").get("value"), "1600")
+                self.assertEqual(styles[2].find(".//{*}next").get("value"), "500")
+                self.assertEqual(styles[2].find("{*}breakSetting").get("keepWithNext"), "1")
+                self.assertEqual(len(section.findall(".//p:pagePr", hp)), 1)
+                page = section[0][0].find("p:secPr/p:pagePr", hp)
+                self.assertEqual((page.get("width"), page.get("height")), ("59528", "84189"))
+                self.assertEqual(page.find("p:margin", hp).attrib, {
+                    "left": "8504", "right": "8504", "top": "5669", "bottom": "4252",
+                    "header": "4252", "footer": "4252", "gutter": "0",
+                })
+                self.assertEqual(section[0][0].get("charPrIDRef"), "1")
+                if scope == "organized":
+                    legacy = path.with_name("missing-margin.hwpx")
+                    page.remove(page.find("p:margin", hp))
+                    with zipfile.ZipFile(path) as src, zipfile.ZipFile(legacy, "w") as dst:
+                        for name in src.namelist():
+                            content = ElementTree.tostring(section) if name == "Contents/section0.xml" else src.read(name)
+                            dst.writestr(name, content)
+                    self.assertTrue(main._hwpx_needs_regeneration(str(legacy)))
+                word = path.with_suffix(".docx")
+                main._export_record_to_path("docx", payload, str(word))
+                doc = Document(word)
+                s = doc.sections[0]
+                for field, mm in (
+                    ("page_width", 210), ("page_height", 297), ("left_margin", 30),
+                    ("right_margin", 30), ("top_margin", 35), ("bottom_margin", 30),
+                    ("header_distance", 15), ("footer_distance", 15),
+                ):
+                    self.assertAlmostEqual(getattr(s, field).mm, mm, delta=0.02)
+                self.assertAlmostEqual(sum(c.width.mm for c in doc.tables[0].columns), 150, delta=0.03)
+                self.assertEqual(doc.styles["Heading 1"].font.size.pt, 13)
+                heading = doc.styles["Heading 1"].paragraph_format
+                self.assertEqual((heading.space_before.pt, heading.space_after.pt), (16, 5))
+                self.assertTrue(heading.keep_with_next)
+                bullet = doc.styles["List Bullet"].paragraph_format
+                self.assertAlmostEqual(bullet.left_indent.mm, 7, delta=0.02)
+                self.assertAlmostEqual(bullet.first_line_indent.mm, -3, delta=0.02)
+                self.assertEqual(doc.styles["Normal"].paragraph_format.line_spacing, 1.25)
+                from docx.oxml.ns import qn
+                spacing = doc.styles["Normal"].element.find(".//" + qn("w:autoSpaceDN"))
+                self.assertEqual(spacing.get(qn("w:val")), "0")
+                for body in (preview, "\n".join(p.text for p in doc.paragraphs)):
+                    self.assertNotIn("참석자별 요약", body)
+                    self.assertNotIn("주제별 내용", body)
+                    self.assertEqual("발언 159" in body, scope in ("transcript", "full"))
+                    self.assertEqual("회의 개요입니다." in body, scope in ("organized", "full"))
+                    self.assertEqual("12월 21일 오전 10시로 결정" in body, scope in ("organized", "full"))
+                    self.assertEqual("보고서 원문" in body, scope in ("report", "full"))
 
     def test_download_output_regenerates_legacy_minimal_hwpx(self):
         job_id = "legacy_hwpx"
@@ -953,6 +1041,8 @@ class ExportRecordTest(unittest.TestCase):
     def test_model_status_returns_degraded_payload_on_internal_error(self):
         with (
             patch.object(main, "get_model_status", side_effect=RuntimeError("scan failed")),
+            patch.object(main, "get_stt_device_status", return_value={}),
+            patch.object(main, "_ollama_connection_status", return_value={}),
             patch.object(main.logging, "exception"),
         ):
             response = self.client.get("/api/models/status")

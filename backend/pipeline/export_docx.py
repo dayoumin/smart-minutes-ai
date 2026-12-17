@@ -1,7 +1,8 @@
 import os
 import re
 from docx import Document
-from docx.shared import Pt, Inches
+from docx.shared import Pt, Mm
+from . import export_layout as layout
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_TABLE_ALIGNMENT
 from docx.oxml import OxmlElement
@@ -145,7 +146,7 @@ def _apply_run_font(paragraph, *, size: int = 10) -> None:
 
 
 def _add_report_text(doc: Document, text: str) -> None:
-    blocks = _report_text_blocks(text)
+    blocks = _report_text_blocks(layout.display_time(text or ""))
     if not blocks:
         paragraph = doc.add_paragraph("내용 없음")
         paragraph.paragraph_format.space_after = Pt(6)
@@ -175,31 +176,45 @@ def _set_cell_text(cell, text: str, *, bold: bool = False) -> None:
 
 
 def _configure_document(doc: Document) -> None:
-    section = doc.sections[0]
-    section.top_margin = Inches(0.8)
-    section.bottom_margin = Inches(0.8)
-    section.left_margin = Inches(0.85)
-    section.right_margin = Inches(0.85)
+    for section in doc.sections:
+        section.page_width = Mm(layout.WIDTH_MM)
+        section.page_height = Mm(layout.HEIGHT_MM)
+        section.top_margin = Mm(layout.TOP_MM + layout.HEADER_MM)
+        section.bottom_margin = Mm(layout.BOTTOM_MM + layout.FOOTER_MM)
+        section.header_distance = Mm(layout.HEADER_MM)
+        section.footer_distance = Mm(layout.FOOTER_MM)
+        section.left_margin = section.right_margin = Mm(layout.SIDE_MM)
 
     normal = doc.styles["Normal"]
+    # Word otherwise inserts visual spacing between Korean units and digits.
+    spacing = OxmlElement("w:autoSpaceDN")
+    spacing.set(qn("w:val"), "0")
+    normal.element.get_or_add_pPr().insert_element_before(spacing, "w:spacing", "w:ind", "w:jc")
     _set_style_font(normal, size=10)
     normal.paragraph_format.line_spacing = 1.25
-    normal.paragraph_format.space_after = Pt(5)
+    normal.paragraph_format.space_after = Pt(0)
+    bullet = doc.styles["List Bullet"].paragraph_format
+    bullet.space_after = Pt(0)
+    bullet.left_indent = Mm(layout.LIST_LEFT_MM)
+    bullet.first_line_indent = Mm(-layout.LIST_HANG_MM)
+    bullet.tab_stops.add_tab_stop(Mm(layout.LIST_LEFT_MM))
 
     for style_name, size, color in (
-        ("Heading 1", 15, "1F2937"),
+        ("Heading 1", 13, "1F2937"),
         ("Heading 2", 12, "334155"),
     ):
         style = doc.styles[style_name]
         _set_style_font(style, size=size, bold=True, color=color)
-        style.paragraph_format.space_before = Pt(14 if style_name == "Heading 1" else 10)
-        style.paragraph_format.space_after = Pt(6)
+        primary = style_name == "Heading 1"
+        style.paragraph_format.space_before = Pt(layout.HEADING_BEFORE_PT if primary else 8)
+        style.paragraph_format.space_after = Pt(layout.HEADING_AFTER_PT if primary else 3)
+        style.paragraph_format.keep_with_next = True
 
 
 def _add_title_block(doc: Document, title: str, result: dict) -> None:
     title_paragraph = doc.add_paragraph()
     title_paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    title_paragraph.paragraph_format.space_after = Pt(10)
+    title_paragraph.paragraph_format.space_after = Pt(8)
     title_run = title_paragraph.add_run(title or "회의록")
     _set_run_font(title_run, size=18, bold=True, color="111827")
 
@@ -209,27 +224,23 @@ def _add_title_block(doc: Document, title: str, result: dict) -> None:
     ]
     if result.get("meeting_purpose"):
         rows.append(("회의 목적", str(result.get("meeting_purpose") or "")))
-    report_template_name = _meeting_report_template_name(result)
-    if report_template_name:
-        rows.append(("보고 양식", report_template_name))
 
     table = doc.add_table(rows=len(rows), cols=2)
     table.alignment = WD_TABLE_ALIGNMENT.LEFT
     table.style = "Table Grid"
     table.autofit = False
+    table.columns[0].width = Mm(30)
+    table.columns[1].width = Mm(layout.WIDTH_MM - 2 * layout.SIDE_MM - 30)
     for index, (label, value) in enumerate(rows):
         label_cell = table.cell(index, 0)
         value_cell = table.cell(index, 1)
-        label_cell.width = Inches(1.15)
-        value_cell.width = Inches(5.6)
+        label_cell.width = table.columns[0].width
+        value_cell.width = table.columns[1].width
         label_cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
         value_cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
         _set_cell_shading(label_cell, "F3F6FA")
         _set_cell_text(label_cell, label, bold=True)
         _set_cell_text(value_cell, value)
-
-    spacer = doc.add_paragraph()
-    spacer.paragraph_format.space_after = Pt(4)
 
 
 def _add_meeting_report(doc: Document, result: dict, section_no: int, *, include_empty: bool = False) -> int:
@@ -286,60 +297,8 @@ def export_docx(
         doc.save(output_path)
         return output_path
 
-    # 회의 요약
-    doc.add_heading(f"{section_no}. 회의 요약", level=1)
-    section_no += 1
-    doc.add_paragraph(summary.get("overview", "내용 없음"))
-    
-    # 주요 주제
-    doc.add_heading(f"{section_no}. 주요 주제", level=1)
-    section_no += 1
-    for topic in get_display_topics(summary):
-        doc.add_paragraph(topic, style='List Bullet')
-
-    topic_sections = summary.get("topic_sections", []) or []
-    if topic_sections:
-        doc.add_heading(f"{section_no}. 주제별 내용", level=1)
-        section_no += 1
-        for section in topic_sections:
-            doc.add_heading(section.get("topic", "주제"), level=2)
-            if section.get("summary"):
-                doc.add_paragraph(section.get("summary"))
-            for evidence in section.get("evidence", []) or []:
-                doc.add_paragraph(f"근거: {evidence}", style='List Bullet')
-            for action in section.get("actions", []) or []:
-                doc.add_paragraph(f"할 일: {action}", style='List Bullet')
-
-    participant_summaries = summary.get("participant_summaries", []) or []
-    if participant_summaries:
-        doc.add_heading(f"{section_no}. 참석자별 요약 AI 초안", level=1)
-        section_no += 1
-        for participant in participant_summaries:
-            doc.add_heading(participant.get("participant", "참석자"), level=2)
-            if participant.get("summary"):
-                doc.add_paragraph(participant.get("summary"))
-            for point in participant.get("key_points", []) or []:
-                doc.add_paragraph(f"핵심: {point}", style='List Bullet')
-            for action in participant.get("actions", []) or []:
-                doc.add_paragraph(f"할 일: {action}", style='List Bullet')
-        
-    # 결정사항
-    doc.add_heading(f"{section_no}. 결정사항", level=1)
-    section_no += 1
-    for dec in summary.get("decisions", []):
-        doc.add_paragraph(dec, style='List Bullet')
-        
-    # 할 일
-    doc.add_heading(f"{section_no}. 할 일", level=1)
-    section_no += 1
-    for act in summary.get("actions", []):
-        doc.add_paragraph(act, style='List Bullet')
-        
-    # 확인 필요 사항
-    doc.add_heading(f"{section_no}. 확인 필요 사항", level=1)
-    section_no += 1
-    for chk in summary.get("needs_check", []):
-        doc.add_paragraph(chk, style='List Bullet')
+    if export_scope != "transcript":
+        section_no = _add_summary(doc, summary, section_no)
 
     if export_scope == "full":
         section_no = _add_meeting_report(doc, result, section_no)
@@ -361,6 +320,55 @@ def export_docx(
             p.add_run(text)
             for note in format_review_notes(seg):
                 doc.add_paragraph(note)
-        
+
     doc.save(output_path)
     return output_path
+
+
+def _add_summary(doc: Document, summary: dict, section_no: int) -> int:
+    # 회의 요약
+    doc.add_heading(f"{section_no}. 회의 요약", level=1)
+    section_no += 1
+    doc.add_paragraph(layout.display_time(summary.get("overview", "내용 없음") or ""))
+
+    topics = get_display_topics(summary)
+    if topics:
+        doc.add_heading(f"{section_no}. 주요 주제", level=1)
+        section_no += 1
+        for topic in topics:
+            doc.add_paragraph(layout.display_time(topic or ""), style='List Bullet')
+
+    topic_sections = summary.get("topic_sections", []) or []
+    if topic_sections:
+        doc.add_heading(f"{section_no}. 주제별 내용", level=1)
+        section_no += 1
+        for section in topic_sections:
+            doc.add_heading(layout.display_time(section.get("topic") or "주제"), level=2)
+            if section.get("summary"):
+                doc.add_paragraph(layout.display_time(section.get("summary") or ""))
+            for evidence in section.get("evidence", []) or []:
+                doc.add_paragraph(layout.display_time(f"근거: {evidence}"), style='List Bullet')
+            for action in section.get("actions", []) or []:
+                doc.add_paragraph(layout.display_time(f"할 일: {action}"), style='List Bullet')
+
+    participant_summaries = summary.get("participant_summaries", []) or []
+    if participant_summaries:
+        doc.add_heading(f"{section_no}. 참석자별 요약 AI 초안", level=1)
+        section_no += 1
+        for participant in participant_summaries:
+            doc.add_heading(participant.get("participant", "참석자"), level=2)
+            if participant.get("summary"):
+                doc.add_paragraph(layout.display_time(participant.get("summary") or ""))
+            for point in participant.get("key_points", []) or []:
+                doc.add_paragraph(layout.display_time(f"핵심: {point}"), style='List Bullet')
+            for action in participant.get("actions", []) or []:
+                doc.add_paragraph(layout.display_time(f"할 일: {action}"), style='List Bullet')
+
+    for key, label in (("decisions", "결정 사항"), ("actions", "할 일"), ("needs_check", "확인 필요 사항")):
+        items = summary.get(key)
+        if items:
+            doc.add_heading(f"{section_no}. {label}", level=1)
+            section_no += 1
+            for item in items:
+                doc.add_paragraph(layout.display_time(item or ""), style="List Bullet")
+    return section_no

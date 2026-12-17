@@ -11,6 +11,12 @@
 
 ## 2026-12-17
 
+- HWPX의 문서 정보 제목을 생략하고 목록 내어쓰기와 요약·보고서 날짜 및 시각 표시를 정리했다. <code>export_layout.display_time</code>은 원본 대화록에 적용하지 않는다. Word에서 숫자와 한글 사이가 다시 벌어져 <code>_configure_document</code>에 자동 간격 해제를 명시했다. HOP 전체 화면과 긴 목록, Word 인쇄본을 전후 대조하고 <code>test_print_layout_across_scopes</code> 및 <code>test_print_date_spacing_preserves_other_words</code>로 보호한다.
+
+- 회의 요약 등 큰 항목이 앞 문단에 붙어 보여 <code>export_layout.py</code>에서 앞뒤 간격을 16pt·5pt로 통일했다. HOP과 Word 인쇄본에서 개관 준비 예시 한 쪽을 확인하고 <code>test_print_layout_across_scopes</code>에 간격과 다음 문단 유지 설정을 추가했다.
+
+- HWPX에 구역 설정이 없어 본문이 용지 가장자리에 붙었다. <code>export_layout.py</code>와 양쪽 생성기에 [A4 인쇄 기준](docs/report-export-manual-qa.html)을 적용하고 빈 선택 항목, Word 보고 양식 중복과 빈 줄을 정리했다. <code>_hwpx_needs_regeneration</code>은 여백 누락도 검사한다. <code>test_print_layout_across_scopes</code>로 네 범위·160개 발화·여백 누락을 점검했다. HOP에서는 본문 상대 크기를 명시해 글자가 사라지던 현상을 해결했고, 개관 준비 예시를 HOP과 Word에서 각각 한 쪽으로 확인했다. 한컴 한글 직접 검증은 기존 A4 항목에 남겼다.
+
 - [소형 모델 부분 요약 실험](docs/prompt-evaluation.md#2026-12-17-소형-모델-부분-요약-실험-종료)에서 10구간의 기존·간결한 목록·근거 우선 방식을 비교했다. 일부 누락 복구와 함께 근거 없는 확정 및 연도 추가가 발생해 기존 제품 방식을 유지했다.
 
 - [모델 교체 검사와 비교 이력](docs/prompt-evaluation.md#요약-모델을-변경할-때)을 추가했다. Qwen 4B와 LFM3 1.7B의 직접 요약과 장문 분할을 대조했다. 독립 검토 후 불완전한 응답과 잘못된 경계값을 거부하도록 보완했다. 집중 검사 220건과 53개 입력의 요청 115건 동등성 검사를 통과했다. 제품 기본값은 유지했다.

@@ -30,7 +30,7 @@ HTTPS React UI
       |
       v
 127.0.0.1:17863 LMO Local Engine
-      +-- ffmpeg / faster-whisper / 선택형 pyannote / Ollama
+      +-- ffmpeg / Cohere Transcribe 2 또는 faster-whisper / 선택형 pyannote / Ollama
       +-- 로컬 모델 / SQLite / 결과 파일
 ```
 
@@ -57,7 +57,9 @@ releases\lmo_audio\
   models\
 ```
 
-`models`에는 기본 음성 인식 모델과 앱 실행에 필요한 모델 파일이 들어갑니다. 현재 기본 음성 인식 모델은 `faster-whisper-large-v3`이며, `models\faster-whisper-large-v3` 폴더 안에 `model.bin`, `tokenizer.json`, `config.json` 같은 파일 묶음이 있어야 합니다.
+새 회의록에서는 설정에서 선택한 음성 인식 모델이 설치되어 있으면 우선 사용합니다. 그 외에는 설치된 모델 중 **Transcribe 2 Nano → Transcribe 2 → Whisper large-v3** 순으로 기본값을 정합니다. 파일을 선택한 뒤 `분석 시작` 옆 `음성 인식`에서 바꿀 수 있습니다. 이어서 분석할 때는 원래 모델을 사용합니다.
+
+설치된 모델이 없으면 `모델 받기`로 Nano를 받습니다. Cohere를 지원하지 않는 환경에서는 Whisper를 받습니다. 다른 모델은 `모델 추가…`에서 설정을 열어 받습니다. 지원 목록과 다운로드 출처는 현재 앱과 백엔드 코드에서 관리합니다.
 
 ## 소스 폴더
 
@@ -69,7 +71,7 @@ releases\lmo_audio\
 
 문서 시작점은 `docs\index.html`입니다. 새 QA/운영 문서는 이 허브에서 찾아볼 수 있게 연결합니다.
 
-개발 중 웹 UI에서 실제 분석 서버를 쓸 때는 전역 Python이 아니라 백엔드 가상환경으로 실행합니다.
+개발 서버는 Python 3.12 계열 정식판 중 3.12.16 이상이 필요합니다. [PC별 Python 점검 방법](docs/two-pc-guide.html#python)을 참고하세요.
 
 개발 중에는 프론트와 백엔드를 각각 띄웁니다.
 
@@ -116,7 +118,7 @@ lmo_audio*.zip
 
 깨끗한 portable 빌드 후 `corepack pnpm package:update`로 업데이트 패키지를, `corepack pnpm package:handoff`로 신규 설치 패키지(ZIP)를 만듭니다. 신규 설치 시에는 `releases\handoff\lmo_audio_no_ollama_no_whisper_<commit>.zip`을 새 폴더에 압축 해제합니다. `releases`는 커밋 제외 폴더이므로 `git push`로 실행 파일이 전달되지는 않습니다. 전체 `releases\lmo_audio` 폴더는 로컬 빌드·검증 원본이며, 모든 모델을 포함해 전달할 필요가 있을 때 별도로 사용합니다.
 
-현재 신규 설치 패키지는 Whisper 모델·Ollama 실행 파일·Ollama 요약 모델 데이터를 제외합니다. 기본 음성 인식 모델은 외부망 PC에서 설정 화면의 `받기`로 받을 수 있고, 실패하거나 내부망이면 관리자가 준비해 압축 해제한 `lmo_audio\models\faster-whisper-large-v3` 아래에 복사합니다. 요약 프로그램과 요약 모델은 대상 PC의 앱 설정 화면에서 받거나 별도로 준비합니다. 자세한 생성·검증 절차는 [릴리스 체크리스트](docs/release-checklist.md)를 따릅니다.
+신규 설치 패키지는 Whisper 모델·Ollama 실행 파일·Ollama 요약 모델 데이터를 제외합니다. Whisper는 설정에서 받거나 내부망에서는 관리자가 준비한 모델 파일을 `lmo_audio\models\faster-whisper-large-v3` 아래에 복사합니다. 요약 프로그램과 요약 모델은 대상 PC의 앱 설정 화면에서 받거나 별도로 준비합니다. 자세한 생성·검증 절차는 [릴리스 체크리스트](docs/release-checklist.md)를 따릅니다.
 
 자세한 내용은 [LMO 회의 인사이트 portable 회사 PC 사용법](docs/lmo-meeting-insight-company-pc-guide.md)을 봅니다.
 
@@ -135,7 +137,7 @@ lmo_audio*.zip
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ensure_backend_build_env.ps1 -Python <python.exe 경로> -RecreateBroken
 ```
 
-Qwen/Cohere는 회사 PC 실행 경로의 STT 후보가 아닙니다. 관련 기록과 벤치마크 설정은 남기지만, 기본 앱 빌드와 portable 모델 묶음에는 `faster-whisper-large-v3`와 앱에 포함되는 기본 분석 모델만 사용합니다.
+전체 빌드용 Nano 경로는 `models\cohere-transcribe-2.0-nano`입니다. 필수 파일은 [포터블 모델 구성](scripts/portable_model_layout.json)에서 확인합니다.
 
 ## 배포 정리 기준
 

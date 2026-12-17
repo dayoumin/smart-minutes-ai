@@ -1,4 +1,4 @@
-"""Offline A/B input checks. No model, saved meetings, or product prompt overrides."""
+"""Offline checks of the frozen phase-one wording and current product prompts."""
 
 import hashlib
 import io
@@ -6,6 +6,7 @@ import json
 import sys
 import unittest
 from collections import Counter
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,6 +14,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 import generation_gateway as gateway
 from pipeline import summarize, summary_prompts
+
+
+def phase_one_prompts():
+    """Reproduce the pre-content-change wording for the frozen 5520aa00 comparison."""
+    return patch.object(summary_prompts, "direct", partial(summary_prompts.direct, quote_commitments=False))
 from tests.test_summary_generation_limits import evidence_notes, grouping_plan
 
 
@@ -153,12 +159,40 @@ class PromptComparisonTest(unittest.TestCase):
     def test_exact_baseline_requests(self):
         path = Path(__file__).with_name("fixtures") / "prompt-requests-5520aa00.json"
         baseline = json.loads(path.read_text(encoding="utf-8"))
-        actual = dict(baseline_cases())
+        with phase_one_prompts():
+            actual = dict(baseline_cases())
         self.assertEqual(actual.keys(), baseline.keys())
         for case, expected in baseline.items():
             with self.subTest(case=case):
                 self.assertTrue(expected)
                 self.assertEqual(actual[case], expected)
+
+    def test_product_requests_only_change_for_commitments(self):
+        path = Path(__file__).with_name("fixtures") / "prompt-requests-5520aa00.json"
+        expected = json.loads(path.read_text(encoding="utf-8"))
+        expected["request"] = [
+            ["direct", "c4bb996674b02982a4ccffff29d218960845d9adb11312dde7ef7d1066b28551"],
+            ["direct", "3a884aa8ec8cbf26029d6d2a1d028cc677749ddc76afba9ac34d21d1cd9131d0"],
+        ]
+        expected["schedule"] = [
+            ["direct", "b8c3e49dd76d207b9e10fd3e569d69d828fada0eca964969d3c86fb8abeb93ee"],
+            ["direct", "0e3594e7441e28a74b575df26909265b6731cc6dd40f7eecb84795082c86f7e1"],
+        ]
+        self.assertEqual(dict(baseline_cases()), expected)
+
+    def test_commitments_keep_source_and_require_quotes_on_retry(self):
+        lines = ["김민수 팀장은 금요일까지 안전 점검을 완료하기로 했습니다.",
+                 "안내문도 금요일까지 작성해 주세요.", "안내문 담당자는 아직 정하지 않았습니다.",
+                 "홍보 예산 1.5억 원은 다음 회의에서 다시 논의하겠습니다."]
+        _, rows = capture("direct", MODELS[-1], retry=True,
+                          segments=[{"speaker": "참석자01", "text": " ".join(lines)}])
+        self.assertEqual(len(rows), 2)
+        for _, body in rows:
+            prompt = body["prompt"]
+            self.assertIn("참석자01: " + "\n".join(lines), prompt)
+            self.assertIn("주어와 기한을 생략하거나 날짜로 변환하지 마세요", prompt)
+            self.assertIn("다른 문장의 인물을 주어로 넣지 마세요", prompt)
+            self.assertGreater(prompt.index(summary_prompts.QUOTE_GUIDANCE), prompt.index(lines[-1]))
 
     def test_serialized_inputs_and_recovery(self):
         for model in MODELS:
@@ -259,7 +293,8 @@ class PromptComparisonTest(unittest.TestCase):
                 for stage, body in rows:
                     self.assertEqual(stage, "direct")
                     for version in (body, candidate(stage, body)):
-                        self.assertEqual(version["prompt"].split("Transcript:\n", 1)[1].strip(),
+                        text = version["prompt"].split("Transcript:\n", 1)[1]
+                        self.assertEqual(text.partition(summary_prompts.QUOTE_GUIDANCE)[0].strip(),
                                          f"참석자01: {left}\n참석자02: {right}")
 
     def test_no_generation_for_empty_record(self):

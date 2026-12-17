@@ -7,6 +7,7 @@ import re
 import sys
 import tempfile
 import urllib.request
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
@@ -86,7 +87,8 @@ def run_path(module, segments, base, provider, record, replay=None):
             raise ValueError("Incomplete model response")
         return io.BytesIO(json.dumps(call["reply"]).encode())
 
-    with (patch.object(gateway, "get_ollama_base_url", return_value=base),
+    with (fixtures.phase_one_prompts(),
+          patch.object(gateway, "get_ollama_base_url", return_value=base),
           patch.object(gateway, "ollama_host_is_local", return_value=gateway.ollama_host_is_local(base)),
           gateway.prepared_ollama_runtime(MODEL), gateway.generation_http_transport(transport)):
         result = module.summarize_meeting(deepcopy(segments), MODEL, meeting_context={}, diagnostic_callback=diagnostic)
@@ -94,6 +96,16 @@ def run_path(module, segments, base, provider, record, replay=None):
     if (not calls or "generation_error" in result or any("reply" not in c for c in calls)
             or (replay is not None and len(calls) != len(replay))):
         raise ValueError("Incomplete generation or replay. Inspect the last recorded stage and summary.")
+
+
+@contextmanager
+def phase_one_assembly():
+    """Replay the original character-only chunking for historical parity."""
+    from pipeline import summary_evidence
+
+    with (patch.object(summary_evidence, "evidence_units", side_effect=lambda chunks, limit: chunks),
+          patch.object(summary_evidence, "preserve_numbered_items", side_effect=lambda _, topics, overview: (topics, overview))):
+        yield
 
 
 def pair(modules, case, base, provider, output):
@@ -139,6 +151,7 @@ def main():
     path = Path(tempfile.mkdtemp(dir=parent)) / "pairs.json"
     print(path, flush=True)
     report = {"mode": "live" if live else "offline", "status": "incomplete", "python": sys.version,
+              "direct_prompt": "phase_one_before_quotation", "chunking": "phase_one_character_limit",
               "baseline": audit.BASE, "cases": {}, "working_hashes": {
                   name: audit.digest((audit.ROOT / "backend/pipeline" / f"{name}.py").read_bytes())
                   for name in (*audit.HASHES, "summary_prompts")}}
@@ -147,7 +160,8 @@ def main():
             report["runtime"] = identity(base)
         for case in ("short", "long") if args.case == "both" else (args.case,):
             output = report["cases"][case] = {}
-            pair(modules, case, base, generate if live else simulate, output)
+            with phase_one_assembly():
+                pair(modules, case, base, generate if live else simulate, output)
             if live and identity(base) != report["runtime"]:
                 raise ValueError("Model or runtime changed")
             print(case, "replay matched, same_responses:", output["same_responses"],

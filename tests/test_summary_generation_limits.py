@@ -31,6 +31,50 @@ def source_unit(prompt):
 
 
 class SummaryGenerationLimitsTest(unittest.TestCase):
+    def test_recover_text_arrays_and_keep_overview_with_partial_fields(self):
+        for overview, expected in [
+            (["전시회 장소 확정", "인쇄 일정 협의"], "전시회 장소 확정 인쇄 일정 협의"),
+            (None, "전시회 장소 · 인쇄 일정"),
+            (["내용", {"invalid": True}], "전시회 장소 · 인쇄 일정"),
+            ("  ", "전시회 장소 · 인쇄 일정"),
+        ]:
+            response = {"title": ["전시회"], "overview": overview, "topics": ["전시회 장소", "인쇄 일정"]}
+            with self.subTest(overview=overview), patch.object(
+                summarize, "generate_ollama_text", return_value=json.dumps(response)
+            ):
+                result = summarize.summarize_meeting([{"speaker": "A", "text": "전시회 장소와 인쇄 일정"}], "test-model")
+                self.assertEqual(result["title"], "전시회")
+                self.assertEqual(result["overview"], expected)
+
+    def test_dense_turns_fit_note_limit_without_reordering(self):
+        turns = [f"A: {i}번 안건. 검토 중입니다." for i in range(1, 101)]
+        chunks = summarize._split_text_for_summary("\n".join(turns), summary_evidence.SOURCE_UNIT_CHARS)
+        units = summary_evidence.evidence_units(chunks, summarize.SUMMARY_MAX_GENERATION_CALLS)
+        self.assertEqual([line for unit in units for line in unit.splitlines()], turns)
+        self.assertTrue(all(len(unit.splitlines()) <= summary_evidence.MAX_NOTES_PER_UNIT for unit in units))
+
+    def test_many_short_turns_leave_capacity_for_merging(self):
+        segments = [{"speaker": "A", "text": f"검토 의견 {i}에 대한 설명입니다."} for i in range(1536)]
+        def generate(_model, prompt):
+            if "Notes:\n" in prompt:
+                return json.dumps(grouping_plan(prompt))
+            return json.dumps(evidence_notes("검토 의견"))
+
+        with patch.object(summarize, "generate_ollama_text", side_effect=generate) as provider:
+            result = summarize.summarize_meeting(segments, "test-model")
+        self.assertNotIn("generation_error", result)
+        self.assertTrue(result["overview"])
+        self.assertLess(provider.call_count, summarize.SUMMARY_MAX_GENERATION_CALLS)
+
+    def test_numbered_topics_do_not_invent_ranges_or_mix_conditions(self):
+        turns = ["A: 1번 안건. 논의 중입니다.", "A: 21번 안건. 논의 중입니다."]
+        topics, overview = summary_evidence.preserve_numbered_items("\n".join(turns), ["21번 안건"], "총 1건")
+        self.assertEqual(topics, ["안건 (1번, 21번): 논의 중입니다."])
+        self.assertEqual(overview, "안건 2건 · 논의 중입니다.")
+        turns[0] = "A: 1번 안건. 보류합니다."
+        topics, _ = summary_evidence.preserve_numbered_items("\n".join(turns), ["21번 안건"], "논의")
+        self.assertEqual(topics, ["21번 안건", "원문 · " + turns[0]])
+
     def test_discussion_does_not_require_followups_and_explicit_requests_survive(self):
         response = json.dumps({"overview": "기술 동향을 소개했다.", "actions": [], "decisions": []})
         with patch.object(summarize, "generate_ollama_text", return_value=response) as generate:

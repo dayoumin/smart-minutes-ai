@@ -76,7 +76,7 @@ def collect(module, *, quality=False):
             source["base_summary"] = deepcopy(fixtures.BASE)
         if route == "one":
             source["topic_title"] = "예산"
-        with quality_assembly(segments, context) if quality else nullcontext():
+        with fixtures.phase_one_prompts(), quality_assembly(segments, context) if quality else nullcontext():
             result, _ = fixtures.capture(route, model, retry, segments, context, audit=audit, **kwargs)
         pending.append((source, audit, result))
 
@@ -189,6 +189,7 @@ def write_report(before, after, controls, *, quality=False):
     template = Path(__file__).with_suffix(".html").read_text(encoding="utf8")
     metadata = {
         "기준 커밋": BASE,
+        "직접 요약 문구": "모듈화 당시 기준 (원문 인용 도입 전)",
         "기준 코드 SHA-256": HASHES,
         "작업본 코드 SHA-256": {
             name: digest((ROOT / "backend/pipeline" / f"{name}.py").read_bytes())

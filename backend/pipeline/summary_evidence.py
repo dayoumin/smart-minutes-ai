@@ -233,11 +233,59 @@ def _meeting_overview(overview, notes, source):
     return " · ".join(topics) or notes[0]["text"]
 
 
-def summarize_with_evidence(source, *, split_text, request, context, merge_chars, max_rounds, diagnostic, final_context=""):
+def evidence_units(chunks, call_limit):
+    """Allow an extraction, a merge and one retry of each per unit."""
+    units = []
+    for chunk in chunks:
+        turns = chunk.splitlines()
+        if len(set(turns)) <= MAX_NOTES_PER_UNIT:
+            units.append(chunk)
+            continue
+        for start in range(0, len(turns), MAX_NOTES_PER_UNIT):
+            units.append("\n".join(turns[start:start + MAX_NOTES_PER_UNIT]))
+        if len(units) > call_limit // 4:
+            return chunks
+    return units if len(units) <= call_limit // 4 else chunks
+
+
+_NUMBERED_ITEM = re.compile(r"^(?P<speaker>[^:\n]+):\s*(?P<number>\d+)\s*번\s*(?P<label>[가-힣A-Za-z]+)[.。:]\s*(?P<body>.+)$")
+
+
+def preserve_numbered_items(source, topics, overview):
+    """Retain explicit agenda references even when extraction collapsed similar turns."""
+    lines = [line for line in source.splitlines() if line.strip()]
+    items = [match for line in lines if (match := _NUMBERED_ITEM.fullmatch(line))]
+    if not items:
+        return topics, overview
+
+    # A homogeneous roll call has a lossless compact representation. Never
+    # infer a continuous range or combine different speakers or conditions.
+    first = items[0]
+    numbers = [item["number"] for item in items]
+    label = first["label"]
+    if (len(items) == len(lines) and len(items) > 1 and len(set(numbers)) == len(items)
+            and all((item["speaker"], item["label"], item["body"]) ==
+                    (first["speaker"], label, first["body"]) for item in items)):
+        grouped = []
+        for start in range(0, len(numbers), MAX_NOTES_PER_UNIT):
+            ids = ", ".join(f"{number}번" for number in numbers[start:start + MAX_NOTES_PER_UNIT])
+            grouped.append(f"{label} ({ids}): {first['body']}")
+        return grouped, f"{label} {len(numbers)}건 · {first['body']}"
+
+    # In mixed meetings keep the generated structure and supplement missing
+    # identifiers from the transcript. A reference to 21 must not match 1.
+    mentioned = set(re.findall(r"(\d+)\s*번\s*([가-힣A-Za-z]+)", "\n".join(topics)))
+    extra = [f"원문 · {item[0]}" for item in items if (item["number"], item["label"]) not in mentioned]
+    return topics + list(dict.fromkeys(extra)), overview
+
+
+def summarize_with_evidence(source, *, split_text, request, context, merge_chars, max_rounds, diagnostic,
+                            final_context="", call_limit=128):
     """Extract grounded records, then group references without rewriting the records."""
     notes = []
     concerns = []
-    for index, unit in enumerate(split_text(source, max_chars=SOURCE_UNIT_CHARS), 1):
+    chunks = list(split_text(source, max_chars=SOURCE_UNIT_CHARS))
+    for index, unit in enumerate(evidence_units(chunks, call_limit), 1):
         unit_id = f"u{index}"
         spans = source_spans(unit)
         partial = request(
@@ -330,6 +378,7 @@ def summarize_with_evidence(source, *, split_text, request, context, merge_chars
             topics.extend(f"{note['topic']}: {_render(note)}" for note in records)
         else:
             topics.append(f"{node['topic']}: {body}")
+    topics, overview = preserve_numbered_items(source, topics, overview)
     result = {"title": title, "overview": _meeting_overview(overview, notes, source), "topics": topics,
               "decisions": list(dict.fromkeys(_render(note) for note in notes if note["kind"] == "decision")),
               "actions": list(dict.fromkeys(_render(note) for note in notes if note["kind"] == "action")),

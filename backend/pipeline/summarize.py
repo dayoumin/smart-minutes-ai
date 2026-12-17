@@ -354,6 +354,9 @@ def _generate_summary_once(
             # non-text list entries into the saved MeetingRecord contract.
             cleaned = dict(parsed)
             for key in ("title", "overview"):
+                value = cleaned.get(key)
+                if isinstance(value, list) and value and all(isinstance(item, str) for item in value):
+                    cleaned[key] = " ".join(item.strip() for item in value if item.strip())
                 if not isinstance(cleaned.get(key), str):
                     cleaned.pop(key, None)
             for key in ("topics", "decisions", "actions", "needs_check"):
@@ -363,7 +366,14 @@ def _generate_summary_once(
                     if isinstance(values, list) else []
                 )
             normalized = _normalize_summary(cleaned)
-        valid = isinstance(parsed, dict) and _summary_has_content(parsed) and _summary_has_content(normalized)
+        valid = isinstance(parsed, dict) and _summary_has_content(normalized)
+        if valid and not normalized["overview"].strip():
+            # Keep a readable overview even if the model returned only lists.
+            for field in ("topics", "decisions", "actions"):
+                if normalized[field]:
+                    normalized["overview"] = " · ".join(normalized[field][:4])
+                    break
+            valid = bool(normalized["overview"].strip())
         if _summary_schedule_conflict(normalized, schedule):
             failure_code = "summary_content_conflict"
             _summary_diagnostic(diagnostic_callback, "rejected", stage=stage, attempt=attempt, reason="schedule_conflict")
@@ -1420,6 +1430,7 @@ def summarize_meeting(
                 transcript_text, split_text=split_for_evidence, request=structured_request,
                 context=prompts.ATTRIBUTION_RULES + schedule.prompt + context,
                 final_context=history.prompt,
+                call_limit=SUMMARY_MAX_GENERATION_CALLS,
                 merge_chars=SUMMARY_MERGE_CHARS, max_rounds=SUMMARY_MAX_REDUCTION_ROUNDS,
                 diagnostic=lambda event, **data: _summary_diagnostic(diagnostic_callback, event, **data),
             ))

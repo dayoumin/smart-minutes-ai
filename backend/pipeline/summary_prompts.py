@@ -30,8 +30,21 @@ ATTRIBUTION_RULES = """Attribution rules for every field, including title and to
 """
 
 
+QUOTE_GUIDANCE = """각 문장을 한 번씩 읽고 아래 JSON만 출력하세요. 배열 원소는 모두 문자열입니다. 해당 내용이 없으면 []입니다.
+decisions, actions, needs_check는 원문 문장 전체를 그대로 인용하세요. 주어와 기한을 생략하거나 날짜로 변환하지 마세요. 다른 문장의 인물을 주어로 넣지 마세요.
+"""
+QUOTE_SCHEMA = """{
+ "title":"회의 제목",
+ "overview":"주요 논의 한 문장",
+ "topics":["주제명"],
+ "decisions":["확정된 일정이나 결정 문장 전문"],
+ "actions":["담당자와 기한이 포함된 업무 약속 문장 전문","담당자가 없는 요청도 원문 그대로"],
+ "needs_check":["아직 정하지 않은 사항 문장 전문","나중에 다시 논의할 사항과 시점 문장 전문"]
+}"""
+
+
 def direct(transcript_text: str, context_block: str, *, partial: bool, merging_partials: bool,
-           compact: bool, schedule_prompt: str, has_requests: bool) -> str:
+           compact: bool, schedule_prompt: str, has_requests: bool, quote_commitments: bool = True) -> str:
     scope = "partial summaries" if merging_partials else "partial transcript" if partial else "transcript"
     source_label = "Partial summaries" if merging_partials else "Transcript"
     # An example item in every list encourages small models to invent follow-ups
@@ -58,7 +71,7 @@ def direct(transcript_text: str, context_block: str, *, partial: bool, merging_p
         guidance += (
             "Write substantive summary content; a title or needs_check alone is insufficient.\n"
         )
-    return f"""{MINUTES_ROLE}
+    prefix = f"""{MINUTES_ROLE}
 Summarize the {scope} into strict JSON only. Do not wrap it in Markdown.
 {LANGUAGE}
 Do not invent facts. If the transcript is too short or unclear, put that in needs_check.
@@ -68,7 +81,13 @@ Do not invent facts. If the transcript is too short or unclear, put that in need
 {ATTRIBUTION_RULES}
 {schedule_prompt}
 
-Required JSON schema:
+"""
+    if quote_commitments and has_commitment and not partial and not merging_partials:
+        # Split Korean sentence boundaries without rewriting decimals or names.
+        lines = re.sub(r"(?<=[가-힣]\.) (?=\S)", "\n", transcript_text)
+        output = schema if compact else QUOTE_SCHEMA
+        return f"{prefix}{context_block}\n{source_label}:\n{lines}\n\n{QUOTE_GUIDANCE}{output}\n"
+    return f"""{prefix}Required JSON schema:
 {schema}
 
 {context_block}

@@ -643,6 +643,26 @@ class SummaryGenerationLimitsTest(unittest.TestCase):
         self.assertEqual(result["decisions"], ["예산 승인", mixed])
         self.assertEqual(result["overview"], "논점 0 · 논점 2 · 논점 3 · 논점 5")
 
+    def test_only_final_merge_receives_decision_history(self):
+        units = [f"안건 {n}" for n in range(14)]
+        seen = {}
+
+        def request(prompt, *, stage, validate, **kwargs):
+            seen[stage] = prompt
+            data = grouping_plan(prompt) if stage.startswith("merge-") else evidence_notes(source_unit(prompt))
+            return validate(data)
+
+        summary_evidence.summarize_with_evidence(
+            "\n".join(units), split_text=lambda source, max_chars: source.splitlines(),
+            request=request, context="공통 맥락", final_context="최종 변경 이력",
+            merge_chars=6000, max_rounds=8, diagnostic=lambda *args, **kwargs: None,
+        )
+        self.assertEqual([stage for stage in seen if stage.startswith("merge-")],
+                         ["merge-1-1", "merge-1-2", "merge-2-1"])
+        for stage, prompt in seen.items():
+            self.assertEqual(prompt.count("공통 맥락"), 1)
+            self.assertEqual(prompt.count("최종 변경 이력"), int(stage == "merge-2-1"))
+
     def test_one_to_one_groups_are_valid_and_later_rounds_preserve_all_notes(self):
         sources = [f"SOURCE_{index:02}" for index in range(9)]
         events = []

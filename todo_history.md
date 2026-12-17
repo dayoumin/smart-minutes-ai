@@ -14,6 +14,28 @@
 - 설정의 Ollama 안내가 모델 사이에서 줄바꿈되던 문제를 수정했다. Settings.tsx에서 연결 문제와 준비 상태만 분석 제목 오른쪽에 표시한다. SettingsHint의 keepInDialog로 실행 안내를 설정창 안에 배치했다. 정상 연결 시 별도 행이 없다.
 - Vite 격리 검사 simulate-settings-model-management.mjs에서 실행 실패·재시도·연결 복구·도움말 경계·업데이트 중 다운로드 잠금을 확인했다. 설정 Storybook 46개, 타입 검사, ESLint와 독립 리뷰를 통과했다. 운영 웹과 데스크톱 배포본 검증은 별도다.
 
+- [소수 사용자 시연 준비](todo.md#소수-사용자-시연-준비)를 우선하도록 정리했다. 기본 문구를 유지한 실물 검증과 시연 이후의 문구 실험을 구분하고 [비교기 구현](roadmap.md#프롬프트-실험-비교기-구현-보류)을 로드맵으로 옮겼다. 시연과 설치본 검증은 미완료다.
+
+- [실험 비교기 계획 0.2](docs/prompt-comparison-viewer-plan.html#comparison)에 독립 검토 5건을 반영했다. 첫 차이는 호출 순서와 병합 근거를 함께 대조하며, 형식 버전·합성 검사표·익명 채점 분리 기준을 정했다. 비교 엔진을 먼저 검증하도록 개발 순서를 변경했다. 파일 형식과 실행기 자체는 변경하지 않았다.
+
+- [프롬프트 실험 비교기 계획과 시안](docs/prompt-comparison-viewer-plan.html)을 문서 허브와 실험 설계서에 연결했다. MLflow·Promptfoo 공식 화면과 Langfuse·Phoenix 문서를 참고했다. 독립 검토 후 공유 원문과 두 입력 일치를 구분하고 재생 기록이 없을 때의 판정 한계를 명시했다. 오프라인 Chromium에서 고정 사례 4개와 단계 5개, 문서 탐색과 키보드 조작을 확인했다. 실제 파일 연결은 후속 작업이다.
+
+- [집 PC 실행 순서](todo.md#집-pc-프롬프트-실험)와 [양방향 응답 재생](tests/run_prompt_pairs.py)을 추가했다. 합성 단문·장문 모의 재생, 요청 불일치·잘림·모델 편차·원격 별칭·실행 환경 변경 감지를 확인했다. 독립 검토 후 버전 누락도 거부한다. 프로젝트 Python 3.12.16에서 프롬프트 검사 21건과 이를 포함한 관련 검사 208건이 통과했다. 실모델과 앱 저장 검증은 집 PC에서 진행한다.
+
+- [설계 1.3](docs/prompt-experiment-design.html#quality)에 프롬프트 내용 품질 검토를 분리했다. [수정안 5종](tests/prompt_quality.py)을 합성 요청 115건에 적용해 의도한 42건의 차이와 73건 유지를 확인했다. 독립 검토에서 확인한 장문 발췌 예산 변동과 맥락 누락 검사 문제를 [회귀 검사](tests/test_prompt_quality.py)로 보완했다. 관련 unittest 202건 통과. 오프라인 Chromium에서 설계서와 보고서 두 개의 전문 각 115쌍·탐색·화면 폭을 확인했다. 제품 기본 문구는 유지했다.
+
+- [설계 1.2](docs/prompt-experiment-design.html)에서 구조 동등성, 문구 개선, 공용화 검토를 분리했다. [최종 입력 대조 도구](tests/compare_prompt_inputs.py)로 합성 상황 53개, 전송 직전 요청 115건을 확인했다. 네 가지 의도적 변경을 모두 감지했고, 오프라인 Chromium에서 양쪽 전문 115쌍이 표시 데이터와 일치하는지 확인했다. 실모델로 양쪽 경로를 비교하는 과제는 남겨 두었다.
+
+- [프롬프트 실험 설계 1.1](docs/prompt-experiment-design.html#judge)에 독립 검토 결과를 반영했다. 오류 합계가 같아도 새 중대 오류가 생긴 경우, 모호한 사실 삭제, 최종 생성 실패를 대입해 판정 기준을 확인했다. 비용 비교는 최종 16쌍과 해당 재시도 전체로 고정했다. 설계 검토 단계로 실제 모델은 실행하지 않았다.
+
+- [회의록 프롬프트 실험 설계서](docs/prompt-experiment-design.html)를 문서 허브의 평가/품질에 연결했다. 이전 한국어 축약안과 후속 영어 축약안을 구분하고, 사례 분리·실행 순서·오류 판정·기록 양식을 정리했다. 오프라인 Chromium에서 360·768·1366px 가로 넘침, 목차 6개와 허브 왕복을 확인했다. 새 후보의 실험 결과는 아직 없다.
+
+- [Qwen 3.5 4B 단문 예비 비교](docs/prompt-evaluation.md#2026-12-17-qwen-35-4b-단문-예비-비교)를 설치된 모델로 진행했다. 합성 사례 2개 × 문구 2개 × 시드 3개를 실행하고 원시 응답과 메모리 여유를 확인했다. 기존 문구를 유지하고 시험 서버 종료를 확인했다.
+
+- [조립식 프롬프트](backend/pipeline/summary_prompts.py)로 분리하고 진단 기록에 해당 파일의 해시를 포함했다. 분리 전과 후에 `test_exact_baseline_requests`로 45개 시나리오의 요청 99건을 대조했다. 독립 검토 후 `test_only_final_merge_receives_decision_history`를 추가했다. [관련 unittest 193건](docs/prompt-evaluation.md)이 통과했다. 공용 playbook에는 검토 과제만 등록했다.
+
+- [프롬프트 비교 계획](docs/prompt-evaluation.md)과 [오프라인 검사](tests/test_prompt_comparison.py)를 추가했다. 생성 7경로의 요청·재시도와 표준 보고서 무호출을 확인했다. Windows Python 3.12.16에서 관련 unittest 183건이 통과했다. 모델을 실행하지 않았으며 제품 프롬프트와 공용 playbook은 유지했다.
+
 ## 2026-12-16
 
 - Transcribe 2 전체 모델의 중단 기록이 설정 불일치 뒤 계속 숨겨지던 문제를 수정했다. `AnalysisRecoveryCoordinator`가 설정 저장과 모델 상태 변경에서 다시 조회하고, `/api/analyze/draft-statuses`가 전체 모델과 Nano의 저장 설정을 각각 비교한다. `test_full_stt_draft_recheck_requires_its_own_installed_model_and_config`와 Windows Chrome의 이어하기 시뮬레이션에서 호환되는 기록만 다시 열리는 것을 확인했다.
@@ -22,6 +44,8 @@
   - 커밋 전 격리 Chrome에서 `simulate-resume-draft-flow.mjs`의 Nano·전체 모델 호환 검사, Nano 미지원·미설치 검사, 같은 파일의 진행 중 작업 보존, 다른 탭에서 재개한 뒤 도착한 취소·완료 응답까지 7개를 확인했다. 타입 검사·변경 파일 ESLint와 독립 재검토에서 차단 사항이 없었다.
 
 - `tests.test_source_python_runtime`을 Python 시작·빌드 관련 푸시 검사와 `check:release`·`check:portable`에 연결했다. `Get-PrePushCheckPlan`은 관련 경로가 여럿이어도 한 번만 선택하고, 개발 서버 재사용 검사는 임시 환경에서 실행한다. Windows Python 3.12.16의 집중 unittest 32개에서 버전 기준 미달 차단, 압축 해제 전 SHA-256 불일치 거부, 실행 환경 격리, 푸시 경로 선택·실패 전달과 릴리스 목록 일치를 확인했다. 독립 재검토에서 차단 사항이 없었고, 실제 Windows 후보 빌드 검증은 릴리스 체크리스트에서 추적한다.
+
+- 모델 선택과 PC별 Python 점검 안내, 시험용 다운로드 오류·비밀번호 재발급 안내를 갱신했다. 팝업은 하위 경로를 직접 확인한 뒤 회귀 검사에 반영하도록 정리했다. 검사 스크립트와 링크를 대조하고 Windows ZIP 모의 검사와 비지원 운영체제 Storybook 예제를 구분했다. 실제 다운로드나 배포는 수행하지 않았다.
 
 - Windows 개발 서버·검사·빌드의 Python 3.12 정식판 기준을 `scripts/python_security.py`로 통합했다. Windows 빌드 두 경로는 검증한 3.12.16을 사용하도록 지정했다. 개발 서버 재사용과 구버전 차단, 평가 환경 복구, 설치 파일 검증값 불일치 거부를 `tests/test_source_python_runtime.py`에서 확인했다. 실제 후보 검증은 [릴리스 체크리스트](docs/release-checklist.md)에 남겼다.
 

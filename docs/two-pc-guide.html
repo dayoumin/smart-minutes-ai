@@ -21,6 +21,7 @@ h2 span{color:var(--blue);font:700 .78em ui-monospace,monospace;margin-right:12p
 h3{font-size:17px;margin:0 0 6px}
 p+p{margin-top:8px}
 code{font: .93em/1.5 Consolas,monospace;overflow-wrap:anywhere;color:#164891}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .grid,.route{display:grid;gap:12px;grid-template-columns:1fr 1fr}
 .route{grid-template-columns:1fr auto 1fr auto 1fr;align-items:center;text-align:center;margin:14px 0}
 .box{border:1px solid var(--line);border-radius:14px;padding:16px;min-width:0}
@@ -100,6 +101,14 @@ a{color:var(--blue);text-underline-offset:3px}
 <div class="box shared"><h3>없음 · 공통 파일 사용</h3><p>기본값으로 시작</p></div>
 </div>
 <p class="hint">개인 파일은 설정 전체를 담습니다. 앱에서 한 항목만 바꿔도 전체 설정을 저장하므로 위 한 줄만 복사하면 안 됩니다. 공통 시작값이 바뀌어도 기존 개인 파일에 자동으로 합쳐지지 않습니다. 파일이 손상되면 백업을 확인하세요.</p>
+<h2 id="python">집과 회사에서 각각 확인할 Python 환경</h2>
+<p>설치본만 쓰면 별도 Python 설치가 필요 없습니다. Git으로 코드를 받아도 가상환경은 그대로입니다. 개발·빌드 PC에서는 프로젝트 루트에서 다음 명령으로 <code>backend\.venv-desktop</code>을 검사하세요.</p>
+<pre><code>.\scripts\run-python.ps1 -B --version
+.\scripts\run-python.ps1 -B -m pip check
+.\scripts\run-python.ps1 -B -m unittest tests.test_source_python_runtime</code></pre>
+<p>개발 서버는 <code>backend\.venv</code>가 있으면 먼저 사용합니다. 이 폴더가 있을 때만 아래 명령으로 버전을 확인하세요.</p>
+<pre><code>.\scripts\Resolve-SecurePython.ps1 .\backend\.venv\Scripts\python.exe</code></pre>
+<p>각 환경은 Python 3.12 계열 정식판 중 3.12.16 이상이어야 합니다. 기준은 <code>scripts/python_security.py</code>에서 확인하세요. 검사에 통과하면 그대로 사용합니다. 버전이 낮거나 환경이 손상됐으면 기존 환경을 보존하고 해당 PC에서 호환되는 Python으로 다시 구성한 뒤 재검사하세요. 의존성 설치에는 데이터가 많이 들 수 있습니다.</p>
 <h2>회사 PC에서 처음 한 번만 할 일</h2>
 <p>개발용 앱과 엔진을 종료하고 프로젝트 폴더에서 PowerShell을 엽니다. 설치본만 사용하는 PC라면 아래 이전 절차는 건너뜁니다.</p>
 <table>

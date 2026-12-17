@@ -7,7 +7,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 import main
-from pipeline import summarize
+from pipeline import summarize, summary_prompts
 
 
 def _key_terms_glossary(*terms, inactive=()):
@@ -87,7 +87,7 @@ class MeetingContextBlockTest(unittest.TestCase):
         self.assertNotIn("verified participant name", prompts[0])
         # The retry prompt carries the same rules.
         self.assertEqual(len(prompts), 2)
-        self.assertIn(summarize.SPEAKER_NAME_RULES, prompts[1])
+        self.assertIn(summary_prompts.SPEAKER_NAME_RULES, prompts[1])
 
     def test_action_owner_rule_only_when_participants_are_typed(self):
         rule = "- 할 일 담당자도 이 목록에서 고르지 않습니다. 대화록에 나온 이름이나 화자 라벨만 쓰고, 확인되지 않으면 `담당자 미정`으로 씁니다.\n"

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>회의록 프롬프트 · 입력 대조</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1500px;padding:24px;background:#f4f7f8;color:#182e39;font:15px/1.55 "Malgun Gothic",sans-serif}
+h1{font-size:25px;margin:0}h2{font-size:16px;margin:0}p{margin:6px 0 14px;color:#49616d}
+strong{color:#08675f}section,details{background:white;border:1px solid #dae3e6;border-radius:10px;padding:15px;margin-top:12px;min-width:0}
+summary{cursor:pointer;font-weight:bold}label{display:block;font-weight:bold}
+select,button{border:1px solid #bdced4;border-radius:6px;background:white;color:inherit;padding:9px;font:inherit;min-width:0}
+select{flex:1}button{cursor:pointer}button:disabled{opacity:.4}
+.controls{display:flex;gap:6px;margin:6px 0 12px}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+pre,code{font:14px/1.6 Consolas,"Malgun Gothic",monospace;overflow-wrap:anywhere;white-space:pre-wrap}
+pre{margin:10px 0 0}code{display:block;font-size:12px;color:#46616d}
+mark{background:#ffefae}details pre,#source{max-height:260px;overflow:auto}#status{margin-top:8px}
+@media(max-width:700px){body{padding:12px}.pair{grid-template-columns:1fr;gap:0}button{padding:6px}}
+</style>
+<h1>회의록 프롬프트 · 입력 대조</h1>
+<p>합성 회의 자료로 생성한 Ollama HTTP 요청입니다. 전송 직전 가로채서 두 본문을 비교했습니다. 모델 내부 토큰과 생성 품질은 검사하지 않았습니다.</p>
+<label for="request">상황 및 호출 순서</label>
+<div class="controls"><button id="prev">이전</button><select id="request"></select><button id="next">다음</button></div>
+<strong id="status" role="status"></strong>
+<details><summary>검사 근거 · 기준 커밋과 코드 해시</summary><pre id="meta"></pre></details>
+<section><h2>조립 전 자료</h2><pre id="source"></pre><p id="checks"></p></section>
+<details><summary>모델과 출력 형식 · 두 요청의 옵션 비교</summary><div class="pair"><pre id="options0"></pre><pre id="options1"></pre></div></details>
+<div class="pair">
+  <section><h2 id="title0"></h2><code id="hash0"></code><pre id="text0"></pre></section>
+  <section><h2 id="title1"></h2><code id="hash1"></code><pre id="text1"></pre></section>
+</div>
+<script type="application/json" id="rows"><!-- DATA --></script>
+<script>
+const byId = id => document.getElementById(id);
+const {rows,metadata,quality} = JSON.parse(byId('rows').textContent);
+const titles=quality?['현재 조립식 문구','내용 수정안 · 실험용']:['기존 · 5520aa00','모듈화 · 검사 시점 작업본'];
+titles.forEach((title,n)=>byId('title'+n).textContent=title);
+if(quality)document.title=document.querySelector('h1').textContent='프롬프트 내용 품질 검토';
+const changed=rows.filter(r=>r.change).length;
+byId('meta').textContent=JSON.stringify(metadata,null,2);
+const count = new Set(rows.map(r=>r.name)).size;
+const menu = byId('request');
+rows.forEach((r,i)=>menu.add(new Option((i+1)+' · '+(r.change?'[수정] ':'')+r.name+' / '+r.stage+' / 호출 '+r.index,i)));
+function render(i) {
+  menu.selectedIndex=i;
+  const row=rows[i];
+  byId('prev').disabled=i===0;
+  byId('next').disabled=i===rows.length-1;
+  const {segments,...extra}=row.source;
+  byId('source').textContent=segments.map(s=>(s.speaker||'UNKNOWN')+': '+s.text).join('\n')+'\n'+JSON.stringify(extra,null,2);
+  byId('source').scrollTop=0;
+  byId('checks').textContent=row.expected.length?'노란색 · 별도로 확인한 문구  '+row.expected.join(' / '):'장문은 호출 단계에 따라 원문 일부 또는 근거 노트를 전달합니다.';
+  byId('status').textContent=count+'개 상황 · '+rows.length+'건 '+(quality?
+    '중 '+changed+'건 수정 · '+(row.change||'입력 유지')+' · '+row.bodies.map(b=>b.prompt.length).join(' → ')+'자':
+    '일치 · 현재 요청 '+row.bodies[0].prompt.length+'자');
+  row.bodies.forEach(({prompt,...options},n)=>{
+    byId('hash'+n).textContent='요청 SHA-256 '+row.hashes[n];
+    byId('options'+n).textContent=titles[n]+'\n'+JSON.stringify(options,null,2);
+    const dest=byId('text'+n);
+    dest.replaceChildren();
+    let rest=prompt;
+    while(rest){
+      const found=row.expected.map(s=>[rest.indexOf(s),s]).filter(([p])=>p>=0).sort((a,b)=>a[0]-b[0])[0];
+      if(!found){dest.append(rest);break}
+      const [pos,s]=found;
+      const mark=document.createElement('mark');
+      mark.textContent=s;
+      dest.append(rest.slice(0,pos),mark);
+      rest=rest.slice(pos+s.length);
+    }
+  });
+}
+menu.onchange=()=>render(menu.selectedIndex);
+byId('prev').onclick=()=>render(menu.selectedIndex-1);
+byId('next').onclick=()=>render(menu.selectedIndex+1);
+render(quality?Math.max(0,rows.findIndex(r=>r.change)):0);
+</script>
+</html>

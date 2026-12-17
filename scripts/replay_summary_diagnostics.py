@@ -142,6 +142,7 @@ def replay(result_path: Path, criteria_path: Path, output_parent: Path, model: s
         "segment_count": len(segments),
         "source_code_sha256": {p: digest((REPO / p).read_bytes()) for p in (
             "backend/pipeline/summarize.py", "backend/pipeline/summary_evidence.py",
+            "backend/pipeline/summary_prompts.py",
             "backend/generation_gateway.py", "scripts/replay_summary_diagnostics.py")},
         "semantic_quality": "not_evaluated", "inference_executed": False,
     }

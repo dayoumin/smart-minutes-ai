@@ -50,6 +50,8 @@ class SummaryDiagnosticsReplayTest(unittest.TestCase):
             for run in runs:
                 manifest = json.loads((run / "manifest.json").read_text(encoding="utf-8"))
                 self.assertEqual(manifest["source_sha256"], replay.digest(before[0]))
+                prompts = "backend/pipeline/summary_prompts.py"
+                self.assertEqual(manifest["source_code_sha256"][prompts], replay.digest((replay.REPO / prompts).read_bytes()))
                 self.assertTrue(manifest["source_unchanged"])
                 self.assertFalse(manifest["inference_executed"])
                 self.assertEqual(manifest["semantic_quality"], "not_evaluated")

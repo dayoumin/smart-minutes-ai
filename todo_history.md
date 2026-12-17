@@ -11,6 +11,8 @@
 
 ## 2026-12-18
 
+- [푸시·릴리스 검사 범위](docs/release-checklist.md#6-배포-전-자동-점검)에 요약 표시와 내보내기 검사를 연결했다. `Get-PrePushCheckPlan`의 중복 방지·경로 선택과 릴리스 포함 관계를 검증했다. Windows PowerShell 하위 프로세스가 비어 있는 Git 인증 도우미 설정값을 누락해 패키지 검사 6건이 실패했다. 로컬 검사 프로세스에서만 주입된 Git 설정을 분리해 기본 252건과 API 443건이 통과했다. 실제 원격 작업의 인증 설정은 유지한다.
+
 - A4에서 내용 없는 항목을 생략한 뒤 고정 제목과 순번을 기대하던 `backend.test_summary_display`에서 오류 10건이 발생했다. 실제 제목 경계와 주제 목록·본문을 대조하도록 수정했다. `export_layout.display_time`은 시각 뒤의 분만 붙이고 옛 비문자열 항목을 처리한다. `test_print_preserves_transcript_evidence_and_participant_names`에서 대화록·근거·이름 원문을 HWPX 본문·미리보기·Word에서 대조했다. 내보내기 집중 검사 23건 통과.
 
 - [인사와 실제 업무 실모델 비교](docs/prompt-evaluation.md#2026-12-18-인사와-실제-업무의-구분). `summary_prompts.direct`의 어미만으로 원문 인용을 요구하던 경로를 분리하고 `test_polite_endings_require_task_judgment_before_quoting`으로 보호했다. 독립 검토에서 지적된 미정 사항 누락을 교정하고 재검토했다.

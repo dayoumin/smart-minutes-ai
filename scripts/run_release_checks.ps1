@@ -23,6 +23,7 @@ $BackendQuickModules = @(
     "tests.test_align_speakers",
     "tests.test_export_hwpx",
     "tests.test_export_record",
+    "backend.test_summary_display",
     "tests.test_qwen_segments",
     "tests.test_summarize_followups",
     "tests.test_transcript_display",

@@ -197,6 +197,11 @@ function Get-PrePushCheckPlan($Scope) {
             $paths -match '^tests/test_(summarize_followups|summary_generation_limits)\.py$') {
             $extraPython += "tests.test_summarize_followups", "tests.test_summary_generation_limits"
         }
+        if ($hook -or $paths -contains 'backend/main.py' -or
+            $paths -match '^backend/(test_summary_display|pipeline/(summary_display|transcript_display|export_[^/]+))\.py$' -or
+            $paths -match '^tests/(fixtures/display-topics\.json|test_export_(record|hwpx)\.py)$') {
+            $extraPython += "backend.test_summary_display", "tests.test_export_hwpx", "tests.test_export_record"
+        }
         if ($hook -or $paths -contains 'backend/main.py' -or $paths -contains '.github/workflows/cloud-build-jobs.yml' -or
             $paths -contains 'tests/test_source_python_runtime.py' -or
             $paths -match '^scripts/(python_security|run_asr_benchmark)\.py$' -or

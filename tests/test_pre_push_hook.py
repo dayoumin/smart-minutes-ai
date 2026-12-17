@@ -151,12 +151,16 @@ class PrePushHookTest(unittest.TestCase):
         models = "backend.test_model_manager"
         summary = ["tests.test_summarize_followups", "tests.test_summary_generation_limits"]
         runtime = "tests.test_source_python_runtime"
+        exports = ["backend.test_summary_display", "tests.test_export_hwpx", "tests.test_export_record"]
         cases = [
             (["docs/readme.md"], [], []),
             (["desktop-app/src/Layout.tsx"], [], []),
             (["desktop-app/src/meetingRecovery.ts", "desktop-app/src/meetingRepository.ts"], [deletion], []),
             (["desktop-app/src/meetingDeletionIntents.ts"], [deletion], []),
-            (["backend/main.py"], [deletion, startup], [runtime]),
+            (["backend/main.py"], [deletion, startup], [*exports, runtime]),
+            (["backend/pipeline/export_layout.py", "backend/test_summary_display.py"], [], exports),
+            (["tests/fixtures/display-topics.json"], [], exports),
+            (["backend/pipeline/summary_display.py"], [], [*summary, *exports]),
             (["desktop-app/scripts/test-meeting-deletion-policy.mjs"], [deletion], []),
             (["desktop-app/src/useMeetingModelStatus.ts"], [startup], []),
             (["desktop-app/src/localEngineClientCore.ts"], [startup], []),
@@ -172,7 +176,7 @@ class PrePushHookTest(unittest.TestCase):
             (["tests/test_source_python_runtime.py"], [], [runtime]),
             (["desktop-app/src/meetingDeletion.ts", "desktop-app/src/desktopStartupRead.ts",
               "backend/pipeline/summarize.py", "scripts/portable_data_safety.ps1"], [deletion, startup], [models, *summary]),
-            ([], [deletion, startup], [models, *summary, runtime]),
+            ([], [deletion, startup], [models, *summary, *exports, runtime]),
         ]
         payload = json.dumps([paths for paths, _, _ in cases])
         result = run_powershell(

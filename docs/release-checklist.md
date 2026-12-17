@@ -864,6 +864,7 @@ Windows의 push 전 자동 검사는 각 체크아웃에서 `git config core.hoo
 | 데스크톱 시작 시 읽기 재시도, 회의록 모델 조회·오디오 재생, 엔진 클라이언트 | `test-desktop-startup-read.mjs` |
 | 모델 관리자, 포터블 모델 구성·패키징·업데이트 검사 | `backend.test_model_manager` |
 | 요약 생성, 결정·후속 작업 추출 | `tests.test_summarize_followups`, `tests.test_summary_generation_limits` |
+| 내보내기, 주제·대화록 표시, 공통 주제 예시, 백엔드 API 진입점 | `backend.test_summary_display`, `tests.test_export_hwpx`, `tests.test_export_record` |
 | Windows Python 버전 정책, 소스 시작, 검사·빌드 실행기, Windows 빌드 워크플로 | `tests.test_source_python_runtime` |
 
 새 경로가 같은 규칙을 쓰면 선택 함수와 [경로별 검사 사례](../tests/test_pre_push_hook.py)를 함께 갱신한다. 브라우저에서 응답 순서를 바꾸는 검사, 실제 음성 분석과 설치본 검증은 각각 별도 증거를 남긴다.

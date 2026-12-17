@@ -148,6 +148,13 @@
 
 ## 공통 후속 작업
 
+- [ ] **전역 공통 UI 기준 검토 (2026-12-17)** — playbook `ai-coding/codex-task-guides.md`의 ‘UI 공통 판단 기준’과 [프로젝트 디자인 기준](docs/design.md)을 대조해 중복·회의록별 예외·수정 후보를 구분한다. PC 간 설정 공유는 기존 별도 항목에서 관리한다.
+  - **다운로드 표시(사용자 결정)** — 파일명 옆처럼 대상이 분명한 곳은 다운로드 아이콘만 표시한다. 접근성 이름에 대상을 포함하고 마우스를 올리거나 키보드로 초점을 주면 ‘다운로드’ 도움말을 표시한다. 파일명 입력 창의 최종 ‘파일 저장’ 버튼은 유지한다.
+  - 처리 중에는 회전 아이콘을 표시하고, 브라우저에 요청만 전달한 뒤에는 ‘다운로드 요청’·‘저장됨’ 문구나 완료 알림 없이 기본 아이콘으로 돌아간다. 실제 저장 완료가 확인된 경우에만 잠시 ✓를 표시한다. 실패하면 오류와 재시도를 제공한다. 버튼과 알림을 함께 확인한다.
+  - 공통 버튼과 사용 화면에서 자동으로 이어지는 동작을 나열한 문구를 점검한다. 저장·종료·삭제 등 사용자의 결정에 영향을 주는 결과는 남긴다.
+  - 일부 삭제 후 남은 항목과 복구 안내, 기록 정리 보기와 선택 취소 도움말의 Esc 순서·초점 복귀를 확인한다. 회의 자료의 PC 내부 처리 원칙을 유지한다.
+  - 공통 부품·Storybook·실제 회의록 화면을 대조하고 [시뮬레이션 기록](docs/frontend-simulation-testing.md)에 확인한 버전과 환경별 미검증 범위를 구분한다. 적용은 LMO_audio에서 결정한다.
+
 - [ ] **Dependabot Rust 경고 2건의 원격 해소 및 실물 검증** (2026-12-14 확인). Tauri 2.13.1, Tauri Build 2.8.1, Shell 2.6.0과 프로젝트 Rust 1.92.0을 적용했다. 로컬 잠금 파일에서 [#45 glib](https://github.com/dayoumin/smart-minutes-ai/security/dependabot/45)는 0.22.11로 올랐고, [#46 rand](https://github.com/dayoumin/smart-minutes-ai/security/dependabot/46)는 `kuchikiki` 빌드 경로와 함께 제거됐다. 원격 반영 후 GitHub에서 두 경고의 상태를 확인한다. 다음 Windows 설치 후보에서 앱 기동과 로컬 엔진 연결을 확인한다. 집 PC에서 빌드할 때는 [Rust 버전 안내](docs/release-checklist.md#빌드-pc의-rust-버전)를 따른다.
   - 현재 PC에서 완료한 검사. `cargo test --manifest-path desktop-app/src-tauri/Cargo.toml --locked --lib` 6건, 같은 경로의 `cargo check --locked --bins`, 모의 엔진의 `connection-flow`가 통과했다. 데스크톱과 Cloudflare의 `pnpm audit`는 각각 0건이었다.
   - 집 PC에서는 빌드에 앞서 기존 로컬 변경을 확인한다. 작업 폴더가 깨끗하고 보안 변경이 원격에 올라온 뒤 `git pull --ff-only`로 받는다. `rustc --version`이 1.92.0인지, `Cargo.lock`에서 `glib`가 0.22.11이고 구버전 `rand`가 제거됐는지, GitHub에서 두 경고의 상태가 어떻게 바뀌었는지 확인한다. 이 결과를 보고 빌드 시점을 정한다. 이후 설치 후보가 준비되면 시험용 자료로 앱 기동과 엔진 연결을 확인한다.

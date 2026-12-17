@@ -1,5 +1,23 @@
 # Frontend Simulation Testing
 
+## 팝업 회귀 검사
+
+[화면 점검 기준](design.md#ui-변경-완료-점검)에 따라 수정한 화면을 먼저 조작한다. 각 버튼에서 도달한 상태와 복귀 위치를 기록하고, 기존 검사에서 빠진 경로를 추가한다. 아래는 경로별로 확인할 스크립트다.
+
+| 경로 | desktop-app/scripts 안의 스크립트와 인자 |
+| --- | --- |
+| Windows에서 PC 버전 ZIP 받기 | `simulate-new-record-home-flow.mjs` |
+| 연결 프로그램 파일 받기와 작성 화면 연결 확인 | `simulate-local-engine-update.mjs` |
+| 음성 인식 모델 선택과 모델 받기 | `simulate-analysis-stop-flow.mjs nano-diarization` |
+| 이어서 분석 시 기존 모델 유지·미지원·누락 | `simulate-resume-draft-flow.mjs selected-resume-fresh-start unsupported-nano-resume missing-nano-resume` |
+| 용어집 편집 → 삭제 → 돌아가기 또는 삭제 | `simulate-meeting-detail-flow.mjs` |
+
+비지원 운영체제는 [PC 버전 받기 Storybook 예제](../desktop-app/stories/DesktopInstallDownload.stories.tsx)의 `Incompatible`에서 별도로 확인한다. Windows 화면과 비교해 전용 안내와 버튼 비활성화, 팝업 크기를 확인한다.
+
+짧은 팝업은 `dialogLayout.mjs`의 `assertNoDialogScroll`로 내부 스크롤을 검사한다. 단계별 창 크기와 버튼 위치, Esc·닫기 후 초점 복귀도 비교한다. 길어지는 목록은 마지막 항목과 하단 버튼까지 접근할 수 있는지 확인한다.
+
+LMO Review 시험용 다운로드는 저장소 루트에서 `corepack pnpm --dir desktop-app exec node scripts/simulate-review-trial.mjs`로 모의 검사한다. 가짜 비밀번호와 응답으로 403·404·HTML 응답·연결 실패 후에도 새 창 없이 같은 팝업에서 다시 시도할 수 있는지 확인한다. 성공·취소도 실제 설치 파일을 받지 않고 검사한다. 운영 다운로드 검증 결과와 구분해 기록한다.
+
 ## 회의록별 모델 상태와 재조회 — 2026-12-14
 
 Windows Vite와 Chromium에서 `test:desktop-diarization-readiness` 시나리오를 실행했다. 데스크톱 환경과 엔진 응답은 모의로 구성했다. 같은 조건을 다시 확인할 때는 `WRITER_READINESS_SCENARIO=desktop-diarization`으로 `simulate-writer-model-readiness.mjs`를 실행한다.

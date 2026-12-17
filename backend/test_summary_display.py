@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from docx import Document
 
 from pipeline.export_docx import export_docx
-from pipeline.export_hwpx import _report_lines
+from pipeline.export_hwpx import _Heading, _report_lines
 from pipeline.export_markdown import export_markdown
 from pipeline.summary_display import get_display_topics
 
@@ -62,6 +62,14 @@ class DisplayTopicsTest(unittest.TestCase):
 class ExportTopicsTest(unittest.TestCase):
     expected = ["음향 장비 교정", "어획량 감소와 수온"]
 
+    def assert_print_topics(self, lines, headings, expected):
+        starts = [i for i in headings if re.fullmatch(r"\d+\. 주요 주제", lines[i])]
+        self.assertEqual(len(starts), int(bool(expected)))
+        if starts:
+            start = starts[0]
+            end = next((i for i in headings if i > start), len(lines))
+            self.assertEqual(lines[start + 1:end], expected)
+
     def test_shared_cases_match_in_markdown_full_text_docx_and_hwpx(self) -> None:
         for fixture in DISPLAY_TOPIC_CASES:
             for scope in ("organized", "full"):
@@ -86,16 +94,13 @@ class ExportTopicsTest(unittest.TestCase):
                     path = export_docx(result, os.path.join(tmp, "out.docx"))
                     document_paragraphs = Document(path).paragraphs
                     paragraphs = [paragraph.text for paragraph in document_paragraphs]
-                    start = next(index for index, text in enumerate(paragraphs) if text.endswith("주요 주제"))
-                    end = next(index for index, paragraph in enumerate(document_paragraphs)
-                               if index > start and paragraph.style.name == "Heading 1")
-                    listed = paragraphs[start + 1:end]
-                    self.assertEqual(listed, expected)
+                    headings = [i for i, p in enumerate(document_paragraphs) if p.style.name == "Heading 1"]
+                    self.assert_print_topics(paragraphs, headings, expected)
                     for body in body_texts:
                         self.assertIn(body, "\n".join(paragraphs))
                     lines = _report_lines(result)
-                    start, end = lines.index("2. 주요 주제"), lines.index("3. 주제별 내용")
-                    self.assertEqual(lines[start + 1:end], [f"- {topic}" for topic in expected] or ["- 없음"])
+                    headings = [i for i, line in enumerate(lines) if isinstance(line, _Heading)]
+                    self.assert_print_topics(lines, headings, [f"- {topic}" for topic in expected])
                     for body in body_texts:
                         self.assertIn(body, "\n".join(lines))
                     self.assertEqual(result, before, "Exports must preserve source topics and every section body")

@@ -20,14 +20,21 @@ _DATE_TIME = re.compile(
     r"(?<![\w.])(?:(?P<year>[12][0-9]{3})[ \t]+년|"
     r"(?P<month>0?[1-9]|1[0-2])[ \t]+월|"
     r"(?P<day>0?[1-9]|[12][0-9]|3[01])[ \t]+일|"
-    r"(?P<hour>[01]?[0-9]|2[0-4])[ \t]+시|"
-    r"(?P<minute>[0-5]?[0-9])[ \t]+분)"
+    r"(?P<hour>[01]?[0-9]|2[0-4])[ \t]+시)"
+    r"(?=(?:부터|까지|으로|로|에|에는|은|는|을|를|의|경|쯤|입니다)?(?:[^\w]|$))"
+)
+# Standalone 분 can count people. Only join minutes after an explicit clock hour.
+_CLOCK_MINUTE = re.compile(
+    r"(?<![\w.])((?:[01]?[0-9]|2[0-4])시[ \t]+[0-5]?[0-9])[ \t]+분"
     r"(?=(?:부터|까지|으로|로|에|에는|은|는|을|를|의|경|쯤|입니다)?(?:[^\w]|$))"
 )
 
 
-def display_time(text: str) -> str:
-    return _DATE_TIME.sub(lambda m: m.group(m.lastgroup) + m[0][-1], text)
+def display_time(text: object) -> str:
+    if not isinstance(text, str):
+        return str(text) if text is not None else ""
+    text = _DATE_TIME.sub(lambda m: m.group(m.lastgroup) + m[0][-1], text)
+    return _CLOCK_MINUTE.sub(r"\g<1>분", text)
 
 
 def hwp_units(mm: int) -> int:

@@ -347,7 +347,7 @@ def _add_summary(doc: Document, summary: dict, section_no: int) -> int:
             if section.get("summary"):
                 doc.add_paragraph(layout.display_time(section.get("summary") or ""))
             for evidence in section.get("evidence", []) or []:
-                doc.add_paragraph(layout.display_time(f"근거: {evidence}"), style='List Bullet')
+                doc.add_paragraph(f"근거: {evidence}", style='List Bullet')
             for action in section.get("actions", []) or []:
                 doc.add_paragraph(layout.display_time(f"할 일: {action}"), style='List Bullet')
 
@@ -370,5 +370,5 @@ def _add_summary(doc: Document, summary: dict, section_no: int) -> int:
             doc.add_heading(f"{section_no}. {label}", level=1)
             section_no += 1
             for item in items:
-                doc.add_paragraph(layout.display_time(item or ""), style="List Bullet")
+                doc.add_paragraph(layout.display_time(item), style="List Bullet")
     return section_no

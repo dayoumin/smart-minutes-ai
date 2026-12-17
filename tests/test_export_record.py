@@ -432,8 +432,44 @@ class ExportRecordTest(unittest.TestCase):
 
         self.assertEqual(display_time("2026 년 12 월 21 일 오전 10 시 30 분부터"),
                          "2026년 12월 21일 오전 10시 30분부터")
-        unchanged = "10 시간, 3 일자리, 4 월급, 2 분기, 99 월, 10\n시, 12월 21일"
+        unchanged = "10 시간, 3 일자리, 4 월급, 2 분기, 99 월, 10\n시, 12월 21일, 참석자 5 분은"
         self.assertEqual(display_time(unchanged), unchanged)
+
+    def test_print_preserves_transcript_evidence_and_participant_names(self):
+        from docx import Document
+        from pipeline.export_docx import export_docx
+        from pipeline.export_hwpx import export_hwpx
+
+        source = "12 월 21 일 오전 10 시로 정합니다."
+        result = {
+            "summary": {
+                "overview": source,
+                "topic_sections": [{"topic": "일정", "evidence": [source]}],
+                "participant_summaries": [{"participant": "참석자 2 월"}],
+                "decisions": [123, {"text": "기존 기록"}],
+            },
+            "segments": [{"start": 0, "end": 3, "text": source}],
+        }
+        for scope in ("transcript", "organized", "full"):
+            with self.subTest(scope=scope):
+                result["export_scope"] = scope
+                path = Path(self.temp_dir.name) / "source.hwpx"
+                export_hwpx(result, str(path))
+                with zipfile.ZipFile(path) as archive:
+                    preview = archive.read("Preview/PrvText.txt").decode()
+                    section = ElementTree.fromstring(archive.read("Contents/section0.xml"))
+                    hwpx = "\n".join(node.text or "" for node in section.findall(".//{*}t"))
+                word = path.with_suffix(".docx")
+                export_docx(result, str(word))
+                docx = "\n".join(p.text for p in Document(word).paragraphs)
+                for body in (preview, hwpx, docx):
+                    self.assertEqual(body.count(source), 2 if scope == "full" else 1)
+                    self.assertEqual("근거: " + source in body, scope != "transcript")
+                    if scope != "transcript":
+                        self.assertIn("12월 21일 오전 10시로 정합니다.", body)
+                        self.assertIn("참석자 2 월", body)
+                        self.assertIn("123", body)
+                        self.assertIn("기존 기록", body)
 
     def test_print_layout_across_scopes(self):
         from docx import Document

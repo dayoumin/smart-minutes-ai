@@ -212,7 +212,7 @@ def _report_lines(result: dict) -> list[str]:
     number = 1
     if export_scope != "transcript":
         groups = [
-            ("회의 요약", [summary.get("overview") or "내용 없음"]),
+            ("회의 요약", [layout.display_time(summary.get("overview") or "내용 없음")]),
             ("주요 주제", _line_text_items(get_display_topics(summary))),
             ("주제별 내용", _topic_section_text_items(summary.get("topic_sections") or [])),
             ("참석자별 요약 AI 초안", _participant_summary_text_items(summary.get("participant_summaries") or [])),
@@ -223,7 +223,7 @@ def _report_lines(result: dict) -> list[str]:
         for label, items in groups:
             if items:
                 lines.append(_Heading(f"{number}. {label}"))
-                lines.extend(layout.display_time(item) for item in items)
+                lines.extend(items)
                 number += 1
     if export_scope == "full":
         report_lines = _meeting_report_text_items(f"{number}. 회의록 보고서", result)
@@ -248,19 +248,19 @@ def _report_lines(result: dict) -> list[str]:
 
 
 def _line_text_items(items: list[str]) -> list[str]:
-    return [f"- {item}" for item in items]
+    return [f"- {layout.display_time(item)}" for item in items]
 
 
 def _topic_section_text_items(sections: list[dict]) -> list[str]:
     lines = []
     for section in sections:
-        lines.append(f"- {section.get('topic') or '주제'}")
+        lines.append(f"- {layout.display_time(section.get('topic') or '주제')}")
         if section.get("summary"):
-            lines.append(f"  {section.get('summary')}")
+            lines.append(f"  {layout.display_time(section['summary'])}")
         for evidence in section.get("evidence", []) or []:
             lines.append(f"  근거: {evidence}")
         for action in section.get("actions", []) or []:
-            lines.append(f"  할 일: {action}")
+            lines.append(f"  할 일: {layout.display_time(action)}")
     return lines
 
 
@@ -269,11 +269,11 @@ def _participant_summary_text_items(items: list[dict]) -> list[str]:
     for item in items:
         lines.append(f"- {item.get('participant') or '참석자'}")
         if item.get("summary"):
-            lines.append(f"  {item.get('summary')}")
+            lines.append(f"  {layout.display_time(item['summary'])}")
         for point in item.get("key_points", []) or []:
-            lines.append(f"  핵심: {point}")
+            lines.append(f"  핵심: {layout.display_time(point)}")
         for action in item.get("actions", []) or []:
-            lines.append(f"  할 일: {action}")
+            lines.append(f"  할 일: {layout.display_time(action)}")
     return lines
 
 

@@ -241,10 +241,16 @@ def evidence_units(chunks, call_limit):
         if len(set(turns)) <= MAX_NOTES_PER_UNIT:
             units.append(chunk)
             continue
-        for start in range(0, len(turns), MAX_NOTES_PER_UNIT):
-            units.append("\n".join(turns[start:start + MAX_NOTES_PER_UNIT]))
-        if len(units) > call_limit // 4:
+        count = (len(turns) + MAX_NOTES_PER_UNIT - 1) // MAX_NOTES_PER_UNIT
+        if len(units) + count > call_limit // 4:
             return chunks
+        # Keep the same call count but give a trailing acknowledgement context.
+        size, remainder = divmod(len(turns), count)
+        start = 0
+        for index in range(count):
+            end = start + size + int(index < remainder)
+            units.append("\n".join(turns[start:end]))
+            start = end
     return units if len(units) <= call_limit // 4 else chunks
 
 
@@ -274,7 +280,12 @@ def preserve_numbered_items(source, topics, overview):
 
     # In mixed meetings keep the generated structure and supplement missing
     # identifiers from the transcript. A reference to 21 must not match 1.
-    mentioned = set(re.findall(r"(\d+)\s*번\s*([가-힣A-Za-z]+)", "\n".join(topics)))
+    # Match the entire label, allowing a grammatical particle only at its end.
+    # Retain the exact token too, since a label can itself end in a particle.
+    mentioned = set()
+    for number, token in re.findall(r"(\d+)[ \t]*번[ \t]*([가-힣A-Za-z]+)(?!\w)", "\n".join(topics)):
+        mentioned.add((number, token))
+        mentioned.add((number, re.sub(r"(?:으로|에서|에게|은|는|이|가|을|를|의|에|로|도|만|과|와)$", "", token)))
     extra = [f"원문 · {item[0]}" for item in items if (item["number"], item["label"]) not in mentioned]
     return topics + list(dict.fromkeys(extra)), overview
 

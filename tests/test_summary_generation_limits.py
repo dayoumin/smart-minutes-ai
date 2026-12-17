@@ -53,6 +53,21 @@ class SummaryGenerationLimitsTest(unittest.TestCase):
         self.assertEqual([line for unit in units for line in unit.splitlines()], turns)
         self.assertTrue(all(len(unit.splitlines()) <= summary_evidence.MAX_NOTES_PER_UNIT for unit in units))
 
+    def test_split_keeps_trailing_acknowledgement_with_context_and_budget(self):
+        for n in (13, 14, 24, 25, 37, 97):
+            turns = [f"A: 의견 {i}" for i in range(n - 1)] + ["B: 네."]
+            source = "\n".join(turns)
+            count = (n + 11) // 12
+            with self.subTest(n=n):
+                units = summary_evidence.evidence_units([source], count * 4)
+                self.assertEqual("\n".join(units), source)
+                self.assertEqual(len(units), count)
+                sizes = [len(unit.splitlines()) for unit in units]
+                self.assertGreater(min(sizes), 1)
+                self.assertLessEqual(max(sizes), 12)
+                self.assertLessEqual(max(sizes) - min(sizes), 1)
+                self.assertEqual(summary_evidence.evidence_units([source], count * 4 - 1), [source])
+
     def test_many_short_turns_leave_capacity_for_merging(self):
         segments = [{"speaker": "A", "text": f"검토 의견 {i}에 대한 설명입니다."} for i in range(1536)]
         def generate(_model, prompt):
@@ -74,6 +89,14 @@ class SummaryGenerationLimitsTest(unittest.TestCase):
         turns[0] = "A: 1번 안건. 보류합니다."
         topics, _ = summary_evidence.preserve_numbered_items("\n".join(turns), ["21번 안건"], "논의")
         self.assertEqual(topics, ["21번 안건", "원문 · " + turns[0]])
+
+    def test_numbered_topics_match_particles_without_losing_similar_labels(self):
+        source = "A: 3번 안건. 재검토합니다."
+        for topic in ("3번 안건은 보류", "3 번 안건을 검토", "3번 안건으로 결정"):
+            self.assertEqual(summary_evidence.preserve_numbered_items(source, [topic], "")[0], [topic])
+        for topic in ("13번 안건은 보류", "3번 안건서 검토", "3번 안건2 검토", "3번 사업은 보류"):
+            self.assertEqual(summary_evidence.preserve_numbered_items(source, [topic], "")[0],
+                             [topic, "원문 · " + source])
 
     def test_discussion_does_not_require_followups_and_explicit_requests_survive(self):
         response = json.dumps({"overview": "기술 동향을 소개했다.", "actions": [], "decisions": []})

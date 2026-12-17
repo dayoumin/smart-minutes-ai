@@ -28,6 +28,20 @@ from pipeline.summary_status import align_work_status  # noqa: E402
 
 
 class AssignmentTest(unittest.TestCase):
+    def test_polite_endings_require_task_judgment_before_quoting(self):
+        from pipeline import summary_prompts
+
+        for compact in (False, True):
+            for text in ("회의를 시작하겠습니다.", "잘 부탁드립니다.", "보고서를 제출하겠습니다.",
+                         "회의를 시작하겠습니다. 안내문 담당자는 아직 정하지 않았습니다."):
+                prompt = summary_prompts.direct(text, "", partial=False, merging_partials=False,
+                                                compact=compact, schedule_prompt="", has_requests=False)
+                self.assertNotIn(summary_prompts.QUOTE_GUIDANCE, prompt)
+                self.assertIn("기한이 없어도", prompt)
+                self.assertIn("미정이라고 밝힌 항목은 반드시 needs_check", prompt)
+                self.assertTrue(prompt.endswith("Transcript:\n" + text + "\n"))
+                self.assertEqual("개요를 한 문장으로 반드시" in prompt, compact)
+
     def test_pending_outcomes_do_not_remove_assigned_or_accepted_work(self):
         request = "김민수님 금요일까지 자료를 공유해 주세요."
         accepted = "팀장: 자료 공유를 부탁드립니다.\n김민수: 네, 그렇게 하겠습니다."

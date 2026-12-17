@@ -1,5 +1,15 @@
 > [바로 처리할 일](#0-immediate-queue) · [최근 완료와 이전 이력](todo_history.md) · [장기 계획](roadmap.md)
 
+# 소수 사용자 시연 준비
+
+2026-12-17 기준으로 먼저 준비한 PC에서 직접 보여 주는 경우를 다룬다. [모듈화](backend/pipeline/summary_prompts.py)는 완료했다. 기존 문구를 유지했으며 [합성 상황 53개에서 요청 115쌍](docs/prompt-evaluation.md)이 일치했다. 실제 생성 품질은 별도로 확인한다.
+
+1. [ ] **집 PC에서 기본 문구 확인** — 이번 변경이 포함된 소스를 준비하고 [집 PC 프롬프트 실험](#집-pc-프롬프트-실험) 1~4번을 따른다. 단문·장문 양방향 재생 결과와 독립 실행의 차이를 구분한다. 원본 `pairs.json`은 로컬에 보관한다.
+2. [ ] **시연할 앱으로 한 번 끝까지 실행** — 개인정보가 없는 짧은 시험 음성을 사용한다. 새 회의 → 파일 선택 → 기본 Nano 분석 → 대화록 → 요약 생성 → 저장 → 재열기 → 내보낸 파일 열기까지 진행한다. 웹으로 보여 주면 먼저 연결 권한과 로컬 엔진 연결을 확인한다. 기존 설치본을 쓰면 검증한 소스와 같은 버전인지 기록한다.
+3. [ ] **시연 판단** — 원음과 대화록을 대조하고 확정한 결정, 업무 요청, 담당자·기한이 요약과 내보낸 파일에서 유지되는지 확인한다. 잘못된 화자 배정, 없는 결정·할 일 생성, 저장 실패나 자료 유실이 있으면 해당 흐름을 수정하고 같은 자료로 재검사한다. 사용 버전·모델·확인 결과와 한계를 [평가 기록](docs/prompt-evaluation.md)에 남긴다.
+
+**사용자 PC에서 직접 설치·체험하는 경우**에는 전달할 대상과 버전을 정하고 [배포 체크리스트](docs/release-checklist.md)의 해당 검사와 승인 절차를 따른다. 새 환경에서 첫 실행·모델 준비·실제 분석·재시작·기존 자료 보존을 확인한다. 위 시연 결과로 설치본 검증을 대신할 수 없다.
+
 # 사용자 확인 대기 (직접 할 일)
 
 2026-10-20 todo 점검에서 모았다. agent가 대신할 수 없는 확인·승인·결정이다. 끝나면 출처 항목에 결과를 적고 여기서 지운다. **2026-10-27 배포 후 현재 우선순위는 아래 Immediate queue의 「릴리스 후 남은 확인」을 따른다.** 이전 날짜의 배포 대기는 이력이며 최신 완료 판정을 되돌리지 않는다.
@@ -25,6 +35,7 @@
   - 외부망·내부망 PC에서 음성 인식 모델 받기·중지, 요약 모델 받기. (「Ollama 기반 정리 기능 상태」 후속)
   - GPU 메모리가 부족한 실제 PC에서 실패 안내. (「디자인 방향 A 후속」)
 - [ ] 사람 품질 판정과 자료
+  - 프롬프트 관련 우선순위는 [소수 사용자 시연 준비](#소수-사용자-시연-준비)와 [시연 이후 문구 실험](#시연-이후-문구-실험)을 따른다.
   - [ ] **2026-12-14 실제 음성으로 결정·후속 조치 대조** — 같은 안건의 예산을 100만 원에서 200만 원으로 바꾸며 ‘최종 확정했어요’라고 말하고, 서울과 부산의 자료 공유 중 한쪽만 완료한 녹음을 사용한다. ‘완료 예정’, ‘취소할 수도 있습니다’, 수락 뒤 ‘취소하겠습니다’도 포함한다. 실제 전사·요약 모델과 버전을 기록하고 원음 → 대화록 → 전체 요약 → 주제별 정리 → 표준 보고서를 대조한다. 최종액만 현재 결정으로 남고 미완료 업무의 담당자와 기한이 유지되는지 확인한다. 틀린 경우 전사와 요약 중 처음 달라진 단계를 기록한다.
   - 2026-12-13 [영상 보고서 대조](docs/frontend-simulation-testing.md#nano-video-results)에서 120분 연결 영상의 개인 평가(‘부당하다고 생각합니다’)가 결정사항으로 분류됐다. 의견과 명시적 의결을 섞은 장문 회의에서 의결만 결정으로 남는지 점검한다. 30분 방송 토론의 Nano 대화록에 없는 ‘새광당’과 ‘临近’도 Qwen 3.5 4B 보고서에 들어갔다. 실제 원문에 있는 외국어·약어를 유지하면서 근거 없는 표기만 막는지 재검증한다.
   - 2026-12-13 [Nano 영상과 실제 로컬 모델 비교](docs/frontend-simulation-testing.md#nano-video-results)에서 기술 대담의 가짜 배정 2건은 해소됐다. 짧은 회의에서 “다음 주까지 제가 자료를 정리하겠습니다”와 “다음 주 월요일 개관을 확정합니다”를 함께 주면 개관 결정이 누락되고, 안내문 작성 요청이 결정과 할 일에 중복되기도 한다. 두 발언을 각각 할 일과 결정에 보존하고 단순 요청은 결정으로 올리지 않는지 여러 생성 조건에서 확인한다.
@@ -50,13 +61,15 @@
 
 설치된 앱만 사용하면 PC의 Python을 따로 설치하거나 바꿀 필요가 없다. 아래 환경 점검은 Windows에서 소스를 실행하거나 빌드·검사할 때 적용한다.
 
+프롬프트 실험은 소스와 프로젝트 Python을 확인한 뒤 [집 PC 프롬프트 실험](#집-pc-프롬프트-실험)으로 진행한다. 음성 모델 설치나 앱 재빌드는 필요 없다.
+
 - [ ] **소스 동기화**. 저장소 루트에서 `git status -sb`로 로컬 작업을 먼저 확인한다. 깨끗한 `main`에서 `git pull --ff-only origin main` 후 `git merge-base --is-ancestor c5361d94 HEAD`의 종료 코드가 0인지 확인한다. 개인 설정·가상환경·모델은 Git으로 동기화되지 않는다.
 - [ ] **집 PC의 프로젝트 Python 확인**. PowerShell에서 `.\scripts\run-python.ps1 -B --version`으로 `backend\.venv-desktop`을 검사한다. `backend\.venv`도 있으면 개발 서버가 이쪽을 우선하므로 `.\scripts\Resolve-SecurePython.ps1 .\backend\.venv\Scripts\python.exe`도 확인한다. [현재 기준](scripts/python_security.py)은 **3.12.16 이상인 3.12 정식판**이다. 통과하면 그대로 쓴다. 실패하면 기존 폴더와 설정을 보존하고 해당 환경만 호환되는 3.12로 준비한 뒤 재검사한다. 시스템 Python만 바꿔서는 기존 가상환경이 바뀌지 않는다.
 - [ ] **개발 환경 검증**. `.\scripts\run-python.ps1 -B -m pip check`와 `.\scripts\run-python.ps1 -B -m unittest tests.test_source_python_runtime`을 실행한다. 모델 시험에 사용할 환경에서 [데스크톱 의존성](backend/requirements-desktop.txt)과 `transformers` 로딩도 확인한다. 직접 빌드할 때는 [Rust 버전](docs/release-checklist.md#빌드-pc의-rust-버전)도 확인한다.
 - [ ] **새 버전 화면 확인**. 아래 Chrome 설치·연결 절차를 확인한다. PC 버전 받기에서 지원하지 않는 운영체제는 같은 크기로 Windows 전용 표시와 비활성 버튼을 보여야 한다. 용어집 편집 → 삭제 → 돌아가기와 시험 항목 삭제까지 눌러 크기·스크롤·초점 복귀를 확인한다.
 - [ ] **LMO 심사 지원 시스템 시험용 다운로드 비밀번호 재발급**. 집에서 다음 빌드·배포를 준비할 때 새 비밀번호를 한 번 발급한다. 회의록 앱 빌드만으로 바뀌지 않는다. 시험용 파일 게시 절차에서 영문 대소문자·숫자·`_`·`-` 중 24자를 무작위로 생성하고 원문은 비밀번호 관리자에만 보관한다. 저장소·로그·작업 기록에 남기지 않는다. 승인된 게시 절차에서 검증된 설치 파일과 대응하는 `private/review-test/grant.json`의 `passwordHash`에 SHA-256 해시를 반영한다. 새 비밀번호로 다운로드가 시작되고 틀린 비밀번호는 새 창 없이 기존 팝업에 오류가 표시되면 완료한다.
 - [ ] **Cohere Transcribe 2 실물 검증**. 집 PC에서만 설정의 모델 받기와 실제 분석·이어하기를 확인한다. Nano와 별도 설치되고 기존 기록이 유지되는지 확인한다. 핫스팟 PC에서는 모의 응답만 사용한다.
-  - 받기 → 중지 → 이어받기 → 재시작 후 설치 상태를 확인한다. 두 모델이 있으면 파일 선택 후 Nano가 기본인지, 분석 시작 옆에서 Transcribe 2로 바꿔 실제 분석과 내보내기가 되는지 확인한다. 이어하기는 기록의 원래 모델을 유지해야 한다.
+  - 받기 → 중지 → 이어받기 → 재시작 후 설치 상태를 확인한다. 두 모델이 있으면 별도 선택이 없을 때 Nano가 기본인지, 설정에서 선택한 설치 모델이 우선하는지, 분석 시작 옆에서 Transcribe 2로 바꿔 실제 분석과 내보내기가 되는지 확인한다. 이어하기는 기록의 원래 모델을 유지해야 한다.
   - Windows 로컬 개발 웹·엔진에서 실제 중지와 이어하기 통과(2026-12-16). 전체 모델 리비전 `e7a14c4`, Python 3.12.16, Chrome 159와 37초 한국어 합성 음성을 사용했다. 같은 브라우저에서 이어하기와 새 브라우저에서 같은 파일을 다시 선택하는 두 경로 모두 4구간 중 완료된 첫 구간을 재사용하고 나머지 세 구간을 처리했다. 같은 작업 ID, `reused_stt`, 첫 구간 파일의 SHA-256·수정 시각 유지, 대화록 저장을 확인했다. 로컬 근거는 `.tmp/fqa1216/evidence.json`과 `reopened-browser-evidence.json`에 있다.
   - 공개 후보 HTTPS와 설치 엔진 조합 확인 대기(2026-12-16). 같은 합성 음성으로 중지한 뒤 전사 설정을 바꿔 이어하기가 잠기고, 원래대로 돌리면 같은 작업에서 이미 처리한 구간을 재사용하는지 확인한다. 웹 커밋·엔진 버전과 기존 완료 구간 수, 재개 결과를 남기면 완료한다.
 
@@ -65,6 +78,57 @@
 **별도 개발·배포 과제**. 집 PC 환경 준비와 구분한다. 다음 수동 Windows 후보의 Python·DLL 버전과 자료 보존은 [릴리스 체크리스트](docs/release-checklist.md)에서 확인한다. 회사 PC의 개인 설정과 설치본 확인은 아래 회사 PC 항목에 남아 있다.
 
 - [ ] **원격 모델 목록**. Cloudflare에 호환 모델의 버전·용량·공식 출처·검증값을 게시하고 엔진에서 확인하는 구조는 설계 단계다. 호환 모델은 앱 재설치 없이 추가하고, 목록 조회 실패 시 이미 설치한 모델을 유지하는지 검증한다.
+
+### 집 PC 프롬프트 실험
+
+**목표** — 기존 코드 `5520aa00`과 현재 조립식 코드가 같은 입력과 같은 모델 응답을 처리하는지 확인한다. 앱 기본 문구는 유지했다. 내용 수정안 5종과 예비 한국어 축약안은 이 실험에서 제외한다.
+
+1. **전달본 확인** — 위 소스 동기화·Python 확인 후 Windows PowerShell에서 저장소 루트로 이동한다. 변경 작업이 커밋·푸시된 뒤 받은 소스여야 한다. 아래에서 실행기나 기준 커밋을 찾을 수 없으면 먼저 전달본과 Git 이력을 확인한다. `.tmp` 보고서는 공유되지 않는다.
+
+   ```powershell
+   git status -sb
+   git rev-parse HEAD
+   git ls-files --error-unmatch tests/run_prompt_pairs.py tests/prompt_quality.py backend/pipeline/summary_prompts.py
+   git --no-lazy-fetch cat-file -e '5520aa003735d79c82e45d22dad7a340fcc078a2^{commit}'
+   .\scripts\run-python.ps1 -B --version
+   ```
+
+2. **모델 없이 먼저 검사** — 각 명령이 실패하면 다음 단계로 넘어가지 않는다. 첫 명령은 [집중 검사](docs/prompt-evaluation.md) 중 프롬프트 관련 검사만 실행한다.
+
+   ```powershell
+   .\scripts\run-python.ps1 -B -m unittest tests.test_prompt_comparison tests.test_prompt_quality tests.test_prompt_pairs
+   .\scripts\run-python.ps1 -B -m tests.compare_prompt_inputs
+   .\scripts\run-python.ps1 -B -m tests.run_prompt_pairs
+   ```
+
+   - `comparison.html`에서 53개 상황 115건 일치와 변경 감지 4종을 확인한다. `quality.html`은 별도 실험으로 42건 수정·73건 유지가 정상이다. [전문 검토](docs/prompt-experiment-design.html#inspect)에서 6·13·15·23·114·115번을 원문과 대조한다.
+   - [교차 재생 도구](tests/run_prompt_pairs.py)가 출력한 `.tmp/prompt-pairs/…/pairs.json`에서 `simulation_only`와 단문·장문 양쪽의 `replay matched`를 확인한다. 실모델 결과로 집계하지 않는다.
+
+3. **집에서만 실모델 실행** — 아래는 본인이 실험에 사용할 로컬 Ollama가 11434에서 실행 중인 경우다. 포트 소유자와 `qwen3.5:4b` 로컬 설치를 확인한다. 다른 서비스·원격 모델·설치 누락이면 중단한다. 전용 포트가 다르면 조회와 실행 명령의 번호를 같이 바꾼다. 실행기는 서버를 시작하거나 모델을 받지 않는다.
+
+   ```powershell
+   Get-NetTCPConnection -LocalPort 11434 -State Listen | Select-Object LocalAddress, OwningProcess
+   Get-NetTCPConnection -LocalPort 11434 -State Listen | ForEach-Object { Get-Process -Id $_.OwningProcess }
+   ```
+
+   소유자를 확인한 뒤 다른 생성 작업이 없는 때에 단문부터 실행한다. 도구가 모델의 로컬 설치·다이제스트·Ollama 버전을 확인한다. 단문 결과와 메모리 여유를 확인한 뒤 장문을 실행한다. 각각 새 결과 경로가 출력된다.
+
+   ```powershell
+   .\scripts\run-python.ps1 -B -m tests.run_prompt_pairs --case short --live-port 11434
+   .\scripts\run-python.ps1 -B -m tests.run_prompt_pairs --case long --live-port 11434
+   ```
+
+4. **결과 판정** — 두 파일의 `mode=live`, 모델 다이제스트·Ollama 버전·코드 해시를 확인한다. 같은 PC·장치에서 단문은 기존 → 조립식, 장문은 조립식 → 기존으로 실행한다. 각 경로의 응답을 상대 코드에 다시 넣어 모든 요청과 후처리를 대조한다.
+   - `status=replay_matched`는 동일 응답을 재생했을 때 요청과 후처리 결과가 일치했다는 뜻이다. 각 경로의 `replayed_by`와 단문의 `direct`, 장문의 `partial`·`merge`를 확인한다.
+   - `same_responses`는 독립 실행의 응답 본문, `same_summary`는 최종 요약 비교다. 하나라도 거짓이면 처음 달라진 응답과 다음 요청을 확인하고 같은 조건으로 반복해 모델 편차를 구분한다. `incomplete`·잘림·메모리 부족·조건 변경·원인 불명은 판정 보류다. 실패 파일을 보존한다.
+   - **별도 확인** — 이 도구는 앱에 저장하지 않는다. 격리된 시험 기록으로 양쪽의 동일 응답 처리 결과를 저장하고 재열기·내보내기 후 제목·결정·할 일·미결 사항의 내용과 순서, 실제 파일 생성을 확인한다. [평가 기록](docs/prompt-evaluation.md)에는 커밋·환경·사례·첫 차이·판정과 미확인 범위만 남긴다.
+
+### 시연 이후 문구 실험
+
+아래 실험은 위 명령으로 실행되지 않으며 시연의 선행 조건도 아니다. [Qwen 단문 예비 비교](docs/prompt-evaluation.md#2026-12-17-qwen-35-4b-단문-예비-비교) 12회에서 기존 A와 한국어 축약 B의 개관 결정 보존은 각각 2/3, 0/3이었다. B 채택은 보류했다.
+
+- [ ] **내용 수정안 5종** — 동등성 판정 후 [주제 재시도·참석자 발췌·보고서 양식·병합 규칙·추출 예시](docs/prompt-experiment-design.html#quality)를 개별 실행할 수 있게 준비한다. 원문 발췌와 출력 조건을 고정하고 정확성·누락·재시도·비용 및 채택 여부를 기록한다.
+- [ ] **단문 A/B1 비교** — 영어 축약 B1의 요구사항 대응표·문구·해시, 회의 4+4개와 사실별 정답표를 확정한다. 실제 시드·재시도·전체 토큰 기록과 익명 채점 준비 후 [실행 순서](docs/prompt-experiment-design.html#run)에 따라 Qwen 3.5 4B의 첫 응답과 후처리 결과를 비교한다. 장문 병합과 모델 교체는 별도로 검증한다.
 
 ## 2026-12-16 · 연결 프로그램 설치 팝업 확인
 
@@ -684,10 +748,10 @@
   - 검증은 1024/1280/1440/1920px 실제 콘텐츠 폭, 긴 제목·긴 목적·원본 파일 없음, 상태 실행 중·완료·오류, 검색과 command bar 줄바꿈, 키보드 포커스, 가로 overflow 0을 포함한다.
   - 2026-07-29 진행: 회의 상세 제목 계층, 가벼운 메타 스트립, 상태·음성 집중 표면을 1차 적용했다. 1024/1280/1440/1920px 캡처와 가로 overflow 0, 전체 회의 상세 Playwright 시뮬레이션, 타입 검사, 변경 파일 lint, 웹 빌드로 확인했다.
   - 이 작업이 끝나면 기존 다음 순위인 기록 정리·보고서 탭의 command bar, 결과 카드, 빈 상태, 생성/재생성 상태 통일을 이어서 진행한다.
-- [ ] 2026-09-07 Windows/Codex guidance review
-  - Re-check recurring Windows/Codex issues in `AGENTS.md`.
-  - Remove guidance that no longer reproduces.
-  - Add newly repeated issues around encoding, sandbox permissions, silent commands, or cache/write failures.
+- [ ] 2026-09-07 Windows/Codex 지침 정기 검토
+  - 2026-12-16 프로젝트 `AGENTS.md`의 중복 안내를 정리하고 작업 종료 전 문서 점검을 명시했다. Windows 캐시·임시 폴더 우회는 쓰기 실패 때만 적용하도록 유지했다.
+  - `git diff --check`와 변경 링크 검사를 통과했다. 공통 배포 규칙은 HEAD와 일치하고 반복 개발 스킬이 참조하는 `agent-coordination` 앵커도 유지했다.
+  - 남은 범위는 전역 지침과 최근 설치·오류 기록 대조다. 인코딩·권한·명령 무응답·캐시 쓰기 문제의 반복 여부와 실제 호출 경로를 확인하고, 근거가 사라진 지침과 추가할 지침을 구분해 결과를 기록하면 완료한다.
 
 # 0. 다음 우선순위
 - [ ] 2026-10-21 후속 검토: 웹용 로컬 분석 엔진의 MSIX·Microsoft Store 배포

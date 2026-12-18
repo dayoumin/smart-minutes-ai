@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from scripts.replay_summary_diagnostics import private_run_directory, runtime_identity
 from tests.run_prompt_pairs import fixtures, gateway, generate
+from tests.summary_samples import SAMPLES, sample_segments
 from pipeline import summary_evidence
 
 BASE = "http://127.0.0.1:11434"
@@ -108,11 +109,14 @@ def run(model, segments, adaptive, *, context=None, no_think=False):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", required=True)
-    parser.add_argument("--segments", required=True, type=Path)
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--segments", type=Path)
+    inputs.add_argument("--sample", choices=SAMPLES)
     parser.add_argument("--context", type=int, choices=[4096, 8192, 16384])
     parser.add_argument("--no-think", action="store_true")
     args = parser.parse_args()
-    source = args.segments.read_bytes()
+    source = (args.segments.read_bytes() if args.segments else
+              json.dumps(sample_segments(args.sample), ensure_ascii=False).encode("utf-8"))
     segments = json.loads(source)
     if not isinstance(segments, list) or not segments or not all(
             isinstance(x, dict) and isinstance(x.get("text"), str) for x in segments):
@@ -129,6 +133,8 @@ def main():
         if identity(args.model) != meta:
             raise RuntimeError("Runtime changed")
         report.update(meta, input_sha256=hashlib.sha256(source).hexdigest())
+        if args.sample:
+            report["sample"] = args.sample
         (folder / (name + ".json")).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf8")
         error = report["summary"].get("generation_error")
         print(name, len(report["calls"]), report["boundaries"], bool(error), flush=True)

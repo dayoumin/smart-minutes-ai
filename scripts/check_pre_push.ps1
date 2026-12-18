@@ -193,9 +193,11 @@ function Get-PrePushCheckPlan($Scope) {
             $paths -match '^scripts/(portable_model_layout\.json|(prepare_portable_ci_models|portable_data_safety|package_desktop_portable|create_update_package|update_lmo_audio|verify_update|verify_portable)\.ps1)$') {
             $extraPython += "backend.test_model_manager"
         }
-        if ($hook -or $paths -match '^backend/(config_normalization|generation_gateway|pipeline/(meeting_facts|summarize|summary_[^/]+))\.py$' -or
-            $paths -match '^tests/test_(summarize_followups|summary_generation_limits)\.py$') {
-            $extraPython += "tests.test_summarize_followups", "tests.test_summary_generation_limits"
+        if ($hook -or $paths -contains 'backend/config.json' -or
+            $paths -contains 'tests/fixtures/prompt-requests-5520aa00.json' -or
+            $paths -match '^backend/(config_normalization|generation_gateway|pipeline/(meeting_facts|summarize|summary_[^/]+))\.py$' -or
+            $paths -match '^tests/(test_(summarize_followups|summary_generation_limits|model_review|prompt_comparison)|run_model_review|run_prompt_pairs|compare_prompt_inputs|summary_samples)\.py$') {
+            $extraPython += "tests.test_summarize_followups", "tests.test_summary_generation_limits", "tests.test_model_review", "tests.test_prompt_comparison"
         }
         if ($hook -or $paths -contains 'backend/main.py' -or
             $paths -match '^backend/(test_summary_display|pipeline/(summary_display|transcript_display|export_[^/]+))\.py$' -or

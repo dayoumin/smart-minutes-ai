@@ -143,13 +143,16 @@ class PrePushHookTest(unittest.TestCase):
                 if changed.endswith("summary_decisions.py"):
                     self.assertEqual(commands.count("tests.test_summarize_followups"), 1)
                     self.assertEqual(commands.count("tests.test_summary_generation_limits"), 1)
+                    self.assertEqual(commands.count("tests.test_model_review"), 1)
+                    self.assertEqual(commands.count("tests.test_prompt_comparison"), 1)
                     self.assertNotIn("backend.test_model_manager", commands)
 
     def test_regression_contracts_follow_changes_and_combine_once(self):
         deletion = "scripts/test-meeting-deletion-policy.mjs"
         startup = "scripts/test-desktop-startup-read.mjs"
         models = "backend.test_model_manager"
-        summary = ["tests.test_summarize_followups", "tests.test_summary_generation_limits"]
+        summary = ["tests.test_summarize_followups", "tests.test_summary_generation_limits",
+                   "tests.test_model_review", "tests.test_prompt_comparison"]
         runtime = "tests.test_source_python_runtime"
         exports = ["backend.test_summary_display", "tests.test_export_hwpx", "tests.test_export_record"]
         cases = [
@@ -170,6 +173,12 @@ class PrePushHookTest(unittest.TestCase):
             (["backend/generation_gateway.py"], [], summary),
             (["backend/config_normalization.py"], [], [models, *summary]),
             (["tests/test_summary_generation_limits.py"], [], summary),
+            (["backend/pipeline/summary_prompts.py", "backend/pipeline/summary_evidence.py"], [], summary),
+            (["tests/run_model_review.py"], [], summary),
+            (["tests/summary_samples.py"], [], summary),
+            (["backend/config.json"], [], summary),
+            (["tests/fixtures/prompt-requests-5520aa00.json"], [], summary),
+            (["tests/test_prompt_comparison.py"], [], summary),
             (["scripts/python_security.py", "scripts/Resolve-SecurePython.ps1", "scripts/prepare_ci_python.ps1"], [], [runtime]),
             ([".github/workflows/cloud-build-jobs.yml"], [], [runtime]),
             (["scripts/start_dev_backend.ps1"], [], [runtime]),

@@ -33,6 +33,8 @@ $BackendQuickModules = @(
 
 $BackendReleaseModules = @(
     "tests.test_summary_generation_limits",
+    "tests.test_model_review",
+    "tests.test_prompt_comparison",
     "backend.test_api",
     "backend.test_web_local_engine_installer_preflight",
     "backend.test_ollama_runtime_update",

@@ -4,6 +4,8 @@ import sys
 import tempfile
 import types
 import unittest
+from itertools import product
+from tests.summary_samples import sample_segments
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -31,6 +33,49 @@ def source_unit(prompt):
 
 
 class SummaryGenerationLimitsTest(unittest.TestCase):
+    def test_numbered_label_variants(self):
+        labels = "안건 사업 과제 항목 의제 의안".split()
+        verbs = "했습니다 시도했습니다 확인했습니다 반복했습니다 더 했어요".split()
+        for label, sep, space in product(labels + verbs, ".:。", ("", " ")):
+            with self.subTest(label=label, sep=sep, space=space):
+                source = "\n".join(f"A: {i}{space}번{space}{label}{sep} 검토 중입니다." for i in (1, 21))
+                expected = (["원본"], "개요")
+                if label in labels:
+                    expected = ([f"{label} (1번, 21번): 검토 중입니다."], f"{label} 2건 · 검토 중입니다.")
+                self.assertEqual(summary_evidence.preserve_numbered_items(source, ["원본"], "개요"), expected)
+
+    def test_numbered_short_and_long_meetings(self):
+        def generate(_model, prompt):
+            if "Notes:\n" in prompt:
+                return json.dumps(grouping_plan(prompt))
+            return json.dumps(evidence_notes("검토 의견"))
+
+        for mode in ("count", "agenda", "mixed", "speakers", "conditions"):
+            with self.subTest(mode=mode), patch.object(
+                    summarize, "generate_ollama_text", side_effect=generate) as provider:
+                result = summarize.summarize_meeting(sample_segments(mode), "test-model")
+                self.assertNotIn("generation_error", result)
+                self.assertGreater(provider.call_count, 1)
+                body = "\n".join(result["topics"])
+                expected = range(2, 101, 2) if mode == "mixed" else range(1, 101)
+                self.assertEqual([int(x) for x in re.findall(r"(\d+)번", body)],
+                                 [] if mode == "count" else list(expected))
+                self.assertEqual("100건" in result["overview"], mode == "agenda")
+                if mode == "speakers":
+                    self.assertEqual(re.findall(r"([AB]): (\d+)번 사업", body),
+                                     [("B" if i % 2 else "A", str(i)) for i in range(1, 101)])
+                if mode == "conditions":
+                    self.assertIn("1번 사업. 보류합니다.", body)
+                    self.assertIn("2번 사업. 추가 검토가 필요합니다.", body)
+        response = json.dumps({"title": "회의", "overview": "추가 검토가 필요합니다.", "topics": ["검토 일정"],
+                               "actions": [], "decisions": []})
+        for label in ("했습니다", "사업"):
+            turns = [{"speaker": "A", "text": f"{i}번 {label}. 추가 검토가 필요합니다."} for i in range(1, 101)]
+            with self.subTest(short=label), patch.object(summarize, "generate_ollama_text", return_value=response) as p:
+                result = summarize.summarize_meeting(turns, "test-model")
+                self.assertEqual(p.call_count, 1)
+                self.assertEqual(result["overview"], "추가 검토가 필요합니다.")
+
     def test_recover_text_arrays_and_keep_overview_with_partial_fields(self):
         for overview, expected in [
             (["전시회 장소 확정", "인쇄 일정 협의"], "전시회 장소 확정 인쇄 일정 협의"),
@@ -80,6 +125,18 @@ class SummaryGenerationLimitsTest(unittest.TestCase):
         self.assertNotIn("generation_error", result)
         self.assertTrue(result["overview"])
         self.assertLess(provider.call_count, summarize.SUMMARY_MAX_GENERATION_CALLS)
+
+    def test_counts_do_not_replace_or_supplement_summary(self):
+        original = (["검토 횟수"], "반복 검토")
+        for verb in ("했습니다", "시도했습니다", "더"):
+            lines = [f"A: {n}번 {verb}. 추가 검토가 필요합니다." for n in (2, 3)]
+            for source in (lines[0], "\n".join(lines)):
+                with self.subTest(source=source):
+                    self.assertEqual(summary_evidence.preserve_numbered_items(
+                        source, list(original[0]), original[1]), original)
+        source = lines[0] + "\nB: 4번 사업. 진행 중입니다."
+        self.assertEqual(summary_evidence.preserve_numbered_items(source, *original),
+                         (["검토 횟수", "원문 · B: 4번 사업. 진행 중입니다."], "반복 검토"))
 
     def test_numbered_topics_do_not_invent_ranges_or_mix_conditions(self):
         turns = ["A: 1번 안건. 논의 중입니다.", "A: 21번 안건. 논의 중입니다."]

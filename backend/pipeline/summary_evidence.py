@@ -254,7 +254,12 @@ def evidence_units(chunks, call_limit):
     return units if len(units) <= call_limit // 4 else chunks
 
 
-_NUMBERED_ITEM = re.compile(r"^(?P<speaker>[^:\n]+):\s*(?P<number>\d+)\s*번\s*(?P<label>[가-힣A-Za-z]+)[.。:]\s*(?P<body>.+)$")
+# Only explicit item labels justify rewriting the overview. "2번 했습니다."
+# describes a count and must not be appended as a missing agenda item either.
+_NUMBERED_ITEM = re.compile(
+    r"^(?P<speaker>[^:\n]+):\s*(?P<number>\d+)\s*번\s*"
+    r"(?P<label>안건|사업|의안|항목|과제|의제)[.。:]\s*(?P<body>.+)$"
+)
 
 
 def preserve_numbered_items(source, topics, overview):

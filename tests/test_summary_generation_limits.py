@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
-from pipeline import summarize, summary_evidence
+from pipeline import summarize, summary_evidence, summary_title
 
 
 def evidence_notes(source, *, kind="discussion", text=None, concerns=(), problems=(), goals=(), opposing=(), conditions=()):
@@ -32,7 +32,137 @@ def source_unit(prompt):
     return "\n".join(span["quote"] for span in json.loads(body)["spans"])
 
 
+class MeetingTitleTest(unittest.TestCase):
+    def test_identifier_only_fallback_does_not_replace_manual_titles(self):
+        uid = "00112233-4455-6677-8899-AABBCCDDEEFF"
+        for stem, expected in [(uid, "회의록"), ("a"*32, "회의록"), ("b"*64, "회의록"),
+                               ("20261218", "20261218"), ("설계-" + uid, "설계-" + uid)]:
+            context = {"source_filename": stem + ".wav", "meeting_title": stem}
+            for current in ["회의록", stem]:
+                self.assertEqual(summary_title.resolve_title(current, context, [], None, Mock()), expected)
+            context["meeting_title"] = "직접 적은 이름"
+            self.assertEqual(summary_title.resolve_title("모델 제목", context, [], None, Mock()), "직접 적은 이름")
+
+    def setUp(self):
+        self.turns = [{"text": "안녕하세요."}, {"text": "지금부터 3분기 품질 점검 회의를 시작합니다."},
+                      {"text": "다음 주에 검사 일정을 잡겠습니다."}]
+        self.context = {"source_filename": r"C:\private\recording.wav", "title": "recording"}
+
+    def test_uses_source_spacing_and_only_one_extra_call(self):
+        summary = {"title": "회의록", "overview": "검사 일정 논의", "decisions": [], "actions": []}
+        events = []
+        with patch.object(summarize, "generate_ollama_text", side_effect=[
+                json.dumps(summary), json.dumps({"context": "current", "name": "3 분기 품질 점검 회의"})]) as model:
+            result = summarize.summarize_meeting(self.turns, "test", meeting_context=self.context,
+                                                 diagnostic_callback=events.append)
+        self.assertEqual(result["title"], "3분기 품질 점검 회의")
+        self.assertEqual(result["overview"], summary["overview"])
+        self.assertEqual(model.call_count, 2)
+        self.assertEqual([e["stage"] for e in events if e["event"] == "request"], ["direct", "title"])
+        self.assertNotIn("private", model.call_args.args[1])
+
+    def test_no_extra_call_for_user_title_existing_summary_or_exhausted_budget(self):
+        model = Mock()
+        for current, supplied, want in [("회의록", "내 제목", "내 제목"), ("기존 제목", "recording", "기존 제목")]:
+            self.assertEqual(summary_title.resolve_title(current, dict(self.context, title=supplied),
+                                                         self.turns, model, Mock()), want)
+        model.assert_not_called()
+        with patch.object(summarize, "SUMMARY_MAX_GENERATION_CALLS", 1), patch.object(
+                summarize, "generate_ollama_text", return_value=json.dumps({"title": "회의록", "overview": "논의"})) as model:
+            result = summarize.summarize_meeting(self.turns, "test", meeting_context=self.context)
+        self.assertEqual(result["title"], "recording")
+        self.assertEqual(model.call_count, 1)
+
+    def test_optional_failure_wrong_context_or_unanchored_name_keeps_filename(self):
+        for response in [TimeoutError(), "{}", "not json", '{"context":"current","name":true}',
+                         '{"context":"other","name":"3분기 품질 점검 회의"}',
+                         '{"context":"current","name":"4분기 품질 점검 회의"}']:
+            model = Mock(side_effect=[response])
+            with self.subTest(response=response):
+                self.assertEqual(summary_title.resolve_title("회의록", self.context, self.turns, model, Mock()), "recording")
+                model.assert_called_once()
+
+    def test_no_inference_for_ambiguous_or_unannounced_meetings(self):
+        for text in ["지난주 품질 회의에서 자료를 받았습니다.", "다음 주에 품질 회의를 시작합니다.",
+                     "지금부터 회의를 시작합니다.", "그럼 지금부터 회의를 시작합니다.",
+                     "금요일에 분기 결산 회의를 시작합니다.",
+                     "안내 문구입니다. 3분기 보고회를 시작합니다.",
+                     "월간 운영 회의를 시작합니다. 발표 예시입니다.",
+                     "설계 회의를 시작합니다. 오늘은 인사 회의였네요.",
+                     "예산 승인 여부는 미정입니다.", "회의를 시작하겠습니다.",
+                     "예문을 읽겠습니다. 품질 점검 회의를 시작합니다.",
+                     "점검 회의를 시작합니다. 정정하겠습니다.", "기획 회의를 시작합니다. 영업 회의를 시작합니다."]:
+            model = Mock()
+            with self.subTest(text=text):
+                self.assertEqual(summary_title.resolve_title("회의록", {}, [{"text": text}], model, Mock()), "회의록")
+                model.assert_not_called()
+
+    def test_sync_rejects_combined_opening_words(self):
+        turns = [{"text": "그럼 지금부터 회의를 시작합니다."}]
+        self.assertFalse(summary_title.is_announced_title("그럼 지금부터 회의", turns))
+        turns = [{"text": "그럼 지금부터 품질 회의를 시작합니다."}]
+        self.assertTrue(summary_title.is_announced_title("품질 회의", turns))
+
+    def test_opening_title_is_grounded_even_when_followed_by_unrelated_quotes(self):
+        turns = [{"text": "첫 번째 설계 협의회를 개회합니다. 어제 나온 ‘개정안’을 보겠습니다."}]
+        named = [{"text": "회의 명칭은 통합 검토 TF입니다."}]
+        for source, title in [(turns, "첫 번째 설계 협의회"), (named, "통합 검토 TF")]:
+            with self.subTest(title=title):
+                model = Mock(return_value=json.dumps({"context": "current", "name": title}))
+                self.assertEqual(summary_title.resolve_title("회의록", {}, source, model, Mock()), title)
+                model.assert_called_once()
+        self.assertEqual(summary_title.resolve_title("회의록", {"meeting_title": "회의록"}, turns, None, Mock()), "회의록")
+
+
+class ClosingDecisionCheckTest(unittest.TestCase):
+    def test_missing_conclusion_is_for_review_only(self):
+        quote = "출시 계획은 금요일에 다시 논의하기로 합의했습니다."
+        turns = [{"text": "정리합니다. " + quote + "(박수)"}, {"text": "감사합니다."}]
+        reply = {"title": "출시 일정", "overview": "계획 논의", "decisions": [],
+                 "needs_check": ["자료 확인"], "actions": []}
+        with patch.object(summarize, "generate_ollama_text", return_value=json.dumps(reply)) as model:
+            result = summarize.summarize_meeting(turns, "test")
+        self.assertEqual(result["decisions"], [])
+        self.assertEqual(result["needs_check"], ["자료 확인", f"결정사항과 대조할 원문 “{quote}”"])
+        model.assert_called_once()
+
+    def test_skip_duplicate_question_correction_history_and_ambiguous_text(self):
+        check = summarize.closing_decision_check
+        quote = "배포를 다음 달로 미루기로 결정했습니다."
+        for decisions, checks in [([quote], []), ([], [quote.replace(" ", "")])]:
+            self.assertIsNone(check([{"text": quote}], decisions, checks))
+        for source in ["지난 회의에서 " + quote, quote + " 정정합니다.", quote + " 결정을 철회합니다.",
+                       "배포를 미루기로 결정했습니까?", "배포를 미루기로 결정할 예정입니다.",
+                       "“배포를 미루기로 결정했습니다.”", "배포를 미루기로 결정했습니다. 취소합니다."]:
+            self.assertIsNone(check([{"text": source}], [], []), source)
+
+
 class SummaryGenerationLimitsTest(unittest.TestCase):
+    def test_output_limit_never_recurses_or_splits_protected_input(self):
+        limit = summarize.StructuredOutputLimit
+        for lines, failures, expected in [
+            (["Single turn"], [limit()], 1),
+            (["Single turn\ncontinued on a new line"], [limit()], 1),
+            (["First", "Second", "Third", "Fourth"], [limit(), limit()], 2),
+            (["First", "Second"], ["{}", limit()], 2),
+            (["다음 회의는 12월 21일 오전 10시로 확정하겠습니다.", "네."], [limit()], 1),
+            (["First", "Second"], [summarize.failure_for_code("invalid_model_response")], 1),
+        ]:
+            with self.subTest(lines=lines), patch.object(summarize, "MAX_DIRECT_SUMMARY_CHARS", 1), patch.object(
+                    summarize, "generate_ollama_text", side_effect=failures) as provider:
+                result = summarize.summarize_meeting([{"speaker": "A", "text": line} for line in lines], "test")
+                self.assertIn("generation_error", result)
+                self.assertEqual(provider.call_count, expected)
+
+    def test_output_limit_recovery_obeys_global_budget(self):
+        with patch.object(summarize, "MAX_DIRECT_SUMMARY_CHARS", 1), patch.object(
+                summarize, "SUMMARY_MAX_GENERATION_CALLS", 2), patch.object(
+                summarize, "generate_ollama_text", side_effect=[
+                    summarize.StructuredOutputLimit(), json.dumps(evidence_notes("first"))]) as provider:
+            result = summarize.summarize_meeting([{"text": "first"}, {"text": "last"}], "test")
+        self.assert_invalid(result)
+        self.assertEqual(provider.call_count, 2)
+
     def test_numbered_label_variants(self):
         labels = "안건 사업 과제 항목 의제 의안".split()
         verbs = "했습니다 시도했습니다 확인했습니다 반복했습니다 더 했어요".split()
@@ -701,7 +831,8 @@ class SummaryGenerationLimitsTest(unittest.TestCase):
         for refs in (["u1-n1"], ["u1-n1", "u1-n1"], ["u1-n1", "unknown"]):
             events = []
             groups = [{"topic": "MODEL ONLY TOPIC", "ids": refs}]
-            plan = {"title": "meeting", "overview": "overview", "groups": groups}
+            plan = {"title": "meeting", "overview": "overview", "groups": groups,
+                    "needs_check": ["unsupported merge claim"]}
             with self.subTest(refs=refs), patch.object(summarize, "MAX_DIRECT_SUMMARY_CHARS", 1), \
                     patch.object(summarize, "_split_text_for_summary", return_value=["one", "two"]), \
                     patch.object(summarize, "generate_ollama_text", side_effect=[
@@ -718,6 +849,7 @@ class SummaryGenerationLimitsTest(unittest.TestCase):
             self.assertEqual(result["actions"], ["two"])
             self.assertEqual(result["needs_check"], ["extraction uncertainty", "주제를 합쳐 정리하지 못한 부분은 개별 논의와 후속 항목을 유지했습니다."])
             self.assertNotIn("MODEL ONLY TOPIC", " ".join(result["topics"]))
+            self.assertEqual((result["title"], result["overview"]), ("회의록", "검토 논점"))
             self.assertNotIn("extraction uncertainty", " ".join(result["topics"]))
             self.assertEqual([event["reason"] for event in events if event["event"] == "rejected"], ["coverage_mismatch", "coverage_mismatch"])
             repair = next(event for event in events if event["event"] == "deterministic_grouping")
@@ -767,20 +899,68 @@ class SummaryGenerationLimitsTest(unittest.TestCase):
         self.assertEqual(result["decisions"], ["예산 승인", mixed])
         self.assertEqual(result["overview"], "논점 0 · 논점 2 · 논점 3 · 논점 5")
 
+    def test_later_merge_uses_extraction_anchors_not_intermediate_prose(self):
+        sources = [f"Turn {i} about procurement" for i in range(15)]
+        batches = []
+
+        def generate(_model, prompt):
+            if "Notes:\n" not in prompt:
+                note = evidence_notes("Extracted fact")
+                note["notes"][0]["topic"] = "Budget"
+                return json.dumps(note)
+            prompt = prompt.split("\n이전 응답의 구조 오류:", 1)[0]
+            nodes = json.loads(prompt.split("Notes:\n", 1)[1])
+            batches.append(nodes)
+            plan = grouping_plan(prompt)
+            plan.update(title="Unsupported agency", overview="Unfounded vote")
+            if nodes[0]["id"].startswith("r"):
+                plan["groups"][0]["ids"].pop()
+            return json.dumps(plan)
+
+        with patch.object(summarize, "MAX_DIRECT_SUMMARY_CHARS", 1), patch.object(
+                summarize, "_split_text_for_summary", return_value=sources), patch.object(
+                summarize, "generate_ollama_text", side_effect=generate):
+            result = summarize.summarize_meeting([{"text": "test"}], "model")
+        self.assertNotIn("generation_error", result)
+        self.assertEqual(len(batches), 4)
+        for nodes in batches[-2:]:
+            self.assertEqual([n["topic"] for n in nodes], ["Budget", "Budget"])
+            self.assertIn(sources[0], nodes[0]["text"])
+            self.assertIn(sources[-1], nodes[-1]["text"])
+            self.assertNotIn("Unfounded vote", str(nodes))
+        self.assertEqual((result["title"], result["overview"]), ("회의록", "Budget"))
+        self.assertNotIn("Unsupported agency", str(result))
+        self.assertNotIn("Unfounded vote", str(result))
+        self.assertEqual(str(result["topics"]).count("Extracted fact"), len(sources))
+
+    def test_matching_model_labels_cannot_remove_qualifications_from_title(self):
+        for source in ["예산 승인 여부는 아직 미정입니다.", "예산 승인 안 함", "추가 검토합니다."]:
+            with self.subTest(source=source):
+                notes = [{"topic": "예산 승인", "evidence": [{"quote": source}]}]
+                self.assertEqual(summary_evidence._evidence_title(notes, "예산 승인"), "회의록")
+                self.assertEqual(summary_evidence._evidence_title(notes), "회의록")
+
     def test_only_final_merge_receives_decision_history(self):
         units = [f"안건 {n}" for n in range(14)]
         seen = {}
 
         def request(prompt, *, stage, validate, **kwargs):
             seen[stage] = prompt
-            data = grouping_plan(prompt) if stage.startswith("merge-") else evidence_notes(source_unit(prompt))
+            if stage.startswith("merge-"):
+                data = grouping_plan(prompt)
+                data["title"] = "Unsupported final conclusion"
+            else:
+                data = evidence_notes(source_unit(prompt))
+                if source_unit(prompt) == units[-1]:
+                    data["notes"][0]["topic"] = units[-1]
             return validate(data)
 
-        summary_evidence.summarize_with_evidence(
+        result = summary_evidence.summarize_with_evidence(
             "\n".join(units), split_text=lambda source, max_chars: source.splitlines(),
             request=request, context="공통 맥락", final_context="최종 변경 이력",
             merge_chars=6000, max_rounds=8, diagnostic=lambda *args, **kwargs: None,
         )
+        self.assertEqual(result["title"], units[-1])
         self.assertEqual([stage for stage in seen if stage.startswith("merge-")],
                          ["merge-1-1", "merge-1-2", "merge-2-1"])
         for stage, prompt in seen.items():

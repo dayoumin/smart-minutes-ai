@@ -134,6 +134,7 @@ from ollama_runtime_update import RuntimeOwnershipError, RuntimeRecoveryError, c
 from pipeline.transcribe import get_stt_device_status
 from pipeline.transcript_display import SPEAKER_REVIEW_FLAG_ALIASES, speaker_review_flags
 from pipeline.transcript_review import review_fields
+from pipeline.summary_title import filename_title, identifier_only, is_announced_title, saved_title_context
 from process_utils import hidden_subprocess_kwargs
 from stt_hotwords import (
     format_stt_hotwords,
@@ -4995,7 +4996,8 @@ async def generate_output_summary(job_id: str, payload: dict | None = Body(None)
                         return summarize_meeting(
                             segments,
                             model,
-                            meeting_context=_meeting_context_from_result_data(result_data),
+                            meeting_context={**_meeting_context_from_result_data(result_data),
+                                             **saved_title_context(result_data)},
                         )
 
                 summary_data = await asyncio.to_thread(generate_prepared_summary)
@@ -6371,8 +6373,9 @@ def _apply_payload_metadata_override(result_data: dict, payload: dict | None) ->
         result_data["meeting_report"] = payload.get("meetingReport") or payload.get("meeting_report") or {}
     if "title" in payload:
         summary = result_data.setdefault("summary", {})
-        summary["title"] = payload.get("title") or summary.get("title") or "회의록"
-        result_data["meeting_title"] = summary["title"]
+        title = payload.get("title") or result_data.get("meeting_title") or summary.get("title") or "회의록"
+        summary["title"] = title
+        result_data["meeting_title"] = title
     return result_data
 
 
@@ -6475,6 +6478,10 @@ def _apply_payload_transcript_override(result_data: dict, payload: dict | None) 
     if not payload:
         return result_data
 
+    previous_name = (result_data.get("summary") or {}).get("title")
+    # The browser syncs its record title, not the AI summary heading.
+    keep_heading = (payload.get("title") and payload["title"] == result_data.get("meeting_title")
+                    == filename_title(result_data.get("source_file")) and previous_name != payload["title"])
     result_data = _apply_payload_metadata_override(result_data, payload)
     result_data = _apply_payload_organized_override(result_data, payload)
     has_speaker_labels = _payload_has_key(payload, "speakerLabels", "speaker_labels")
@@ -6528,6 +6535,12 @@ def _apply_payload_transcript_override(result_data: dict, payload: dict | None) 
             result_data,
             speaker_fallback_when_unlabeled=True,
         )
+    if keep_heading and payload["title"] == filename_title(result_data.get("source_file")):
+        from pipeline.transcript_display import get_transcript_segments
+        if is_announced_title(previous_name, get_transcript_segments(result_data)):
+            result_data["summary"]["title"] = previous_name
+        elif identifier_only(payload["title"]):
+            result_data["summary"]["title"] = "회의록"
     return result_data
 
 
@@ -6567,6 +6580,7 @@ def _summary_generation_fingerprint(summary: dict) -> str:
 def _generation_input_fingerprint(result_data: dict, segments: list[dict]) -> str:
     summary = result_data.get("summary") or {}
     normalized = {
+        **saved_title_context(result_data),
         "segments": _segment_fingerprint(segments),
         "title": summary.get("title", ""),
         "participants": result_data.get("participants", ""),

@@ -20,6 +20,7 @@ sys.path.insert(0, str(REPO / "backend"))
 
 from generation_gateway import prepared_ollama_runtime, generation_http_transport
 from pipeline.summarize import summarize_meeting
+from pipeline.summary_title import saved_title_context
 from pipeline.transcript_display import get_transcript_segments
 
 
@@ -95,6 +96,7 @@ def meeting_context(result: dict) -> dict:
     # Mirrors generate-summary's saved-result context; record the exact effective
     # value in the manifest so later baseline/candidate runs use the same input.
     return {
+        **saved_title_context(result),
         "title": (result.get("summary") or {}).get("title", ""),
         "date": result.get("created_at", ""),
         "meeting_purpose": result.get("meeting_purpose", ""),

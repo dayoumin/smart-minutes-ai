@@ -85,6 +85,13 @@ class GenerationFailure(RuntimeError):
         }
 
 
+class StructuredOutputLimit(GenerationFailure):
+    """A structured response stopped at the model's length limit."""
+
+    def __init__(self):
+        super().__init__("invalid_model_response", False, "open_settings")
+
+
 def failure_for_code(code: str) -> GenerationFailure:
     if code in {"summary_content_empty", "summary_content_conflict"}:
         return GenerationFailure(code, False, "review_transcript")
@@ -173,15 +180,18 @@ def classify_generation_exception(error: BaseException) -> GenerationFailure:
 _PREPARED_OLLAMA_MODEL: ContextVar[str] = ContextVar("prepared_ollama_model", default="")
 _GENERATION_HTTP_TRANSPORT: ContextVar[object | None] = ContextVar("generation_http_transport", default=None)
 _GENERATION_RESPONSE_SCHEMA: ContextVar[dict | None] = ContextVar("generation_response_schema", default=None)
+_TITLE_ONLY: ContextVar[bool] = ContextVar("title_only", default=False)
 
 
 @contextmanager
-def generation_response_schema(schema: dict):
+def generation_response_schema(schema: dict, *, title_only=False):
     """Constrain only this structured extraction, preserving ordinary requests."""
     token = _GENERATION_RESPONSE_SCHEMA.set(schema)
+    mode = _TITLE_ONLY.set(title_only)
     try:
         yield
     finally:
+        _TITLE_ONLY.reset(mode)
         _GENERATION_RESPONSE_SCHEMA.reset(token)
 
 
@@ -252,6 +262,8 @@ def _generate_with_http(model_name: str, prompt: str) -> str:
             # Categorized JSON exhausted Qwen's default 4096-token input/output
             # window. Scope the larger budget to verified structured HTTP runs.
             options["options"] = {"num_ctx": 8192}
+    if _TITLE_ONLY.get():
+        options.setdefault("options", {}).update(num_predict=128, temperature=0, seed=1)
     payload = json.dumps(options).encode("utf-8")
     request = urllib.request.Request(
         f"{get_ollama_base_url()}/api/generate",
@@ -263,11 +275,14 @@ def _generate_with_http(model_name: str, prompt: str) -> str:
     logging.info("Ollama generation request begin")
     try:
         open_request = _GENERATION_HTTP_TRANSPORT.get() or urllib.request.urlopen
-        with open_request(request, timeout=600) as response:
+        with open_request(request, timeout=15 if _TITLE_ONLY.get() else 600) as response:
             data = json.loads(response.read().decode("utf-8"))
         result = data.get("response", "") if isinstance(data, dict) else ""
-        if schema and isinstance(data, dict) and data.get("done_reason") == "length":
+        if _TITLE_ONLY.get() and (not isinstance(data, dict) or data.get("done") is not True
+                                  or data.get("done_reason") != "stop"):
             raise failure_for_code("invalid_model_response")
+        if schema and isinstance(data, dict) and data.get("done_reason") == "length":
+            raise StructuredOutputLimit()
         if not isinstance(result, str) or not result.strip():
             raise failure_for_code("invalid_model_response")
     except Exception as error:
@@ -390,14 +405,14 @@ def generate_ollama_text(model_name: str, prompt: str) -> str:
         try:
             result_text = _generate_with_http(model_name, prompt)
         except urllib.error.URLError as error:
-            if not _is_connection_refused(error) or _PREPARED_OLLAMA_MODEL.get() == model_name:
+            if _TITLE_ONLY.get() or not _is_connection_refused(error) or _PREPARED_OLLAMA_MODEL.get() == model_name:
                 raise
             result_text = _generate_with_cli(model_name, prompt)
         return result_text
     except Exception as error:
         failure = classify_generation_exception(error)
         # A retry of a model split between GPU and CPU times out the same way; a lighter model is the fix.
-        if failure.code == "request_timeout" and _model_partly_on_cpu(model_name):
+        if not _TITLE_ONLY.get() and failure.code == "request_timeout" and _model_partly_on_cpu(model_name):
             failure = failure_for_code("model_too_slow")
             _unload_model(model_name)
         raise failure from error

@@ -47,7 +47,9 @@ class MeetingFacts:
         source = summary if isinstance(summary, dict) else {}
         self.supplied = {key for key in ("decisions", "actions")
                          if isinstance(source.get(key), list) and all(isinstance(s, str) for s in source[key])}
-        self.notes = self.history.reconcile({key: source[key] for key in self.supplied})
+        manual = source.get("summary_edited") is True
+        self.notes = ({key: list(source.get(key) or []) for key in ("decisions", "actions")}
+                      if manual else self.history.reconcile({key: source[key] for key in self.supplied}))
         for key in ("overview", "topics", "needs_check"):
             if key in source:
                 self.notes[key] = source[key]
@@ -55,7 +57,7 @@ class MeetingFacts:
         for key in ("decisions", "actions"):
             kept = []
             for line in self.notes[key]:
-                if _unconfirmed(line, key):
+                if not manual and _unconfirmed(line, key):
                     pending.append(line)
                 else:
                     kept.append(line)

@@ -9,6 +9,31 @@ from tests import run_model_review as review
 
 
 class ModelReviewTest(unittest.TestCase):
+    def test_structured_length_retries_only_the_truncated_unit_in_order(self):
+        turns = [{"speaker": speaker, "text": text} for speaker, text in
+                 zip("ABC", ["Budget review", "Equipment order", "Maintenance"])]
+        sources = []
+
+        def generate(base, body):
+            prompt = json.loads(body)["prompt"]
+            if "Notes:\n" in prompt:
+                data = review.fixtures.grouping_plan(prompt)
+            else:
+                spans = json.loads(prompt.split(":\n")[-1])["spans"]
+                sources.append([s["quote"] for s in spans])
+                if len(sources) == 1:
+                    return dict(done=True, model="test", done_reason="length", response="{}")
+                data = review.fixtures.evidence_notes(sources[-1][0])
+            return dict(done=True, model="test", done_reason="stop", response=json.dumps(data))
+
+        with patch.object(review.fixtures.summarize, "MAX_DIRECT_SUMMARY_CHARS", 1), patch.object(
+                review, "generate", side_effect=generate):
+            result = review.run("test", turns, False)
+        self.assertNotIn("generation_error", result["summary"])
+        self.assertEqual(result["calls"][0]["invalid"], "incomplete")
+        self.assertEqual(len(sources), 3)
+        self.assertEqual(sources[0], sources[1] + sources[2])
+
     def test_transition_sample_exercises_real_split_path(self):
         def generate(base, body):
             prompt = json.loads(body)["prompt"]

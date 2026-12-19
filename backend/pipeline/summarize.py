@@ -5,13 +5,15 @@ import os
 import re
 from collections.abc import Callable
 from config_normalization import is_local_summary_model_path
-from generation_gateway import classify_generation_exception, failure_for_code, generate_ollama_text, generation_response_schema
+from generation_gateway import (StructuredOutputLimit, classify_generation_exception, failure_for_code,
+                                generate_ollama_text, generation_response_schema)
 from pipeline import summary_prompts as prompts
 from pipeline.summary_evidence import InvalidNotes, summarize_with_evidence
 from pipeline.meeting_facts import MeetingFacts
 from pipeline.summary_context import select_excerpts, source_budget
-from pipeline.summary_decisions import DecisionHistory
+from pipeline.summary_decisions import DecisionHistory, closing_decision_check
 from pipeline.summary_schedule import ScheduleEvidence
+from pipeline.summary_title import resolve_title
 from pipeline.summary_status import align_topic_status, align_work_status
 
 
@@ -1290,11 +1292,14 @@ def summarize_meeting(
     diagnostic_callback: Callable[[dict], None] | None = None,
 ) -> dict:
     transcript_text = ""
+    single_line_turns = True
     for segment in transcript_segments:
         speaker = segment.get("speaker_name") or segment.get("speaker") or "UNKNOWN"
         text = segment.get("text", "")
         if text:
-            transcript_text += f"{speaker}: {text}\n"
+            turn = f"{speaker}: {text}"
+            single_line_turns &= turn.splitlines() == [turn]
+            transcript_text += turn + "\n"
 
     if not transcript_text.strip():
         return _error_summary("회의록", "요약할 transcript가 없습니다.")
@@ -1399,11 +1404,21 @@ def summarize_meeting(
                 for attempt in (1, 2):
                     logging.info("Summary request stage=%s attempt=%s input_chars=%s", stage, attempt, len(current_prompt))
                     _summary_diagnostic(diagnostic_callback, "request", stage=stage, attempt=attempt, prompt=current_prompt, response_schema=schema)
-                    with generation_response_schema(schema):
-                        raw = bounded_generate(model_name_or_path, current_prompt)
+                    try:
+                        with generation_response_schema(schema):
+                            raw = bounded_generate(model_name_or_path, current_prompt)
+                    except StructuredOutputLimit as exc:
+                        # Never separate a confirmed schedule or discard a previous
+                        # validation attempt and its unresolved concerns.
+                        if not single_line_turns or needs_confirmation or attempt > 1:
+                            raise failure_for_code(exc.code) from exc
+                        raise
                     _summary_diagnostic(diagnostic_callback, "raw_response", stage=stage, attempt=attempt, response=raw)
                     parsed = _parse_llm_json(raw)
-                    if isinstance(parsed, dict) and isinstance(parsed.get("needs_check"), list):
+                    # Only extraction has a needs_check field. A merge must
+                    # never smuggle model prose through the recovery path.
+                    if (stage.startswith("partial-") and isinstance(parsed, dict)
+                            and isinstance(parsed.get("needs_check"), list)):
                         for concern in parsed["needs_check"]:
                             if (isinstance(concern, str) and concern.strip() and len(concern) <= 600
                                     and concern.strip() not in attempt_concerns and not schedule.contradicts(concern)):
@@ -1447,6 +1462,15 @@ def summarize_meeting(
         typed_only_names = _typed_only_name_check(meeting_context, transcript_segments)
         if typed_only_names is not None:
             result["actions"] = _without_typed_action_owners(result["actions"], typed_only_names)
+        check = closing_decision_check(transcript_segments, result["decisions"], result["needs_check"])
+        if check:
+            result["needs_check"] = [*result["needs_check"], check]
+        result["title"] = resolve_title(
+            result.get("title"), meeting_context or {}, transcript_segments,
+            (lambda prompt: bounded_generate(model_name_or_path, prompt))
+            if not local_model and calls < SUMMARY_MAX_GENERATION_CALLS else None,
+            lambda event, **data: _summary_diagnostic(diagnostic_callback, event, **data),
+        )
         _summary_diagnostic(diagnostic_callback, "final", summary=result)
         return result
     except Exception as exc:

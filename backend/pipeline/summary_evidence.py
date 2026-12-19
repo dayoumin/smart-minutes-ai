@@ -8,7 +8,7 @@ import copy
 import json
 import re
 
-from generation_gateway import failure_for_code
+from generation_gateway import StructuredOutputLimit, failure_for_code
 from pipeline import summary_prompts as prompts
 
 
@@ -211,10 +211,63 @@ def _validate_plan(data, nodes):
     return {"title": title, "overview": overview, "groups": normalized}
 
 
-def _separate_plan(data, nodes):
-    # Repair grouping only, using known input nodes rather than model references.
-    # No extracted assertion, qualifier or classification is rewritten here.
-    return {"title": _text(data.get("title"), 100), "overview": _text(data.get("overview"), 1200),
+def _representative(items, count):
+    if len(items) <= count:
+        return items
+    return [items[round(i * (len(items) - 1) / (count - 1))] for i in range(count)]
+
+
+def _topic_preview(records, limit):
+    topics = list(dict.fromkeys(note["topic"] for note in records))
+    selected = []
+    for topic in _representative(topics, 4):
+        if len(" · ".join([*selected, topic])) <= limit:
+            selected.append(topic)
+    return " · ".join(selected)
+
+
+def _evidence_title(records, proposed=None):
+    # Agreement between two model outputs is not independent evidence.
+    # A substring could drop a negation or the rest of a condition.
+    labels = list(dict.fromkeys(note["topic"] for note in records if any(
+        note["topic"] == ref["quote"] for ref in note["evidence"])))
+    if proposed in labels:
+        return proposed
+    return labels[0] if len(labels) == 1 else "회의록"
+
+
+def _batch_preview(records, groups):
+    # Never promote an intermediate model headline into evidence. Use only
+    # original note labels and complete source excerpts, in transcript order.
+    # Use validated membership, not the model's group order. Avoid letting
+    # one repeated subject occupy every excerpt when distinct groups exist.
+    membership = {ref: i for i, group in enumerate(groups) for ref in group["leaves"]}
+    heads = {}
+    for note in records:
+        heads.setdefault(membership[note["id"]], note)
+    samples = _representative(list(heads.values()), 4)
+    if len(samples) < 4:
+        for note in reversed(_representative(records, 4)):
+            if note not in samples:
+                samples.append(note)
+            if len(samples) == 4:
+                break
+    excerpts = []
+    for note in records:
+        if note not in samples:
+            continue
+        for ref in note["evidence"]:
+            quote = ref["quote"]
+            if quote not in excerpts and len("\n".join([*excerpts, quote])) <= MAX_TEXT_CHARS:
+                excerpts.append(quote)
+                break
+    return _topic_preview(records, 100), "\n".join(excerpts)
+
+
+def _separate_plan(nodes, by_note):
+    # A rejected plan supplies no prose, even when its strings are well formed.
+    records = [by_note[leaf] for node in nodes for leaf in node["leaves"]]
+    return {"title": _evidence_title(records), "overview": _topic_preview(records, 1200),
             "groups": [{"topic": node["topic"], "ids": [node["id"]]} for node in nodes],
             "needs_check": ["주제를 합쳐 정리하지 못한 부분은 개별 논의와 후속 항목을 유지했습니다."]}
 
@@ -228,9 +281,7 @@ def _meeting_overview(overview, notes, source):
     if sentences:
         return " ".join(sentences)
     topics = list(dict.fromkeys(note["topic"] for note in notes if note["topic"] != "제안"))
-    if len(topics) > 4:
-        topics = [topics[round(i * (len(topics) - 1) / 3)] for i in range(4)]
-    return " · ".join(topics) or notes[0]["text"]
+    return " · ".join(_representative(topics, 4)) or notes[0]["text"]
 
 
 def evidence_units(chunks, call_limit):
@@ -301,19 +352,37 @@ def summarize_with_evidence(source, *, split_text, request, context, merge_chars
     notes = []
     concerns = []
     chunks = list(split_text(source, max_chars=SOURCE_UNIT_CHARS))
-    for index, unit in enumerate(evidence_units(chunks, call_limit), 1):
+    index = 0
+
+    def extract(unit):
+        nonlocal index
+        index += 1
         unit_id = f"u{index}"
         spans = source_spans(unit)
         partial = request(
             prompts.extract(_json({"spans": spans}), unit_id, context,
                             max_notes=MAX_NOTES_PER_UNIT, max_chars=MAX_TEXT_CHARS),
             stage=f"partial-{index}", source=unit, schema=_notes_schema(spans),
-            validate=lambda data, unit=unit, unit_id=unit_id, spans=spans: validate_notes(data, unit, unit_id, spans),
+            validate=lambda data: validate_notes(data, unit, unit_id, spans),
         )
         notes.extend(partial["notes"])
         for concern in partial["needs_check"]:
             if concern not in concerns:
                 concerns.append(concern)
+
+    for unit in evidence_units(chunks, call_limit):
+        try:
+            extract(unit)
+        except StructuredOutputLimit:
+            # Only retry the affected unit, once, at an existing line break.
+            cuts = [m.start() for m in re.finditer("\n", unit)
+                    if unit[:m.start()].strip() and unit[m.end():].strip()]
+            if not cuts:
+                raise
+            cut = min(cuts, key=lambda pos: abs(2 * pos - len(unit)))
+            diagnostic("output_limit_split", stage=f"partial-{index}", offset=cut)
+            extract(unit[:cut])
+            extract(unit[cut + 1:])
     by_note = {note["id"]: note for note in notes}
     nodes = [{"id": note["id"], "topic": note["topic"], "text": _render(note),
               "leaves": [note["id"]]} for note in notes]
@@ -354,9 +423,16 @@ def summarize_with_evidence(source, *, split_text, request, context, merge_chars
                 continue
             body = _json(batch)
             prompt = prompts.merge(body, context, final_context if len(batches) == 1 else "")
+            def validate_merge(data, batch=batch):
+                plan = _validate_plan(data, batch)
+                if round_index > 0 and len(batches) == 1:
+                    plan["title"] = _evidence_title(notes, plan["title"])
+                return plan
+
             plan = request(prompt, stage=f"merge-{round_index + 1}-{batch_index}", source=body, schema=_plan_schema(batch),
-                           validate=lambda data, batch=batch: _validate_plan(data, batch),
-                           recover=lambda data, batch=batch: _separate_plan(data, batch))
+                           validate=validate_merge,
+                           recover=lambda _data, batch=batch: _separate_plan(
+                               [by_id[item["id"]] for item in batch], by_note))
             for concern in plan.get("needs_check", []):
                 if concern not in concerns:
                     concerns.append(concern)
@@ -374,9 +450,11 @@ def summarize_with_evidence(source, *, split_text, request, context, merge_chars
                 # One bounded parent per batch guarantees progress even when
                 # the model correctly keeps every child topic separate.
                 batch_leaves = {leaf for child in planned for leaf in child["leaves"]}
+                records = [note for note in notes if note["id"] in batch_leaves]
+                label, excerpts = _batch_preview(records, planned)
                 reduced.append({"id": f"r{round_index + 1}b{batch_index}",
-                                "topic": plan["title"], "text": plan["overview"],
-                                "leaves": [note["id"] for note in notes if note["id"] in batch_leaves],
+                                "topic": label, "text": excerpts,
+                                "leaves": [note["id"] for note in records],
                                 "children": planned})
         nodes = reduced
         # A single batch is a complete plan, including multiple final topics.

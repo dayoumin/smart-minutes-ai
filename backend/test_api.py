@@ -7351,6 +7351,8 @@ class AnalyzeApiTest(unittest.TestCase):
             with open(output_path, "w", encoding="utf-8") as f:
                 json.dump(
                     {
+                        "meeting_title": "기획팀 예산 검토",
+                        "source_file": "recording.wav",
                         "segments": [{"speaker": "SPEAKER_00", "speaker_name": "화자00", "text": "Discuss budget."}],
                         "display_segments": [{"speaker": "SPEAKER_00", "speaker_name": "화자00", "text": "Discuss budget."}],
                         "summary": {
@@ -7378,12 +7380,15 @@ class AnalyzeApiTest(unittest.TestCase):
                     "actions": ["new action"],
                     "needs_check": ["new check"],
                 },
-            ), patch.object(main, "_summary_model_readiness", autospec=True, return_value=_ready_model()), patch.object(
+            ) as generate, patch.object(main, "_summary_model_readiness", autospec=True, return_value=_ready_model()), patch.object(
                 main, "_refresh_transcript_and_summary_exports", return_value=main._result_outputs(job_id),
             ):
                 response = self.client.post(f"/api/outputs/{job_id}/generate-summary")
 
             self.assertEqual(response.status_code, 200)
+            context = generate.call_args.kwargs["meeting_context"]
+            self.assertEqual(context["meeting_title"], "기획팀 예산 검토")
+            self.assertEqual(context["source_filename"], "recording.wav")
             payload = response.json()
             self.assertEqual(payload["summary"], "new overview")
             self.assertEqual(payload["generation_status"]["summary"], "completed")
@@ -7655,6 +7660,50 @@ class AnalyzeApiTest(unittest.TestCase):
         finally:
             if os.path.exists(output_path):
                 os.remove(output_path)
+
+    def test_sync_preserves_announced_heading_until_manual_rename_or_source_edit(self):
+        output_dir = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(main, "_get_output_dir", return_value=output_dir))
+        self.enterContext(patch.object(main, "_refresh_transcript_and_summary_exports", return_value={}))
+        job = "unit-title-sync"
+        path = os.path.join(output_dir, f"{job}_result.json")
+        original = {"meeting_title": "recording", "source_file": "recording.wav",
+                    "segments": [{"speaker": "A", "text": "이번 분기 설계 회의를 시작합니다."}],
+                    "summary": {"title": "분기 설계 회의", "overview": "설계 회의"}}
+        for title, replacement, expected in [
+            ("recording", None, "분기 설계 회의"),
+            ("수동 변경", None, "수동 변경"),
+            ("recording", [{"speaker": "A", "text": "자료를 확인합니다."}], "recording"),
+        ]:
+            with self.subTest(title=title, replacement=replacement):
+                main._save_job_result(job, original)
+                payload = {"title": title, "sourceFile": "recording.wav"}
+                if replacement:
+                    payload["displaySegments"] = replacement
+                response = self.client.post(f"/api/outputs/{job}/sync-record", json=payload)
+                self.assertEqual(response.status_code, 200)
+                with open(path, encoding="utf-8") as stream:
+                    saved = json.load(stream)
+                self.assertEqual(saved["summary"]["title"], expected)
+                self.assertEqual(saved["meeting_title"], title)
+
+    def test_sync_identifier_filename_keeps_generic_heading_until_manual_edit(self):
+        stem = "00112233-4455-6677-8899-AABBCCDDEEFF"
+        result = {"meeting_title": stem, "source_file": stem + ".wav",
+                  "summary": {"title": "회의록", "overview": "검토"}}
+        synced = main._apply_payload_transcript_override(result, {"title": stem})
+        self.assertEqual(synced["summary"]["title"], "회의록")
+        self.assertEqual(synced["meeting_title"], stem)
+        synced["summary"]["title"] = "제품 점검 회의"
+        synced["segments"] = [{"speaker": "A", "text": "제품 점검 회의를 시작합니다."}]
+        synced = main._apply_payload_transcript_override(synced, {"title": stem})
+        self.assertEqual(synced["summary"]["title"], "제품 점검 회의")
+        synced = main._apply_payload_transcript_override(synced, {
+            "title": stem, "displaySegments": [{"speaker": "A", "text": "점검을 시작합니다."}],
+        })
+        self.assertEqual(synced["summary"]["title"], "회의록")
+        renamed = main._apply_payload_transcript_override(synced, {"title": "내 회의"})
+        self.assertEqual(renamed["summary"]["title"], "내 회의")
 
     def test_sync_record_clears_speaker_labels_and_reverts_display_segments(self) -> None:
         output_dir = self.enterContext(tempfile.TemporaryDirectory())

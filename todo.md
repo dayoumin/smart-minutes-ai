@@ -4,7 +4,7 @@
 
 **집 PC 시작 순서** — [소스 동기화와 Python 확인](#home-summary-start) → [모델 없는 회귀 검사](docs/prompt-evaluation.md#요약-변경-검증) → 아래 실모델 8종 → 시연 음성으로 실제 앱 확인. 새 후보 모델, 비교 화면 구현, 이전 모듈화 실험 재현은 이번 시연의 선행 조건이 아니다.
 
-- [ ] 집 PC에서 [요약 모델 평가 명령](docs/prompt-evaluation.md#요약-모델을-변경할-때)으로 합성 8종을 평가한다. [현재 PC 중간 결과](docs/prompt-evaluation.md#2026-12-18-현재-pc-합성-8종-중간-결과)는 인사 통과, 수락자 B 누락, 전환 중 메모리 부족으로 중단했다. 집 PC의 모델 digest와 Ollama 버전이 다르면 단문 2건도 재실행하고 결과를 분리한다. 전환 경계와 번호·화자·조건 보존을 확인하고 별도 회의에서 재검증한다. 날짜·모델 digest·오류와 채택 판단을 평가 문서에 남긴다.
+- [ ] 한국어 사내 구두회의에서 늦게 밝힌 명칭과 무기명 회의, 식별자 파일명, 수동 변경 보존을 대조한다. 개회 위치와 표현에 따른 누락을 구분하고 근거 없는 제목이 생기지 않는지 확인한다. 동해시의회와 업무회의의 개요는 원문과 대조해 사실 보존을 확인한다. 전환 경계·수락자·횟수·화자·조건은 해당 발언이 있는 자료로 원응답부터 대조한다. [합성 8종](docs/prompt-evaluation.md#home-eight-20261218)의 짝수 사업 50건과 화자·조건 100건은 비교 기준으로 남긴다. 차기 모델 평가에는 첫 메모의 수치 누락, 질문자와 답변자 혼동, 상태 보고와 결의 구분, 재논의 결론 보존을 포함한다.
 
 - [인사와 업무 비교](docs/prompt-evaluation.md#2026-12-18-인사와-실제-업무의-구분)에서 Qwen3.5 4B가 단순 인사를 개요에서 참석 요청으로 해석했다. 다음 모델 평가에서 실제 인사·소개와 요청을 대조해 개요에 없는 요청이 생기지 않고 기한 없는 업무도 유지되는지 확인한다.
 
@@ -71,7 +71,7 @@
 
 설치된 앱만 사용하면 PC의 Python을 따로 설치하거나 바꿀 필요가 없다. 아래 환경 점검은 Windows에서 소스를 실행하거나 빌드·검사할 때 적용한다.
 
-소스와 프로젝트 Python 확인 후 `git ls-files --error-unmatch tests/summary_samples.py tests/run_model_review.py`로 전달본을 확인한다. [요약 회귀 검사](docs/prompt-evaluation.md#요약-변경-검증)를 통과하면 설치된 로컬 Ollama에서 [합성 8종](docs/prompt-evaluation.md#요약-모델을-변경할-때)을 실행한다. 이 단계에는 음성 모델이나 앱 재빌드가 필요 없다. 결과 폴더는 집 PC에만 남기고 판정은 평가 문서에 적는다.
+전달본과 Python 3.12.16 확인 후 회귀 검사 140건과 [합성 회의 8종 평가](docs/prompt-evaluation.md#home-eight-20261218)를 실행했다. 결과 폴더는 집 PC에만 남겼다. 개발 환경은 `pip check`와 런타임 검사 7건을 통과했으나 `backend\.venv-desktop`에서 `transformers`를 불러오지 못했다. 데스크톱 의존성 확인은 남아 있다.
 
 - [ ] **소스 동기화**. 저장소 루트에서 `git status -sb`로 로컬 작업을 먼저 확인한다. 깨끗한 `main`에서 `git pull --ff-only origin main` 후 `git merge-base --is-ancestor c5361d94 HEAD`의 종료 코드가 0인지 확인한다. 개인 설정·가상환경·모델은 Git으로 동기화되지 않는다.
 - [ ] **집 PC의 프로젝트 Python 확인**. PowerShell에서 `.\scripts\run-python.ps1 -B --version`으로 `backend\.venv-desktop`을 검사한다. `backend\.venv`도 있으면 개발 서버가 이쪽을 우선하므로 `.\scripts\Resolve-SecurePython.ps1 .\backend\.venv\Scripts\python.exe`도 확인한다. [현재 기준](scripts/python_security.py)은 **3.12.16 이상인 3.12 정식판**이다. 통과하면 그대로 쓴다. 실패하면 기존 폴더와 설정을 보존하고 해당 환경만 호환되는 3.12로 준비한 뒤 재검사한다. 시스템 Python만 바꿔서는 기존 가상환경이 바뀌지 않는다.

@@ -193,6 +193,24 @@ class GenerationGatewayTest(unittest.TestCase):
         self.assertNotIn("options", payloads[2])
         self.assertEqual(payloads[2]["format"], "json")
 
+    def test_title_request_is_bounded_and_never_unloads_the_summary_model(self):
+        with patch.object(generation_gateway, "_ensure_runtime"), patch.object(
+                generation_gateway, "_require_on_device_generation"), patch.object(
+                generation_gateway, "_model_partly_on_cpu") as probe, patch.object(
+                generation_gateway.urllib.request, "urlopen", side_effect=[
+                    TimeoutError(), BytesIO(b'{"response":"{}","done":false}'),
+                    BytesIO(b'{"response":"ok"}')]) as http:
+            with generation_gateway.generation_response_schema({"type": "object"}, title_only=True):
+                for _ in range(2):
+                    with self.assertRaises(generation_gateway.GenerationFailure):
+                        generation_gateway.generate_ollama_text("test", "name")
+            probe.assert_not_called()
+            self.assertEqual(http.call_args.kwargs["timeout"], 15)
+            self.assertEqual(json.loads(http.call_args.args[0].data)["options"]["num_predict"], 128)
+            self.assertEqual(generation_gateway.generate_ollama_text("test", "summary"), "ok")
+            self.assertEqual(http.call_args.kwargs["timeout"], 600)
+            self.assertNotIn("options", json.loads(http.call_args.args[0].data))
+
     def test_truncated_structured_response_is_rejected(self) -> None:
         with patch.object(generation_gateway, "_ensure_runtime"), \
                 patch.object(generation_gateway.urllib.request, "urlopen",

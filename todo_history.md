@@ -9,7 +9,21 @@
 - [2026-05-12 ~ 2026-12-04](todo_history-archive-2026-05-12-to-2026-12-04.md) · 화면 구성, 분석 복구, 모델 경로와 디자인 결정
 - [2026-04-26 ~ 2026-10-20](todo_history-archive-2026-04-26-to-2026-10-20.md) · 초기 개발, 전처리 비교, 저장소와 패키징
 
+- [2026-12-04 ~ 2026-12-08](todo_history-archive-2026-12-04-to-2026-12-08.md) · 설치 안내와 UI 점검
+
 ## 2026-12-18
+
+- [제목과 결정 확인 보조](docs/prompt-evaluation.md#assisted-check-20261218) — 식별자 파일명 대체를 제한하고 마지막 결론 발언을 확인 항목에 최대 한 건 표시한다. 독립 검토 후 원문 수정 시 동기화도 보완했다. `ClosingDecisionCheckTest`, `test_sync_identifier_filename_keeps_generic_heading_until_manual_edit` 포함 249건 통과, 기존 응답 69건 재생.
+
+- [공개 업무회의 2건 단계별 검증](docs/prompt-evaluation.md#work-meetings-20261218) — 방송문화진흥회 속기록과 OpenStack Nova 개발팀 채팅을 로컬 모델로 처음부터 실행했다. 425·146개 발언과 102·25개 메모의 전달을 확인했다. 제목이 모두 파일명으로 남은 이유와 원응답의 수치·결의 누락을 기록했다.
+
+- [요약 제목 복구](docs/prompt-evaluation.md#opening-title-20261218) — 통합 근거가 부족해 ‘회의록’으로 남은 경우 `summary_title.resolve_title`에서 시작 발언을 최대 한 번 대조한다. 독립 리뷰 후 연속 도입어 오인과 자동 파일명 동기화 시 제목 덮어쓰기를 보완했다. `MeetingTitleTest`와 `test_sync_preserves_announced_heading_until_manual_rename_or_source_edit` 포함 245건 통과. 공개 회의 3건은 본문 변경 없이 제목 복구, 합성 업무 대화 38건은 명칭 11건과 파일명 27건을 확인했다.
+
+- [다단계 요약 통합과 근거 대조](docs/prompt-evaluation.md#merge-evidence-20261218) — 거절된 제목·개요를 재사용하던 `_separate_plan`과 중간 모델 문구를 전달하던 경로를 수정했다. `_batch_preview`는 추출 논점과 원문 발췌를 전달한다. 독립 리뷰 후 통합 응답의 확인 사항 유입을 차단하고 `_evidence_title`의 부정·미정 반례를 보완해 재검토했다. `test_later_merge_uses_extraction_anchors_not_intermediate_prose`, `test_matching_model_labels_cannot_remove_qualifications_from_title` 포함 확대 231건과 합성 모의 16회 통과. 별도 본회의를 포함한 2건에서 부분 노트 96·81건 보존과 최종 번호 검증 통과를 확인했다.
+
+- [장문 출력 중단 복구](docs/prompt-evaluation.md#length-recovery-20261218) — `generation_gateway`가 길이 초과를 구분하고 `summary_evidence.summarize_with_evidence`가 중단된 구간만 한 번 재분할한다. `tests.run_model_review`도 같은 경로를 사용한다. 독립 리뷰 후 여러 줄 발언 보호를 추가하고 재검토했다. `test_structured_length_retries_only_the_truncated_unit_in_order`, `test_output_limit_never_recurses_or_splits_protected_input`, `test_output_limit_recovery_obeys_global_budget` 포함 229건과 합성 모의 16회 통과. Windows 환경 복구 시 빈 Git 설정이 사라지는 현상을 재현해 확대 검사 프로세스에서만 설정 주입을 분리했다. 실제 모델 2종 입력에서 횟수 예시의 중단 복구를 확인했다.
+
+- 집 PC에서 `422411b`의 요약 회귀 검사 140건 통과 후 로컬 `qwen3.5:4b`로 [합성 회의 8종을 두 방식으로 평가](docs/prompt-evaluation.md#home-eight-20261218)했다. 전환 경계가 11에서 9로 이동했으나 조건 반전과 출력 중단 등이 남아 기본값을 유지했다.
 
 - 인계 전 합성 8종을 기본·경계 조정 방식으로 각각 모의 실행했다. 16회 모두 생성 오류 없이 끝났고 전환 표본에서만 후보 경계가 11에서 9로 이동했다. 독립 리뷰에 따라 `test_numbered_short_and_long_meetings`에서 사업 100건의 화자 배정까지 확인한 뒤 요약 검사 140건이 통과했다. [집 PC 시작 순서](todo.md#home-summary-start)에서 완료한 동등성 대조와 남은 실모델 평가를 구분했다.
 
@@ -121,13 +135,3 @@
 
 - [x] **팝업·소요 시간 정렬의 검토·시뮬레이션.** 독립 에이전트가 팝업 배치·이동·초점, 좁은 창의 상태 배치, 시간 복구를 검토했다. 긴 인용과 화면 전환에서 찾은 문제를 수정하고 브라우저 시뮬레이션·Storybook 조작 검사·백엔드 집중 검사로 다시 확인했다. [검증 기록](docs/frontend-simulation-testing.md#결정사항-팝업과-처리-시간-정렬--2026-12-09)
 - [x] **기록 정리 버튼 두 곳에서 화면 문구와 접근성 이름 맞추기.** 전체 요약의 정리·정리 중·다시 정리와 파일 저장 범위·형식이 접근성 이름에 반영된다. `MeetingDetail / Organized`의 axe 검사와 생성·다운로드 시뮬레이션을 다시 통과했다. [검증 기록](docs/frontend-simulation-testing.md#기록-정리-버튼의-접근성-이름--2026-12-09)
-
-## 새 회의록 설치·업데이트 재검토 — 2026-12-08
-
-- [x] **P2 · 설치 안내의 모델 단계에서 설치 파일 다운로드 차단 안내가 표시됨 (2026-12-08).** 파일 받기 버튼이 표시되는 단계에만 차단 경고를 두었다. 설치형 엔진 `0.1.14-beta-20261206`의 실제 모델 다운로드를 다시 실행해 받기 전·진행 중·준비 완료에 경고가 없는 것을 확인했다. 설치·업데이트 중 필요한 차단과 버튼 잠금은 모의 검사로 확인했다. 전후 근거는 `.tmp/real-speech-guide-warning-fixed/evidence/speech-guide-warning-before-after.png`에 있다.
-
-## UI 점검 0·1단계 후속 — 2026-12-04
-
-- [x] **삭제 되돌리기 실패 시 재시도(2026-12-08 재검증).** `다시 시도`는 복원 성공 또는 사용자가 직접 닫을 때까지 유지한다. 양식 저장 뒤 회의록 연결만 실패한 경우 재시도는 현재 양식을 연결하고 새 편집을 보존한다. [브라우저 검증](docs/frontend-simulation-testing.md#양식-복원-재시도--2026-12-08)
-
-- [x] **낡은 시뮬레이션(2026-12-04).** `simulate-report-ui.mjs`(1024px에서 실제로 실패하고 있었다)와 `simulate-analysis-stop-flow.mjs`를 현재 `메뉴` 단추에 맞췄다.

@@ -52,6 +52,31 @@ def _compact(text):
     return re.sub(r"\s", "", text)
 
 
+_STATED_OUTCOME = re.compile(r"(?:기로|것으로)\s*(?:결정|합의|의결|결의|확정)" + _STATED + r"[.!。]?$")
+
+
+def closing_decision_check(segments, decisions, checks):
+    """Offer one verbatim cross-check, never infer a decision from a suggestion."""
+    tail = "\n".join(s.get("text") or "" for s in segments[-8:])
+    sentences = re.split(r"(?<=[.!?。])(?=\s|\()|\n+", tail)
+    recorded = [_compact(line) for line in [*decisions, *checks] if isinstance(line, str)]
+    for sentence in reversed(sentences):
+        sentence = sentence.strip()
+        if re.search(r"정정|번복|철회|취소|보류|바뀌|변경|아니라", sentence):
+            return None
+        outcome = _STATED_OUTCOME.search(sentence)
+        if not outcome:
+            continue
+        if (not 10 <= len(sentence) <= 200
+                or re.search(r'지난|당시|예시|인용|만약|어제|이전|[“”‘’「」"]', sentence)):
+            return None
+        body = _compact(sentence[:outcome.start()])
+        if len(body) < 4 or any(body in line for line in recorded):
+            return None
+        return f"결정사항과 대조할 원문 “{sentence}”"
+    return None
+
+
 _OPERATIONS = re.compile(r"공유|전달|제출|발송|회신|검토")
 
 

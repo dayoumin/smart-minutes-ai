@@ -49,6 +49,12 @@ def run(model, segments, adaptive, *, context=None, no_think=False):
         calls.append(dict(kind=kind, seconds=round(time.monotonic()-start, 3), options=body["options"],
                           think=body.get("think"), prompt_tokens=response.get("prompt_eval_count"),
                           output_tokens=response.get("eval_count"), reason=response.get("done_reason")))
+        # Let the production gateway reject truncated summaries and exercise
+        # the same bounded recovery path. Boundary calls bypass that gateway.
+        if (kind == "summary" and isinstance(body.get("format"), dict) and response.get("model") == model
+                and response.get("done") is True and response.get("done_reason") == "length"):
+            calls[-1]["invalid"] = "incomplete"
+            return response
         if (response.get("model") != model or response.get("done") is not True
                 or response.get("done_reason") != "stop"):
             calls[-1]["invalid"] = "incomplete"

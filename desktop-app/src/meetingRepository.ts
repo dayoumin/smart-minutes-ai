@@ -27,10 +27,21 @@ export interface MeetingSegment {
     displayOnly?: boolean;
 }
 
+export type SummaryDraft = { summary: string; decisions: string[]; actions: string[] };
+export type SummaryRevision = SummaryDraft & { outdated?: boolean; savedAt?: string };
+
 export interface TranscriptEditMeta {
     edited?: boolean;
     editedAt?: string;
     summaryOutdated?: boolean;
+    summaryEdited?: boolean;
+    aiSummary?: SummaryRevision;
+    previousSummary?: SummaryRevision;
+    userSavedAt?: string;
+    syncedUserAt?: string;
+    aiSavedAt?: string;
+    userHistory?: SummaryRevision[];
+    aiHistory?: SummaryRevision[];
     topicSectionsOutdated?: boolean;
     speakerContextOutdated?: boolean;
 }

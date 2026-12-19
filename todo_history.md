@@ -11,7 +11,16 @@
 
 - [2026-12-04 ~ 2026-12-08](todo_history-archive-2026-12-04-to-2026-12-08.md) · 설치 안내와 UI 점검
 
+## 2026-12-19
+
+- [요약 이력](docs/frontend-simulation-testing.md#summary-versions) — 작성본 탭을 오른쪽 이력 버튼으로 바꿨다. 이전 내용을 미리 보고 새 버전으로 저장할 수 있다. 독립 리뷰 후 장기 오프라인 편집과 복원 시 최신 AI 상태 보존을 보완했다. 실모델 두 흐름에서 복원 직전 버전 재열기와 파일 18개를 확인했다.
+- [AI·사용자 작성본 분리](docs/frontend-simulation-testing.md#summary-versions) — AI 없이 직접 작성, 사용자 우선 표시, AI 재생성과 작성본 선택 저장·복구. 독립 리뷰에서 확인한 오래된 초안 복사와 원문 재수정 시점 표시를 보완했다.
+
 ## 2026-12-18
+
+- [재생성 전 편집본 복원](docs/frontend-simulation-testing.md#summary-edit-20261218) — 회의별 한 개 보관, 미리보기와 저장, 오래된 요청의 덮어쓰기 방지.
+
+- [전체 요약·결정·할 일 편집](docs/frontend-simulation-testing.md#summary-edit-20261218) — 제목만 바꾸면 정리 상태를 유지한다. 편집본 저장·복구·파일 3종·재생성 교체 보호와 독립 재검토 완료. Python 259건, 화면 검사 2종 통과.
 
 - [제목과 결정 확인 보조](docs/prompt-evaluation.md#assisted-check-20261218) — 식별자 파일명 대체를 제한하고 마지막 결론 발언을 확인 항목에 최대 한 건 표시한다. 독립 검토 후 원문 수정 시 동기화도 보완했다. `ClosingDecisionCheckTest`, `test_sync_identifier_filename_keeps_generic_heading_until_manual_edit` 포함 249건 통과, 기존 응답 69건 재생.
 

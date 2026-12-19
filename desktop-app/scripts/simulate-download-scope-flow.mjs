@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
+import { chooseRevision, editSummary, edited, regenerateSummary } from './summaryEditScenario.mjs';
 
 let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173';
 const shouldStartServer = !process.env.APP_URL;
@@ -153,8 +154,8 @@ const installRoutes = async (page, exportCalls, exportBodies) => {
   }
 };
 
-const seedMeeting = async (page) => {
-  await page.evaluate(async ({ meetingId, jobId }) => {
+const seedMeeting = async (page, overrides = {}) => {
+  await page.evaluate(async ({ meetingId, jobId, overrides }) => {
     const request = indexedDB.open('MeetingHistoryDB', 2);
     const db = await new Promise((resolve, reject) => {
       request.onupgradeneeded = () => {
@@ -244,12 +245,13 @@ const seedMeeting = async (page) => {
         actions: ['저장 피드백 확인'],
         decisions: ['탭별 저장을 둡니다.'],
         needsCheck: [],
+        ...overrides,
       });
       tx.oncomplete = resolve;
       tx.onerror = () => reject(tx.error);
     });
     db.close();
-  }, { meetingId, jobId });
+  }, { meetingId, jobId, overrides });
 };
 
 const run = async () => {
@@ -263,6 +265,11 @@ const run = async () => {
     server = await startServer();
     browser = await chromium.launch({ headless: true });
     page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    await page.context().route('**/*', route => {
+      const url = new URL(route.request().url());
+      return url.origin === new URL(APP_URL).origin && !url.pathname.startsWith('/api/')
+        ? route.continue() : route.abort();
+    });
     await installRoutes(page, exportCalls, exportBodies);
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
     await seedMeeting(page);
@@ -278,6 +285,85 @@ const run = async () => {
     }
 
     await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
+    if (process.argv.includes('--summary-edit')) {
+      await page.route('**/sync-record', route => route.fulfill({ json: { job_id: jobId } }));
+      await page.getByRole('button', { name: '회의 정보 수정' }).click();
+      await page.getByRole('textbox', { name: '회의 제목' }).fill('제목만 변경');
+      await page.getByRole('button', { name: '저장', exact: true }).click();
+      await page.getByRole('heading', { name: '제목만 변경' }).waitFor();
+      assert.equal(await page.getByText(/전체 요약 후 회의 내용/).count(), 0);
+      await editSummary(page);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.getByText('제목만 변경', { exact: true }).first().click();
+      await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
+      await page.getByText(edited.summary, { exact: true }).first().waitFor();
+      await page.getByRole('button', { name: '정리 저장 · 기록 정리 전체 HWPX', exact: true }).click();
+      await Promise.all([page.waitForResponse(r => r.url().endsWith('/hwpx/save-copy')),
+        page.locator('.detail-download-popover-actions button').last().click()]);
+      for (const [key, value] of Object.entries(edited)) assert.deepEqual(exportBodies[0][key], value);
+      await regenerateSummary(page);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.getByText('제목만 변경', { exact: true }).first().click();
+      await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
+      const version = name => page.getByRole('button', { name, exact: true });
+      await page.getByText(edited.summary, { exact: true }).first().waitFor();
+      await page.setViewportSize({ width: 860, height: 540 });
+      await version('요약 이력').click();
+      await version('이력 닫기').click();
+      await chooseRevision(page, 'AI 작성본');
+      await page.getByText('교체한 새 AI 요약', { exact: true }).first().waitFor();
+      await version('전체 요약 편집').click();
+      const editor = page.getByRole('dialog', { name: '전체 요약 편집' });
+      await editor.getByText(/새 사용자 작성본/).waitFor();
+      await editor.getByRole('button', { name: '취소' }).click();
+      await version('현재로 돌아가기').click();
+      await page.getByText(edited.summary, { exact: true }).first().waitFor();
+      await chooseRevision(page, 'AI 작성본');
+      await version('전체 요약 편집').click();
+      await editor.getByRole('textbox', { name: '전체 요약', exact: true }).fill('새 사용자 요약');
+      await Promise.all([page.waitForResponse(r => r.url().endsWith('/sync-record')), version('새 버전 저장').click()]);
+      await page.getByText('새 사용자 요약', { exact: true }).first().waitFor();
+      await chooseRevision(page, '사용자 이전 1');
+      await page.getByText(edited.summary, { exact: true }).first().waitFor();
+      await version('전체 요약 편집').click();
+      await Promise.all([page.waitForResponse(r => r.url().endsWith('/sync-record')), version('새 버전 저장').click()]);
+      await editor.waitFor({ state: 'hidden' });
+      await chooseRevision(page, '사용자 이전 1');
+      await page.getByText('새 사용자 요약', { exact: true }).first().waitFor();
+      await chooseRevision(page, 'AI 작성본');
+      await page.getByText('교체한 새 AI 요약', { exact: true }).first().waitFor();
+      const selectSeed = async overrides => {
+        await page.setViewportSize({ width: 1200, height: 800 });
+        await seedMeeting(page, overrides);
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await page.getByText('다운로드 범위 회의록', { exact: true }).first().click();
+        await page.getByRole('tab', { name: '기록 정리', exact: true }).click();
+      };
+      await selectSeed({ transcriptEditMeta: { summaryOutdated: true } });
+      await version('전체 요약 편집').click();
+      const [copy] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/sync-record')),
+        editor.getByRole('button', { name: '저장', exact: true }).click()]);
+      const meta = copy.request().postDataJSON().transcriptEditMeta;
+      assert(meta.summaryEdited && meta.summaryOutdated && meta.aiSummary.outdated);
+      for (const state of ['not_started', 'failed', 'skipped']) {
+        if (state === 'skipped') await page.route('**/api/models/status', route => route.fulfill({
+          json: { ready: false, summary_ready: false, summary_status: 'model_missing', models: [] },
+        }));
+        await selectSeed({ summary: '', decisions: [], actions: [], topics: [], topicSections: [],
+          speakerContextSummaries: [], meetingReport: undefined, generationStatus: { summary: state } });
+        await version('전체 요약 직접 작성').click();
+        const form = page.getByRole('dialog', { name: '전체 요약 직접 작성' });
+        const field = form.getByRole('textbox', { name: '전체 요약', exact: true });
+        assert.equal(await field.inputValue(), '');
+        await field.fill('직접 작성 ' + state);
+        const [saved] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/sync-record')),
+          form.getByRole('button', { name: '저장', exact: true }).click()]);
+        assert.equal(saved.request().postDataJSON().transcriptEditMeta.aiSummary, undefined);
+        await page.getByText('직접 작성 ' + state, { exact: true }).first().waitFor();
+      }
+      console.log('ok - manual authoring, independent versions, stale copy and regeneration');
+      return;
+    }
     const organizedSaveButton = page.locator('.detail-command-bar-organize button.detail-download-button');
     const saveTrigger = page.getByRole('button', { name: '정리 저장 · 기록 정리 전체 HWPX', exact: true });
     assert.equal(await saveTrigger.getAttribute('aria-controls'), null, 'the closed trigger has no missing dialog reference');

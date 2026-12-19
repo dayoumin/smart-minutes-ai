@@ -3957,6 +3957,37 @@
     @apply mt-1;
   }
 
+  .summary-editor[open] {
+    @apply m-auto flex flex-col;
+    width: calc(100% - 2rem);
+    max-width: 40rem;
+    overflow: hidden;
+  }
+  .summary-editor-body {
+    @apply mt-4 flex min-h-0 flex-col gap-4 overflow-y-auto p-1;
+    overscroll-behavior: contain;
+  }
+  .summary-editor-body > * { flex-shrink: 0; }
+  .summary-editor-body textarea.input-field {
+    @apply block w-full resize-y text-sm leading-relaxed;
+    height: auto;
+    min-height: 3.5rem;
+  }
+  .summary-editor::backdrop { background: rgb(0 0 0 / 35%); }
+  .summary-history {
+    @apply fixed m-0 flex-col rounded-xl border bg-background text-foreground shadow-lg;
+    inset: auto;
+    width: min(22rem, calc(100vw - 24px));
+    max-height: min(400px, calc(100vh - 24px));
+  }
+  .summary-history:popover-open { display: flex; }
+  .summary-history-item {
+    @apply block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-muted;
+  }
+  .summary-history-item[aria-pressed="true"] {
+    @apply bg-primary/10 text-primary;
+  }
+
   .glossary-dialog {
     @apply m-auto;
     width: calc(100% - 2rem);

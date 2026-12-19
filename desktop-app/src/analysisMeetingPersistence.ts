@@ -185,9 +185,10 @@ const mergeRecoveredMeeting = (record: MeetingRecord, existing: MeetingRecord | 
         const incomingRecord = completedExisting && record.analysisStatus !== 'completed'
             ? existing
             : record;
-        const contentSource = isSettledAnalysisMeeting(existing) || meetingHasUserResult(existing) ? existing : undefined;
+        const manualSummary = existing.transcriptEditMeta?.summaryEdited === true && Boolean(existing.summary?.trim());
+        const contentSource = manualSummary || isSettledAnalysisMeeting(existing) || meetingHasUserResult(existing) ? existing : undefined;
         const preserveSettledContent = Boolean(
-            contentSource && incomingRecord.analysisStatus !== 'completed',
+            contentSource && (manualSummary || incomingRecord.analysisStatus !== 'completed'),
         );
         const keptTopicSections = preferKeptList(
             preserveSettledContent,
@@ -208,7 +209,7 @@ const mergeRecoveredMeeting = (record: MeetingRecord, existing: MeetingRecord | 
         const keepSummary = Boolean(
             preserveSettledContent
             && contentSource?.summary?.trim()
-            && (summaryState === 'completed' || summaryState === 'skipped')
+            && (manualSummary || summaryState === 'completed' || summaryState === 'skipped')
         );
         const keepTopics = keptTopicSections === contentSource?.topicSections && hasItems(contentSource?.topicSections);
         const keepSpeakerContext = keptSpeakerContextSummaries === contentSource?.speakerContextSummaries
@@ -219,7 +220,8 @@ const mergeRecoveredMeeting = (record: MeetingRecord, existing: MeetingRecord | 
         const generationStatus = (() => {
             if (!preserveSettledContent) return incomingRecord.generationStatus;
             const next: MeetingGenerationStatus = { ...incomingRecord.generationStatus };
-            if (keepSummary) next.summary = settledGenerationStatus?.summary ?? 'completed';
+            if (keepSummary) next.summary = manualSummary ? 'completed' : settledGenerationStatus?.summary ?? 'completed';
+            if (manualSummary) next.meetingReport = settledGenerationStatus?.meetingReport ?? settledGenerationStatus?.meeting_report;
             if (keepTopics) {
                 next.topicSections = settledGenerationStatus?.topicSections ?? settledGenerationStatus?.topic_sections ?? 'completed';
                 delete next.topic_sections;
@@ -251,11 +253,12 @@ const mergeRecoveredMeeting = (record: MeetingRecord, existing: MeetingRecord | 
         const transcriptEditMeta = transcriptChanged
             ? {
                 ...baseTranscriptEditMeta,
+                ...(baseTranscriptEditMeta?.aiSummary ? { aiSummary: { ...baseTranscriptEditMeta.aiSummary, outdated: true } } : {}),
                 summaryOutdated: keepSummary || Boolean(baseTranscriptEditMeta?.summaryOutdated),
                 topicSectionsOutdated: keepTopics || Boolean(baseTranscriptEditMeta?.topicSectionsOutdated),
                 speakerContextOutdated: keepParticipantContext || keepSpeakerContext || Boolean(baseTranscriptEditMeta?.speakerContextOutdated),
             }
-            : completedReplacesShownTranscript
+            : completedReplacesShownTranscript && !manualSummary
                 ? {
                     ...baseTranscriptEditMeta,
                     summaryOutdated: false,
@@ -269,8 +272,8 @@ const mergeRecoveredMeeting = (record: MeetingRecord, existing: MeetingRecord | 
             topicSections: keptTopicSections,
             participantSummaries: keptParticipantSummaries,
             speakerContextSummaries: keptSpeakerContextSummaries,
-            actions: keptActions,
-            decisions: keptDecisions,
+            actions: manualSummary ? existing.actions : keptActions,
+            decisions: manualSummary ? existing.decisions : keptDecisions,
             needsCheck: keptNeedsCheck,
             topics: keptTopics,
             generationStatus,

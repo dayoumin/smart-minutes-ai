@@ -274,8 +274,9 @@ export function useOrganizeResults({
             : item.name
     ), [speakerSummaryNameCounts]);
     const displayActions = useMemo(
-        () => selectedMeeting?.actions?.map(action => replaceSpeakerLabelsInText(action).trim()) ?? [],
-        [replaceSpeakerLabelsInText, selectedMeeting?.actions],
+        () => selectedMeeting?.transcriptEditMeta?.summaryEdited ? selectedMeeting.actions ?? []
+            : selectedMeeting?.actions?.map(action => replaceSpeakerLabelsInText(action).trim()) ?? [],
+        [replaceSpeakerLabelsInText, selectedMeeting],
     );
     const visibleDecisions = useMemo(
         () => selectedMeeting?.decisions?.filter(item => !contentQuery || item.toLowerCase().includes(contentQuery)) ?? [],
@@ -283,7 +284,7 @@ export function useOrganizeResults({
     );
     const visibleActions = useMemo(
         () => displayActions.filter(action => !contentQuery || actionSearchText(action)
-            .some(value => toParticipantCopy(value).toLowerCase().includes(contentQuery))),
+            .some(value => value.toLowerCase().includes(contentQuery) || toParticipantCopy(value).toLowerCase().includes(contentQuery))),
         [contentQuery, displayActions],
     );
     const visibleSpeakerSummaries = useMemo(

@@ -23,6 +23,7 @@ const shape = (required: Record<string, Check>, optional: Record<string, Check> 
     object(value) && Object.entries(required).every(([key, check]) => check(value[key]))
     && Object.entries(optional).every(([key, check]) => value[key] === undefined || check(value[key]));
 
+const revision = shape({ summary: id, decisions: texts, actions: texts }, { outdated: flag, savedAt: text });
 const segment = shape({ start: text, end: text, speaker: text, text }, {
     displaySpeaker: text, timingApproximate: flag, reviewVersion: value => value === 1,
     reviewIssues: list(shape({ reason: text, start: number, end: number })),
@@ -55,7 +56,12 @@ const meeting = shape({ id, title: text, date: text, participants: text, summary
     meetingReport: shape({ templateId: id, generatedAt: text, content: text }, {
         templateName: text, templateSnapshot: reportTemplate, sections: list(shape({ title: text, content: text })),
     }),
-    transcriptEditMeta: shape({}, { edited: flag, editedAt: text, summaryOutdated: flag, topicSectionsOutdated: flag, speakerContextOutdated: flag }),
+    transcriptEditMeta: shape({}, {
+        edited: flag, editedAt: text, summaryEdited: flag, summaryOutdated: flag,
+        topicSectionsOutdated: flag, speakerContextOutdated: flag,
+        previousSummary: revision, aiSummary: revision, userSavedAt: text, aiSavedAt: text,
+        userHistory: list(revision), aiHistory: list(revision), syncedUserAt: text,
+    }),
     speakerLabels: value => object(value) && Object.values(value).every(text),
     analysisElapsedMs: number, analysisStageElapsedMs: shape({}, { transcript: number, diarization: number }),
     analysisNotes: texts, analysisStatus: oneOf('diarization_in_progress', 'diarization_failed', 'diarization_stopped', 'completed'),
@@ -169,7 +175,8 @@ export const meetingBackupActions: MeetingBackupActions = {
         }
         const snapshot = readSnapshot(value);
         const meetings = snapshot.meetings.map((item): MeetingLibrarySnapshot['meetings'][number] => {
-            const restored = { ...item, generationStatus: restoreMeetingGenerationStatus(item.generationStatus) };
+            const restored = { ...item, generationStatus: restoreMeetingGenerationStatus(item.generationStatus,
+                Boolean(item.transcriptEditMeta?.summaryEdited && item.summary.trim())) };
             // A backup carries saved results but cannot carry a running engine request.
             if (item.analysisStatus !== 'diarization_in_progress') return restored;
             return {

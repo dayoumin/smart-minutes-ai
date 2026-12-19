@@ -10,8 +10,12 @@ export interface MeetingGenerationStatusShape {
     meeting_report?: GenerationState;
 }
 
-export const restoreMeetingGenerationStatus = (status: MeetingGenerationStatusShape = {}): MeetingGenerationStatusShape =>
-    Object.fromEntries(Object.entries(status).map(([key, value]) => [key, value === 'generating' ? 'failed' : value]));
+export const restoreMeetingGenerationStatus = (
+    status: MeetingGenerationStatusShape = {}, hasEditedSummary = false,
+): MeetingGenerationStatusShape => ({
+    ...Object.fromEntries(Object.entries(status).map(([key, value]) => [key, value === 'generating' ? 'failed' : value])),
+    ...(hasEditedSummary ? { summary: 'completed' as const } : {}),
+});
 
 export interface TopicSectionShape {
     topic?: string;

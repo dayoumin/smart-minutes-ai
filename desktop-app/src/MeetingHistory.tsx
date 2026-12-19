@@ -36,6 +36,9 @@ import { DiarizationRequestError, parseDiarizationTimestamp, useDiarizationGener
 import { MeetingScrollToTop } from './MeetingScrollToTop';
 import { MeetingParticipants } from './MeetingParticipants';
 import { KeyTermsDialog } from './KeyTermsDialog';
+import { SummaryEditor } from './SummaryEditor';
+import { SummaryHistory, type SummaryChoice } from './SummaryHistory';
+import type { SummaryRevision } from './meetingRepository';
 import { TranscriptReviewBadges } from './TranscriptReviewBadges';
 import { DELETION_PENDING_NEXT_STEP, useDeletionPendingRecordIds } from './useDeletionPendingRecordIds';
 import { getTranscriptReviewIssues, isUnassignedSpeaker, normalizeReviewIssues } from './transcriptReview';
@@ -186,6 +189,8 @@ type TemplateUndoToast = TemplateUndoTarget & {
 };
 
 interface GenerateSummaryResponse {
+    ai_history?: SummaryRevision[];
+    ai_saved_at?: string;
     summary?: string;
     topics?: string[];
     actions?: string[];
@@ -264,6 +269,7 @@ interface GenerateDiarizationResponse {
 }
 
 interface SyncOutputRecordResponse {
+    user_saved_at?: string;
     outputs?: MeetingRecord['outputFiles'];
     export_error?: string | null;
 }
@@ -722,7 +728,16 @@ const transcriptSegmentsEqual = (left: MeetingSegment[], right: MeetingSegment[]
     })),
 );
 
+const staleDrafts = (meeting: MeetingRecord) => ({
+    ...meeting.transcriptEditMeta,
+    ...(meeting.transcriptEditMeta?.aiSummary ? { aiSummary: { ...meeting.transcriptEditMeta.aiSummary, outdated: true } } : {}),
+    ...(meeting.transcriptEditMeta?.previousSummary ? { previousSummary: { ...meeting.transcriptEditMeta.previousSummary, outdated: true } } : {}),
+    userHistory: meeting.transcriptEditMeta?.userHistory?.map(version => ({ ...version, outdated: true })),
+    aiHistory: meeting.transcriptEditMeta?.aiHistory?.map(version => ({ ...version, outdated: true })),
+});
+
 const buildTranscriptEditMeta = (meeting: MeetingRecord): NonNullable<MeetingRecord['transcriptEditMeta']> => ({
+    ...staleDrafts(meeting),
     edited: true,
     editedAt: new Date().toISOString(),
     summaryOutdated: Boolean(meeting.summary?.trim()),
@@ -734,6 +749,7 @@ const buildTranscriptOutdatedMeta = (
     meeting: MeetingRecord,
     edited: boolean,
 ): NonNullable<MeetingRecord['transcriptEditMeta']> => ({
+    ...staleDrafts(meeting),
     edited,
     editedAt: new Date().toISOString(),
     summaryOutdated: Boolean(meeting.summary?.trim()),
@@ -742,7 +758,7 @@ const buildTranscriptOutdatedMeta = (
 });
 
 const markContextOutputsOutdated = (meeting: MeetingRecord): NonNullable<MeetingRecord['transcriptEditMeta']> => ({
-    ...(meeting.transcriptEditMeta ?? {}),
+    ...staleDrafts(meeting),
     summaryOutdated: Boolean(meeting.summary?.trim()),
     topicSectionsOutdated: Boolean(meeting.topicSections?.length),
     speakerContextOutdated: Boolean(meeting.speakerContextSummaries?.length || meeting.participantSummaries?.length),
@@ -764,6 +780,10 @@ const editableParticipants = (meeting: MeetingRecord): string => (meeting.meetin
 const editableMeetingPurpose = (meeting: MeetingRecord): string => (meeting.meetingPurpose || meeting.participants || '').trim();
 
 const buildGenerationInputFingerprint = (meeting: MeetingRecord): string => JSON.stringify({
+    jobId: meeting.jobId,
+    aiSummary: meeting.transcriptEditMeta?.aiSummary,
+    editedSummary: meeting.transcriptEditMeta?.summaryEdited
+        ? [meeting.summary, meeting.decisions, meeting.actions] : undefined,
     transcript: buildTranscriptFingerprint(resolveEffectiveTranscriptSegments(meeting)),
     title: meeting.title || '',
     date: meeting.date || '',
@@ -1002,6 +1022,11 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const organizeSettingsOpen = organizeSettingsMeetingId !== null && organizeSettingsMeetingId === selectedMeeting?.id;
     // The meeting the key-terms dialog was opened for; it closes if another meeting is shown.
     const [keyTermsDialogMeetingId, setKeyTermsDialogMeetingId] = useState<string | null>(null);
+    const [summaryEditor, setSummaryEditor] = useState<MeetingRecord | null>(null);
+    const [summarySource, setSummarySource] = useState<'empty' | 'ai' | 'user'>('empty');
+    const [summaryChoiceId, setSummaryChoiceId] = useState('current');
+    const [editorRevision, setEditorRevision] = useState<SummaryRevision>();
+    const [summaryDirty, setSummaryDirty] = useState(false);
     const [contextTemplateDraftId, setContextTemplateDraftId] = useState<string | null>(null);
     const [contextTemplateTitle, setContextTemplateTitle] = useState('');
     const [contextTemplatePrompt, setContextTemplatePrompt] = useState('');
@@ -1215,6 +1240,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         setReportTemplateError('');
         setDetailTab('script');
         setOrganizeTab('summary');
+        setSummaryChoiceId('current');
+        setSummaryEditor(null);
+        setSummaryDirty(false);
         setIsEditing(false);
         setIsTranscriptEditing(false);
         setTranscriptSegmentDrafts([]);
@@ -1811,8 +1839,12 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const syncMeetingOutputRecordSafely = async (meetingId: string, jobId?: string | null): Promise<string | null> => {
         try {
             const syncResponse = await syncMeetingOutputRecord(meetingId, jobId);
-            if (syncResponse?.outputs) {
-                await updateSelectedMeeting({ outputFiles: syncResponse.outputs }, meetingId);
+            if (syncResponse?.outputs || syncResponse?.user_saved_at) {
+                await updateSelectedMeeting(current => ({
+                    outputFiles: syncResponse.outputs ?? current.outputFiles,
+                    ...(syncResponse.user_saved_at && current.transcriptEditMeta?.userSavedAt === syncResponse.user_saved_at
+                        ? { transcriptEditMeta: { ...current.transcriptEditMeta, syncedUserAt: syncResponse.user_saved_at } } : {}),
+                }), meetingId);
             }
             return syncResponse?.export_error ?? null;
         } catch (error) {
@@ -1885,8 +1917,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         const date = editDate.trim();
         const meetingPurpose = editMeetingPurpose.trim();
         const participants = editParticipants.trim();
-        const inputMetadataChanged = title !== (selectedMeeting.title || '').trim()
-            || date !== (selectedMeeting.date || '').trim()
+        const inputMetadataChanged = date !== (selectedMeeting.date || '').trim()
             || meetingPurpose !== editableMeetingPurpose(selectedMeeting)
             || participants !== editableParticipants(selectedMeeting);
         if (!title || !date) {
@@ -2087,6 +2118,57 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         }
     };
 
+    const closeSummaryEditor = () => {
+        setSummaryEditor(null);
+        setSummaryDirty(false);
+    };
+
+    const saveSummaryEdit = async (draft: { summary: string; decisions: string[]; actions: string[] }) => {
+        if (!summaryEditor || detailLocked || currentSelectedMeetingIdRef.current !== summaryEditor.id) {
+            throw new Error('회의록을 다시 열고 편집해 주세요.');
+        }
+        const saved = await updateSelectedMeeting(latest => {
+            if (buildReportGenerationInputFingerprint(latest) !== buildReportGenerationInputFingerprint(summaryEditor)
+                || JSON.stringify(latest.transcriptEditMeta) !== JSON.stringify(summaryEditor.transcriptEditMeta)
+                || Object.values(latest.generationStatus ?? {}).includes('generating')) {
+                throw new Error('편집 중 원본이 바뀌었습니다. 수정한 내용을 복사한 뒤 회의록을 다시 열어 주세요.');
+            }
+            return {
+                ...draft,
+                transcriptEditMeta: {
+                    ...latest.transcriptEditMeta, summaryEdited: true,
+                    userSavedAt: new Date().toISOString(),
+                    ...(latest.transcriptEditMeta?.summaryEdited ? { userHistory: [{
+                        summary: latest.summary, decisions: latest.decisions ?? [], actions: latest.actions ?? [],
+                        savedAt: latest.transcriptEditMeta.userSavedAt,
+                        outdated: Boolean(latest.transcriptEditMeta.summaryOutdated),
+                    }, ...(latest.transcriptEditMeta.userHistory ?? (latest.transcriptEditMeta.previousSummary
+                        ? [latest.transcriptEditMeta.previousSummary] : []))].slice(0, 10) } : {}),
+                    ...(!latest.transcriptEditMeta?.summaryEdited && summarySource === 'ai' ? {
+                        aiSummary: {
+                            summary: latest.summary, decisions: latest.decisions ?? [], actions: latest.actions ?? [],
+                            outdated: Boolean(latest.transcriptEditMeta?.summaryOutdated),
+                        },
+                    } : {}),
+                    summaryOutdated: editorRevision ? Boolean(editorRevision.outdated)
+                        : summarySource === 'ai'
+                            ? Boolean(latest.transcriptEditMeta?.aiSummary?.outdated ?? latest.transcriptEditMeta?.summaryOutdated)
+                            : false,
+                },
+                generationIssues: { ...latest.generationIssues, summary: undefined },
+                generationStatus: normalizeGenerationStatus(latest.generationStatus, {
+                    summary: 'completed', meetingReport: 'not_started',
+                }),
+            };
+        }, summaryEditor.id);
+        const warning = await syncMeetingOutputRecordSafely(summaryEditor.id, saved?.jobId);
+        closeSummaryEditor();
+        if (currentSelectedMeetingIdRef.current !== summaryEditor.id) return;
+        setSummaryChoiceId('current');
+        if (warning) showDetailError('summarySave', warning, 'warning');
+        else setNoticeMessage('사용자 작성본을 저장했습니다.');
+    };
+
     const handleGenerateSummary = async () => {
         if (generatingKind !== null || summaryGenerationStatus === 'generating') return;
         if (!ensureNoUnsavedDraftChanges('정리 실행', 'summary')) return;
@@ -2095,11 +2177,15 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             showDetailError('summary', availability.summary?.message ?? '기록 정리 상태를 확인해 주세요.');
             return;
         }
-        if (summaryRegenerationWillResetDerived) {
+        const edited = selectedMeeting.transcriptEditMeta?.summaryEdited;
+        if (edited || summaryRegenerationWillResetDerived) {
             const confirmMeetingId = selectedMeeting.id;
             const confirmed = await appDialog.confirm({
                 title: '전체 요약을 다시 정리할까요?',
-                description: '지금 있는 주제별·참석자별 정리는 지워지고, 보고서는 이전 기준으로 표시됩니다.',
+                description: [
+                    edited && '사용자 작성본은 그대로 두고 AI 작성본만 새로 만듭니다.',
+                    summaryRegenerationWillResetDerived && '지금 있는 주제별·참석자별 정리는 지워지고, 보고서는 이전 기준으로 표시됩니다.',
+                ].filter(Boolean).join(' '),
                 confirmLabel: '다시 정리',
                 tone: 'danger',
             });
@@ -2119,27 +2205,38 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             clearDetailError();
             setNoticeMessage('');
             setGeneratingKind('summary');
+            const latest = await getMeetingById(targetMeeting.id);
+            if (!latest || buildReportGenerationInputFingerprint(latest) !== buildReportGenerationInputFingerprint(targetMeeting)) {
+                showDetailError('summary', '회의록이 변경됐습니다. 다시 열고 정리해 주세요.');
+                return;
+            }
             startGenerationClock(targetMeeting.id, 'summary', hadCompletedSummaryBeforeRequest);
             setLocalGenerationStatus(targetMeeting.id, 'summary', 'generating');
-            const response = await requestMeetingOutputMutation(targetMeeting.id, targetJobId, 'generate-summary', targetMeeting);
+            const response = await requestMeetingOutputMutation(targetMeeting.id, targetJobId, 'generate-summary',
+                edited ? { ...targetMeeting, preserveUserSummary: true } : targetMeeting);
             if (!response.ok) throw await readGenerationResponseError(response, generationFallback.summary);
 
             const data = await response.json() as GenerateSummaryResponse;
+            if (edited && (!data.summary?.trim()
+                || (data.generationStatus?.summary ?? data.generation_status?.summary ?? 'completed') !== 'completed')) {
+                throw new Error('새 요약을 받지 못해 편집한 내용을 유지했습니다.');
+            }
             let inputChangedBeforeSave = false;
             await updateSelectedMeeting(currentMeeting => {
                 const inputChangedSinceRequest = buildGenerationInputFingerprint(currentMeeting) !== inputFingerprint;
                 if (inputChangedSinceRequest) {
                     inputChangedBeforeSave = true;
+                    if (currentMeeting.transcriptEditMeta?.summaryEdited) return {};
                     return {
                         generationStatus: normalizeGenerationStatus(currentMeeting.generationStatus, { summary: 'not_started' }),
                         transcriptEditMeta: buildTranscriptOutdatedMeta(currentMeeting, Boolean(currentMeeting.transcriptEditMeta?.edited || currentMeeting.editedDisplaySegments?.length)),
                     };
                 }
                 return {
-                    summary: data.summary ?? currentMeeting.summary,
+                    summary: edited ? currentMeeting.summary : data.summary ?? currentMeeting.summary,
                     topics: data.topics ?? [],
-                    actions: data.actions ?? [],
-                    decisions: data.decisions ?? [],
+                    actions: edited ? currentMeeting.actions : data.actions ?? [],
+                    decisions: edited ? currentMeeting.decisions : data.decisions ?? [],
                     needsCheck: data.needsCheck ?? data.needs_check ?? [],
                     topicSections: data.topicSections ?? data.topic_sections ?? [],
                     speakerContextSummaries: data.speakerContextSummaries ?? data.speaker_context_summaries ?? [],
@@ -2147,7 +2244,11 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     generationStatus: data.generationStatus ?? data.generation_status ?? { summary: 'completed' },
                     transcriptEditMeta: {
                         ...(currentMeeting.transcriptEditMeta ?? {}),
-                        summaryOutdated: false,
+                        aiSummary: edited ? { summary: data.summary!, decisions: data.decisions ?? [], actions: data.actions ?? [] } : undefined,
+                        aiHistory: data.ai_history ?? currentMeeting.transcriptEditMeta?.aiHistory,
+                        aiSavedAt: data.ai_saved_at,
+                        summaryEdited: Boolean(edited),
+                        summaryOutdated: Boolean(edited && currentMeeting.transcriptEditMeta?.summaryOutdated),
                         topicSectionsOutdated: false,
                         speakerContextOutdated: false,
                     },
@@ -2166,7 +2267,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 : summaryRegenerationWillResetDerived
                     ? '전체 요약을 정리했습니다. 아래 정리도 다시 해 주세요.'
                     : '전체 요약을 정리했습니다.';
-            setNoticeMessage(nextNoticeMessage);
+            setSummaryChoiceId('current');
+            setNoticeMessage(edited ? 'AI 작성본을 저장했습니다. 사용자 작성본은 유지했습니다.' : nextNoticeMessage);
             if (data.export_error && currentSelectedMeetingIdRef.current === targetMeeting.id) {
                 showDetailError('summary', data.export_error, 'warning');
             }
@@ -2176,7 +2278,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             const nextState = isGenerationInputChanged(error)
                 ? 'not_started'
                 : hadCompletedSummaryBeforeRequest ? 'completed' : preparationPending ? 'not_started' : 'failed';
-            await updateSelectedMeeting(currentMeeting => ({
+            await updateSelectedMeeting(currentMeeting => currentMeeting.transcriptEditMeta?.summaryEdited ? {
+                generationStatus: normalizeGenerationStatus(currentMeeting.generationStatus, { summary: 'completed' }),
+            } : ({
                 generationIssues: { ...currentMeeting.generationIssues, summary: failedIssue(error) },
                 generationStatus: normalizeGenerationStatus(currentMeeting.generationStatus, { summary: nextState }),
             }), targetMeeting.id);
@@ -2349,6 +2453,46 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         </Button>
     ) : undefined);
     const hasGeneratedSummary = summaryGenerationStatus === 'completed' && Boolean(selectedMeeting?.summary?.trim());
+    const hasUserVersion = Boolean(transcriptEditMeta.summaryEdited && selectedMeeting?.summary?.trim());
+    const aiVersion = transcriptEditMeta.aiSummary;
+    const hasAiVersion = hasUserVersion
+        ? Boolean(aiVersion && typeof aiVersion.summary === 'string' && aiVersion.summary.trim()
+            && [aiVersion.actions, aiVersion.decisions].every(items => Array.isArray(items) && items.every(item => typeof item === 'string')))
+        : hasGeneratedSummary;
+    const choices = useMemo<SummaryChoice[]>(() => {
+        if (!selectedMeeting || !hasGeneratedSummary) return [];
+        const meta = selectedMeeting.transcriptEditMeta ?? {};
+        const current = {
+            summary: selectedMeeting.summary, decisions: selectedMeeting.decisions ?? [], actions: selectedMeeting.actions ?? [],
+            savedAt: hasUserVersion ? meta.userSavedAt : meta.aiSavedAt, outdated: meta.summaryOutdated,
+        };
+        const versions: SummaryChoice[] = [{ id: 'current', ai: !hasUserVersion,
+            label: hasUserVersion ? '사용자 작성본' : 'AI 작성본', revision: current }];
+        if (hasUserVersion && hasAiVersion && aiVersion) {
+            versions.push({ id: 'ai', ai: true, label: 'AI 작성본', revision: { ...aiVersion, savedAt: meta.aiSavedAt } });
+        }
+        for (const ai of [false, true]) {
+            const list = ai ? meta.aiHistory : meta.userHistory ?? (meta.previousSummary ? [meta.previousSummary] : []);
+            if (!Array.isArray(list)) continue;
+            list.forEach((revision, index) => {
+                if (typeof revision?.summary !== 'string' || ![revision.decisions, revision.actions].every(items =>
+                    Array.isArray(items) && items.every(value => typeof value === 'string'))) return;
+                versions.push({ id: (ai ? 'ai-' : 'user-') + (revision.savedAt ?? index), ai,
+                    label: (ai ? 'AI' : '사용자') + ' 이전 ' + (index + 1), revision });
+            });
+        }
+        return versions;
+    }, [selectedMeeting, hasGeneratedSummary, hasUserVersion, hasAiVersion, aiVersion]);
+    const previewChoice = summaryChoiceId === 'current' ? undefined : choices.find(v => v.id === summaryChoiceId);
+    const viewingAi = previewChoice?.ai ?? (!hasUserVersion && hasAiVersion);
+    const summaryView = useMemo(() => {
+        if (!selectedMeeting || !previewChoice) return selectedMeeting;
+        const { summary, decisions, actions, outdated } = previewChoice.revision;
+        return {
+            ...selectedMeeting, summary, decisions, actions,
+            transcriptEditMeta: { ...selectedMeeting.transcriptEditMeta, summaryEdited: !previewChoice.ai, summaryOutdated: outdated },
+        };
+    }, [selectedMeeting, previewChoice]);
     const availability = getMeetingGenerationAvailability({
         hasJob: Boolean(selectedMeeting?.jobId), hasTranscript: hasTranscriptData,
         modelPending: initialModelStatusPending, modelMessage: summaryModelUnavailable ? organizeModelGuidanceMessage : undefined,
@@ -2808,7 +2952,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         }));
     }, [effectiveStoredDisplaySegments, resolveSpeakerName]);
     const organizeResults = useOrganizeResults({
-        selectedMeeting, contentQuery, hasGeneratedSummary: hasDisplayableSummary, summaryOutdated, selectedTopicKey, selectedSpeakerSummaryKey,
+        selectedMeeting: summaryView, contentQuery, hasGeneratedSummary: hasDisplayableSummary,
+        summaryOutdated: Boolean(summaryView?.transcriptEditMeta?.summaryOutdated), selectedTopicKey, selectedSpeakerSummaryKey,
         effectiveStoredDisplaySegments, displaySegments, defaultSpeakerName, resolveSpeakerName,
         showDecisions: detailTab === 'summary' && organizeTab === 'summary', topicGenerationStatus, speakerGenerationStatus,
     });
@@ -2869,7 +3014,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         || (selectedMeeting ? editMeetingPurpose.trim() !== editableMeetingPurpose(selectedMeeting) : false)
         || (selectedMeeting ? editParticipants.trim() !== editableParticipants(selectedMeeting) : false)
     );
-    const hasUnsavedDraftChanges = hasMeetingInfoChanges || hasSpeakerLabelChanges || hasTranscriptDraftChanges;
+    const hasUnsavedDraftChanges = summaryDirty || hasMeetingInfoChanges || hasSpeakerLabelChanges || hasTranscriptDraftChanges;
 
     useEffect(() => {
         if (!selectedMeeting) return;
@@ -2889,6 +3034,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const confirmDiscardUnsavedChanges = React.useCallback(async (nextMeetingId: string | null) => {
         const currentMeetingId = currentSelectedMeetingIdRef.current;
         if (!currentMeetingId || currentMeetingId === nextMeetingId || !hasUnsavedDraftChanges) return true;
+        if (summaryDirty) return false;
 
         const shouldDiscard = await appDialog.confirm({
             title: '저장하지 않은 변경을 버리고 이동할까요?',
@@ -2901,7 +3047,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             onSelectMeetingId?.(currentMeetingId);
         }
         return shouldDiscard;
-    }, [appDialog, hasUnsavedDraftChanges, onSelectMeetingId]);
+    }, [appDialog, hasUnsavedDraftChanges, onSelectMeetingId, summaryDirty]);
 
     useEffect(() => {
         if (!onRegisterLeaveGuard) return;
@@ -3131,7 +3277,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const getActionLabel = (status: string): string => (status === 'generating' ? '정리 중' : '정리');
     const summaryActionButtonLabel = summaryGenerationStatus === 'generating'
         ? '정리 중'
-        : hasGeneratedSummary
+        : hasAiVersion
             ? '다시 정리'
             : '정리';
     const summaryActionButtonTitle = summaryGenerationStatus === 'completed' && !summaryOutdated
@@ -3545,6 +3691,10 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 </StatusBanner>
             )}
             {/* A portal, so it does not depend on the toast stack being shown. */}
+            {summaryEditor && summaryEditor.id === selectedMeeting?.id && (
+                <SummaryEditor meeting={summaryEditor} source={summarySource} revision={editorRevision} onCancel={closeSummaryEditor}
+                    onDirty={setSummaryDirty} onSave={saveSummaryEdit} />
+            )}
             {keyTermsDialogMeetingId && keyTermsDialogMeetingId === selectedMeeting?.id && (
                 <KeyTermsDialog
                     initialTerms={selectedMeetingKeyTerms}
@@ -3915,8 +4065,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                         <div className="meeting-detail-body space-y-6">
                             {detailTab === 'summary' && (
                                 <MeetingOrganizePanel
-                                    meeting={selectedMeeting} detailLocked={detailLocked} organizeTab={organizeTab} setOrganizeTab={setOrganizeTab}
-                                    results={organizeResults} summaryOutdated={summaryOutdated} topicSectionsOutdated={topicSectionsOutdated}
+                                    meeting={summaryView ?? selectedMeeting} detailLocked={detailLocked} organizeTab={organizeTab} setOrganizeTab={setOrganizeTab}
+                                    results={organizeResults} summaryOutdated={Boolean(summaryView?.transcriptEditMeta?.summaryOutdated)} topicSectionsOutdated={topicSectionsOutdated}
                                     speakerContextOutdated={speakerContextOutdated} hasGeneratedSummary={hasDisplayableSummary}
                                     hideEmptyNote={!!organizeStatus && !organizeGeneratingKind}
                                     isFiltering={isFiltering}
@@ -3935,11 +4085,29 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                         <DetailStatusLine status={organizeStatus} action={organizeGeneratingKind ? undefined
                                             : guidanceAction(organizeStatus, organizeBlock, 'summary')} />
                                         <DetailStatusLine status={placedDetailError('summarySave')} reserve={false} />
+                                        {organizeTab === 'summary' && choices.length > 0 && (
+                                            <SummaryHistory choices={choices} selected={previewChoice ?? choices[0]}
+                                                disabled={detailLocked || isDownloading || organizeOutputIsGenerating}
+                                                onSelect={setSummaryChoiceId} />
+                                        )}
                                     </>}
                                     searchButton={searchButton}
                                     actions={<>
+                                        {organizeTab === 'summary' && hasTranscriptData && (
+                                            <Button variant="outline" aria-label={hasDisplayableSummary ? '전체 요약 편집' : '전체 요약 직접 작성'} aria-haspopup="dialog"
+                                                disabled={detailLocked || isDownloading || organizeOutputIsGenerating || meetingReportIsGenerating || generatingKind !== null}
+                                                onClick={() => {
+                                                    if (!ensureNoUnsavedDraftChanges('전체 요약 편집', 'summary')) return;
+                                                    clearDetailError();
+                                                    setSummarySource(!hasDisplayableSummary ? 'empty' : viewingAi ? 'ai' : 'user');
+                                                    setEditorRevision(previewChoice?.revision);
+                                                    setSummaryEditor(selectedMeeting);
+                                                }}>
+                                                <Edit3 size={16} />{previewChoice ? '이 버전으로 편집' : hasDisplayableSummary ? '편집' : '직접 작성'}
+                                            </Button>
+                                        )}
                                         {hasOrganizedContent && (
-                                            <MeetingDownloadControl meeting={selectedMeeting} scope="organized" presentation="icon-with-filename"
+                                            <MeetingDownloadControl key={previewChoice?.id ?? 'current'} meeting={organizeTab === 'summary' ? summaryView ?? selectedMeeting : selectedMeeting} scope="organized" presentation="icon-with-filename"
                                                 label="정리 저장"
                                                 onNotice={setNoticeMessage}
                                                 onError={message => showDetailError('summarySave', message, 'warning')}

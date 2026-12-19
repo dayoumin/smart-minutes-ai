@@ -15,11 +15,11 @@ export const requestMeetingOutputMutation = (
     meetingId: string,
     jobId: string,
     action: 'sync-record' | `generate-${string}`,
-    payload?: MeetingRecord & { topicTitle?: string; attempt_id?: string },
+    payload?: MeetingRecord & { topicTitle?: string; attempt_id?: string; preserveUserSummary?: boolean },
     signal?: AbortSignal,
 ): Promise<Response> => {
     const unavailable = () => Response.json({ detail: '이 회의록은 삭제 중이거나 이미 삭제되었습니다.' }, { status: 409 });
-    return withMeetingOutputLock(jobId, 'shared', unavailable, async () => {
+    const send = () => withMeetingOutputLock(jobId, 'shared', unavailable, async () => {
         if (readMeetingDeletionIntent(jobId)) return unavailable();
         const latest = await getMeetingById(meetingId);
         if (!latest || (latest.jobId || latest.id) !== jobId) return unavailable();
@@ -30,4 +30,9 @@ export const requestMeetingOutputMutation = (
             signal,
         });
     });
+    // Queue writes across tabs. Read the newest IndexedDB snapshot only after
+    // our turn starts. Generation still runs concurrently with user edits.
+    return action === 'sync-record' && navigator.locks
+        ? navigator.locks.request(`meeting-sync:${jobId}`, send)
+        : send();
 };

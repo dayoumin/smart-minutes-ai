@@ -82,7 +82,8 @@ const asRecoveryRecord = (saved: RecoveryResult, metadata: RecoveryMetadata, ent
     const meetingReport = report && typeof report.templateId === 'string' && typeof report.generatedAt === 'string'
         && typeof report.content === 'string' ? report : undefined;
     // A persisted in-progress state has no corresponding request in the restored browser.
-    const generationStatus = restoreMeetingGenerationStatus(record.generationStatus);
+    const generationStatus = restoreMeetingGenerationStatus(record.generationStatus,
+        Boolean(metadata.transcript_edit_meta?.summaryEdited && record.summary?.trim()));
     const originalSegments = metadata.original_display_segments;
     return {
         ...record, createdAt: date, updatedAt: date, speakerLabels, meetingReport, generationStatus,

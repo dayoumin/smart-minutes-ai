@@ -4966,12 +4966,16 @@ async def generate_output_summary(job_id: str, payload: dict | None = Body(None)
             result_data, had_saved_result = _load_or_rebuild_job_result(
                 job_id, payload, persist_rebuilt=False, organization_kind="summary",
             )
+            manual_at_start = _summary_edited(result_data)
+            if manual_at_start and (payload or {}).get("preserveUserSummary") is not True:
+                raise HTTPException(status_code=409, detail=DETAIL_SUMMARY_INPUT_CHANGED)
             segments = get_transcript_segments(result_data)
             if not segments:
                 raise HTTPException(status_code=400, detail="Transcript segments are required")
             input_fingerprint = _generation_input_fingerprint(result_data, segments)
 
             summary = result_data.setdefault("summary", {})
+            before_summary = _summary_generation_fingerprint(summary)
             status = _ensure_generation_status(summary)
             if (job_id, "summary") in ACTIVE_GENERATIONS:
                 raise HTTPException(status_code=409, detail="Summary is already being generated")
@@ -5011,8 +5015,10 @@ async def generate_output_summary(job_id: str, payload: dict | None = Body(None)
             latest_summary = latest_result.setdefault("summary", {})
             latest_summary.pop("summary_completed_before_generation", None)
             latest_status = _ensure_generation_status(latest_summary)
-            if _generation_input_fingerprint(latest_result, get_transcript_segments(latest_result)) != input_fingerprint:
-                latest_status["summary"] = "not_started"
+            if (manual_at_start != _summary_edited(latest_result)
+                    or _generation_input_fingerprint(latest_result, get_transcript_segments(latest_result)) != input_fingerprint
+                    or _summary_generation_fingerprint(latest_summary) != before_summary):
+                latest_status["summary"] = "completed" if _summary_edited(latest_result) else "not_started"
                 if os.path.exists(_get_job_result_path(job_id)):
                     _save_job_result(job_id, latest_result)
                 raise HTTPException(status_code=409, detail=DETAIL_SUMMARY_INPUT_CHANGED)
@@ -5038,13 +5044,45 @@ async def generate_output_summary(job_id: str, payload: dict | None = Body(None)
                 if os.path.exists(_get_job_result_path(job_id)):
                     _save_job_result(job_id, latest_result)
                 raise generation_error
+            if manual_at_start and (summary_state != "completed" or not isinstance(summary_data.get("overview"), str)
+                                    or not summary_data["overview"].strip()):
+                latest_status["summary"] = "completed"
+                _save_job_result(job_id, latest_result)
+                raise HTTPException(status_code=409, detail="summary_model_not_ready")
             if summary_state == "skipped" and had_completed_summary:
                 latest_status["summary"] = "completed"
                 latest_summary["generation_status"] = latest_status
                 _save_job_result(job_id, latest_result)
                 raise HTTPException(status_code=409, detail="summary_model_not_ready")
             _clear_generation_error(latest_summary)
-            latest_summary.update(summary_data)
+            # The primary fields always feed reports and recovery. A model response
+            # replaces only the AI draft once the user has saved a version.
+            manual = _summary_edited(latest_result)
+            if summary_state == "completed":
+                meta = latest_result.get("transcript_edit_meta")
+                if not isinstance(meta, dict):
+                    meta = latest_result["transcript_edit_meta"] = {}
+                old_ai = meta.get("aiSummary") if manual else {
+                    "summary": latest_summary.get("overview"), "actions": latest_summary.get("actions") or [],
+                    "decisions": latest_summary.get("decisions") or [], "outdated": bool(meta.get("summaryOutdated")),
+                }
+                if had_completed_summary and isinstance(old_ai, dict) and old_ai.get("summary"):
+                    archived = {**old_ai}
+                    if meta.get("aiSavedAt"):
+                        archived["savedAt"] = meta["aiSavedAt"]
+                    meta["aiHistory"] = [archived, *(meta.get("aiHistory") or [])][:10]
+                meta["aiSavedAt"] = datetime.now(timezone.utc).isoformat()
+            if manual:
+                meta = latest_result["transcript_edit_meta"]
+                meta["aiSummary"] = {
+                    "summary": summary_data["overview"],
+                    "decisions": summary_data.get("decisions") or [],
+                    "actions": summary_data.get("actions") or [],
+                }
+                latest_summary.update({key: value for key, value in summary_data.items()
+                                       if key not in {"overview", "decisions", "actions"}})
+            else:
+                latest_summary.update(summary_data)
             latest_summary["topic_sections"] = []
             latest_summary["speaker_context_summaries"] = []
             latest_summary["participant_summaries"] = []
@@ -5052,7 +5090,9 @@ async def generate_output_summary(job_id: str, payload: dict | None = Body(None)
             if summary_state == "completed":
                 latest_status["topic_sections"] = "not_started"
                 latest_status["speaker_context_summaries"] = "not_started"
-                _clear_recovery_edit_flags(latest_result, "summaryOutdated", "topicSectionsOutdated", "speakerContextOutdated")
+                if not manual:
+                    _clear_recovery_edit_flags(latest_result, "summaryEdited", "summaryOutdated")
+                _clear_recovery_edit_flags(latest_result, "topicSectionsOutdated", "speakerContextOutdated")
                 _mark_meeting_report_outdated(latest_result, latest_status)
             elif summary_state == "skipped":
                 latest_status["topic_sections"] = "skipped"
@@ -5065,7 +5105,7 @@ async def generate_output_summary(job_id: str, payload: dict | None = Body(None)
             latest_summary["generation_status"] = latest_status
             _save_job_result(job_id, latest_result)
             result_data = latest_result
-            summary = latest_summary
+            summary = {**latest_summary, **summary_data} if manual else latest_summary
             status = latest_status
 
         export_error = None
@@ -5090,6 +5130,8 @@ async def generate_output_summary(job_id: str, payload: dict | None = Body(None)
             "outputs": outputs,
             "export_error": export_error,
             "cleared_topic_sections": bool(previous_topic_sections),
+            "ai_history": (latest_result.get("transcript_edit_meta") or {}).get("aiHistory", []),
+            "ai_saved_at": (latest_result.get("transcript_edit_meta") or {}).get("aiSavedAt"),
             "cleared_speaker_context_summaries": bool(previous_speaker_context or previous_participant_summaries),
         }
     finally:
@@ -5540,7 +5582,7 @@ async def generate_output_meeting_report(job_id: str, payload: dict | None = Bod
             meeting_report = await asyncio.to_thread(
                 lambda: generate_meeting_report(
                     segments,
-                    summary,
+                    _current_summary_context(result_data, summary, status),
                     summary.get("topic_sections", []),
                     summary.get("speaker_context_summaries", []),
                     result_data.get("report_template", {}),
@@ -6325,7 +6367,7 @@ def _meeting_record_to_export_result(payload: dict) -> dict:
         },
         "summary": {
             "title": title,
-            "overview": _participant_copy_value(payload.get("summary") or ""),
+            "overview": _summary_field(payload, "summary"),
             "topics": _participant_copy_value(payload.get("topics") or []),
             "topic_sections": _participant_copy_value(payload.get("topicSections") or payload.get("topic_sections") or []),
             "participant_summaries": participant_summaries,
@@ -6333,8 +6375,8 @@ def _meeting_record_to_export_result(payload: dict) -> dict:
             "generation_status": _canonical_generation_status(
                 payload.get("generationStatus") if "generationStatus" in payload else payload.get("generation_status"),
             ),
-            "actions": _participant_copy_value(payload.get("actions") or []),
-            "decisions": _participant_copy_value(payload.get("decisions") or []),
+            "actions": _summary_field(payload, "actions"),
+            "decisions": _summary_field(payload, "decisions"),
             "needs_check": _participant_copy_value(payload.get("needs_check") or payload.get("needsCheck") or []),
         },
     }
@@ -6381,6 +6423,9 @@ def _apply_payload_metadata_override(result_data: dict, payload: dict | None) ->
 
 def _can_stage_report_record(job_id: str, stored: dict, payload: dict) -> bool:
     summary = stored.get("summary") or {}
+    if _summary_edited(stored):
+        # A stale first-report request must not replace a synced manual edit.
+        return False
     if ((payload.get("jobId") or payload.get("job_id")) != job_id
             or not summary or stored.get("meeting_report") or payload.get("meetingReport") or payload.get("meeting_report")
             or _organized_record_outdated(stored.get("transcript_edit_meta"))
@@ -6397,8 +6442,39 @@ def _can_stage_report_record(job_id: str, stored: dict, payload: dict) -> bool:
     return True
 
 
+def _valid_summary_revision(value: object) -> bool:
+    return (isinstance(value, dict) and isinstance(value.get("summary"), str) and bool(value["summary"].strip())
+            and isinstance(value.get("savedAt", ""), str) and isinstance(value.get("outdated", False), bool)
+            and all(isinstance(value.get(k), list) and all(isinstance(item, str) for item in value[k])
+                    for k in ("decisions", "actions")))
+
+
+def _summary_edited(record: dict) -> bool:
+    meta = record.get("transcriptEditMeta") or record.get("transcript_edit_meta")
+    return isinstance(meta, dict) and meta.get("summaryEdited") is True
+
+
+def _summary_field(payload: dict, key: str):
+    value = payload.get(key)
+    if _summary_edited(payload):
+        if key == "summary":
+            valid = isinstance(value, str) and value.strip()
+        else:
+            valid = isinstance(value, list) and all(isinstance(item, str) and item.strip() for item in value)
+        if not valid:
+            raise HTTPException(status_code=422, detail="편집한 요약과 항목을 확인해 주세요.")
+        return value
+    return _participant_copy_value(value or ("" if key == "summary" else []))
+
+
 def _protect_saved_organization(result_data: dict, payload: dict, kind: str) -> dict:
     summary = result_data.get("summary") or {}
+    if _summary_edited(result_data) or _summary_edited(payload):
+        # A stale tab must not regenerate from a different revision of the user's edits.
+        if (not _summary_edited(payload) or any(
+                _summary_field(payload, key) != summary.get(field)
+                for key, field in (("summary", "overview"), ("actions", "actions"), ("decisions", "decisions")))):
+            raise HTTPException(status_code=409, detail=DETAIL_SUMMARY_INPUT_CHANGED)
     fields = (
         ("topicSections", "topic_sections"),
         ("speakerContextSummaries", "speaker_context_summaries"),
@@ -6421,6 +6497,12 @@ def _protect_saved_organization(result_data: dict, payload: dict, kind: str) -> 
     # An older window cannot mark saved results current. Only successful
     # regeneration clears these flags, including when a prior attempt failed.
     if isinstance(edit_meta, dict):
+        stored_meta = result_data.get("transcript_edit_meta") or {}
+        if isinstance(stored_meta, dict):
+            for key in ("userSavedAt", "userHistory"):
+                if key in stored_meta:
+                    edit_meta = {**edit_meta, key: stored_meta[key]}
+                    protected_payload["transcriptEditMeta"] = edit_meta
         for flag, alias in _ORGANIZATION_FLAGS:
             if _organization_result_outdated(result_data, flag, alias):
                 edit_meta = {**edit_meta, flag: True}
@@ -6452,13 +6534,13 @@ def _apply_payload_organized_override(result_data: dict, payload: dict | None) -
 
     summary = result_data.setdefault("summary", {})
     if _payload_has_key(payload, "summary"):
-        summary["overview"] = _participant_copy_value(payload.get("summary") or "")
+        summary["overview"] = _summary_field(payload, "summary")
     if _payload_has_key(payload, "topics"):
         summary["topics"] = _participant_copy_value(payload.get("topics") or [])
     if _payload_has_key(payload, "actions"):
-        summary["actions"] = _participant_copy_value(payload.get("actions") or [])
+        summary["actions"] = _summary_field(payload, "actions")
     if _payload_has_key(payload, "decisions"):
-        summary["decisions"] = _participant_copy_value(payload.get("decisions") or [])
+        summary["decisions"] = _summary_field(payload, "decisions")
     if _payload_has_key(payload, "needsCheck", "needs_check"):
         summary["needs_check"] = _participant_copy_value(payload.get("needsCheck") or payload.get("needs_check") or [])
     if _payload_has_key(payload, "topicSections", "topic_sections"):
@@ -6490,7 +6572,35 @@ def _apply_payload_transcript_override(result_data: dict, payload: dict | None) 
     base_display_segments = _payload_segments(payload, "displaySegments", "display_segments", "sentenceSegments", "sentence_segments")
     if _payload_has_key(payload, "transcriptEditMeta", "transcript_edit_meta"):
         edit_meta = payload.get("transcriptEditMeta") or payload.get("transcript_edit_meta")
-        result_data["transcript_edit_meta"] = edit_meta if isinstance(edit_meta, dict) else {}
+        stored_meta = result_data.get("transcript_edit_meta")
+        edit_meta = dict(edit_meta) if isinstance(edit_meta, dict) else {}
+        if isinstance(stored_meta, dict):
+            incoming_ai_history = edit_meta.get("aiHistory")
+            for key in ("aiHistory", "aiSavedAt", "userHistory", "userSavedAt"):
+                if key in stored_meta and (key.startswith("ai") or key not in edit_meta):
+                    edit_meta[key] = stored_meta[key]
+            if isinstance(incoming_ai_history, list) and isinstance(stored_meta.get("aiHistory"), list):
+                edit_meta["aiHistory"] = [
+                    {**item, "outdated": True} if isinstance(item, dict) and any(
+                        candidate == {**item, "outdated": True} for candidate in incoming_ai_history[:10]
+                    ) else item for item in stored_meta["aiHistory"]
+                ]
+            for key in ("previousSummary", "aiSummary"):
+                if isinstance(stored_meta.get(key), dict):
+                    incoming = edit_meta.get(key)
+                    edit_meta[key] = stored_meta[key]
+                    if (isinstance(incoming, dict) and incoming.get("outdated") is True
+                            and all(incoming.get(k) == stored_meta[key].get(k) for k in ("summary", "actions", "decisions"))):
+                        edit_meta[key] = {**stored_meta[key], "outdated": True}
+        for key in ("aiHistory", "userHistory"):
+            history = edit_meta.get(key, [])
+            if not isinstance(history, list) or len(history) > 10 or not all(_valid_summary_revision(v) for v in history):
+                raise HTTPException(status_code=422, detail="요약 이력의 형식을 확인해 주세요.")
+        if "aiSummary" in edit_meta:
+            ai = edit_meta["aiSummary"]
+            if not _valid_summary_revision(ai):
+                raise HTTPException(status_code=422, detail="AI 작성본의 형식을 확인해 주세요.")
+        result_data["transcript_edit_meta"] = edit_meta
     if _payload_has_key(payload, "editedDisplaySegments", "edited_display_segments"):
         if edited_payload_segments:
             original = (base_display_segments or result_data.get("original_display_segments")
@@ -6615,7 +6725,7 @@ def _organization_result_outdated(result_data: dict, *keys: str) -> bool:
 def _current_summary_context(result_data: dict, summary: dict, status: dict) -> dict:
     if status.get("summary") != "completed" or _organization_result_outdated(result_data, "summaryOutdated", "summary_outdated"):
         return {}
-    return summary
+    return {**summary, "summary_edited": True} if _summary_edited(result_data) else summary
 
 
 def _snapshot_input_fingerprint(result_data: dict, segments: list[dict]) -> str:
@@ -6702,8 +6812,40 @@ async def sync_output_record(job_id: str, payload: dict = Body(...)) -> dict:
 
     job_id = _validate_job_id(job_id)
     with GENERATION_STATUS_LOCK:
+        previous = _load_job_result(job_id) if os.path.exists(_get_job_result_path(job_id)) else {}
+        if _summary_edited(previous) and not _summary_edited(payload) and "summary" in payload:
+            raise HTTPException(status_code=409, detail=DETAIL_SUMMARY_INPUT_CHANGED)
+        if _summary_edited(previous) and _summary_edited(payload):
+            stored_at = previous["transcript_edit_meta"].get("userSavedAt")
+            incoming = payload.get("transcriptEditMeta") or payload.get("transcript_edit_meta")
+            history = incoming.get("userHistory") or []
+            if stored_at and stored_at not in (incoming.get("userSavedAt"), incoming.get("syncedUserAt")) and not (
+                isinstance(history, list) and any(isinstance(v, dict) and v.get("savedAt") == stored_at for v in history)
+            ):
+                raise HTTPException(status_code=409, detail=DETAIL_SUMMARY_INPUT_CHANGED)
+        if _summary_edited(payload) and not _summary_edited(previous):
+            original = previous.get("summary") or {}
+            if (original.get("generation_status") or {}).get("summary") == "completed" and original.get("overview"):
+                original_ai = {
+                    "summary": original["overview"], "actions": original.get("actions") or [],
+                    "decisions": original.get("decisions") or [],
+                    "outdated": _organization_result_outdated(previous, "summaryOutdated", "summary_outdated"),
+                }
+                payload = {**payload, "transcriptEditMeta": {
+                    **(payload.get("transcriptEditMeta") or payload.get("transcript_edit_meta")),
+                    "aiSummary": original_ai,
+                }}
         result_data, _ = _load_or_rebuild_job_result(job_id, payload)
         result_data = _apply_payload_transcript_override(result_data, payload)
+        if _summary_edited(payload):
+            summary = result_data["summary"]
+            meta = result_data["transcript_edit_meta"]
+            if meta.get("userSavedAt"):
+                meta["syncedUserAt"] = meta["userSavedAt"]
+            status = _ensure_generation_status(summary)
+            status["summary"] = "completed"
+            if _summary_generation_fingerprint(previous.get("summary") or {}) != _summary_generation_fingerprint(summary):
+                _mark_meeting_report_outdated(result_data, status)
         if not get_transcript_segments(result_data):
             raise HTTPException(status_code=400, detail="Transcript segments are required")
         _save_job_result(job_id, result_data)
@@ -6718,6 +6860,7 @@ async def sync_output_record(job_id: str, payload: dict = Body(...)) -> dict:
 
     return {
         "job_id": job_id,
+        "user_saved_at": (result_data.get("transcript_edit_meta") or {}).get("userSavedAt"),
         "outputs": outputs,
         "export_error": export_error,
     }

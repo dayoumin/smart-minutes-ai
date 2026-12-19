@@ -285,7 +285,9 @@ export const MeetingDownloadControl: React.FC<MeetingDownloadControlProps> = ({
     beforeDownload,
     disabled = false,
 }) => {
-    const defaultDownloadFilename = safeFileName(scopedMeetingTitle(meeting, scope));
+    const version = scope === 'organized' && meeting.transcriptEditMeta?.aiSummary
+        ? (meeting.transcriptEditMeta.summaryEdited ? '사용자작성본_' : 'AI작성본_') : '';
+    const defaultDownloadFilename = safeFileName(version + scopedMeetingTitle(meeting, scope));
     const [downloadState, setDownloadState] = useState<'idle' | 'downloading' | 'saved'>('idle');
     const [preferredDownloadKind, setPreferredDownloadKind] = useState<DownloadFormat>(() => getDownloadFormatPreference());
     const [isFileNameEditorOpen, setIsFileNameEditorOpen] = useState(false);

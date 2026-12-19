@@ -116,6 +116,7 @@ export function MeetingOrganizePanel({
         handleSelectContextTemplate, handleOpenNewContextTemplate, handleOpenEditContextTemplate, handleDeleteContextTemplate, onEditTerms,
     } = settings;
     const renderText = (text: string) => renderSearchText(toParticipantCopy(text));
+    const renderSummary = meeting.transcriptEditMeta?.summaryEdited ? renderSearchText : renderText;
     return (
         <section
             id="meeting-detail-panel-summary"
@@ -268,7 +269,7 @@ export function MeetingOrganizePanel({
                         )}
                         {hasGeneratedSummary ? (
                             summaryMatches ? (
-                                <div className="detail-callout">{renderSearchText(toParticipantCopy(meeting.summary))}</div>
+                                <div className="detail-callout whitespace-pre-wrap">{renderSummary(meeting.summary)}</div>
                             ) : hasResultHighlights || hasNeedsCheckContent ? null : (
                                 <InlineStateNote>검색과 일치하는 전체 요약이 없습니다.</InlineStateNote>
                             )
@@ -285,13 +286,13 @@ export function MeetingOrganizePanel({
                                         <h3 className="mb-2 detail-section-heading">결정사항</h3>
                                         <MeetingDecisionList key={`${meeting.id}-${summaryOutdated}-${surfaceHidden}`}
                                             decisions={visibleDecisions} excerpts={decisionExcerpts}
-                                            renderDecision={item => renderSearchText(toParticipantCopy(item))} />
+                                            renderDecision={renderSummary} />
                                     </div>
                                 )}
                                 {!!visibleActions.length && (
                                     <div className="detail-subtle-card">
                                         <h3 className="mb-2 detail-section-heading">할 일</h3>
-                                        <MeetingActionList actions={visibleActions} query={contentQuery} renderText={renderText} />
+                                        <MeetingActionList actions={visibleActions} query={contentQuery} renderText={renderSummary} />
                                     </div>
                                 )}
                                 {!!visibleTopics.length && (

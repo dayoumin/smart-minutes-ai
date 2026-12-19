@@ -7948,6 +7948,165 @@ class AnalyzeApiTest(unittest.TestCase):
             if os.path.exists(output_path):
                 os.remove(output_path)
 
+    def test_manual_summary_report_uses_edits_and_keeps_removed_actions_empty(self):
+        job = "unit-manual-report"
+        endpoint = f"/api/outputs/{job}"
+        payload = {
+            "jobId": job, "title": "안내 회의", "summary": "사용자 개요",
+            "segments": [{"speaker": "A", "text": "김하늘 씨는 금요일까지 안내문을 작성해 주세요."}],
+            "topicSections": [{"topic": "안내", "summary": "공사장 안내를 논의했습니다."}],
+            "transcriptEditMeta": {"summaryEdited": True},
+            "generationStatus": {"summary": "completed", "topicSections": "completed"},
+            "actions": [], "decisions": ["발언자 표기를 유지합니다."],
+            "selectedReportTemplateId": "standard-minutes",
+            "reportTemplate": {"id": "standard-minutes", "name": "기본 보고서", "builtIn": True,
+                               "tone": "report", "detailLevel": "standard",
+                               "sections": ["보고 개요", "주요 논의", "결정사항", "후속 조치", "확인 필요"]},
+        }
+        self.enterContext(patch.object(main, "_summary_model_readiness", return_value=_ready_model()))
+        self.enterContext(patch.object(main, "_refresh_transcript_and_summary_exports", return_value={}))
+        self.enterContext(patch("pipeline.summarize._generate_json_once", side_effect=AssertionError("unexpected model")))
+        saved = self.client.post(endpoint + "/sync-record", json=payload)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        stale = self.client.post(endpoint + "/generate-report", json={**payload, "summary": "옛 개요"})
+        self.assertEqual(stale.status_code, 409, stale.text)
+        response = self.client.post(endpoint + "/generate-report", json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        content = response.json()["meeting_report"]["content"]
+        self.assertIn("사용자 개요", content)
+        self.assertIn("발언자 표기를 유지합니다.", content)
+        self.assertNotIn("금요일까지", content)
+
+    def test_manual_summary_sync_and_concurrent_regeneration(self):
+        job = "unit-manual-overview"
+        endpoint = f"/api/outputs/{job}"
+        os.makedirs(self.output_dir, exist_ok=True)
+        main._save_job_result(job, {
+            "segments": [{"speaker": "A", "text": "일정 검토"}],
+            "summary": {"overview": "기존 요약", "actions": ["삭제할 일"],
+                        "generation_status": {"summary": "completed", "meeting_report": "completed"}},
+            "meeting_report": {"content": "예전 보고서"},
+        })
+        payload = {"summary": "발언자와 화자 구분을 검토합니다.", "actions": [], "decisions": ["안건을 검토합니다."],
+                   "transcriptEditMeta": {"summaryEdited": True}}
+        self.enterContext(patch.object(main, "_refresh_transcript_and_summary_exports", return_value={}))
+        self.assertEqual(self.client.post(endpoint + "/sync-record", json=payload).status_code, 200)
+        result = main._load_job_result(job)
+        self.assertEqual(result["summary"]["actions"], [])
+        self.assertEqual(result["summary"]["overview"], payload["summary"])
+        self.assertEqual(result["summary"]["generation_status"]["meeting_report"], "not_started")
+        self.assertEqual(result["meeting_report"]["content"], "예전 보고서")
+        self.assertEqual(self.client.post(endpoint + "/generate-summary", json={"summary": "옛 요약"}).status_code, 409)
+        self.assertEqual(self.client.post(endpoint + "/generate-summary", json=payload).status_code, 409)
+        self.assertEqual(self.client.post(endpoint + "/generate-summary").status_code, 409)
+        self.assertEqual(result["transcript_edit_meta"]["aiSummary"]["summary"], "기존 요약")
+        self.assertEqual(self.client.post(endpoint + "/generate-summary", json={**payload, "replaceEditedSummary": True}).status_code, 409)
+        payload["preserveUserSummary"] = True
+
+        def edit_during_generation(*args, **kwargs):
+            self.assertEqual(self.client.post(endpoint + "/sync-record", json={**payload, "actions": ["새 작업"]}).status_code, 200)
+            return {"overview": "늦은 응답", "decisions": [], "actions": []}
+
+        self.enterContext(patch.object(main, "_summary_model_readiness", return_value=_ready_model()))
+        with patch("pipeline.summarize.summarize_meeting", side_effect=edit_during_generation):
+            response = self.client.post(endpoint + "/generate-summary", json=payload)
+        self.assertEqual(response.status_code, 409, response.text)
+        result = main._load_job_result(job)
+        self.assertEqual(result["summary"]["overview"], payload["summary"])
+        self.assertEqual(result["summary"]["actions"], ["새 작업"])
+        self.assertEqual(result["summary"]["generation_status"]["summary"], "completed")
+        with patch("pipeline.summarize.summarize_meeting", return_value={"overview": "새 응답", "decisions": [], "actions": []}):
+            response = self.client.post(endpoint + "/generate-summary", json={**payload, "actions": ["새 작업"]})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["summary"], "새 응답")
+        saved = main._load_job_result(job)
+        self.assertTrue(main._summary_edited(saved))
+        self.assertEqual(saved["summary"]["overview"], payload["summary"])
+        self.assertEqual(saved["summary"]["actions"], ["새 작업"])
+        ai = {"summary": "새 응답", "actions": [], "decisions": []}
+        self.assertEqual(saved["transcript_edit_meta"]["aiSummary"], ai)
+        stale = {**payload, "actions": ["새 작업"], "transcriptEditMeta": {
+            "summaryEdited": True, "aiSummary": {**ai, "summary": "이전 창"}}}
+        with patch("pipeline.summarize.summarize_meeting", return_value={
+            "generation_status": {"summary": "failed"}, "overview": "",
+        }):
+            response = self.client.post(endpoint + "/generate-summary", json=stale)
+        self.assertGreaterEqual(response.status_code, 400)
+        self.assertEqual(main._load_job_result(job)["transcript_edit_meta"]["aiSummary"], ai)
+        self.assertEqual(self.client.post(endpoint + "/sync-record", json=payload).status_code, 200)
+        self.assertEqual(main._load_job_result(job)["transcript_edit_meta"]["aiSummary"], ai)
+        with patch("pipeline.summarize.summarize_meeting", return_value={"overview": "최종", "decisions": [], "actions": ["AI 업무"]}):
+            response = self.client.post(endpoint + "/generate-summary", json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        final = main._load_job_result(job)
+        self.assertEqual(final["transcript_edit_meta"]["aiSummary"]["actions"], ["AI 업무"])
+        self.assertEqual(final["transcript_edit_meta"]["aiHistory"][0]["summary"], "새 응답")
+        self.assertEqual(final["transcript_edit_meta"]["aiHistory"][1]["summary"], "기존 요약")
+        self.assertEqual(final["summary"]["actions"], [])
+        final["transcript_edit_meta"]["summaryOutdated"] = True
+        main._save_job_result(job, final)
+        second_edit = {**final["transcript_edit_meta"], "aiSummary": {
+            **final["transcript_edit_meta"]["aiSummary"], "outdated": True}}
+        self.assertEqual(self.client.post(endpoint + "/sync-record", json={
+            **payload, "transcriptEditMeta": second_edit}).status_code, 200)
+        self.assertTrue(main._load_job_result(job)["transcript_edit_meta"]["aiSummary"]["outdated"])
+
+    def test_manual_summary_history_limit_and_stale_sync(self):
+        job = "manual-history"
+        endpoint = f"/api/outputs/{job}"
+        os.makedirs(self.output_dir, exist_ok=True)
+        main._save_job_result(job, {
+            "segments": [{"speaker": "A", "text": "예산 검토"}],
+            "summary": {"overview": "초안", "decisions": [], "actions": [], "generation_status": {"summary": "completed"}},
+        })
+        self.enterContext(patch.object(main, "_refresh_transcript_and_summary_exports", return_value={}))
+        self.enterContext(patch.object(main, "_summary_model_readiness", return_value=_ready_model()))
+        for i in range(12):
+            with patch("pipeline.summarize.summarize_meeting", return_value={
+                "overview": f"AI {i}", "actions": [], "decisions": [],
+            }):
+                response = self.client.post(endpoint + "/generate-summary")
+            self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([v["summary"] for v in response.json()["ai_history"]], [f"AI {i}" for i in range(10, 0, -1)])
+        draft = {"summary": "검토본", "decisions": [], "actions": []}
+        first = {**draft, "transcriptEditMeta": {"summaryEdited": True, "userSavedAt": "v1"}}
+        second = {**draft, "summary": "확정본", "transcriptEditMeta": {
+            "summaryEdited": True, "userSavedAt": "v2", "userHistory": [{**draft, "savedAt": "v1"}]}}
+        for payload in (first, second):
+            self.assertEqual(self.client.post(endpoint + "/sync-record", json=payload).status_code, 200)
+        self.assertEqual(self.client.post(endpoint + "/sync-record", json=first).status_code, 409)
+        saved = main._load_job_result(job)
+        self.assertEqual(saved["summary"]["overview"], "확정본")
+        self.assertEqual(saved["transcript_edit_meta"]["userHistory"][0]["summary"], "검토본")
+        self.assertEqual(saved["transcript_edit_meta"]["aiSummary"]["summary"], "AI 11")
+        offline = {**draft, "summary": "오프라인에서 복원", "transcriptEditMeta": {
+            "summaryEdited": True, "userSavedAt": "v14", "syncedUserAt": "v2", "summaryOutdated": True,
+            "userHistory": [{**draft, "savedAt": f"v{i}"} for i in range(13, 3, -1)]}}
+        response = self.client.post(endpoint + "/sync-record", json=offline)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["user_saved_at"], "v14")
+        meta = main._load_job_result(job)["transcript_edit_meta"]
+        self.assertFalse(meta["aiSummary"].get("outdated"))
+        self.assertFalse(any(item.get("outdated") for item in meta["aiHistory"]))
+        self.assertEqual(meta["syncedUserAt"], "v14")
+
+    def test_manual_summary_without_ai_or_after_failure(self):
+        for state in ("not_started", "failed", "skipped"):
+            job = "manual-" + state
+            endpoint = f"/api/outputs/{job}"
+            data = {"segments": [{"speaker": "A", "text": "일정 검토"}],
+                    "summary": {"overview": "실패 안내", "generation_status": {"summary": state}}}
+            os.makedirs(self.output_dir, exist_ok=True)
+            main._save_job_result(job, data)
+            payload = {"summary": "직접 작성", "decisions": [], "actions": ["검토"],
+                       "transcriptEditMeta": {"summaryEdited": True}}
+            with patch.object(main, "_refresh_transcript_and_summary_exports", return_value={}):
+                self.assertEqual(self.client.post(endpoint + "/sync-record", json=payload).status_code, 200)
+            result = main._load_job_result(job)
+            self.assertNotIn("aiSummary", result["transcript_edit_meta"])
+            self.assertEqual(result["summary"]["overview"], "직접 작성")
+            self.assertEqual(result["summary"]["generation_status"]["summary"], "completed")
+
     def test_generate_summary_rejects_meeting_purpose_change(self) -> None:
         output_dir = self.output_dir
         os.makedirs(output_dir, exist_ok=True)

@@ -110,12 +110,63 @@ function Get-InstallerTraces {
     Get-ChildItem -LiteralPath $temp -Filter 'LMO-engine-install-*.txt' -File | Select-Object -ExpandProperty FullName
 }
 
+function Test-ConcurrentInstallation {
+    param([string]$Path, [string]$Version, [string[]]$Before)
+    $first = Start-Process -FilePath $Path -ArgumentList '/S' -WindowStyle Hidden -PassThru
+    $second = $null
+    try {
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            if ($first.HasExited -or $timer.Elapsed.TotalSeconds -gt 120) {
+                throw 'Missed the first installer extraction window.'
+            }
+            Start-Sleep -Milliseconds 100
+            $logs = @(Get-InstallerTraces | Where-Object { $_ -notin $Before })
+            if ($logs.Count -ne 1) { continue }
+            try { $entries = [IO.File]::ReadAllLines($logs[0]) } catch [IO.IOException] { continue }
+            if ($entries -ccontains 'stage.copy.complete') { throw 'Extraction already finished.' }
+            if ($entries -ccontains 'extract.begin') { break }
+        } while ($true)
+        $second = Start-Process -FilePath $Path -ArgumentList '/S' -WindowStyle Hidden -PassThru
+        if (!$second.WaitForExit(60000) -or $second.ExitCode -ne 20 -or $first.HasExited) {
+            throw "Expected concurrent installer exit 20 while the first is active. Actual: $($second.ExitCode)"
+        }
+        $other = @(Get-InstallerTraces | Where-Object { $_ -notin $Before -and $_ -ne $logs[0] })
+        if ($other.Count -ne 1) { throw 'Missing unique concurrent installer trace.' }
+        $blocked = Get-Content -LiteralPath $other[0]
+        if ($blocked -cnotcontains "installer.begin version=$Version" -or
+            $blocked -cnotcontains 'failure code=INSTALL_ALREADY_RUNNING' -or
+            $blocked -ccontains 'extract.begin' -or $blocked -ccontains 'installer.success') {
+            throw 'Second installer did not stop before extraction.'
+        }
+        if (!$first.WaitForExit(300000) -or $first.ExitCode -ne 0) { throw 'First installation failed.' }
+        Write-Host "Concurrent installation passed ($Version): first exit 0, second exit 20."
+        return $logs[0]
+    } finally {
+        foreach ($child in @($second, $first)) {
+            if ($null -eq $child) { continue }
+            if (!$child.HasExited) {
+                try { $child.Kill($true) } catch [InvalidOperationException] {
+                    if (!$child.HasExited) { throw }
+                }
+                [void]$child.WaitForExit(5000)
+            }
+            $child.Dispose()
+        }
+    }
+}
+
 function Invoke-TestInstall {
-    param([string]$Path, [string]$Version, [string]$Operation, [switch]$AllowMissingTrace, [string]$RunningPreviousVersion)
+    param([string]$Path, [string]$Version, [string]$Operation, [switch]$AllowMissingTrace, [string]$RunningPreviousVersion, [switch]$Concurrent)
     $before = @(Get-InstallerTraces)
     try {
-        $exitCode = Invoke-InstallerCheckProcess $Path @('/S') 300000 $Operation -AllowDeferredStop:([bool]$RunningPreviousVersion)
-        $newTraces = @(Get-InstallerTraces | Where-Object { $_ -notin $before })
+        if ($Concurrent) {
+            $exitCode = 0
+            $newTraces = @(Test-ConcurrentInstallation $Path $Version $before)
+        } else {
+            $exitCode = Invoke-InstallerCheckProcess $Path @('/S') 300000 $Operation -AllowDeferredStop:([bool]$RunningPreviousVersion)
+            $newTraces = @(Get-InstallerTraces | Where-Object { $_ -notin $before })
+        }
         if ($AllowMissingTrace -and $newTraces.Count -eq 0) {
             Assert-InstalledEngine $Version
             return
@@ -210,7 +261,7 @@ $existing = @($install, $staging, $rollback, $dataRoot, $uninstallKey) | Where-O
 if ($existing -or (Test-EngineListener)) {
     throw 'The installer test requires a fresh profile with no existing engine or listener.'
 }
-Invoke-TestInstall $InstallerPath $EngineVersion 'Fresh installation'
+Invoke-TestInstall $InstallerPath $EngineVersion 'Fresh installation' -Concurrent
 Write-Host "Fresh Windows installation and installed engine startup passed ($EngineVersion)."
 
 if ($VerifyUpgradeFrom) {

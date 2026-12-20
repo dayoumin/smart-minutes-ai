@@ -7339,7 +7339,15 @@ class AnalyzeApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         saved = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(saved["summary"]["overview"], "new")
-        self.assertEqual(saved["transcript_edit_meta"], dict.fromkeys(flags, False))
+        from datetime import datetime, timezone
+        meta = saved["transcript_edit_meta"]
+        self.assertEqual(datetime.fromisoformat(meta["aiSavedAt"]).tzinfo, timezone.utc)
+        self.assertEqual(meta, {
+            **dict.fromkeys(flags, False),
+            "summaryEdited": False,
+            "aiSavedAt": meta["aiSavedAt"],
+            "aiHistory": [{"summary": "old", "actions": [], "decisions": [], "outdated": True}],
+        })
 
     def test_generate_summary_resets_downstream_sections(self) -> None:
         output_dir = self.output_dir

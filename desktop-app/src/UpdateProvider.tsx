@@ -424,9 +424,6 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
                 </div>
                 {!firstEngineInstall && (showFileDownload || desktop) && <div className="local-engine-pairing-actions shrink-0 flex-wrap">
                     {desktop && <Button variant="ghost" disabled={checking} onClick={() => void checkDesktop(true)}><RefreshCw size={15} />다시 확인</Button>}
-                    <Button variant={downloadStarted ? 'primary' : 'outline'} onClick={close}>
-                        {!showFileDownload || downloadStarted ? '닫기' : '나중에'}
-                    </Button>
                     {downloadButton}
                 </div>}
             </div>

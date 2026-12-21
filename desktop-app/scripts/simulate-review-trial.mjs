@@ -73,6 +73,7 @@ try {
   const dialog = page.getByRole('dialog');
   await button('PC 버전 받기').click();
   await open.click();
+  assert.ok(await input.evaluate(field => field.classList.contains('input-field') && field === document.activeElement));
   const size = await dialog.boundingBox();
   for (const [mode, message] of [['wrong','비밀번호가 맞지 않습니다.'], ['missing','지금은 다운로드할 수 없습니다.'],
     ['html','지금은 다운로드할 수 없습니다.'], ['offline','연결을 확인하고 다시 시도해 주세요.']]) {

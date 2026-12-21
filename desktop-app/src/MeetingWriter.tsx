@@ -38,7 +38,7 @@ import {
     upsertAnalysisResumeDraft,
 } from './analysisResumeDrafts';
 import type { LeaveGuard } from './appView';
-import { Button, IconButton, Input, ProgressBar, StatusBanner, AppToast, AppToastMessage, AppToastTone, getAppToastHost, useAppDialog } from './components/common';
+import { Button, TooltipIconButton, Input, ProgressBar, StatusBanner, AppToast, AppToastMessage, AppToastTone, getAppToastHost, useAppDialog } from './components/common';
 import { ProcessingInfoButton } from './DesktopInstallDownload';
 import type { MeetingRecord } from './meetingRepository';
 import { getApiBase, isTauriRuntime, openSavedFileLocation, writeFrontendLog } from './apiBase';
@@ -1290,9 +1290,10 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         const previous = lastUploadFocus.current;
         if (!previous || previous.isConnected || document.activeElement !== document.body) return;
         lastUploadFocus.current = null;
-        const nextSelector = speechModelSetup ? '[data-speech-model-action]' : '#meeting-file-drop, .writer-start-button';
+        const nextSelector = previous.hasAttribute('data-remove-file') ? '#meeting-file-drop'
+            : speechModelSetup ? '[data-speech-model-action]' : '#meeting-file-drop, .writer-start-button';
         uploadSectionRef.current?.querySelector<HTMLElement>(nextSelector)?.focus({ preventScroll: true });
-    }, [speechModelSetup, showStartAction]);
+    }, [speechModelSetup, showStartAction, file]);
     const startActionFocusedRef = useRef(false);
     useEffect(() => {
         if (showStartAction || !startActionFocusedRef.current) return;
@@ -3358,13 +3359,17 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                                     disabled={isAnalyzing || isExtractingAudio}
                                 />
                                 {!isAnalyzing && (
-                                    <IconButton
+                                    <TooltipIconButton
                                         variant="outline"
                                         icon={<X size={16} />}
-                                        onClick={clearFile}
+                                        data-remove-file
+                                        onClick={event => {
+                                            lastUploadFocus.current = event.currentTarget;
+                                            clearFile();
+                                        }}
                                         disabled={isExtractingAudio}
                                         aria-label={`${file.name} 제거`}
-                                        title="파일 제거"
+                                        tooltip="파일 제거"
                                     />
                                 )}
                             </div>

@@ -703,23 +703,20 @@ export const addMeetingFolder = async (name: string): Promise<MeetingFolder> => 
                     ...existing,
                     sortOrder: index,
                     updatedAt: new Date().toISOString(),
-                }).onerror = () => transaction.abort();
+                });
             });
             folder.sortOrder = orderedFolders.length;
-            store.add(folder).onerror = () => transaction.abort();
+            store.add(folder);
         };
-        request.onerror = () => transaction.abort();
+        // IndexedDB aborts on unhandled request errors. Aborting again on an
+        // already cancelled request throws InvalidStateError in the page.
         transaction.oncomplete = () => {
             db.close();
             resolve(folder);
         };
-        transaction.onerror = () => {
-            db.close();
-            reject(failure ?? transaction.error ?? request.error);
-        };
         transaction.onabort = () => {
             db.close();
-            reject(failure ?? transaction.error ?? request.error);
+            reject(failure ?? new Error('폴더를 만들지 못했습니다. 다시 시도해 주세요.'));
         };
     });
 };

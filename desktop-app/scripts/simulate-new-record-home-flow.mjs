@@ -489,8 +489,36 @@ const runIHomeLayoutScene = async browser => {
           }
           console.log(`ok - I home ${viewport.width}px file=${hasFile} records=${hasRecords}: ${JSON.stringify(layout)}`);
         }
-        await page.getByRole('button', { name: `${longName} 제거`, exact: true }).click();
+        const remove = page.getByRole('button', { name: `${longName} 제거`, exact: true });
+        await page.getByRole('button', { name: '파일 바꾸기', exact: true }).focus();
+        await page.keyboard.press('Tab');
+        await expect(remove).toBeFocused();
+        await page.getByRole('tooltip', { name: '파일 제거', exact: true }).waitFor();
+        await page.keyboard.press('Enter');
         await page.locator('.file-drop-zone').waitFor();
+        await expect(page.locator('#meeting-file-drop')).toBeFocused();
+        await page.evaluate(() => document.documentElement.classList.add('dark'));
+        await page.evaluate(async () => {
+          await Promise.all(document.getAnimations().filter(animation => animation instanceof CSSTransition)
+            .map(animation => animation.finished.catch(() => {})));
+        });
+        for (const selector of ['body', '#meeting-title', '#meeting-purpose']) {
+          const contrast = await page.locator(selector).evaluate(element => {
+            const luminance = color => color.match(/\d+/g).slice(0, 3).reduce((total, channel, i) => {
+              const value = Number(channel) / 255;
+              return total + [0.2126, 0.7152, 0.0722][i] *
+                (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+            }, 0);
+            let surface = element;
+            while (surface.parentElement && getComputedStyle(surface).backgroundColor === 'rgba(0, 0, 0, 0)') {
+              surface = surface.parentElement;
+            }
+            return (luminance(getComputedStyle(element).color) + 0.05) /
+              (luminance(getComputedStyle(surface).backgroundColor) + 0.05);
+          });
+          assert.ok(contrast >= 4.5, `${selector} dark text contrast: ${contrast}`);
+        }
+        await page.evaluate(() => document.documentElement.classList.remove('dark'));
       }
     } finally { await context.close(); }
   }

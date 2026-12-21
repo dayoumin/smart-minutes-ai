@@ -195,6 +195,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
     const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(() => new Set());
     const [folderVisibleCounts, setFolderVisibleCounts] = useState<Record<string, number>>({});
     const [showFolderForm, setShowFolderForm] = useState(false);
+    const folderCreateTrigger = useRef<HTMLButtonElement>(null);
+    const folderCreationPending = useRef(false);
     const [openFolderMenuId, setOpenFolderMenuId] = useState<string | null>(null);
     const [isCreatingFolder, setIsCreatingFolder] = useState(false);
     const [folderName, setFolderName] = useState('');
@@ -615,25 +617,38 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
         }
     };
 
-    const handleCreateFolder = async (event: React.FormEvent) => {
+    const closeFolderForm = () => {
+        setFolderName('');
+        setFolderError('');
+        setShowFolderForm(false);
+        folderCreateTrigger.current?.focus();
+    };
+
+    const handleCreateFolder = async (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault();
+        const form = event.currentTarget;
         const nextName = folderName.trim();
-        if (isCreatingFolder || !nextName) return;
+        if (folderCreationPending.current || !nextName) return;
         if (folders.some(folder => folder.name === nextName)) {
             setFolderError('같은 이름의 폴더가 이미 있습니다.');
             return;
         }
         setFolderError('');
+        folderCreationPending.current = true;
         setIsCreatingFolder(true);
         try {
             await addMeetingFolder(nextName);
             await loadFolders();
+            if (form.contains(document.activeElement) || document.activeElement === document.body) {
+                folderCreateTrigger.current?.focus();
+            }
             setFolderName('');
             setShowFolderForm(false);
         } catch (error) {
             setFolderError(error instanceof Error ? error.message : '폴더를 만들지 못했습니다.');
             await loadFolders();
         } finally {
+            folderCreationPending.current = false;
             setIsCreatingFolder(false);
         }
     };
@@ -1057,9 +1072,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                         type="button"
                         className={folders.length ? 'sidebar-section-action' : 'sidebar-create-button'}
                         aria-label="폴더 만들기"
+                        ref={folderCreateTrigger}
+                        aria-disabled={isCreatingFolder || undefined}
                         title="폴더 만들기"
                         aria-expanded={showFolderForm}
                         onClick={() => {
+                            if (folderCreationPending.current) return;
                             setOpenFolderMenuId(null);
                             setShowFolderForm(current => !current);
                         }}
@@ -1274,10 +1292,19 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                     </div>
                 )}
                 {showFolderForm && (
-                    <form className="sidebar-folder-form" onSubmit={handleCreateFolder}>
+                    <form className="sidebar-folder-form" onSubmit={handleCreateFolder} aria-busy={isCreatingFolder}
+                        onKeyDown={event => {
+                            if (event.key !== 'Escape' || event.nativeEvent.isComposing || folderCreationPending.current) return;
+                            event.preventDefault();
+                            event.stopPropagation();
+                            closeFolderForm();
+                        }}
+                    >
                         <label htmlFor="sidebar-folder-name">새 폴더 이름</label>
                         <input
                             id="sidebar-folder-name"
+                            autoFocus
+                            readOnly={isCreatingFolder}
                             className="input-field"
                             value={folderName}
                             maxLength={40}
@@ -1288,11 +1315,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                         />
                         {folderError && <p className="text-xs text-destructive" role="alert">{folderError}</p>}
                         <div>
-                            <button type="button" className="btn btn-ghost" onClick={() => {
-                                setFolderName('');
-                                setFolderError('');
-                                setShowFolderForm(false);
-                            }}>취소</button>
+                            <button type="button" className="btn btn-ghost" disabled={isCreatingFolder} onClick={closeFolderForm}>취소</button>
                             <button type="submit" className="btn btn-primary" disabled={isCreatingFolder || !folderName.trim()}>
                                 {isCreatingFolder ? '만드는 중' : '만들기'}
                             </button>

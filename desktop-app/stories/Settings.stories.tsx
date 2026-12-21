@@ -54,6 +54,20 @@ export const MultipleSpeechModels: Story = {
     },
 };
 
+export const SpeechRemoval: Story = {
+    name: '음성 인식 모델 · 삭제 전 취소에 초점',
+    parameters: { settingsScenario: 'multiple-speech' },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        const picker = await canvas.findByRole('button', { name: '음성 인식 모델 선택' });
+        await waitFor(() => expect(picker).toHaveTextContent('Transcribe 2 Nano'));
+        await userEvent.click(picker);
+        await userEvent.click(await canvas.findByRole('button', { name: 'Whisper large-v3 삭제' }));
+        const confirmation = within(await canvas.findByRole('group', { name: 'Whisper large-v3 삭제 확인' }));
+        await expect(confirmation.getByRole('button', { name: '취소' })).toHaveFocus();
+    },
+};
+
 export const SlowSelection: Story = {
     name: '모델 선택 저장 중 닫기와 다시 열기',
     parameters: { settingsScenario: 'slow-selection' },

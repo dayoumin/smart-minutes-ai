@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AudioLines, ChevronRight, Download, FileSearch, MonitorDown, X } from 'lucide-react';
-import { Button, StatusBanner, TooltipIconButton } from './components/common';
+import { Button, Input, StatusBanner, TooltipIconButton } from './components/common';
 import { fetchDesktopInstallRelease, type DesktopInstallLookup } from './desktopRelease';
 import { LocalProcessingNotice } from './LocalProcessingNotice';
 import { requestTrial } from './reviewTrialDownload';
 
 type LoadRelease = typeof fetchDesktopInstallRelease;
 
-const downloadStyle = "btn btn-primary min-w-28 gap-2";
+const downloadStyle = "min-w-28 gap-2";
 const iconStyle = "hidden shrink-0 rounded-xl bg-primary/10 p-2 text-primary sm:block";
 const downloadLabel = <><Download size={16} aria-hidden="true" />다운로드</>;
 
@@ -87,26 +87,26 @@ function ReviewTrialDownload({ disabled, request }: { disabled: boolean; request
                     <p className="mt-1 text-xs text-muted-foreground">EXE · 64비트{!disabled && ' · 비밀번호 필요'}</p>
                 </>}
                 {expanded && <form autoComplete="off" className="mt-1 flex flex-wrap items-center gap-2" onSubmit={submit}>
-                    <input ref={input} readOnly={busy} aria-describedby={error ? 'review-error' : undefined}
+                    <Input ref={input} readOnly={busy} aria-describedby={error ? 'review-error' : undefined}
                         onChange={() => setError('')} autoFocus type="password" name="password" aria-label="테스트 다운로드 비밀번호" required maxLength={64}
-                        className="min-w-0 basis-44 flex-1 rounded border border-border bg-background px-2 py-1.5 text-foreground"
+                        className="min-w-0 basis-44 flex-1"
                         placeholder="다운로드 비밀번호" />
-                    <button type="button" className="btn" onClick={() => {
+                    <Button variant="outline" onClick={() => {
                         pending.current?.abort();
                         pending.current = null;
                         setBusy(false);
                         setError('');
                         setRequested(false);
                         requestAnimationFrame(() => trigger.current?.focus());
-                    }}>취소</button>
-                    <button type="submit" disabled={busy} className={downloadStyle}>{busy ? '받는 중…' : '확인 후 다운로드'}</button>
+                    }}>취소</Button>
+                    <Button type="submit" disabled={busy} className={downloadStyle}>{busy ? '받는 중…' : '확인 후 다운로드'}</Button>
                     <span id="review-error" role="alert" className="basis-full min-h-4 text-xs text-destructive">{error}</span>
                 </form>}
             </div>
-            {!expanded && <button type="button" disabled={disabled} ref={trigger} className={downloadStyle}
+            {!expanded && <Button disabled={disabled} ref={trigger} className={downloadStyle}
                 aria-label="LMO 심사 지원 시스템 다운로드" onClick={() => setRequested(true)}>
                 {downloadLabel}
-            </button>}
+            </Button>}
         </div>
     </section>;
 }
@@ -162,10 +162,10 @@ function DesktopInstallGuide({ loadRelease, onClose, platform = browserPlatform(
                             </p>
                         </div>
                         {lookup?.status === 'available' && (incompatible
-                            ? <button type="button" disabled className={downloadStyle} aria-label="회의록 데스크톱 앱 ZIP 다운로드">
+                            ? <Button disabled className={downloadStyle} aria-label="회의록 데스크톱 앱 ZIP 다운로드">
                                 {downloadLabel}
-                            </button>
-                            : <a className={downloadStyle} href={lookup.release.downloadUrl}
+                            </Button>
+                            : <a className={`btn btn-primary ${downloadStyle}`} href={lookup.release.downloadUrl}
                                 aria-label="회의록 데스크톱 앱 ZIP 다운로드" download target="_blank" rel="noopener noreferrer">
                                 {downloadLabel}
                             </a>)}

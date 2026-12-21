@@ -32,33 +32,57 @@ export const AppToast: React.FC<AppToastProps> = ({
     closeLabel = '알림 닫기',
     announce = tone === 'error' ? 'alert' : 'status',
     onClose,
-}) => (
-    // A failed action interrupts (alert); every other result waits its turn (status), like StatusBanner.
-    <div
-        className={`operation-toast status-${tone}`}
-        role={announce}
-        aria-live={announce === 'alert' ? 'assertive' : 'polite'}
-    >
-        <span className="font-semibold">{message}</span>
-        {actionLabel && onAction && (
-            <button
-                type="button"
-                className="operation-toast-action"
-                aria-disabled={actionDisabled || undefined}
-                onClick={actionDisabled ? undefined : onAction}
-            >
-                {actionLabel}
-            </button>
-        )}
-        {onClose && (
-            <button
-                type="button"
-                className="operation-toast-close"
-                aria-label={closeLabel}
-                onClick={onClose}
-            >
-                <X size={14} />
-            </button>
-        )}
-    </div>
-);
+}) => {
+    const root = React.useRef<HTMLDivElement>(null);
+    const previousFocus = React.useRef<HTMLElement | null>(null);
+    React.useLayoutEffect(() => {
+        const toast = root.current;
+        return () => {
+            if (toast?.contains(document.activeElement) && previousFocus.current?.isConnected) {
+                previousFocus.current.focus({ preventScroll: true });
+            }
+        };
+    }, []);
+
+    return (
+        // A failed action interrupts (alert); every other result waits its turn (status), like StatusBanner.
+        <div
+            ref={root}
+            onFocusCapture={event => {
+                if (event.currentTarget.contains(event.relatedTarget)) return;
+                previousFocus.current = event.relatedTarget instanceof HTMLElement ? event.relatedTarget : null;
+            }}
+            onKeyDown={event => {
+                if (!onClose || event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                event.stopPropagation();
+                onClose();
+            }}
+            className={`operation-toast status-${tone}`}
+            role={announce}
+            aria-live={announce === 'alert' ? 'assertive' : 'polite'}
+        >
+            <span className="font-semibold">{message}</span>
+            {actionLabel && onAction && (
+                <button
+                    type="button"
+                    className="operation-toast-action"
+                    aria-disabled={actionDisabled || undefined}
+                    onClick={actionDisabled ? undefined : onAction}
+                >
+                    {actionLabel}
+                </button>
+            )}
+            {onClose && (
+                <button
+                    type="button"
+                    className="operation-toast-close"
+                    aria-label={closeLabel}
+                    onClick={onClose}
+                >
+                    <X size={14} />
+                </button>
+            )}
+        </div>
+    );
+};

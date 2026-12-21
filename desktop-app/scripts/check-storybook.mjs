@@ -40,9 +40,9 @@ try {
     const index = await (await fetch(`${origin}/index.json`)).json();
     const required = ['common-button--primary', 'common-feedback--recovery', 'common-progress--beginning', 'common-icon-action--download-action',
         'common-icon-action--search-submit', 'common-icon-action--navigation-and-copy', 'writer-help--close-actions', 'meeting-detail--transcript',
-        'settings-screen--multiple-speech-models', 'settings-screen--model-search-empty', 'settings-screen--model-search-unavailable',
+        'settings-screen--multiple-speech-models', 'settings-screen--speech-removal', 'settings-screen--model-search-empty', 'settings-screen--model-search-unavailable',
         'settings-screen--model-search-needs-update',
-        'common-feedback--transient', 'common-feedback--failed-action', 'common-feedback--repeated-failure',
+        'common-feedback--transient', 'common-feedback--failed-action', 'common-feedback--repeated-failure', 'common-feedback--saved-file',
         'common-icon-action--selection', 'meeting-archive--selection',
         'meeting-archive--meeting-management', 'meeting-archive--full-archive', 'meeting-archive--read-failure',
         ...['ready', 'slow-selection', 'missing', 'downloading', 'paused', 'failed', 'runtime-missing', 'loading', 'normalization-off', 'paginated'].map(name => `settings-screen--${name}`)];
@@ -528,6 +528,12 @@ try {
         results.push({ story: id, passed: true });
     }
     if (includes('settings')) {
+    await visit('settings-screen--speech-removal');
+    const speechRemovalGroup = page.getByRole('group', { name: 'Whisper large-v3 삭제 확인' });
+    await speechRemovalGroup.waitFor();
+    assert.ok(await speechRemovalGroup.getByRole('button', { name: '취소' }).evaluate(el => el === document.activeElement));
+    await page.locator('.settings-dialog').screenshot({ path: resolve(output, 'speech-removal.png') });
+    results.push({ story: 'settings-screen--speech-removal', passed: true });
     await visit('settings-screen--multiple-speech-models');
     const speechPicker = page.getByRole('button', { name: '음성 인식 모델 선택', exact: true });
     const preferredNano = page.getByRole('button', { name: 'Transcribe 2 Nano', exact: true });
@@ -558,8 +564,20 @@ try {
         await settingsDialog.screenshot({ path: resolve(output, `multiple-speech-${width}.png`) });
     }
     await speechPicker.click();
-    await page.getByRole('button', { name: 'Whisper large-v3 삭제', exact: true }).click();
-    await page.getByRole('group', { name: 'Whisper large-v3 삭제 확인' }).getByText('취소').click();
+    const removeSpeech = page.getByRole('button', { name: 'Whisper large-v3 삭제', exact: true });
+    const speechConfirm = page.getByRole('group', { name: 'Whisper large-v3 삭제 확인' });
+    const cancelSpeech = speechConfirm.getByRole('button', { name: '취소', exact: true });
+    await removeSpeech.focus();
+    await page.getByRole('tooltip', { name: '모델 삭제' }).waitFor();
+    for (const key of ['Escape', 'Enter']) {
+        await removeSpeech.press('Enter');
+        await cancelSpeech.waitFor();
+        assert.ok(await cancelSpeech.evaluate(button => button === document.activeElement));
+        await page.keyboard.press(key);
+        await speechConfirm.waitFor({ state: 'hidden' });
+        assert.ok(await removeSpeech.evaluate(button => button === document.activeElement));
+        assert.equal(await speechPicker.getAttribute('aria-expanded'), 'true');
+    }
     await preferredWhisper.click();
     await page.getByRole('button', { name: '설정 닫기', exact: true }).click();
     await page.getByRole('button', { name: '설정 열기', exact: true }).click();
@@ -576,6 +594,7 @@ try {
     await page.getByRole('group', { name: 'Whisper large-v3 삭제 확인' }).getByRole('button', { name: '삭제', exact: true }).click();
     await page.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).waitFor();
     assert.equal(await preferredWhisper.count(), 0);
+    assert.ok(await speechPicker.evaluate(button => button === document.activeElement));
     await speechPicker.focus();
     await page.keyboard.press('Shift+Tab');
     assert.equal(await speechPicker.getAttribute('aria-expanded'), 'false');
@@ -868,6 +887,19 @@ try {
         await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '확인창 열기');
         results.push({ story: `${id}-860x540`, dialog: box, passed: true });
     }
+    await visit('common-feedback--saved-file');
+    const showSavedFile = page.getByRole('button', { name: '저장 알림 표시' });
+    const closeSavedFile = page.getByRole('button', { name: '저장 알림 닫기' });
+    for (const key of ['Escape', 'Enter']) {
+        await showSavedFile.click();
+        await closeSavedFile.waitFor();
+        await page.keyboard.press('Tab');
+        assert.equal(await closeSavedFile.evaluate(el => el === document.activeElement), true);
+        await page.keyboard.press(key);
+        await closeSavedFile.waitFor({ state: 'hidden' });
+        assert.equal(await showSavedFile.evaluate(el => el === document.activeElement), true);
+    }
+    results.push({ story: 'common-feedback--saved-file', passed: true });
     // A toast-only failure interrupts; a result, or a failure that is already an alert on its own line, does not.
     for (const [id, role, other] of [['transient', 'status', 'alert'], ['failed-action', 'alert', 'status'], ['repeated-failure', 'status', 'alert']]) {
         await visit(`common-feedback--${id}`);

@@ -2135,6 +2135,15 @@ export const Settings: React.FC<SettingsProps> = ({
     });
     const defaultSpeechChoice = installedSpeechChoices.find(choice => choice.id === defaultSpeechModel);
     const [removeKey, setRemoveKey] = useState('');
+    const removeSpeechTrigger = useRef<HTMLButtonElement | null>(null);
+    const removeSpeechCancel = useRef<HTMLButtonElement>(null);
+    useLayoutEffect(() => {
+        if (removeKey) removeSpeechCancel.current?.focus();
+    }, [removeKey]);
+    const cancelSpeechRemoval = () => {
+        setRemoveKey('');
+        removeSpeechTrigger.current?.focus();
+    };
     const [removing, setRemoving] = useState(false);
     const showSpeechModelPicker = !summaryOpen && (speechModelPickerOpen ?? (
         initialSection === 'speech-model' || initialSection === 'nano-model' || installedSpeechChoices.length === 0
@@ -2158,6 +2167,7 @@ export const Settings: React.FC<SettingsProps> = ({
     }, [showSpeechModelPicker]);
     const removeSpeechModel = async (key: string) => {
         if (removing || key !== removeKey || !defaultSpeechChoice || analysisSpeechModelIds.get(key) === defaultSpeechChoice.id) return;
+        speechModelPickerRef.current?.focus();
         const finish = beginSettingsUpdateActivity();
         setRemoving(true);
         try {
@@ -2660,7 +2670,8 @@ export const Settings: React.FC<SettingsProps> = ({
                                     onKeyDown={event => {
                                         if (event.key === 'Escape' && showSpeechModelPicker && speechModelPickerRef.current) {
                                             event.stopPropagation();
-                                            closeSpeechModelPicker();
+                                            if (removeKey && !removing) cancelSpeechRemoval();
+                                            else closeSpeechModelPicker();
                                         }
                                     }}>
                                     <div className="settings-analysis-model-status">
@@ -2739,18 +2750,25 @@ export const Settings: React.FC<SettingsProps> = ({
                                                             {renderAnalysisModelProgress(model)}
                                                             {model.installed && !modelDownloadActive
                                                                 ? model.removable && choice && defaultSpeechChoice && choice.id !== defaultSpeechChoice.id && (
-                                                                    <button type="button" className="settings-model-icon settings-model-delete shrink-0"
-                                                                        aria-label={name + ' 삭제'} title="모델 삭제" disabled={removing}
-                                                                        onClick={() => setRemoveKey(model.key)}><Trash2 size={16} aria-hidden="true" /></button>
+                                                                    <TooltipIconButton variant="ghost" className="settings-model-icon settings-model-delete shrink-0"
+                                                                        aria-label={name + ' 삭제'} tooltip="모델 삭제" allowEscapeThrough disabled={removing}
+                                                                        icon={<Trash2 size={16} aria-hidden="true" />}
+                                                                        onClick={event => {
+                                                                            removeSpeechTrigger.current = event.currentTarget;
+                                                                            if (removeKey === model.key) removeSpeechCancel.current?.focus();
+                                                                            else setRemoveKey(model.key);
+                                                                        }} />
                                                                 )
                                                                 : renderAnalysisModelAction(model)}
                                                         </div>
                                                         {removeKey === model.key && model.installed && model.removable && choice && defaultSpeechChoice && choice.id !== defaultSpeechChoice.id && (
                                                             <div className="p-2 text-xs" role="group" aria-label={name + ' 삭제 확인'}>
-                                                                <p>{name} 가중치 파일을 이 기기에서 삭제할까요? 회의록은 유지되며 다시 사용하려면 모델을 받아야 합니다.</p>
+                                                                <p id="speech-model-delete-description">{name} 모델 파일을 이 PC에서 삭제할까요? 회의록은 유지되며 다시 사용하려면 모델을 받아야 합니다.</p>
                                                                 <div className="mt-2 flex justify-end gap-2">
-                                                                    <Button disabled={removing} onClick={() => setRemoveKey('')}>취소</Button>
-                                                                    <Button disabled={removing} onClick={() => void removeSpeechModel(model.key)}>삭제</Button>
+                                                                    <Button ref={removeSpeechCancel} variant="outline" aria-describedby="speech-model-delete-description"
+                                                                        disabled={removing} onClick={cancelSpeechRemoval}>취소</Button>
+                                                                    <Button variant="outline" style={{ color: 'var(--status-error-fg)', borderColor: 'var(--status-error-fg)' }}
+                                                                        disabled={removing} onClick={() => void removeSpeechModel(model.key)}>삭제</Button>
                                                                 </div>
                                                             </div>
                                                         )}

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, AudioLines, BarChart3, ChevronDown, ChevronUp, Clock3, Folder, FolderOpen, FolderPlus, Loader2, Menu, MoreVertical, Pencil, Pin, PinOff, Plus, Search, Settings, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, AudioLines, ChevronDown, ChevronUp, Clock3, Folder, FolderOpen, FolderPlus, Loader2, Menu, MoreVertical, Pencil, Pin, PinOff, Plus, Search, Settings, Trash2, X } from 'lucide-react';
 import { AnalysisResumeDraft } from './analysisResumeDrafts';
 import type { AppView } from './appView';
 import { selectVisibleRecoveryDrafts, useAnalysisResumeSnapshot } from './analysisResumeState';
@@ -50,7 +50,6 @@ export interface SidebarProps {
     newMeetingBlockedReason?: string;
     resumeSelectionBlocked?: boolean;
     onOpenSettings?: () => void;
-    onOpenAsrBenchmark?: () => void;
     analysisStatus?: {
         active: boolean;
         completionVisible?: boolean;
@@ -184,7 +183,7 @@ const nextSidebarToastId = () => {
     return sidebarToastSeq;
 };
 
-export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse, onExpand, onRequestClose, activeTab, selectedMeetingId, onSelectMeeting, onCreateMeeting, onDeleteMeeting, onSelectResumeDraft, onOpenStart, onOpenAnalysis, onOpenArchive, newMeetingBlocked, newMeetingBlockedReason = '진행 중인 분석이 끝나면 새 회의록을 만들 수 있습니다.', resumeSelectionBlocked, onOpenSettings, onOpenAsrBenchmark, analysisStatus }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse, onExpand, onRequestClose, activeTab, selectedMeetingId, onSelectMeeting, onCreateMeeting, onDeleteMeeting, onSelectResumeDraft, onOpenStart, onOpenAnalysis, onOpenArchive, newMeetingBlocked, newMeetingBlockedReason = '진행 중인 분석이 끝나면 새 회의록을 만들 수 있습니다.', resumeSelectionBlocked, onOpenSettings, analysisStatus }) => {
     const webWriter = activeTab === 'minutes' && !isTauriRuntime();
     const [records, setRecords] = useState<MeetingRecord[]>([]);
     const recordLoadSequence = useRef(0);
@@ -1424,34 +1423,22 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                         </button>
                     )}
                 </div>
-                {(onOpenSettings || onOpenAsrBenchmark) && (
+                {onOpenSettings && (
                     <div className="mt-2 grid gap-0.5">
-                        {onOpenSettings && (
-                            <button
-                                type="button"
-                                className="sidebar-utility-button"
-                                data-settings-focus-fallback
-                                onClick={() => {
-                                    setOpenMenuId(null);
-                                    onOpenSettings();
-                                }}
-                            >
-                                <Settings size={15} />
-                                설정
-                            </button>
-                        )}
-                        {!isTauriRuntime() && <DesktopDownloadButton />}
-                        {!webWriter && <UpdateEntry />}
-                        {onOpenAsrBenchmark && (
                         <button
                             type="button"
-                            className={`sidebar-utility-button ${activeTab === 'asr-benchmark' ? 'sidebar-utility-button-active' : ''}`}
-                            onClick={onOpenAsrBenchmark}
+                            className="sidebar-utility-button"
+                            data-settings-focus-fallback
+                            onClick={() => {
+                                setOpenMenuId(null);
+                                onOpenSettings();
+                            }}
                         >
-                            <BarChart3 size={15} />
-                            ASR 테스트 결과
+                            <Settings size={15} />
+                            설정
                         </button>
-                        )}
+                        {!isTauriRuntime() && <DesktopDownloadButton />}
+                        {!webWriter && <UpdateEntry />}
                     </div>
                 )}
             </div>

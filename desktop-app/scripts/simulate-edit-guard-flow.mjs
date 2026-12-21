@@ -179,12 +179,6 @@ const installRoutes = async (page, apiCalls, editingTab) => {
     body: JSON.stringify({ ok: true }),
   }));
 
-  await page.route('**/api/dev/asr-benchmarks**', route => route.fulfill({
-    status: 404,
-    contentType: 'application/json',
-    body: JSON.stringify({ detail: 'benchmark fixtures disabled for this simulation' }),
-  }));
-
   await page.route(`**/api/outputs/${jobId}/sync-record`, async route => {
     const body = JSON.parse(route.request().postData() ?? '{}');
     return route.fulfill({

@@ -1674,9 +1674,9 @@ the explicit native bootstrap exception; it also rejects new EventSource/WebSock
 constructors outside a reviewed boundary. This lexical guard is not a complete data-flow audit.
 It runs the actual `apiBase.ts` through an isolated native/fetch adapter to verify authenticated
 restart polling, no credential delivery during legacy discovery, failed readiness without native
-credentials and no web port scan. The actual App development seed helper runs through the real
-common client to check Bearer delivery, encoded IDs and failure handling. AsrBenchmark's two
-calls are covered by the source guard/review, not a rendered interaction in this test. Actual
+credentials and no web port scan. The source guard also checks that the retired comparison UI
+and automatic sample imports stay out of the app. The backend test
+`test_comparison_routes_are_absent_from_engine` checks route registration and permissions. Actual
 Tauri WebView playback and HTTPS engine connectivity remain separate verification surfaces.
 
 `test:auth-recovery` is a focused Node test, not a Playwright simulation. It exercises the real

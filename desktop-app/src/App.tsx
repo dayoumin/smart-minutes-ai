@@ -7,10 +7,7 @@ import type { MeetingDetailOpenRequest, MeetingDetailTab } from './MeetingHistor
 import { Settings } from './Settings';
 import { UpdateProvider } from './UpdateProvider';
 import type { SettingsSection, SettingsTab } from './Settings';
-import { AsrBenchmark } from './AsrBenchmark';
-import { addMeeting, getAllMeetings, MeetingRecord, MeetingSegment } from './meetingRepository';
 import { isTauriRuntime, setTauriCloseGuardActive } from './apiBase';
-import { localEngineClient } from './localEngineClient';
 import { createModelAvailabilityObserver } from './localEngineModelStatus';
 import { AppView, getInitialAppView, type LeaveGuard } from './appView';
 import { AnalysisRecoveryCoordinator } from './AnalysisRecoveryCoordinator';
@@ -29,139 +26,6 @@ interface AnalysisStatus {
     etaSeconds?: number | null;
     completionVisible?: boolean;
 }
-
-interface BenchmarkScore {
-    hangul_ratio?: number;
-}
-
-interface BenchmarkResult {
-    seconds?: number;
-    score?: BenchmarkScore;
-    segments?: Array<Record<string, unknown>>;
-    display_segments?: Array<Record<string, unknown>>;
-    aligned_segments?: Array<Record<string, unknown>>;
-}
-
-interface BenchmarkPayload extends BenchmarkResult {
-    fast_seconds?: number;
-    fast_score?: BenchmarkScore;
-    fast_segments?: number;
-    speakers?: unknown[];
-    aligned_segments?: Array<Record<string, unknown>>;
-    faster_whisper?: BenchmarkResult;
-    samples?: Array<{ results?: BenchmarkResult[] }>;
-}
-
-const formatSegmentTime = (seconds: number): string => {
-    const total = Math.max(0, Math.round(seconds));
-    const hours = Math.floor(total / 3600);
-    const minutes = Math.floor((total % 3600) / 60);
-    const remain = total % 60;
-    return [hours, minutes, remain].map(value => String(value).padStart(2, '0')).join(':');
-};
-
-const toMeetingSegments = (segments: Array<Record<string, unknown>> = []): MeetingSegment[] => segments.map(segment => ({
-    start: formatSegmentTime(Number(segment.start ?? 0)),
-    end: formatSegmentTime(Number(segment.end ?? 0)),
-    speaker: String(segment.speaker_name || segment.speaker || '참석자'),
-    text: String(segment.text || ''),
-    timingApproximate: Boolean(segment.timing_approximate),
-    speakerNeedsReview: Boolean(segment.speakerNeedsReview ?? segment.speaker_needs_review),
-    speakerSplitCoverageGap: Boolean(segment.speakerSplitCoverageGap ?? segment.speaker_split_coverage_gap),
-    speakerSplitCoverageOverlap: Boolean(segment.speakerSplitCoverageOverlap ?? segment.speaker_split_coverage_overlap),
-    shortSpeakerOverlap: Boolean(segment.shortSpeakerOverlap ?? segment.short_speaker_overlap),
-    mixedSpeakerSplit: Boolean(segment.mixedSpeakerSplit ?? segment.mixed_speaker_split),
-}));
-
-const fetchBenchmarkPayload = async (id: string): Promise<BenchmarkPayload> => {
-    const response = await localEngineClient.request(`/api/dev/asr-benchmarks/${encodeURIComponent(id)}`, { cache: 'no-store' });
-    if (!response.ok) throw new Error(`Failed to load benchmark: ${id}`);
-    const data = await response.json();
-    return data.payload;
-};
-
-const firstBenchmarkResult = (payload: BenchmarkPayload): BenchmarkResult => (
-    payload?.samples?.[0]?.results?.[0] ?? payload
-);
-
-const benchmarkSegments = (result: BenchmarkResult): MeetingSegment[] => (
-    toMeetingSegments(result.display_segments || result.segments || [])
-);
-
-const buildComparisonSummary = (label: string, model: string, seconds: number, hangulRatio?: number, segmentCount?: number, speakerCount?: number): string => (
-    `${label} ${model} 테스트 결과입니다. 처리 시간은 ${seconds.toFixed(2)}초, 한글 비율은 ${hangulRatio !== undefined ? `${(hangulRatio * 100).toFixed(1)}%` : '확인 필요'}, ` +
-    `대화 구간은 ${segmentCount ?? 0}개, 참석자 수는 ${speakerCount ?? 0}명으로 확인했습니다.`
-);
-
-const seedAsrComparisonMeetings = async (): Promise<string | null> => {
-    if (!import.meta.env.DEV) return null;
-
-    const existing = await getAllMeetings();
-    const existingIds = new Set(existing.map(record => record.id));
-    const test4FastAlign = await fetchBenchmarkPayload('asr_benchmark/faster_whisper_test4_90s_speaker_alignment_compare.json');
-
-    const records: MeetingRecord[] = [
-        {
-            id: 'asr-compare-test4-faster-whisper',
-            title: 'ASR 비교 test(4) - faster-whisper',
-            date: '2026-05-07 22:30',
-            participants: 'faster-whisper-large-v3, pyannote',
-            sourceFile: 'test (4).mp4',
-            summary: buildComparisonSummary(
-                'test (4) 90초',
-                'faster-whisper',
-                Number(test4FastAlign.fast_seconds ?? 0),
-                Number(test4FastAlign.fast_score?.hangul_ratio ?? 0),
-                Number(test4FastAlign.fast_segments ?? 0),
-                Array.isArray(test4FastAlign.speakers) ? test4FastAlign.speakers.length : 0,
-            ),
-            topics: ['faster-whisper 전사 품질', '발화 경계', '참석자 정렬'],
-            actions: ['다른 실제 대화 샘플에서 반복 확인'],
-            decisions: ['test (4)에서는 faster-whisper가 더 빠르고 발화 경계가 자연스러움'],
-            needsCheck: ['긴 파일에서 처리 시간과 반복 문장 여부 확인'],
-            segments: toMeetingSegments(test4FastAlign.aligned_segments),
-            generationStatus: { topicSections: 'not_started', speakerContextSummaries: 'not_started' },
-        },
-    ];
-
-    for (const record of records) {
-        await addMeeting(existingIds.has(record.id) ? { ...existing.find(item => item.id === record.id), ...record } : record);
-    }
-    window.dispatchEvent(new CustomEvent('meetings:updated', { detail: { id: 'asr-compare-test4-faster-whisper', openHistory: true } }));
-    return 'asr-compare-test4-faster-whisper';
-};
-
-const seedHermesComparisonMeetings = async (): Promise<string | null> => {
-    if (!import.meta.env.DEV) return null;
-
-    const existing = await getAllMeetings();
-    const existingIds = new Set(existing.map(record => record.id));
-    const fasterPayload = await fetchBenchmarkPayload('asr_benchmark/hermes_faster_whisper_90s_compare.json');
-    const faster = firstBenchmarkResult(fasterPayload);
-
-    const records: MeetingRecord[] = [
-        {
-            id: 'asr-compare-hermes-faster-whisper',
-            title: 'ASR 비교 Hermes 90초 - faster-whisper',
-            date: '2026-05-07 23:05',
-            participants: 'faster-whisper-large-v3',
-            sourceFile: '[Hermes Agent] 기억하고 진화하는 AI 헤르메스 에이전트.mp4',
-            summary: `Hermes 파일 앞 90초 faster-whisper 테스트 결과입니다. 처리 시간은 ${Number(faster.seconds ?? 0).toFixed(2)}초, 한글 비율은 ${(Number(faster.score?.hangul_ratio ?? 0) * 100).toFixed(1)}%, 대화 구간은 ${(faster.segments || []).length}개입니다.`,
-            topics: ['전사 품질', '처리 속도', '발화 경계'],
-            actions: ['긴 구간에서도 반복 문장 여부 확인'],
-            decisions: ['Hermes 90초 구간에서도 faster-whisper가 훨씬 빠름'],
-            needsCheck: ['일부 고유명사와 제품명 오인식 확인'],
-            segments: benchmarkSegments(faster),
-            generationStatus: { topicSections: 'not_started', speakerContextSummaries: 'not_started' },
-        },
-    ];
-
-    for (const record of records) {
-        await addMeeting(existingIds.has(record.id) ? { ...existing.find(item => item.id === record.id), ...record } : record);
-    }
-    window.dispatchEvent(new CustomEvent('meetings:updated', { detail: { id: 'asr-compare-hermes-faster-whisper', openHistory: true } }));
-    return 'asr-compare-hermes-faster-whisper';
-};
 
 export const App: React.FC = () => {
     const [activeTab, setActiveTab] = useState<AppView>(getInitialAppView);
@@ -205,7 +69,6 @@ export const App: React.FC = () => {
         ? '취소한 분석을 정리하고 있습니다. 정리가 끝나면 새 회의록을 만들 수 있습니다.'
         : '다른 실행에서 진행 중인 분석이 끝난 뒤 새 회의록을 만들 수 있습니다.';
     const backendTaskSourcesRef = useRef(new Map<string, boolean>());
-    const showAsrBenchmark = import.meta.env.VITE_ENABLE_ASR_BENCHMARK === 'true';
     // Guards may ask in an app dialog, so leaving is decided asynchronously; callers navigate only after it resolves.
     const canLeaveCurrentMeeting = React.useCallback(async () => {
         if (activeTab === 'minutes') {
@@ -349,36 +212,6 @@ export const App: React.FC = () => {
         return () => window.removeEventListener('meetings:updated', handleMeetingsUpdated);
     }, [activeTab, canLeaveCurrentMeeting, selectedMeetingId]);
 
-    useEffect(() => {
-        if (!showAsrBenchmark) return;
-        let cancelled = false;
-        let completed = false;
-
-        const runSeed = async () => {
-            if (completed) return;
-            try {
-                const id = await Promise.all([
-                    seedAsrComparisonMeetings(),
-                    seedHermesComparisonMeetings(),
-                ]);
-                const selectedId = id[1] || id[0];
-                if (cancelled || !selectedId) return;
-                completed = true;
-                setSelectedMeetingId(selectedId);
-                setActiveTab('history');
-            } catch (error) {
-                console.warn('Failed to seed ASR comparison meetings', error);
-            }
-        };
-
-        void runSeed();
-        const retryTimer = window.setInterval(() => void runSeed(), 5000);
-        return () => {
-            cancelled = true;
-            window.clearInterval(retryTimer);
-        };
-    }, [showAsrBenchmark]);
-
     const handleTabChange = async (tab: AppView) => {
         if (tab === activeTab) return;
         if (!(await canLeaveCurrentMeeting())) return;
@@ -398,7 +231,6 @@ export const App: React.FC = () => {
             <Layout
                 activeTab={activeTab}
                 selectedMeetingId={selectedMeetingId}
-                onTabChange={handleTabChange}
                 onOpenSettings={() => openSettings('general')}
                 onOpenArchive={() => setSearchOpen(true)}
                 searchOpen={searchOpen}
@@ -425,7 +257,6 @@ export const App: React.FC = () => {
                 onDeleteMeeting={handleDeleteMeeting}
                 onSelectResumeDraft={handleSelectResumeDraft}
                 analysisStatus={analysisStatus}
-                showAsrBenchmark={showAsrBenchmark}
                 onSelectMeeting={async (id) => {
                     if (activeTab === 'history' && id === selectedMeetingId) return;
                     if (!(await canLeaveCurrentMeeting())) return;
@@ -479,11 +310,6 @@ export const App: React.FC = () => {
                         }}
                     />
                 </div>
-                {showAsrBenchmark && (
-                    <div className={activeTab === 'asr-benchmark' ? 'contents' : 'hidden'}>
-                        <AsrBenchmark />
-                    </div>
-                )}
             </Layout>
             {searchOpen && (
                 <MeetingArchive

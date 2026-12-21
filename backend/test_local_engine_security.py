@@ -112,6 +112,12 @@ def build_isolated_main_app() -> tuple[FastAPI, LocalEngineSessionStore]:
 
 
 class LocalEngineSecurityTest(unittest.TestCase):
+    def test_comparison_routes_are_absent_from_engine(self) -> None:
+        prefix = "/api/dev/asr-benchmarks"
+        self.assertFalse(any(route.path.startswith(prefix) for route in main.app.routes))
+        for path in (prefix, prefix + "/example.json"):
+            self.assertIsNone(required_capability_for_request("GET", path))
+
     def test_main_api_routes_have_explicit_auth_policy(self) -> None:
         public_routes = {PUBLIC_PROBE_ROUTE, *PUBLIC_PAIRING_ROUTES}
         for route in main.app.routes:

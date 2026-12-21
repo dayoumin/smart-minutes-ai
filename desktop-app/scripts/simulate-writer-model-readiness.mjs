@@ -209,11 +209,6 @@ const installRoutes = async (page) => {
     body: JSON.stringify({}),
   }));
 
-  await page.route('**/api/dev/asr-benchmarks**', route => route.fulfill({
-    status: 404,
-    contentType: 'application/json',
-    body: JSON.stringify({ detail: 'benchmark fixtures disabled for this simulation' }),
-  }));
   return state;
 };
 
@@ -241,7 +236,6 @@ const verifyWebSettingsRecovery = async (browser) => {
         ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({}) })
         : route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'settings unavailable' }) });
     });
-    await page.route('**/api/dev/asr-benchmarks**', route => route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
     await page.goto(APP_URL, { waitUntil: 'networkidle', timeout: PAGE_GOTO_TIMEOUT_MS });
 
     await page.getByRole('complementary').getByRole('button', { name: '설정' }).click();
@@ -293,7 +287,6 @@ const verifyGpuUnavailable = async (browser, { width = 1280, reducedMotion = fal
       }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ stt: { device: gpu.selected } }) });
     });
-    await page.route('**/api/dev/asr-benchmarks**', route => route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
     await page.goto(APP_URL, { waitUntil: 'networkidle', timeout: PAGE_GOTO_TIMEOUT_MS });
 
     await waitForRowState(page, 'gpu-unavailable');
@@ -363,7 +356,6 @@ const verifyDiarizationSettingShortcut = async (browser) => {
       }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ diarization: { generate_during_analysis: settings.duringAnalysis } }) });
     });
-    await page.route('**/api/dev/asr-benchmarks**', route => route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
     await page.goto(APP_URL, { waitUntil: 'networkidle', timeout: PAGE_GOTO_TIMEOUT_MS });
 
     await waitForRowState(page, 'diarization-model-missing');
@@ -1024,7 +1016,6 @@ const verifyDevelopmentReadinessError = async (browser, viewport = { width: 1280
       ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ready: true, models: [], errors: [] }) })
       : route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'models unavailable' }) })));
     await page.route('**/api/settings', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
-    await page.route('**/api/dev/asr-benchmarks**', route => route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
     await waitForRowState(page, 'readiness-checking');
     await page.clock.runFor(46_000);

@@ -35,7 +35,6 @@ $variables = @{
     # overrides Vite .env files while the frontend treats it as unavailable.
     VITE_LOCAL_ENGINE_INSTALLER_URL = $(if ($InstallerUrl.Trim()) { $InstallerUrl.Trim() } else { " " })
     VITE_LOCAL_ENGINE_UPDATE_URL = $(if ($UpdateUrl.Trim()) { $UpdateUrl.Trim() } else { " " })
-    VITE_ENABLE_ASR_BENCHMARK = "false"
 }
 $previous = @{}
 foreach ($key in $variables.Keys) {

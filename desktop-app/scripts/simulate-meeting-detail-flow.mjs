@@ -765,14 +765,6 @@ const installRoutes = async (page) => {
     body: JSON.stringify({ ok: true }),
   }));
 
-  await page.route('**/api/dev/asr-benchmarks**', route => {
-    return route.fulfill({
-      status: 404,
-      contentType: 'application/json',
-      body: JSON.stringify({ detail: 'benchmark fixtures disabled for this simulation' }),
-    });
-  });
-
   await page.route('**/api/settings', route => route.fulfill({
     status: 200,
     contentType: 'application/json',

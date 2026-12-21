@@ -171,11 +171,6 @@ const installBaseRoutes = async (page, { diarizationInstalled = false } = {}) =>
     }),
   }));
 
-  await page.route('**/api/dev/asr-benchmarks**', route => route.fulfill({
-    status: 404,
-    contentType: 'application/json',
-    body: JSON.stringify({ detail: 'benchmark fixtures disabled for this simulation' }),
-  }));
 };
 
 const multipartField = (body, name) => {

@@ -30,8 +30,8 @@ export async function serveTrial(request: Request, env: Env): Promise<Response> 
         for (let i = 0; i < digest.length; i++) {
             difference |= digest[i] ^ parseInt(grant.passwordHash.slice(2 * i, 2 * i + 2), 16);
         }
-        if (difference || !/^[A-Za-z0-9_-]{24}$/.test(password)) {
-            return new Response('비밀번호가 맞지 않습니다. 이 탭을 닫고 다시 입력해 주세요.', {
+        if (difference || !/^[A-Za-z0-9_-]{7,64}$/.test(password)) {
+            return new Response('비밀번호가 맞지 않습니다. 다시 입력해 주세요.', {
                 status: 403, headers: { ...privateHeaders, 'Content-Type': 'text/plain; charset=utf-8' },
             });
         }

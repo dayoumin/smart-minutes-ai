@@ -257,6 +257,18 @@ const trialResult = await handler.fetch(trialPost(pass), trialEnv);
 assert.equal(trialResult.status, 200);
 assert.equal(trialResult.headers.get('cache-control'), 'private, no-store');
 assert.equal(await trialResult.text(), 'test');
+const originalHash = trialGrant.passwordHash;
+for (const [value, status] of [['abc1234', 200], ['x'.repeat(64), 200], ['short6', 403], ['x'.repeat(65), 403], ['invalid!', 403]]) {
+    trialGrant.passwordHash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))).toString('hex');
+    reads.length = 0;
+    const response = await handler.fetch(trialPost(value), trialEnv);
+    assert.equal(response.status, status);
+    if (status === 403) {
+        assert.ok(reads.every(key => key.endsWith('grant.json')));
+        assert.doesNotMatch(await response.text(), /탭을 닫/);
+    }
+}
+trialGrant.passwordHash = originalHash;
 trialGrant.etag = 'e'.repeat(32);
 assert.equal((await handler.fetch(new Request(trialUrl, {method:'HEAD'}), trialEnv)).status, 404);
 assert.equal((await handler.fetch(trialPost(pass), trialEnv)).status, 404);

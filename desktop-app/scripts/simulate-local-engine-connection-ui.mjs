@@ -331,6 +331,10 @@ const verifySummaryReadinessAfterPairing = async browser => {
     analysisStatus: 'completed',
   };
   let rejectedModelRequests = 0;
+  let summaryRequests = 0;
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.endsWith('/generate-summary')) summaryRequests++;
+  });
   let authenticatedModelRequests = 0;
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -384,7 +388,12 @@ const verifySummaryReadinessAfterPairing = async browser => {
     await detail.getByRole('heading', { name: record.title, exact: true }).waitFor();
     await detail.getByRole('tab', { name: '기록 정리', exact: true }).click();
     const summaryButton = detail.getByRole('button', { name: '전체 요약 정리', exact: true });
-    assert.equal(await summaryButton.isDisabled(), true, 'a skipped summary cannot start while the model status is unauthenticated');
+    await summaryButton.click();
+    const settings = page.getByRole('dialog', { name: '설정', exact: true });
+    await settings.waitFor();
+    await settings.getByRole('button', { name: '설정 닫기' }).click();
+    await settings.waitFor({ state: 'hidden' });
+    assert.equal(summaryRequests, 0, 'the unauthenticated shortcut opens settings without generating a summary');
     await page.getByRole('button', { name: '새 회의록', exact: true }).click();
     const rail = statusRowOf(page);
     await rail.getByRole('button', { name: '문제해결', exact: true }).click();
@@ -399,6 +408,10 @@ const verifySummaryReadinessAfterPairing = async browser => {
     }, null, { timeout: 10000 });
     assert.ok(authenticatedModelRequests > 0, 'successful pairing must refresh model readiness with the new session');
     assert.equal(await summaryButton.isEnabled(), true, 'an automatically startable managed runtime must unlock the skipped summary');
+    await summaryButton.click();
+    const deadline = Date.now() + 5000;
+    while (!summaryRequests && Date.now() < deadline) await sleep(50);
+    assert.equal(summaryRequests, 1, 'after pairing the same shortcut must request generation once');
     assert.deepEqual(await page.evaluate(() => window.__readinessInteractions), { focus: 0, settings: 0 },
       'readiness recovery must not require focus or settings changes');
     assert.equal(await page.getByRole('dialog', { name: '설정', exact: true }).count(), 0);

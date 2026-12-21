@@ -42,9 +42,10 @@ try {
           );
           if (stalls) {
             const started = Date.now();
-            return new Response(new ReadableStream({
-              cancel() { state.cancellations.push({ path, elapsed: Date.now() - started }); },
-            }), { status: scenario === 'models-error' ? 500 : 200, headers: { 'Content-Type': 'application/json' } });
+            const stream = new ReadableStream({
+              cancel() { state.cancellations.push({ path, reading: stream.locked, elapsed: Date.now() - started }); },
+            });
+            return new Response(stream, { status: scenario === 'models-error' ? 500 : 200, headers: { 'Content-Type': 'application/json' } });
           }
           const payload = path === '/api/models/status'
             ? { ready: true, summary_ready: true, models: [], errors: [] }
@@ -86,8 +87,14 @@ try {
         assert.equal(await row.getAttribute('data-state'), expectedState);
         await row.getByRole('button', { name: '문제해결', exact: true }).waitFor();
         const cancellations = await page.evaluate(() => window.__finiteRequestTest.cancellations);
-        assert.ok(cancellations.length > 0);
-        assert.ok(cancellations.every(item => Math.abs(item.elapsed - 15_000) <= 100));
+        // History discards a 500 body immediately. The writer reads it with a 15s deadline.
+        const expired = cancellations.filter(item => item.reading);
+        assert.ok(cancellations.filter(item => !item.reading).every(item =>
+          scenario === 'models-error' && item.path === '/api/models/status' && item.elapsed <= 100),
+        JSON.stringify(cancellations));
+        assert.ok(expired.some(item => item.path === (scenario === 'health' ? '/api/health' : '/api/models/status')),
+          JSON.stringify(cancellations));
+        assert.ok(expired.every(item => Math.abs(item.elapsed - 15_000) <= 100), JSON.stringify(cancellations));
         await page.screenshot({ path: `${output}/${scenario}-failure.png`, animations: 'disabled' });
         await page.evaluate(() => {
           window.__finiteRequestTest.recover = true;

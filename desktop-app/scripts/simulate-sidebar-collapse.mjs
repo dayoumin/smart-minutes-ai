@@ -127,6 +127,7 @@ const records = [
 const run = async (browser, { width, deniedStorage = false }) => {
   const context = await browser.newContext({ viewport: { width, height: 768 } });
   const page = await context.newPage();
+  await page.addInitScript(() => localStorage.setItem('localProcessingIntroSeen', '1'));
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await installBaseRoutes(page);
@@ -135,9 +136,12 @@ const run = async (browser, { width, deniedStorage = false }) => {
   audio.writeUInt32LE(16, 16); audio.writeUInt16LE(1, 20); audio.writeUInt16LE(1, 22);
   audio.writeUInt32LE(8000, 24); audio.writeUInt32LE(16000, 28); audio.writeUInt16LE(2, 32); audio.writeUInt16LE(16, 34);
   audio.write('data', 36); audio.writeUInt32LE(audio.length - 44, 40);
+  const audioToken = 'sidebar-audio-test-session-long-enough';
+  const audioHeaders = [];
   await page.route('**/api/outputs/*/audio', route => {
     const common = { 'Access-Control-Allow-Origin': new URL(APP_URL).origin, 'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, Content-Length' };
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { ...common, 'Access-Control-Allow-Headers': 'Authorization, Range', 'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS' } });
+    if (route.request().method() === 'GET') audioHeaders.push(route.request().headers().authorization);
     const range = route.request().headers().range;
     const match = range && /^bytes=(\d+)-(\d*)$/.exec(range);
     const start = match ? Number(match[1]) : 0;
@@ -158,6 +162,14 @@ const run = async (browser, { width, deniedStorage = false }) => {
     assert.equal(await page.title(), BRAND_NAME);
     await page.getByRole('button', { name: `${BRAND_NAME} 첫 화면`, exact: true }).first().waitFor();
     await putMeetings(page, records);
+    await page.evaluate(async token => {
+      const { localEngineSessionCredentials } = await import('/src/localEngineClient.ts');
+      localEngineSessionCredentials.replace({
+        session_token: token,
+        expires_at: Date.now() / 1000 + 300,
+        capabilities: ['analysis', 'export'],
+      });
+    }, audioToken);
     const narrow = width < 1200;
     await mode(page, narrow ? 'rail' : 'expanded');
     assert.equal(Math.round((await sidebar(page).boundingBox()).width), narrow ? width : 208);
@@ -180,6 +192,8 @@ const run = async (browser, { width, deniedStorage = false }) => {
     await select(page, records[0].title);
     await page.locator('.meeting-audio-player').waitFor();
     await page.waitForFunction(() => document.querySelector('audio')?.readyState >= 1);
+    assert.ok(audioHeaders.length > 0 && audioHeaders.every(header => header === `Bearer ${audioToken}`),
+      'sidebar playback uses authenticated audio requests');
     await page.evaluate(() => {
       window.__sidebarMain = document.querySelector('main');
       window.__sidebarAudio = document.querySelector('audio');

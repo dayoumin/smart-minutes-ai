@@ -76,6 +76,7 @@ const stopServer = async child => {
 
 const installBaseRoutes = async page => {
   page.setDefaultNavigationTimeout(60000);
+  await page.addInitScript(() => localStorage.setItem('localProcessingIntroSeen', '1'));
   await page.route('**/api/**', route => route.fulfill({ status: 404, json: {} }));
   await page.route('**/api/health', route => route.fulfill({
     status: 200,
@@ -295,9 +296,16 @@ const runArchiveFlow = async browser => {
       await restoredArchive.getByRole('listitem')
         .filter({ hasText: '하반기 예산을 3천만 원으로 확정' }).getByRole('button').click();
       await restoredPage.locator('.meeting-detail-shell').getByRole('heading', { name: '하반기 운영 회의' }).waitFor();
-      await restoredPage.getByText('중지됨', { exact: true }).waitFor();
       const retryDiarization = restoredPage.getByRole('button', { name: '참석자 구분 실행' });
       await retryDiarization.waitFor();
+      await restoredPage.getByText('참석자 구분 모델을 확인하지 못했습니다.', { exact: true }).waitFor();
+      assert.equal(await retryDiarization.isDisabled(), true);
+      await restoredPage.route('**/api/models/status', route => route.fulfill({
+        json: { ready: true, models: [{ key: 'diarization', installed: true, required: false }] },
+      }));
+      await restoredPage.getByRole('button', { name: '다시 확인', exact: true }).click();
+      await restoredPage.getByText('중지됨', { exact: true }).waitFor();
+      await restoredPage.locator('button[aria-label="참석자 구분 실행"]:enabled').waitFor();
       assert.equal(await retryDiarization.isEnabled(), true);
       await restoredPage.getByText('회의록 HWPX을 다운로드 폴더에 자동 저장했습니다. 분석이 끝났을 때 음성 파일을 이 앱에 보관했습니다.', { exact: true }).waitFor();
       await restoredPage.getByText('이전 음성 인식 진행분 2개 구간을 재사용했습니다.', { exact: true }).waitFor();

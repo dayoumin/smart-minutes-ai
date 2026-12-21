@@ -14,6 +14,8 @@
 
 ## 2026-12-21
 
+- 모델이 없는 환경에서도 실행 오류를 확인하도록 `test_diarization_runtime_error_is_persisted_with_detail`의 모의 대상을 `resolve_diarization_model_path`로 바꾸고 호출 횟수를 검사했다.
+
 - 앱의 개발용 ASR 비교 화면과 메뉴, 샘플 회의 자동 등록·재시도, 웹·데스크톱 플래그와 엔진의 결과 목록·상세 API 및 권한 매핑을 제거했다. 일반 음성 인식, 독립 평가 도구와 기존 저장 자료는 유지한다. 재도입은 [로드맵](roadmap.md)에서 보류한다. `test-api-auth-boundary.mjs`와 `test_comparison_routes_are_absent_from_engine`에서 앱 참조와 엔진 경로가 없는지 검사한다. 기존 배포 파일은 교체하지 않았다.
 
 - [디자인 시스템](docs/design.md) 검토 후 폴더 생성 지연 중 초안 교체와 참석자 이름의 조합 중 저장을 막았다. `Sidebar.handleCreateFolder`에서 중복 제출을 막고 `addMeetingFolder`는 실패 시 이미 취소된 트랜잭션을 다시 취소하지 않는다. `MeetingHistory.handleSaveSpeakerLabels`의 중복 저장을 막고, 독립 리뷰에서 발견한 응답 지연에 대비해 `requestMeetingOutputMutation`의 동기화만 15초로 제한했다. `simulate-meeting-detail-flow.mjs`에서 실패·재시도, 입력·저장값, 본문 시간 초과와 재편집, 저장 알림의 수동·자동 닫기와 초점을 확인했다.

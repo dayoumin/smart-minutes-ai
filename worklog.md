@@ -8,6 +8,22 @@
 
 ### 웹 배포 준비
 
+- 최종 절충안은 배포 검사 34건과 YAML·PowerShell 구문 검사를 통과했다. 독립 검토 결과를 반영한 웹 전용 변경만 커밋하고 회고와 구조 검토 원본은 제외한다.
+
+- 웹 전용 명령은 GitHub 산출물을 메모리에서만 검증해 Wrangler OAuth로 등록한다. 별도 검토 후 복합 후보 거부와 삭제된 파일 재사용 방지를 추가했다. [최초 실행과 운영 확인](todo.md#github-빌드와-wrangler-웹-배포-확인)은 새 워크플로 반영 후 진행한다.
+
+- 사용자 결정으로 GitHub는 웹과 Worker 빌드까지, 운영 전환은 기존 Wrangler OAuth를 사용하는 PC 명령으로 분리한다. 앞서 만든 두 GitHub 환경은 사용하지 않으며 삭제하지 않는다. 이전 GitHub 운영 전환 초안과 관련 설정 대기는 폐기한다.
+
+- 로컬 배포 검사 33건(일반 환경 및 GITHUB_ACTIONS 모의 설정), 팝업 격리 시뮬레이션, 두 YAML과 PowerShell 구문, diff 검사가 통과했다. 실제 GitHub 실행과 운영 확인은 보호 환경 설정 및 새 워크플로의 main 반영 후 진행한다.
+
+- GitHub의 두 환경에서 main 브랜치 제한, dayoumin 승인, 관리자 우회 금지를 재조회했다. 두 환경 모두 배포 자격 증명은 미등록이다. 직접 전환 초안에서 main 재확인과 태그 기록, 모의 403 화면 검사를 검토했다.
+
+- 웹 운영 전환도 GitHub Actions에서 수행하도록 변경한다. 기존 handoff 성공 실행과 같은 main 커밋에서 Worker를 묶고 검증 후 승인한다. 배포 권한은 GitHub 보호 환경에서만 허용하며 이 PC에는 배포 파일을 만들지 않는다. 환경 설정·실제 실행은 확인 대기다.
+
+- `36e5544f`의 [엔진 0.1.23-beta-20261222](https://github.com/dayoumin/smart-minutes-ai/actions/runs/50972325275) 및 [데스크톱 신규 설치·업데이트](https://github.com/dayoumin/smart-minutes-ai/actions/runs/50972473633) Actions 빌드·R2 전송 검증 성공. 각 시도 1의 `inspect`로 파일명·크기·SHA-256 메타데이터를 확인했다. 모델은 GitHub 빌드에서만 받았고 운영 다운로드는 유지했다.
+
+- 승인된 11개 커밋을 `36e5544f`까지 푸시했다. [Actions 웹 빌드](https://github.com/dayoumin/smart-minutes-ai/actions/runs/50971814713) 전송·검증 통과 후 `inspect 50971814713 1`로 같은 커밋의 web.zip만 확인했다(3,019,175바이트, SHA-256 `e5ab5ed8e22e588964f28e2173df881649c376edf4dcef74c4533e855a672036`). 현재 Worker 등록에는 PC에서 묶은 코드 전송이 필요해 등록과 운영 전환은 보류했다. [후보 확인 대기](docs/release-checklist.md).
+
 - 원격 기준 `f71eba0a`와 대조했다. PC 버전 받기 팝업 회귀 검사와 타입·lint가 통과했다. 기존 미푸시 범위에 엔진 경로·기록 저장·인증 경계와 지침 변경이 있어 [승인 전 훅 검사](docs/release-checklist.md#approval-before-push)를 적용한다. 별도 정기 검토 원본과 회고는 제외한다.
 
 ### PC 버전 받기 문구

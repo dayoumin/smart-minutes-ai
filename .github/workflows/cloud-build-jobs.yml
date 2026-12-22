@@ -58,6 +58,22 @@ jobs:
             "- Static assets: $($files.Count) files, $size bytes"
             "- SHA-256 of the sorted asset hash list: $inventoryHash"
           ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8NoBOM
+      - name: Build production Worker for the web handoff
+        if: inputs.handoff && inputs.target == 'web'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          corepack pnpm --dir deploy/cloudflare install --frozen-lockfile
+          corepack pnpm --dir deploy/cloudflare test
+          node --experimental-strip-types deploy/cloudflare/handoff/build-worker.mjs
+      - name: Retain verified web Worker
+        if: inputs.handoff && inputs.target == 'web'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: barorok-worker-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/barorok-worker.js
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
       - name: Transfer and verify web assets in Cloudflare R2 staging
         if: ${{ inputs.handoff }}
         run: |

@@ -114,10 +114,21 @@ async function checkBrowser() {
             Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'Windows' }, configurable: true });
         });
         await context.route(/^https?:\/\/(127\.0\.0\.1|localhost)(?=[:/])/, route => route.abort());
-        await context.route(`${origin}/**`, route => {
+        let reviewAvailable = false;
+        await context.route(`${origin}/**`, async route => {
             const path = new URL(route.request().url()).pathname;
             if (path.startsWith('/downloads/') && /\.(zip|exe)$/i.test(path)) return route.abort();
+            if (path === '/downloads/desktop-install-beta.json' && expectedWebIndex) {
+                const response = await route.fetch({ headers: { ...route.request().headers(), ...override }, maxRedirects: 0 });
+                reviewAvailable = response.headers()['x-review-trial'] === 'available';
+                return route.fulfill({ response });
+            }
             return route.continue({ headers: { ...route.request().headers(), ...override } });
+        });
+        let rejected = 0;
+        await context.route(origin + '/downloads/review-test', route => {
+            if (route.request().method() === 'POST') rejected++;
+            return route.fulfill({ status: 403, body: 'mock' });
         });
         const page = await context.newPage();
         const response = await page.goto(origin + '/', { waitUntil: 'domcontentloaded', timeout: 25000 });
@@ -138,6 +149,15 @@ async function checkBrowser() {
             const link = dialog.getByRole('link', { name: '회의록 데스크톱 앱 ZIP 다운로드', exact: true });
             await link.waitFor();
             assert.equal(await link.getAttribute('href'), origin + install.downloadPath);
+            if (reviewAvailable) {
+                assert.equal(await dialog.getByText('시험용', { exact: true }).count(), 0);
+                await dialog.getByRole('button', { name: 'LMO 심사 지원 시스템 다운로드', exact: true }).click();
+                await dialog.getByLabel('다운로드 비밀번호', { exact: true }).fill('fixture');
+                await dialog.locator('form button[type="submit"]').click();
+                await dialog.getByText('비밀번호가 맞지 않습니다.', { exact: true }).waitFor();
+                assert.equal(rejected, 1);
+                assert.equal(context.pages().length, 1);
+            }
         } else {
             await dialog.getByText('아직 다운로드가 공개되지 않았습니다', { exact: true }).waitFor();
         }

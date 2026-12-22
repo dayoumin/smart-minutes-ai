@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { githubWorker, requireCurrentMain } from './github-worker.mjs';
 import { desktopInstallKind, desktopUpdateKind, isDesktopArchive } from './contract.mjs';
 import { DESKTOP_RELEASE_ORIGIN, parseDesktopInstallRelease, parseDesktopRelease } from '../../../desktop-app/src/desktopRelease.ts';
 import { requireUnchangedDesktopPublication } from './check-published-desktop.mjs';
@@ -69,7 +70,13 @@ function runGitWorkflow(sha) {
     return run('git', ['show', `${sha}:.github/workflows/cloud-build-jobs.yml`]);
 }
 
-async function candidates(cf, id, attempt) {
+export function requireStandaloneWeb(title, receipt) {
+    if (title?.trim() !== 'Handoff web' || !receipt.web || receipt.engine || receipt.desktop || receipt.desktopUpdate) {
+        throw new Error('Select a web-only handoff');
+    }
+}
+
+async function candidates(cf, id, attempt, webOnly = false) {
     const run = await data(await fetch(`${github}/${id}/attempts/${attempt}`, {
         signal: AbortSignal.timeout(30_000), headers: { 'user-agent': 'barorok-release-handoff' },
     }), 'GitHub run');
@@ -106,6 +113,7 @@ async function candidates(cf, id, attempt) {
     }
     if (!receipt.web && !receipt.engine && !receipt.desktop) throw new Error('No staged release files found');
     requireDesktopArchives(run, receipt);
+    if (webOnly) requireStandaloneWeb(run.display_title, receipt);
     return receipt;
 }
 
@@ -249,7 +257,7 @@ export async function captureDesktopRollback(workerVersion, desktopUpdate, reque
     return { workerVersion, install, update };
 }
 
-async function workerBundle(source, target, installerChanges, desktopVerified, trialDesktop) {
+export async function workerBundle(source, target, installerChanges, desktopVerified, trialDesktop) {
     const files = ['deploy/cloudflare/src', 'deploy/cloudflare/wrangler.jsonc', 'desktop-app/src/desktopRelease.ts'];
     if (!installerChanges) files.push('deploy/cloudflare/release.json');
     if (!desktopVerified) files.push('deploy/cloudflare/desktop-install-release.json', 'deploy/cloudflare/desktop-release.json');
@@ -276,7 +284,12 @@ async function workerBundle(source, target, installerChanges, desktopVerified, t
     return { main, contents, base, assets };
 }
 
-async function prepare(cf, receipt, mode, id, engineVersion) {
+function checkWebSource(source) {
+    if (run('git', ['rev-parse', 'HEAD']).trim() !== source) throw new Error('Check out the reviewed web commit');
+    run('git', ['diff', '--quiet', source, '--', 'deploy/cloudflare', 'desktop-app/src/desktopRelease.ts']);
+}
+
+async function prepare(cf, receipt, mode, id, engineVersion, attempt) {
     const isTrial = mode === 'trial';
     const relay = isTrial ? 'barorok-release-promotion-trial' : 'barorok-release-promotion';
     const target = isTrial ? relay : production;
@@ -315,7 +328,15 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
         install: desktopDescriptor(receipt.desktop),
         update: receipt.desktopUpdate ? desktopDescriptor(receipt.desktopUpdate, desktopUpdateKind) : { release: null },
     } : undefined;
-    const bundle = await workerBundle(receipt.source, target, !isTrial && Boolean(receipt.engine), !isTrial, trialDesktop);
+    let bundle;
+    const webOnly = !isTrial && !receipt.engine && !receipt.desktop && !receipt.desktopUpdate;
+    if (webOnly) {
+        checkWebSource(receipt.source);
+        const base = JSON.parse(await readFile(join(deploymentDir, 'wrangler.jsonc'), 'utf8'));
+        bundle = { ...githubWorker(receipt.source, id, attempt), base, assets: base.assets };
+    } else {
+        bundle = await workerBundle(receipt.source, target, !isTrial && Boolean(receipt.engine), !isTrial, trialDesktop);
+    }
     const route = `/workers/scripts/${target}`;
     const subdomain = (await data(await cf(`${route}/subdomain`), 'Worker preview policy')).result;
     if (subdomain.previews_enabled !== false) throw new Error('Disable Worker version preview URLs before preparing a version');
@@ -386,6 +407,7 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
         if (trialDesktop) metadata.bindings.push({ type: 'plain_text', name: 'TRIAL_DESKTOP', text: JSON.stringify(trialDesktop) });
         form.set('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }), 'metadata.json');
         form.set(main, new Blob([contents], { type: 'application/javascript+module' }), main);
+        if (webOnly) requireCurrentMain(receipt.source);
         if (!isTrial) await requireProductionBaseline(cf, previousWorkerVersion);
         const version = (await data(await cf(`${route}/versions`, { method: 'POST', body: form }), 'Worker version upload')).result;
         if (!isTrial && !isDeepStrictEqual(await relayCall('web-version', { version: version.id }), approvedWebReceipt(receipt.web))) {
@@ -393,6 +415,7 @@ async function prepare(cf, receipt, mode, id, engineVersion) {
         }
         if (!isTrial) await requireProductionBaseline(cf, previousWorkerVersion);
         return { source: receipt.source, ...(receipt.engineSource ? { engineSource: receipt.engineSource } : {}),
+            ...(webOnly ? { workerSha256: bundle.workerSha256, workerArtifact: bundle.workerArtifact } : {}),
             worker: target, version: version.id, webIndexHash, assetCount: Object.keys(manifest).length, installer, desktop, desktopUpdate, desktopRollback,
             ...(!isTrial ? { webArchive: approvedWebReceipt(receipt.web) } : {}),
             ...(previousWorkerVersion ? { previousWorkerVersion } : {}) };
@@ -410,6 +433,10 @@ async function main() {
     if (process.argv[2] === 'activate-production') {
         if (process.argv.length !== 4) throw new Error('Usage: node promote.mjs activate-production <candidate-receipt.json>');
         const candidate = JSON.parse((await readFile(resolve(process.argv[3]), 'utf8')).replace(/^\uFEFF/, ''));
+        if (candidate.workerArtifact) {
+            checkWebSource(candidate.source);
+            requireCurrentMain(candidate.source);
+        }
         console.log(JSON.stringify(await activateProductionCandidate(cloudflare(), candidate), null, 2));
         return;
     }
@@ -418,14 +445,15 @@ async function main() {
     const pairDesktop = releaseOption === '--desktop-run';
     const pairEngine = releaseOption === '--engine-run';
     const paired = pairDesktop || pairEngine;
-    if (!['inspect', 'trial', 'production-candidate'].includes(mode) || !counter.test(id ?? '') || !counter.test(attempt) ||
+    if (!['inspect', 'trial', 'production-candidate', 'web-candidate'].includes(mode) || !counter.test(id ?? '') || !counter.test(attempt) ||
+        (mode === 'web-candidate' && process.argv.length > 5) ||
         extra.length || (paired && (!counter.test(pairedRun ?? '') || !counter.test(pairedAttempt))) ||
         (!paired && pairedRun !== undefined) || (!pairEngine && pairedEngineVersion !== undefined) ||
         (pairEngine && (mode === 'trial' || (!pairedEngineVersion && mode !== 'inspect')))) {
-        throw new Error('Usage: node promote.mjs <inspect|trial|production-candidate> <run-id> [attempt] [engine-version|--desktop-run <run-id> [attempt]|--engine-run <run-id> <attempt> <engine-version>]');
+        throw new Error('Usage: node promote.mjs web-candidate <run-id> [attempt] or <inspect|trial|production-candidate> <run-id> [attempt] [engine-version|--desktop-run <run-id> [attempt]|--engine-run <run-id> <attempt> <engine-version>]');
     }
     const cf = cloudflare();
-    const webReceipt = pairEngine ? await engineWebBaseline(cf, id, attempt) : await candidates(cf, id, attempt);
+    const webReceipt = pairEngine ? await engineWebBaseline(cf, id, attempt) : await candidates(cf, id, attempt, mode === 'web-candidate');
     let receipt = webReceipt;
     if (paired) {
         const other = await candidates(cf, pairedRun, pairedAttempt);
@@ -434,7 +462,7 @@ async function main() {
     const result = mode === 'inspect'
         ? { ...receipt, ...(receipt.desktop ? { desktopPublication: desktopDescriptor(receipt.desktop) } : {}),
             ...(receipt.desktopUpdate ? { desktopUpdatePublication: desktopDescriptor(receipt.desktopUpdate, desktopUpdateKind) } : {}) }
-        : await prepare(cf, receipt, mode, id, pairEngine ? pairedEngineVersion : pairDesktop ? '' : releaseOption);
+        : await prepare(cf, receipt, mode, id, pairEngine ? pairedEngineVersion : pairDesktop ? '' : releaseOption, attempt);
     console.log(JSON.stringify(result, null, 2));
 }
 

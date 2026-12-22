@@ -1,20 +1,27 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { startCandidate } from './start.mjs';
+import { githubWorker } from './github-worker.mjs';
+import { requireStandaloneWeb } from './promote.mjs';
+import { createHash } from 'node:crypto';
+import { zipSync } from 'fflate';
 
 const source = 'a'.repeat(40);
 const webTransfer = 'Transfer and verify web assets in Cloudflare R2 staging';
 const desktopTransfer = 'Transfer and verify the desktop ZIP in Cloudflare R2 staging';
 const updateTransfer = 'Transfer and verify the desktop update ZIP in Cloudflare R2 staging';
 
-function fixture({ remote = source, dirty = '', steps = [], status = 'completed', conclusion = 'success',
+function fixture({ remote = source, dirty = '', target = 'desktop', deleted = false, steps = [], status = 'completed', conclusion = 'success',
     completedAt = new Date().toISOString() } = {}) {
     const calls = [];
-    const run = { headSha: source, databaseId: 12, attempt: 2, displayTitle: 'Handoff desktop', status, conclusion };
+    const run = { headSha: source, databaseId: 12, attempt: 2, displayTitle: 'Handoff ' + target, status, conclusion };
     const command = (name, args) => {
         calls.push([name, ...args]);
         if (name === 'git') return args[0] === 'status' ? dirty : source;
         if (args[0] === 'api' && args[1].endsWith('/heads/main')) return remote;
+        if (args[0] === 'api' && args[1].endsWith('/artifacts?name=barorok-worker-2')) {
+            return JSON.stringify({ artifacts: deleted ? [] : [{ name: 'barorok-worker-2', expired: false }] });
+        }
         if (args[0] === 'api' && args[1].endsWith('/attempts/2/jobs')) {
             return JSON.stringify({ jobs: [{
                 conclusion: 'success',
@@ -27,6 +34,46 @@ function fixture({ remote = source, dirty = '', steps = [], status = 'completed'
     };
     return { command, calls };
 }
+
+test('web-only registration rejects partial combined and mixed handoffs', () => {
+    requireStandaloneWeb('Handoff web ', { web: {} });
+    assert.throws(() => requireStandaloneWeb('Handoff both 1.2.3', { web: {} }));
+    for (const kind of ['engine', 'desktop', 'desktopUpdate']) {
+        assert.throws(() => requireStandaloneWeb('Handoff web', { web: {}, [kind]: {} }));
+    }
+});
+
+test('web reuse requires the Worker from the same attempt', () => {
+    const missing = fixture({ target: 'web', deleted: true, steps: [webTransfer, 'Retain verified web Worker'] });
+    assert.equal(startCandidate(['web', source], missing.command).action, 'dispatched');
+    for (const [steps, action] of [[[webTransfer], 'dispatched'], [[webTransfer, 'Retain verified web Worker'], 'reuse']]) {
+        const { command } = fixture({ target: 'web', steps });
+        assert.equal(startCandidate(['web', source], command).action, action);
+    }
+});
+
+test('only the named GitHub module from the reviewed run is forwarded in memory', () => {
+    const body = Buffer.from('export default {}');
+    const files = { 'barorok-worker.js': body };
+    const archive = zipSync(files);
+    const load = (changes = {}, bytes = archive, main = source) => githubWorker(source, '12', '2', path => {
+        if (path === '/git/ref/heads/main') return JSON.stringify({ object: { sha: main } });
+        if (path === '/actions/artifacts/9/zip') return bytes;
+        assert.equal(path, '/actions/runs/12/artifacts?name=barorok-worker-2');
+        return JSON.stringify({ total_count: 1, artifacts: [{
+            id: 9, name: 'barorok-worker-2', expired: false, size_in_bytes: bytes.length,
+            digest: 'sha256:' + createHash('sha256').update(bytes).digest('hex'),
+            workflow_run: { id: 12, head_sha: source, head_branch: 'main' }, ...changes,
+        }] });
+    });
+    assert.deepEqual(Buffer.from(load().contents), body);
+    for (const changes of [{ expired: true }, { name: 'barorok-worker-1' }, { workflow_run: {} },
+        { digest: 'wrong' }, { size_in_bytes: 1 }]) assert.throws(() => load(changes));
+    assert.throws(() => load({}, archive, 'b'.repeat(40)), /main/);
+    for (const bad of [{ ...files, 'extra.js': body }, { 'barorok-worker.js': new Uint8Array(524289) }, {}]) {
+        assert.throws(() => load({}, zipSync(bad)));
+    }
+});
 
 test('refuses dirty source and moved main before dispatching', () => {
     for (const options of [{ remote: 'b'.repeat(40) }, { dirty: ' M local.ts' }]) {

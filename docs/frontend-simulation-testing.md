@@ -1,5 +1,12 @@
 # Frontend Simulation Testing
 
+## 새 분석과 모델 조작 — 2026-12-22
+
+- `missing-models`에서 새 회의록의 정지 아이콘과 중지 지점, 다시 받기 초점을 검사한다. 현재 음성 인식 엔진은 `can_resume=false`를 반환하므로 진행률 표시와 이어받기 지원 여부를 분리한다. 설정의 `downloads`와 `controls`에서 다시 받기와 이어받기, 한 줄 모델명과 그 아래 진행 막대를 확인한다.
+
+- 격리된 Vite와 모의 API에서 `SETTINGS_MODEL_SCENARIO=downloads`로 `desktop-app/scripts/simulate-settings-model-management.mjs`를 실행한다. 받기·중지의 클릭 직후 Enter, 설정 재진입 전후 25% 이어받기, 중지 응답보다 빠른 이어받기, 요약 모델 완료 후 같은 행의 초점, 요약 프로그램 오류 안내를 확인한다.
+- `desktop-app/scripts/simulate-resume-draft-flow.mjs`의 `writer-layout`은 760px 안에서 빈 파일 영역이 전체 폭을 쓰고 파일을 놓은 뒤 분석 시작이 오른쪽에 있는지 확인한다. `selected-resume-fresh-start`, `unsupported-nano-resume`, `missing-nano-resume`에서는 새 분석을 Enter로 실행한 후 회의 제목으로 초점이 돌아가는지 확인한다.
+
 <a name="summary-versions"></a>
 
 ## AI 작성본과 사용자 작성본 — 2026-12-19
@@ -44,8 +51,8 @@ Windows에서 현재 소스를 Vite로 임시 빌드하고 Playwright Chromium�
 
 ### 디자인 시스템 변경 시 함께 볼 경로
 
-- `corepack pnpm --dir desktop-app run storybook:verify`로 실제 설정의 음성 모델 삭제·취소와 공통 저장 알림의 Tab·Escape·Enter를 확인한다. 자동 닫기와 다른 화면으로 이동하는 경우는 앱 시뮬레이션에서 확인한다.
-- 전용 Vite 주소를 `APP_URL`로 지정하고 `desktop-app`에서 `node scripts/simulate-meeting-detail-flow.mjs`를 실행한다. 폴더 쓰기 실패·지연·재제출, 한글 조합 Enter, 이름 저장 후 동기화 본문 지연과 재편집, 저장 알림의 초점 복귀를 확인한다. `key-terms-sync`와 `model-setup` 인자는 각각 별도로 실행한다.
+- `corepack pnpm --dir desktop-app run storybook:verify`로 실제 설정의 음성 모델 삭제·취소, 받기·중지·이어받기 아이콘과 준비 완료 체크, 공통 저장 알림의 Tab·Escape·Enter를 확인한다. 모델 조작은 32px 영역에 16px 아이콘과 접근성 이름을 유지하며 받기 테두리가 없는지도 검사한다. 자동 닫기와 다른 화면으로 이동하는 경우는 앱 시뮬레이션에서 확인한다.
+- 전용 Vite 주소를 `APP_URL`로 지정하고 `desktop-app`에서 `node scripts/simulate-meeting-detail-flow.mjs`를 실행한다. 폴더 쓰기 실패·지연·재제출, 한글 조합 Enter, 이름 저장 후 동기화 본문 지연과 재편집, 저장 알림의 초점 복귀를 확인한다. 기본 실행에는 두 회의록의 이름 저장을 겹쳐 실행하고 모의 데스크톱에서 7초가 지난 뒤 Tab으로 `폴더 열기`에 도달해 Enter·Escape를 검증하는 경우도 포함된다. `review-regressions` 인자로 이 경우만 실행할 수 있다. `key-terms-sync`와 `model-setup` 인자는 각각 별도로 실행한다.
 - `simulate-new-record-home-flow.mjs`는 높은 창 배치와 긴 파일명 제거·도움말·대비를, `simulate-folder-recovery.mjs`는 1100px에서 메뉴를 열고 새로고침 전후 복구를 확인한다. `simulate-finite-request-recovery.mjs`는 본문을 읽지 않고 버린 500 응답과 읽기 시작한 뒤 제한 시간에 취소한 응답을 구분한다.
 - `simulate-local-engine-connection-ui.mjs`는 웹 연결 모드(`/?view=minutes&localEngineConnection=1`)에서 연결 전 설정 열기와 연결 후 요약 요청 1회를 구분한다. 음성 재생과 사이드바 검사는 재방문·모의 세션·인증 헤더를, 보관함 복원 검사는 모델 상태 미확인부터 재확인 후 실행까지 확인한다.
 
@@ -57,7 +64,9 @@ Windows에서 현재 소스를 Vite로 임시 빌드하고 Playwright Chromium�
 | --- | --- |
 | Windows에서 PC 버전 ZIP 받기 | `simulate-new-record-home-flow.mjs` |
 | 연결 프로그램 파일 받기와 작성 화면 연결 확인 | `simulate-local-engine-update.mjs` |
-| 음성 인식 모델 선택과 모델 받기 | `simulate-analysis-stop-flow.mjs nano-diarization` |
+| 새 회의록 760px 정렬·방패 안내·파일 변경 | `NEW_RECORD_HOME_SCENARIO=first-screen`으로 `simulate-new-record-home-flow.mjs` 실행 |
+| 미설치 안내·받기 아이콘·중지·재시도 | `LOCAL_ENGINE_UI_SCENARIO=missing-models`로 `simulate-local-engine-connection-ui.mjs` 실행 |
+| 음성 인식 모델 선택과 받기 대상 확인(Nano·Transcribe 2) | `simulate-analysis-stop-flow.mjs nano-diarization` |
 | 이어서 분석 시 기존 모델 유지·미지원·누락 | `simulate-resume-draft-flow.mjs selected-resume-fresh-start unsupported-nano-resume missing-nano-resume` |
 | 용어집 편집 → 삭제 → 돌아가기 또는 삭제 | `simulate-meeting-detail-flow.mjs` |
 
@@ -65,7 +74,7 @@ Windows에서 현재 소스를 Vite로 임시 빌드하고 Playwright Chromium�
 
 짧은 팝업은 `dialogLayout.mjs`의 `assertNoDialogScroll`로 내부 스크롤을 검사한다. 단계별 창 크기와 버튼 위치, Esc·닫기 후 초점 복귀도 비교한다. 길어지는 목록은 마지막 항목과 하단 버튼까지 접근할 수 있는지 확인한다.
 
-LMO Review 시험용 다운로드는 저장소 루트에서 `corepack pnpm --dir desktop-app exec node scripts/simulate-review-trial.mjs`로 모의 검사한다. 가짜 비밀번호와 응답으로 403·404·HTML 응답·연결 실패 후에도 새 창 없이 같은 팝업에서 다시 시도할 수 있는지 확인한다. 성공·취소도 실제 설치 파일을 받지 않고 검사한다. 운영 다운로드 검증 결과와 구분해 기록한다.
+LMO Review 다운로드는 저장소 루트에서 `corepack pnpm --dir desktop-app exec node scripts/simulate-review-trial.mjs`로 모의 검사한다. 다운로드를 눌러 비밀번호 입력란을 펼쳤을 때와 403·404·HTML 응답·연결 실패 후에 팝업 크기와 위치가 유지되는지 확인한다. 오류가 나면 새 창 없이 다시 입력할 수 있어야 한다. 성공·취소도 실제 설치 파일을 받지 않고 검사한다. 운영 다운로드 검증 결과와 구분해 기록한다.
 
 ## 회의록별 모델 상태와 재조회 — 2026-12-14
 

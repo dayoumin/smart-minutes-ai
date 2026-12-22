@@ -15,17 +15,15 @@
 - 모델 후보 설정: `configs/asr-models.json`
 - 기준 샘플: `docs/audio-regression-manifest.csv`
 - 결과 폴더: `backend/temp/asr_benchmark`
-- 개발용 결과 화면: 웹 UI의 `ASR 테스트 결과`
 
 후보 모델은 `configs/asr-models.json`의 `engines` 배열에 추가한다.
 `enabled=false`로 두면 `--engines all`에서 제외된다.
 
-## 웹 UI 표시 기준
+## 결과 확인
 
-- 개발 중에는 Vite `DEV` 모드에서 `ASR 테스트 결과` 메뉴를 보여준다.
-- 데스크톱 빌드에서는 `desktop-app/.env.desktop`의 `VITE_ENABLE_ASR_BENCHMARK=false`로 메뉴를 숨긴다.
-- 릴리스 빌드에 포함해야 하는 특별한 경우에만 `VITE_ENABLE_ASR_BENCHMARK=true`로 바꾼다.
-- 화면은 `backend/temp/asr_benchmark`, `backend/temp/api_quality_test`, `backend/temp/audio_performance_eval`의 JSON 결과를 읽어 보여준다.
+- 아래 독립 벤치마크 실행 명령으로 결과 JSON을 생성하고 출력 파일에서 전사, 처리 시간, 구간 정보를 확인한다. `--output`으로 실행별 저장 위치를 지정한다.
+- 기존 `backend/temp/asr_benchmark`, `backend/temp/api_quality_test`, `backend/temp/audio_performance_eval` 결과는 각 평가 도구의 기록으로 확인할 수 있다.
+- 앱의 비교 메뉴와 결과 조회 API는 2026-12-21 제거했다. 다시 도입할 필요가 생기면 [로드맵](../roadmap.md)을 따른다.
 
 ## 지원할 엔진 유형
 

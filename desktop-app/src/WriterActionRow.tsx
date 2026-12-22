@@ -9,7 +9,7 @@ import {
     RefreshCw,
     Settings,
     Upload,
-    X,
+    Square,
     XCircle,
 } from 'lucide-react';
 import { Button, ProgressBar, TooltipIconButton } from './components/common';
@@ -27,6 +27,7 @@ interface WriterActionRowProps {
     recheckingReadiness?: boolean;
     /** The saved analyses are being checked again (상태 확인 spins the same way). */
     refreshingAnalysisStatus?: boolean;
+    speechModelLabel?: string;
     speechDownload?: Pick<SpeechModelDownload, 'status' | 'pending' | 'error'>;
     /** Start/resume appears last only after file selection and blocking issues are resolved. */
     children: React.ReactNode;
@@ -74,6 +75,7 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
     recheckingReadiness = false,
     refreshingAnalysisStatus = false,
     speechDownload,
+    speechModelLabel,
     children,
 }) => {
     const { openGuide } = useUpdateControls();
@@ -82,14 +84,22 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
     const modelStatus = speechSetup ? speechDownload?.status : null;
     const { active: speechDownloadActive, pending: speechDownloadPending, failed: speechDownloadFailed, label: speechActionLabel } =
         getSpeechModelDownloadControls(speechSetup ? speechDownload : undefined);
+    const offerDownload = speechSetup && speechActionLabel === '모델 받기';
+    const speechButtonText = offerDownload ? '음성 인식 모델' : speechActionLabel;
+    const speechActionName = offerDownload ? (speechModelLabel ? `${speechModelLabel} 받기` : '받기') : speechActionLabel;
     const progress = modelStatus?.progress_percent;
-    const hasProgress = typeof progress === 'number' && Number.isFinite(progress) && progress > 0;
-    const title = modelStatus?.status === 'cancelling' ? '중지 중' : speechDownloadActive ? '모델 받는 중' : row.title;
+    const paused = modelStatus?.status === 'cancelled';
+    const percent = typeof progress === 'number' && Number.isFinite(progress) && progress >= 0
+        ? Math.min(100, Math.round(progress * 10) / 10) : null;
+    const hasProgress = percent !== null && percent > 0;
+    const title = modelStatus?.status === 'cancelling' ? '중지 중' : speechDownloadActive ? '모델 받는 중'
+        : paused ? (percent !== null ? `${percent}%에서 중지됨` : '모델 받기 중지됨') : row.title;
     const message = (speechSetup && speechDownload?.error) || (speechDownloadActive ? null
         : modelStatus?.status === 'failed' ? modelStatus.message?.trim() || '모델을 받지 못했어요. 다시 시도해 주세요.' : row.message);
     const firstInstall = row.state === 'intro' && Boolean(installerUrl);
     const optionalUpdate = row.stage === 'ready' && row.state === 'update-available' && Boolean(updateUrl);
-    return <div className={`writer-action-row${speechSetup ? ' writer-action-row-model-setup' : ''}`} data-stage={row.stage} data-state={row.state}>
+    return <div className={`writer-action-row${speechSetup ? ' writer-action-row-model-setup' : ''}`} data-stage={row.stage} data-state={row.state}
+        data-offer-download={offerDownload || undefined}>
         <div className="writer-issue-row">
             <div className={`writer-status-line writer-status-${row.busy ? 'busy' : row.tone}`}>
                 <div
@@ -102,11 +112,11 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                 >
                     {title && !firstInstall && !optionalUpdate && (
                         <>
-                            <span className="writer-status-icon" aria-hidden="true">
+                            {!offerDownload && <span className="writer-status-icon" aria-hidden="true">
                                 {speechDownloadActive ? <Download size={16} className="text-primary" /> : <StatusIcon row={row} />}
-                            </span>
+                            </span>}
                             <strong className="writer-status-title">{title}
-                                {speechDownloadActive && hasProgress && <span className="ml-2 tabular-nums text-primary">{Math.min(100, Math.floor(progress))}%</span>}
+                                {speechDownloadActive && hasProgress && <span className="ml-2 tabular-nums text-primary">{percent}%</span>}
                             </strong>
                         </>
                     )}
@@ -136,6 +146,14 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                         );
                     }
                     if (action.kind === 'download' || action.kind === 'update') return null;
+                    if (speechDownloadActive) return (
+                        <TooltipIconButton key={action.kind} variant="ghost" className="settings-model-icon"
+                            data-speech-model-action="" aria-label="음성 인식 모델 중지"
+                            tooltip={speechDownloadPending ? '중지 중' : '받기 중지'}
+                            icon={speechDownloadPending ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <Square size={16} aria-hidden="true" />}
+                            disabled={action.disabled} aria-disabled={speechDownloadPending || undefined}
+                            onClick={() => { if (!speechDownloadPending) onAction(action); }} />
+                    );
                     const rechecking = action.kind === 'recheck-readiness' && recheckingReadiness;
                     // A repeated 상태 확인 only queues one more check, so it spins without losing focus.
                     const spinning = rechecking || (action.kind === 'refresh-analysis-status' && refreshingAnalysisStatus);
@@ -143,24 +161,23 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                     return (
                         <Button
                             key={action.kind}
-                            variant={speechSetup ? (speechDownloadActive ? 'outline' : 'run') : checkConnection ? 'primary' : 'outline'}
-                            className={speechSetup ? (speechDownloadActive ? 'writer-download-stop' : undefined) : checkConnection ? undefined : 'writer-hint-action'}
+                            variant={speechSetup ? 'run' : checkConnection ? 'primary' : 'outline'}
+                            className={speechSetup || checkConnection ? undefined : 'writer-hint-action'}
                             data-speech-model-action={speechSetup ? '' : undefined}
                             data-speech-model-attention={speechSetup && !speechDownloadActive && !speechDownloadPending && !speechDownloadFailed ? '' : undefined}
-                            aria-label={speechSetup ? `음성 인식 모델 ${speechActionLabel === '모델 받기' ? '받기' : speechActionLabel}` : undefined}
+                            aria-label={speechSetup ? `음성 인식 모델 ${speechActionName}` : undefined}
                             onClick={() => onAction(action)}
                             disabled={action.disabled || rechecking}
                             aria-disabled={speechSetup && speechDownloadPending || undefined}
                         >
-                            {speechDownloadActive ? <X size={15} aria-hidden="true" />
-                                : actionIcon(action, spinning, problem && !speechSetup)}
-                            {speechSetup ? speechActionLabel : action.label}
+                            {actionIcon(action, spinning, problem && !speechSetup)}
+                            {speechSetup ? speechButtonText : action.label}
                         </Button>
                     );
                 })}
             </div>
         </div>
-        {speechDownloadActive && <ProgressBar size="sm" value={hasProgress ? progress : 0} indeterminate={!hasProgress} label="음성 인식 모델 받기 진행률" />}
+        {speechDownloadActive && <ProgressBar size="sm" value={percent ?? 0} indeterminate={!hasProgress} label="음성 인식 모델 받기 진행률" />}
         <div className="writer-action-buttons">
             {optionalUpdate && <TooltipIconButton
                 icon={<RefreshCw size={16} aria-hidden="true" className="writer-update-icon" />}

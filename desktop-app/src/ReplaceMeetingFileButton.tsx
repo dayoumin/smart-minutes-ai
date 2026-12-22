@@ -8,6 +8,7 @@ interface ReplaceMeetingFileButtonProps {
 
 export function ReplaceMeetingFileButton({ disabled, onReplace }: ReplaceMeetingFileButtonProps) {
     return <TooltipIconButton
+        variant="ghost"
         icon={<ArrowLeftRight size={16} aria-hidden="true" />}
         aria-label="파일 바꾸기"
         tooltip="파일 바꾸기"

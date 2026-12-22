@@ -376,7 +376,7 @@ const modelsRow = selectWriterStatusRow(rowInput({
 }));
 assert.deepEqual(
   [modelsRow.state, modelsRow.tone, modelsRow.title, modelsRow.message, modelsRow.help],
-  ['models-missing', 'info', '음성 인식 모델 필요', null, null],
+  ['models-missing', 'info', '음성을 텍스트로 바꿉니다.', null, null],
   'the missing speech model comes first even when speaker separation and GPU are also blocked',
 );
 assert.deepEqual(getWriterVisibleActions(modelsRow), [{ kind: 'speech-model', label: '음성 인식 모델 받기' }]);

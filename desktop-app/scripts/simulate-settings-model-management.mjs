@@ -799,6 +799,7 @@ const openSummaryPicker = async panel => {
 };
 
 const revealModel = async (summaryPanel, model) => {
+  await summaryPanel.locator('.settings-summary-model-list[aria-busy="false"]').waitFor({ state: 'attached' });
   await openSummaryPicker(summaryPanel);
   await summaryPanel.locator('.settings-summary-model-list[aria-busy="false"]').waitFor({ timeout: 10000 });
   const row = summaryPanel.locator('[data-model-name="' + model + '"]');
@@ -878,8 +879,10 @@ const run = async () => {
     const speechStatusPosition = async () => speechModelCell.evaluate(cell => {
       const title = cell.querySelector('.settings-row-title')?.getBoundingClientRect();
       const status = cell.querySelector('[role="status"]')?.getBoundingClientRect();
+      const name = cell.querySelector('#settings-speech-model-value > span:last-child')?.getBoundingClientRect();
       return title && status ? { titleCenter: title.top + title.height / 2, statusCenter: status.top + status.height / 2,
-        titleRight: title.right, statusLeft: status.left, statusRight: status.right } : null;
+        titleRight: title.right, statusLeft: status.left, statusRight: status.right,
+        nameCenter: name && name.top + name.height / 2, nameLeft: name?.left } : null;
     });
     const searchInput = () => settingsDialog.getByRole('textbox', { name: '요약 모델 검색', exact: true });
     const searchResults = () => settingsDialog.getByRole('region', { name: '요약 모델 검색 결과', exact: true });
@@ -1357,7 +1360,7 @@ const run = async () => {
         const trigger = await speechModelCell.locator('.settings-speech-model-picker').boundingBox();
         assert.ok(stop.y >= trigger.y + trigger.height, 'Stop appears below the model picker');
         const progress = await speechModelCell.getByRole('progressbar').boundingBox();
-        assert.ok(Math.abs(progress.y + progress.height / 2 - stop.y - stop.height / 2) <= 1, 'speech progress and Stop share the model row');
+        assert.ok(progress.y >= stop.y + stop.height, 'speech progress sits below the model and Stop');
         assert.ok((await speechModelCell.boundingBox()).height <= 88, 'dropdown does not expand the settings grid');
         const panel = await modelsPanel.locator('.settings-analysis-list').boundingBox();
         const deviceSelect = await page.locator('#settings-analysis-device select').boundingBox();
@@ -1376,7 +1379,7 @@ const run = async () => {
       await page.setViewportSize({ width: 640, height: 720 });
       const narrowProgress = await speechModelCell.getByRole('progressbar').boundingBox();
       const narrowStop = await modelsPanel.getByRole('button', { name: '음성 인식 모델 중지', exact: true }).boundingBox();
-      assert.ok(Math.abs(narrowProgress.y + narrowProgress.height / 2 - narrowStop.y - narrowStop.height / 2) <= 1, 'narrow settings keep download progress and Stop together');
+      assert.ok(narrowProgress.y >= narrowStop.y + narrowStop.height, 'narrow settings keep progress below Stop');
       const deviceAt640 = await page.locator('#settings-analysis-device select').boundingBox();
       assert.ok(Math.abs(deviceAt640.y - (await speechModelCell.locator('.settings-analysis-model-status').boundingBox()).y) <= 1, '640px keeps the device and speech model on the same row');
       await captureSettings('settings-download-640');
@@ -1479,20 +1482,74 @@ const run = async () => {
     }
 
     if (process.env.SETTINGS_MODEL_SCENARIO === 'downloads') {
+      const checkSingleRequest = async (button, path) => {
+        let release;
+        const gate = new Promise(resolve => { release = resolve; });
+        let requests = 0;
+        const hold = async route => {
+          requests++;
+          await gate;
+          return route.fallback();
+        };
+        await page.route(path, hold);
+        try {
+          await button.click();
+          await waitForSaved(page, () => requests > 0, path);
+          await page.keyboard.press('Enter');
+          assert.equal(await button.getAttribute('aria-disabled'), 'true');
+          assert.equal(await button.evaluate(el => el === document.activeElement), true);
+          assert.equal(requests, 1);
+        } finally {
+          release();
+          await page.unroute(path, hold);
+        }
+      };
       await settingsButton.click();
       await settingsDialog.waitFor();
       const chosenBefore = state.settingsState.summary.model;
-      await modelsPanel.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).click();
-      await modelsPanel.getByRole('button', { name: '음성 인식 모델 중지', exact: true }).click();
+      await checkSingleRequest(modelsPanel.getByRole('button', { name: '음성 인식 모델 받기', exact: true }), '**/api/models/download');
+      await checkSingleRequest(modelsPanel.getByRole('button', { name: '음성 인식 모델 중지', exact: true }), '**/api/models/download/stop');
       const resumeStt = modelsPanel.getByRole('button', { name: '음성 인식 모델 이어받기', exact: true });
       await resumeStt.waitFor();
+      for (const width of [1360, 640, 320, 1360]) {
+        await page.setViewportSize({ width, height: 900 });
+        const names = speechModelCell.locator('.settings-analysis-model-name');
+        assert.ok(await names.count() > 0);
+        assert.ok(await names.evaluateAll(items => items.every(item =>
+          item.scrollWidth <= item.clientWidth && getComputedStyle(item).whiteSpace === 'nowrap'
+        )), `speech model names fit a single line at ${width}px`);
+      }
+      await speechModelCell.locator('.settings-model-progress').getByText(/^중지됨 · .*% 진행$/, { exact: true }).waitFor();
       await captureSettings('settings-stt-paused');
       assert.equal(state.sttDownloadRequests.length, 1, 'Stop never restarts a download');
       await resumeStt.click();
       await modelsPanel.getByRole('button', { name: '음성 인식 모델 중지', exact: true }).waitFor();
       assert.equal(state.sttDownloadRequests.length, 2, 'Resume is an explicit second request');
-      await modelsPanel.getByRole('button', { name: '음성 인식 모델 중지', exact: true }).click();
-      await resumeStt.waitFor();
+      // A late "cancelling" reply cannot undo an already confirmed pause.
+      const speechStopPath = '**/api/models/download/stop';
+      let releaseSpeechStop;
+      const speechStopGate = new Promise(resolve => { releaseSpeechStop = resolve; });
+      const lateSpeechStop = async route => {
+        state.sttProgressFixture = { can_resume: false };
+        state.sttDownloadPaused = true;
+        await speechStopGate;
+        await route.fulfill({ json: { key: route.request().postDataJSON().key, active: true, status: 'cancelling' } });
+      };
+      await page.route(speechStopPath, lateSpeechStop);
+      try {
+        await modelsPanel.getByRole('button', { name: '음성 인식 모델 중지', exact: true }).click();
+        const retryStt = modelsPanel.getByRole('button', { name: '음성 인식 모델 다시 받기', exact: true });
+        await retryStt.waitFor();
+        await speechModelCell.getByText('중지됨 · 17.0% 진행', { exact: true }).waitFor();
+        const response = page.waitForResponse(speechStopPath);
+        releaseSpeechStop();
+        await (await response).finished();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(await retryStt.isVisible(), true, 'poll-confirmed stop survives a late cancelling reply');
+      } finally {
+        releaseSpeechStop();
+        await page.unroute(speechStopPath, lateSpeechStop);
+      }
 
       await revealModel(summaryPanel, 'user-running:1b');
       const startModel = download('user-running:1b');
@@ -1522,17 +1579,51 @@ const run = async () => {
       } finally {
         releaseStart();
       }
-      await summaryPanel.getByRole('button', { name: 'user-running:1b 중지', exact: true }).click();
+      await checkSingleRequest(summaryPanel.getByRole('button', { name: 'user-running:1b 중지', exact: true }), '**/api/models/ollama/pull/stop');
       await page.unroute('**/api/models/ollama/pull', holdStart);
       assert.equal(starts, 1, 'repeated activation only starts one download');
       const resumeModel = summaryPanel.getByRole('button', { name: 'user-running:1b 이어받기', exact: true });
       await resumeModel.waitFor();
       await captureSettings('settings-model-paused');
+      await settingsDialog.getByRole('button', { name: '설정 닫기', exact: true }).click();
+      await settingsButton.click();
+      const pausedRow = await revealModel(summaryPanel, 'user-running:1b');
+      await pausedRow.getByText(/중지됨 · 25\.0%/).waitFor();
+      await resumeModel.waitFor();
       assert.equal(state.pullRequests.length, 1);
       await resumeModel.click();
       await summaryPanel.getByRole('button', { name: 'user-running:1b 중지', exact: true }).waitFor();
       assert.equal(state.pullRequests.length, 2);
       assert.equal(state.settingsState.summary.model, chosenBefore, 'Stop/Resume never selects a model');
+
+      // The status poll can confirm cancellation before the stop POST comes back.
+      const stopPath = '**/api/models/ollama/pull/stop';
+      let releaseStop;
+      const stopGate = new Promise(resolve => { releaseStop = resolve; });
+      const lateStop = async route => {
+        state.cancelledPullModels.add('user-running:1b');
+        await stopGate;
+        await route.fulfill({ json: { model: 'user-running:1b', active: false, status: 'cancelled', can_resume: true } });
+      };
+      const stopModel = summaryPanel.getByRole('button', { name: 'user-running:1b 중지', exact: true });
+      await page.route(stopPath, lateStop);
+      try {
+        await stopModel.click();
+        await resumeModel.click();
+        await stopModel.waitFor();
+        const response = page.waitForResponse(stopPath);
+        releaseStop();
+        await (await response).finished();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(await stopModel.isEnabled(), true, 'late stop cannot replace a resumed pull');
+      } finally {
+        releaseStop();
+        await page.unroute(stopPath, lateStop);
+      }
+      const completedRow = await revealModel(summaryPanel, 'gemma4:e4b');
+      await completedRow.getByRole('button', { name: 'gemma4:e4b AI 모델 받기', exact: true }).press('Enter');
+      await completedRow.getByRole('radio').waitFor();
+      assert.equal(await completedRow.evaluate(row => row === document.activeElement), true, 'completion keeps focus on the same model');
 
       state.ollamaAvailable = false;
       state.ollamaConnection = { status: 'missing', source: 'none', executable_available: false, server_ready: false, can_auto_start: false, managed_runtime_available: false };
@@ -1553,8 +1644,8 @@ const run = async () => {
       assert.equal(await modelsPanel.getByRole('button', { name: 'AI 모델 사용 준비 이어받기', exact: true }).count(), 0, 'discarded/empty state offers a fresh download');
       state.runtimeStatusOverride = { ...state.runtimeStatusOverride, status: 'failed', message: '회사 보안 정책 또는 인터넷 연결 문제일 수 있습니다. 사내망 담당자와 someone@example.com으로 문의해 주세요.' };
       await refreshModelsOnFocus(page, state);
-      await summaryPanel.getByText('받지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.', { exact: true }).waitFor();
-      assert.equal(await summaryPanel.getByText(/someone@example.com/).count(), 0);
+      await modelsPanel.locator('.settings-ollama').getByText('받지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.', { exact: true }).waitFor();
+      assert.equal(await settingsDialog.getByText(/someone@example.com/).count(), 0);
       for (const width of [1360, 860]) {
         await page.setViewportSize({ width, height: 900 });
         await captureSettings('settings-download-short-error-' + width);
@@ -1597,10 +1688,11 @@ const run = async () => {
     releaseModelStatus();
     await ollama.getByRole('button', { name: '연결 다시 확인', exact: true }).waitFor();
     await speechReady().waitFor();
-    assert.equal((await speechReady().innerText()).trim(), '준비됨');
+    assert.equal((await speechReady().innerText()).trim(), '');
+    assert.equal(await speechReady().locator('svg.lucide-check').count(), 1);
     const readyPosition = await speechStatusPosition();
-    assert.ok(Math.abs(readyPosition.statusRight - checkingPositions.get(1360).statusRight) <= 1, 'checking and ready share the same status alignment');
-    assert.ok(Math.abs(readyPosition.titleCenter - readyPosition.statusCenter) <= 1);
+    assert.ok(readyPosition.statusRight <= readyPosition.nameLeft, 'ready check precedes the selected model name');
+    assert.ok(Math.abs(readyPosition.nameCenter - readyPosition.statusCenter) <= 1);
     // Compare the same model list, before changing the fixture and reopening Settings.
     for (const [width, height] of [[917, 627], [860, 720], [1360, 900]]) {
       await page.setViewportSize({ width, height });
@@ -1678,7 +1770,8 @@ const run = async () => {
       assert.ok(Math.abs(afterStart.height - beforeStart.dialog.height) <= 1, width + 'px: showing the start action keeps dialog height');
       assert.ok(afterStart.height <= 601, width + 'px: no unused second row below the storage controls');
       assert.ok(Math.abs(await storageTop() - checkingPositions.get(width).storage) <= 1, 'model count does not move storage');
-      assert.ok(Math.abs(readyStatusAtWidth.statusRight - checkingPositions.get(width).statusRight) <= 1, width + 'px: ready and checking use the same right edge');
+      assert.ok(readyStatusAtWidth.statusRight <= readyStatusAtWidth.nameLeft, width + 'px: ready check precedes its model name');
+      assert.ok(Math.abs(readyStatusAtWidth.nameCenter - readyStatusAtWidth.statusCenter) <= 1);
       const selectAlignment = await modelsPanel.evaluate(panel => {
         const device = panel.querySelector('#settings-analysis-device select')?.getBoundingClientRect();
         const format = panel.querySelector('select[aria-label="다운로드 형식"]')?.getBoundingClientRect();
@@ -1713,7 +1806,6 @@ const run = async () => {
     assert.equal(await selection('gemma4:e2b').isEnabled(), true, 'automatic readiness refresh restores model selection');
     assert.equal(await speechModelCell.getByText('GPU 가속을 사용할 수 없습니다.', { exact: false }).count(), 1, 'a separate GPU warning does not stop the summary readiness refresh');
     state.modelStatusErrors.length = 0;
-    const readyBeforeManualCheck = await speechStatusPosition();
     state.modelStatusErrors.push('모델 환경 설정을 확인해 주세요.');
     await refreshModelsOnFocus(page, state);
     let releaseManualModelStatus;
@@ -1721,7 +1813,7 @@ const run = async () => {
     await speechModelCell.getByRole('button', { name: '음성 인식 모델 다시 확인', exact: true }).click();
     await speechChecking().waitFor();
     const manualCheckingPosition = await speechStatusPosition();
-    assert.ok(Math.abs(manualCheckingPosition.statusRight - readyBeforeManualCheck.statusRight) <= 1, 'manual checking uses the same right-aligned status slot as ready');
+    assert.ok(manualCheckingPosition.statusLeft >= manualCheckingPosition.titleRight, 'manual checking uses the heading status slot');
     assert.ok(Math.abs(manualCheckingPosition.titleCenter - manualCheckingPosition.statusCenter) <= 1, 'manual checking does not add a separate heading row');
     assert.equal(await speechModelCell.getByText('환경 확인 중', { exact: true }).count(), 0);
     await captureSettings('settings-speech-manual-checking');

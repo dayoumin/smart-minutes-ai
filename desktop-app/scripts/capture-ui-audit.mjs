@@ -794,7 +794,7 @@ const captures = [
       await seedAndReload(page);
       await page.getByRole('button', { name: '설정', exact: true }).first().click();
       await page.getByRole('dialog').waitFor();
-      await page.locator('.settings-analysis-model-status').getByText('준비됨', { exact: true }).waitFor({ timeout: 20000 });
+      await page.locator('#settings-speech-model-value').getByRole('status', { name: / 있음$/ }).waitFor({ timeout: 20000 });
     },
   },
   {

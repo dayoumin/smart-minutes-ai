@@ -109,7 +109,7 @@ const statusRowOf = page => page.locator('.writer-action-row');
 const statusOf = page => page.locator('#writer-local-engine-requirement');
 const rowState = page => statusRowOf(page).getAttribute('data-state');
 const isAriaDisabled = async locator => (await locator.getAttribute('aria-disabled')) === 'true';
-const whisperSetupAction = page => page.getByRole('button', { name: '음성 인식 모델 받기', exact: true });
+const whisperSetupAction = page => page.getByRole('button', { name: '음성 인식 모델 Whisper 받기', exact: true });
 const assertWebWriterFirstScreen = async page => {
   const header = page.locator('.writer-header');
   await page.locator('.writer-privacy').getByRole('button', { name: '처리·보관 방식 자세히', exact: true }).waitFor();
@@ -260,7 +260,7 @@ const verifyDefaultWriterGuidance = async browser => {
           assert.deepEqual(await rowText(), {
             state: 'connection-check-required', title: '연결 상태를 확인해야 합니다', message: null, buttons: ['문제해결'],
           });
-          assert.equal(await page.getByRole('button', { name: '모델 받기', exact: true }).count(), 0);
+          assert.equal(await page.locator('.writer-action-row [data-speech-model-action]').count(), 0);
         }
         assert.equal(await page.locator('.status-banner, .writer-action-bar').count(), 0, 'no banner or old action bar');
         assert.equal(await page.getByRole('button', { name: '준비 필요', exact: true }).count(), 0);
@@ -439,8 +439,8 @@ const verifyMissingModelsAfterPairing = async browser => {
   const recoveredStatus = new Promise(resolve => { allowStatus = resolve; });
   const downloadStatus = () => ({ key: 'stt_faster_whisper', status: modelInstalled ? 'completed' : downloadState,
     active: !modelInstalled && ['running', 'cancelling'].includes(downloadState),
-    message: downloadState === 'failed' ? insufficientSpace : '', can_resume: downloadState === 'cancelled',
-    progress_percent: downloadState === 'running' ? 42 : null });
+    message: downloadState === 'failed' ? insufficientSpace : '', can_resume: false,
+    progress_percent: ['running', 'cancelled'].includes(downloadState) ? 42 : null });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/api/**', async route => {
@@ -497,7 +497,14 @@ const verifyMissingModelsAfterPairing = async browser => {
     await action.waitFor();
     const firstLiveRegion = await statusOf(page).elementHandle();
     assert.equal(await rowState(page), 'models-missing');
-    await upload.getByText('음성 인식 모델 필요', { exact: true }).waitFor();
+    await upload.getByText('음성을 텍스트로 바꿉니다.', { exact: true }).waitFor();
+    assert.equal(await action.innerText(), '음성 인식 모델');
+    assert.ok(await action.evaluate(button => {
+      const icon = button.querySelector('svg')?.getBoundingClientRect();
+      const row = button.closest('.writer-issue-row');
+      return icon?.width >= 15 && button.offsetWidth === row.clientWidth
+        && row.querySelector('.writer-status-title').getBoundingClientRect().bottom <= button.getBoundingClientRect().top;
+    }), 'download icon and full-width button sit below the explanation');
     assert.equal(await whisperSetupAction(page).count(), 1, 'there is one setup action');
     await picker.waitFor();
     assert.equal(await page.getByText('분석 준비 완료', { exact: true }).count(), 0, 'connected is not ready while a required model is missing');
@@ -530,13 +537,16 @@ const verifyMissingModelsAfterPairing = async browser => {
       true, 'the action keeps keyboard focus while the model downloads');
     assert.equal(await rail.getByRole('button', { name: '다시 확인', exact: true }).count(), 0, 'a missing model has a download destination, not a retry');
     const stop = rail.getByRole('button', { name: '음성 인식 모델 중지', exact: true });
+    assert.equal(await stop.locator('svg.lucide-square').count(), 1);
+    assert.equal(await stop.evaluate(button => getComputedStyle(button).borderWidth), '0px');
     await stop.click();
     await rail.getByText('중지 중', { exact: true }).waitFor();
     assert.equal(await rail.getByText('중지 요청을 확인하지 못했어요. 다시 시도해 주세요.', { exact: true }).count(), 0);
     assert.equal(await isAriaDisabled(stop), true);
     downloadState = 'cancelled';
-    const resume = rail.getByRole('button', { name: '음성 인식 모델 이어받기', exact: true });
-    await resume.click();
+    await rail.getByText('42%에서 중지됨', { exact: true }).waitFor();
+    assert.equal(await retry.evaluate(button => button === document.activeElement), true);
+    await retry.click();
     await progress.waitFor();
     await stop.click();
     await rail.getByText(insufficientSpace, { exact: true }).waitFor();
@@ -552,7 +562,7 @@ const verifyMissingModelsAfterPairing = async browser => {
     assert.equal(await firstLiveRegion.evaluate(node => node === document.getElementById('writer-local-engine-requirement')), true,
       'the same live region reports both missing and ready states');
     assert.equal(await action.count(), 0, 'confirmed installation clears the setup action');
-    assert.equal(downloadRequests, 4, 'only explicit start, retry and resume clicks send requests');
+    assert.equal(downloadRequests, 4, 'only explicit start and retry clicks send requests');
     assert.equal(stopRequests, 2);
     assert.equal(await start.count(), 0, 'readiness alone does not expose start before selecting a file');
 
@@ -569,7 +579,7 @@ const verifyMissingModelsAfterPairing = async browser => {
     await start.waitFor({ state: 'visible' });
     assert.equal(await isAriaDisabled(start), false, 'a completed model installation is detected without a retry or focus event');
     assert.deepEqual(errors, []);
-    console.log('ok - first-visit Whisper, disk-space retry, lost start/stop responses, resume, and ready focus');
+    console.log('ok - first-visit Whisper, disk-space retry, lost start/stop responses, stopped progress, and ready focus');
   } catch (error) {
     console.error('missing models body:', (await page.locator('body').innerText()).slice(0, 2000));
     throw error;
@@ -1121,7 +1131,9 @@ const verifyInputStage = async browser => {
     const requiredBox = await actionBox();
     const addedHeight = await rowHeight() - readyRowHeight;
     assert.ok(addedHeight >= 56, 'required-field guidance has its own line and gap');
-    assert.deepEqual(requiredBox, { ...readyBox, y: readyBox.y + addedHeight }, 'only the visible guidance shifts the action down');
+    const fileHeight = (await page.locator('.selected-file-card').boundingBox()).height;
+    assert.deepEqual(requiredBox, { ...readyBox, y: readyBox.y + addedHeight - (fileHeight - readyRowHeight) / 2 },
+      'guidance starts at the top of the file card while ready actions are vertically centered');
     await page.locator('#meeting-title').fill('입력 단계 확인');
     await expectRow('required-fields', '필수 항목이 비어 있습니다', '회의 목적');
     assert.equal(await page.locator('#meeting-title').getAttribute('aria-describedby'), null);
@@ -1578,8 +1590,7 @@ const run = async () => {
     })), { role: 'status', atomic: 'true' });
     assert.equal(await page.locator('.writer-action-row [aria-live], .writer-action-bar').count(), 0, 'no live region over the whole row');
     assert.equal(await rail.getByRole('button', { name: '문제 해결 도움말' }).count(), 0, 'the first visit has no ?');
-    // The writer states local processing once, under the title, instead of repeating it in the status row.
-    assert.equal(await page.getByText('회의 파일은 외부 AI 서버로 보내지 않습니다.', { exact: true }).count(), 1);
+    await page.locator('.writer-file-heading .writer-privacy').waitFor();
     assert.equal(await rail.getByText('이 PC 밖으로', { exact: false }).count(), 0);
     assert.equal(await rail.getByRole('button', { name: '로컬 분석 안내' }).count(), 0);
 

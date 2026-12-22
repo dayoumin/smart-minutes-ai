@@ -235,7 +235,7 @@ const selectReadinessRow = (input: SelectWriterStatusRowInput): WriterStatusRow 
         return readinessRow({
             state: 'models-missing',
             tone: 'info',
-            title: '음성 인식 모델 필요',
+            title: input.canOpenModelSettings ? '음성을 텍스트로 바꿉니다.' : '음성 인식 모델 필요',
             message: null,
             actions: input.canOpenModelSettings ? [{ kind: 'speech-model', label: '음성 인식 모델 받기' }] : [],
         });

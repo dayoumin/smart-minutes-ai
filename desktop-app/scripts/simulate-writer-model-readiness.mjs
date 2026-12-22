@@ -293,7 +293,7 @@ const verifyGpuUnavailable = async (browser, { width = 1280, reducedMotion = fal
     assert.deepEqual(await readRow(page), {
       state: 'gpu-unavailable', title: 'GPU를 쓸 수 없습니다', message: null, buttons: ['문제해결'],
     });
-    assert.equal(await page.getByRole('button', { name: '모델 받기', exact: true }).count(), 0, 'a GPU problem is not a missing model');
+    assert.equal(await page.locator('.writer-action-row [data-speech-model-action]').count(), 0, 'a GPU problem is not a missing model');
     assert.equal(await page.getByText(/CUDA|DLL/).count(), 0, 'the GPU guidance does not show implementation terms');
     await assertNoOldSurfaces(page);
     await rowOf(page).getByRole('button', { name: '문제해결', exact: true }).click();
@@ -472,7 +472,7 @@ const verifyDesktopDiarizationFallback = async browser => {
       name: '회의.wav', mimeType: 'audio/wav', buffer: Buffer.from('readiness fixture'),
     });
     assert.equal(await startButtonOf(page).count(), 0, 'a selected file cannot start without a speech model');
-    await rowOf(page).getByRole('button', { name: '음성 인식 모델 받기' }).waitFor();
+    await rowOf(page).getByRole('button', { name: '음성 인식 모델 Whisper 받기' }).waitFor();
     assert.equal(speech.downloading, false, 'selecting a file does not start a model download');
     assert.equal(analysisRequests.length, 0, 'selecting a file does not submit it');
 
@@ -676,7 +676,7 @@ const verifyDesktopStatusRow = async (browser) => {
     await page.clock.runFor(11_000);
     await waitForRowState(page, 'models-missing');
     assert.deepEqual(await readRow(page), {
-      state: 'models-missing', title: '음성 인식 모델 필요', message: null, buttons: ['모델 받기'],
+      state: 'models-missing', title: '음성을 텍스트로 바꿉니다.', message: null, buttons: ['음성 인식 모델'],
     });
     await assertDesktopSurfaces();
 
@@ -1049,15 +1049,15 @@ const verifyDevelopmentReadinessError = async (browser, viewport = { width: 1280
     assert.deepEqual(await readRow(page), { state: 'ready', title: '', message: null, buttons: [] });
     assert.equal(await startButtonOf(page).count(), 0, 'automatic recovery without a selected file does not show analysis start');
     const after = await anchors();
-    const collapsed = before['.writer-action-buttons'].y - after['.writer-action-buttons'].y;
-    assert.ok(collapsed >= 56, 'automatic recovery collapses the previous error and its gap');
+    assert.equal(await rowOf(page).locator('.writer-issue-row').evaluate(el => el.offsetHeight), 0,
+      'automatic recovery collapses the previous error');
     assert.deepEqual(after['.writer-header'], before['.writer-header']);
     assert.deepEqual(after['.writer-privacy'], before['.writer-privacy']);
     const upload = after['.writer-upload-section'];
     const previous = before['.writer-upload-section'];
     assert.deepEqual(upload, { ...previous, height: upload.height }, 'upload stays anchored');
-    assert.ok(upload.height <= previous.height && upload.height >= previous.height - collapsed,
-      'the taller of the file and guidance columns determines the section height');
+    assert.equal((await page.locator('.file-drop-zone').boundingBox()).width, upload.width,
+      'after recovery the empty file picker uses the full width');
     await assertNoOldSurfaces(page);
     console.log('ok - recovery opens actionable Settings and failed readiness recovers automatically');
   } finally {
@@ -1106,9 +1106,9 @@ const run = async () => {
     // The direct speech-model action opens model preparation without an unusable analysis action.
     await waitForRowState(page, 'models-missing');
     assert.deepEqual(await readRow(page), {
-      state: 'models-missing', title: '음성 인식 모델 필요', message: null, buttons: ['모델 받기'],
+      state: 'models-missing', title: '음성을 텍스트로 바꿉니다.', message: null, buttons: ['음성 인식 모델'],
     });
-    const speechModelAction = rowOf(page).getByRole('button', { name: '음성 인식 모델 받기', exact: true });
+    const speechModelAction = rowOf(page).getByRole('button', { name: '음성 인식 모델 Whisper 받기', exact: true });
     assert.equal(await speechModelAction.count(), 1);
     assert.equal(await page.getByRole('button', { name: '모델 준비', exact: true }).count(), 0);
     assert.equal(await page.getByText('models 폴더', { exact: false }).count(), 0, 'the writer should not mention the models folder');
@@ -1181,7 +1181,7 @@ const run = async () => {
       message: null,
       buttons: ['문제해결'],
     }, 're-checking cannot install a model Settings cannot download');
-    assert.equal(await page.getByRole('button', { name: '모델 받기', exact: true }).count(), 0, 'no 모델 받기 for a model Settings cannot download');
+    assert.equal(await page.locator('.writer-action-row [data-speech-model-action]').count(), 0, 'no 모델 받기 for a model Settings cannot download');
     assert.equal(await page.getByText('모델 받기를 누르면', { exact: false }).count(), 0);
     await assertNoOldSurfaces(page);
 

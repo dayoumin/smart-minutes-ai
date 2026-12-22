@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AudioLines, ChevronRight, Download, FileSearch, MonitorDown, X } from 'lucide-react';
+import { AudioLines, Download, FileSearch, MonitorDown, ShieldCheck, X } from 'lucide-react';
+import type { RuntimeKind } from './runtimeEnvironment';
 import { Button, Input, StatusBanner, TooltipIconButton } from './components/common';
 import { fetchDesktopInstallRelease, type DesktopInstallLookup } from './desktopRelease';
 import { LocalProcessingNotice } from './LocalProcessingNotice';
@@ -197,15 +198,14 @@ export function DesktopDownloadButton({ compact = false, loadRelease = fetchDesk
     </>;
 }
 
-export function ProcessingInfoButton({ storageMessage }: { storageMessage: string }) {
+export function ProcessingInfoButton({ storageMessage, runtime = 'web-local-engine' }: { storageMessage: string; runtime?: RuntimeKind }) {
     const [open, setOpen] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
     return <>
-        <Button ref={trigger} variant="ghost" className="ml-auto -mr-1 h-7 shrink-0 gap-0.5 px-1 py-0 text-[13px] text-primary"
-            aria-label="처리·보관 방식 자세히" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-            자세히<ChevronRight size={15} aria-hidden="true" />
-        </Button>
-        {open && createPortal(<LocalProcessingNotice runtime="web-local-engine" mode="help"
+        <TooltipIconButton ref={trigger} variant="ghost" className="text-primary"
+            aria-label="처리·보관 방식 자세히" aria-haspopup="dialog" tooltip="처리·보관 방식" tooltipSide="top"
+            icon={<ShieldCheck size={19} aria-hidden="true" />} onClick={() => setOpen(true)} />
+        {open && createPortal(<LocalProcessingNotice runtime={runtime} mode="help"
             storageMessage={storageMessage} onClose={() => {
                 setOpen(false);
                 requestAnimationFrame(() => trigger.current?.focus());

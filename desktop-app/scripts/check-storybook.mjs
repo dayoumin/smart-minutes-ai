@@ -73,6 +73,12 @@ try {
     const openSummary = async () => {
         if (await summaryPicker.getAttribute('aria-expanded') !== 'true') await summaryPicker.click();
     };
+    const assertModelActionIcon = async (button, icon) => {
+        await button.waitFor();
+        assert.deepEqual(await button.evaluate(el => [el.offsetWidth, el.offsetHeight, getComputedStyle(el).borderWidth, el.innerText.trim()]),
+            [32, 32, '0px', '']);
+        assert.equal(await button.locator(`svg.lucide-${icon}`).count(), 1);
+    };
     if (includes('settings')) {
         await visit('settings-screen--multiple-speech-models');
         await summaryPicker.getByText('gemma4:e2b').waitFor();
@@ -107,7 +113,10 @@ try {
                 return [metric(':not(.settings-model-delete)'), metric('.settings-model-delete')];
             });
             const summaryIcons = await iconMetrics('#settings-summary-options');
-            for (const icon of summaryIcons) assert.deepEqual(icon.slice(0, 4), [32, 32, 16, 16]);
+            for (const icon of summaryIcons) {
+                assert.deepEqual(icon.slice(0, 4), [32, 32, 16, 16]);
+                assert.equal(icon[6], '0px');
+            }
             await page.keyboard.press('Escape');
             assert.equal(await summaryPicker.getAttribute('aria-expanded'), 'false');
             const speech = page.getByRole('button', { name: '음성 인식 모델 선택', exact: true });
@@ -208,7 +217,7 @@ try {
         if (includes('writer') || iconActionsOnly) {
         await page.setViewportSize({ width: 760, height: 420 });
         await visit('writer-help--close-actions');
-        assert.equal(await page.getByRole('button', { name: '처리·보관 방식 자세히' }).innerText(), '자세히');
+        await page.getByRole('button', { name: '처리·보관 방식 자세히' }).locator('svg.lucide-shield-check').waitFor();
         for (const [entry, dialogName, closeName] of [['처리·보관 방식 자세히', '처리·보관 방식', '처리·보관 방식 닫기'], ['PC 버전 받기', 'PC 버전 받기', 'PC 버전 안내 닫기']]) {
             const trigger = page.getByRole('button', { name: entry, exact: true });
             await trigger.click();
@@ -324,6 +333,8 @@ try {
             await page.keyboard.press(key);
             await page.waitForFunction(() => document.querySelector('[aria-label="gemma4:e4b 중지"]')?.getAttribute('aria-disabled') === 'true');
             assert.equal(await stop.evaluate(el => el === document.activeElement), true, 'cancelling keeps keyboard focus');
+            assert.deepEqual(await stop.evaluate(el => [getComputedStyle(el).borderWidth, getComputedStyle(el).backgroundColor]),
+                ['0px', 'rgba(0, 0, 0, 0)'], 'pending stop remains a borderless icon');
             assertActionGeometry(geometry, await actionGeometry(stop), 'cancelling');
             await page.keyboard.press(key);
             await stop.dispatchEvent('click');
@@ -370,6 +381,7 @@ try {
             await stop.click();
             await page.waitForFunction(() => document.querySelector('[aria-label="gemma4:e4b 중지"]')?.getAttribute('aria-disabled') === 'true');
             assert.equal(await stop.evaluate(el => el === document.activeElement), true, 'mouse stop keeps its own focus while cancelling');
+            assert.equal(await stop.evaluate(el => getComputedStyle(el).borderWidth), '0px', 'hovering a pending stop keeps it borderless');
             await device.focus();
             await page.locator('[aria-label="gemma4:e4b 이어받기"]').waitFor({ state: 'attached' });
             assert.equal(await device.evaluate(el => el === document.activeElement), true, 'cancellation completion does not steal focus after the user moves');
@@ -421,12 +433,20 @@ try {
             const select = page.getByRole('combobox', { name: '음성 인식 모델' });
             await select.waitFor();
             assert.equal(await select.locator('option:checked').innerText(), label);
+            assert.equal(await page.locator('svg.writer-model-select-check').count(), 1, 'the selected installed model has a check');
             if (id === 'with-transcribe' || id === 'both-installed') {
                 await select.selectOption({ label: id === 'with-transcribe' ? 'Transcribe 2' : 'Whisper' });
                 assert.notEqual(await select.inputValue(), 'cohere-transcribe-2.0-nano');
+                assert.equal(await page.locator('svg.writer-model-select-check').count(), 1);
             }
             results.push({ story: 'writer-speech-model--' + id, passed: true });
         }
+        await visit('writer-speech-model--unconfirmed-selection');
+        const unconfirmedSelect = page.getByRole('combobox', { name: '음성 인식 모델' });
+        await unconfirmedSelect.waitFor();
+        assert.equal(await unconfirmedSelect.inputValue(), 'cohere-transcribe-2.0-nano');
+        assert.equal(await page.locator('svg.writer-model-select-check').count(), 0);
+        results.push({ story: 'writer-speech-model--unconfirmed-selection', passed: true });
         const picker = page.getByRole('group', { name: '음성 인식 모델' });
         const nano = picker.getByRole('radio', { name: 'Transcribe 2 Nano' });
         for (const [id, count] of [['three-installed', 3], ['four-installed', 4]]) {
@@ -578,7 +598,12 @@ try {
         assert.ok(await removeSpeech.evaluate(button => button === document.activeElement));
         assert.equal(await speechPicker.getAttribute('aria-expanded'), 'true');
     }
+    const beforeHover = await preferredWhisper.boundingBox();
+    await preferredWhisper.hover();
+    assert.equal(await preferredWhisper.innerText(), 'Whisper large-v3');
+    assert.deepEqual(await preferredWhisper.boundingBox(), beforeHover, 'hover keeps model rows stable');
     await preferredWhisper.click();
+    await speechPicker.locator('#settings-speech-model-ready[aria-label="음성 인식 모델 있음"]').waitFor();
     await page.getByRole('button', { name: '설정 닫기', exact: true }).click();
     await page.getByRole('button', { name: '설정 열기', exact: true }).click();
     await speechPicker.getByText('Whisper large-v3', { exact: true }).waitFor();
@@ -609,7 +634,15 @@ try {
         if (name === 'loading') await page.getByText('불러오는 중', { exact: true }).first().waitFor();
         else await page.getByRole('checkbox', { name: '음량 자동 보정', exact: true }).waitFor();
         if (name === 'ready') {
-            await page.getByText('준비됨', { exact: true }).waitFor();
+            const ready = page.locator('#settings-analysis-models').getByRole('status', { name: / 있음$/ });
+            await ready.waitFor();
+            assert.equal((await ready.innerText()).trim(), '');
+            assert.equal(await ready.locator('svg.lucide-check').count(), 1);
+            const modelName = page.locator('#settings-speech-model-value > span:last-child');
+            const readyBox = await ready.boundingBox();
+            const nameBox = await modelName.boundingBox();
+            assert.ok(readyBox.x + readyBox.width <= nameBox.x && Math.abs(readyBox.y + readyBox.height / 2 - nameBox.y - nameBox.height / 2) <= 1,
+                'the completed status is shown beside its model name');
             const hint = page.getByRole('img', { name: '재생용 음성 보관 도움말' });
             await page.evaluate(() => document.fonts.ready);
             await hint.focus();
@@ -624,9 +657,9 @@ try {
             await tip.waitFor({ state: 'hidden' });
             assert.equal(await page.getByText('음량을 보정하지 않고 분석합니다.', { exact: true }).count(), 0);
         }
-        if (name === 'missing') await page.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).waitFor();
-        if (name === 'downloading') await page.getByRole('button', { name: '음성 인식 모델 중지', exact: true }).waitFor();
-        if (name === 'paused') await page.getByRole('button', { name: '음성 인식 모델 이어받기', exact: true }).waitFor();
+        if (name === 'missing') await assertModelActionIcon(page.getByRole('button', { name: '음성 인식 모델 받기', exact: true }), 'download');
+        if (name === 'downloading') await assertModelActionIcon(page.getByRole('button', { name: '음성 인식 모델 중지', exact: true }), 'square');
+        if (name === 'paused') await assertModelActionIcon(page.getByRole('button', { name: '음성 인식 모델 이어받기', exact: true }), 'play');
         if (name === 'failed') await page.getByText(/받지 못했습니다/).first().waitFor();
         if (name === 'runtime-missing') {
             await page.getByRole('button', { name: 'AI 모델 사용 준비', exact: true }).waitFor();
@@ -654,6 +687,7 @@ try {
         const download = page.getByRole('button', { name: 'gemma4:e4b AI 모델 받기', exact: true });
         const contact = page.getByRole('button', { name: '문의 연락처 보기', exact: true });
         await download.waitFor();
+        await assertModelActionIcon(download, 'download');
         const readyLayout = await measure();
         assert.ok(Math.abs(readyLayout.device.y + readyLayout.device.height / 2 - readyLayout.speech.y - readyLayout.speech.height / 2) <= 1, 'ready speech and device titles share a baseline');
         for (const button of [download, contact]) {
@@ -686,9 +720,10 @@ try {
         await openSummary();
         await download.click();
         const stop = page.getByRole('button', { name: 'gemma4:e4b 중지', exact: true });
+        await assertModelActionIcon(stop, 'square');
         await stop.click();
         const resume = page.getByRole('button', { name: 'gemma4:e4b 이어받기', exact: true });
-        await resume.waitFor();
+        await assertModelActionIcon(resume, 'play');
         await page.mouse.move(0, 0);
         await resume.hover();
         await page.getByRole('tooltip', { name: '이어받기', exact: true }).waitFor();
@@ -916,7 +951,7 @@ try {
     await page.locator('#story--settings-screen--ready--primary iframe').scrollIntoViewIfNeeded();
     const readyFrame = page.frameLocator('#story--settings-screen--ready--primary iframe');
     const pausedFrame = page.frameLocator('iframe[id="iframe--settings-screen--paused"]');
-    await readyFrame.getByText('준비됨', { exact: true }).waitFor();
+    await readyFrame.locator('#settings-analysis-models').getByRole('status', { name: / 있음$/ }).waitFor();
     await page.locator('iframe[id="iframe--settings-screen--paused"]').evaluate(frame => frame.scrollIntoView({ block: 'start' }));
     await pausedFrame.getByRole('dialog', { name: '설정', exact: true }).waitFor({ timeout: 60000 });
     await pausedFrame.getByRole('button', { name: '음성 인식 모델 이어받기', exact: true }).waitFor();

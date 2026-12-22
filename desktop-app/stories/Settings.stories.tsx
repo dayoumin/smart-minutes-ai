@@ -38,6 +38,10 @@ export const Ready: Story = {
         await waitFor(() => expect(canvas.getByRole('checkbox', { name: '음량 자동 보정' })).toBeEnabled());
         await expect(canvas.queryByText('음량을 보정하지 않고 분석합니다.')).not.toBeInTheDocument();
         await expect(await canvas.findByRole('button', { name: '요약 모델 선택' })).toHaveTextContent('gemma4:e2b');
+        const speechReady = await canvas.findByRole('status', { name: '음성 인식 모델 있음' });
+        await expect(speechReady).toBeVisible();
+        await expect(speechReady).toHaveTextContent(/^$/);
+        await expect(canvas.getByRole('button', { name: '음성 인식 모델 선택' })).toHaveAccessibleDescription('Whisper large-v3 음성 인식 모델 있음');
         await expect(canvas.queryByText(/Ollama 연결/)).not.toBeInTheDocument();
     },
 };
@@ -155,7 +159,7 @@ export const Paused: Story = {
     },
     parameters: {
         settingsScenario: 'paused',
-        docs: { description: { story: '요약 모델의 받기·중지·이어받기는 같은 32px 버튼을 유지합니다. 이어받기는 재개 아이콘과 마우스·키보드 도움말로 구분합니다. 중지 요청 후에는 실제 엔진처럼 중지 중 단계를 거치며, 반복 요청을 막고 키보드 선택 위치를 유지합니다.' } },
+        docs: { description: { story: '음성·요약 모델의 받기·중지·이어받기는 테두리 없는 같은 32px 아이콘 버튼을 유지합니다. 이어받기는 재개 아이콘과 마우스·키보드 도움말로 구분합니다. 중지 요청 후에는 실제 엔진처럼 중지 중 단계를 거치며, 반복 요청을 막고 키보드 선택 위치를 유지합니다.' } },
     },
 };
 export const Failed: Story = { name: '실패 · 복구 안내', parameters: { settingsScenario: 'failed' } };

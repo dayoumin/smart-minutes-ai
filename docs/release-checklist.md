@@ -858,7 +858,7 @@ Windows의 push 전 자동 검사는 각 체크아웃에서 `git config core.hoo
 
 코드 검사 경로는 미커밋·미추적 소스가 있으면 먼저 멈춘다. 여러 경로와 ref에서 필요한 그룹을 모두 모아 직렬 실행하며, 어느 검사든 실패하면 push를 막는다. 공통 계약 예외는 `src/`의 `api*`, `localEngine*`, `LocalEngine*`, `useLocalEngine*`, `runtimeEnvironment`, `Update*`·`update*`, `desktopRelease`, `meetingRepository`·`meetingGeneration`·`meetingDeletion`·`meetingKnowledge`, `brand`, `types`, `Settings`, `MeetingWriter`, `writerStatusRow` 파일이다. `configs/`·`src-tauri/`·package/lock·공개 자산 등 분류되지 않은 경로도 양쪽을 유지한다. 이 목록은 전체 테스트 의존성 자동 추적기가 아니며, 변경한 기능의 전용 검사·데이터 안전 검토는 별도로 수행한다.
 
-프론트 Node 그룹은 `scripts/test-api-auth-boundary.mjs`·`test-desktop-release.mjs`·`test-update-activity.mjs`, 백엔드 그룹은 `backend.test_analysis_errors`·`test_brand`·`test_job_checkpoints`·`test_storage_preflight`·`test_update_activity`다. 일반 프론트 소스와 위 독립 백엔드의 소유를 확인한 범위만 축소하며, API·저장·브랜드·네이티브 경계와 미확인 파일은 기존 양쪽 검사를 유지한다.
+프론트 Node 그룹은 `scripts/test-api-auth-boundary.mjs`·`test-desktop-release.mjs`·`test-update-activity.mjs`·`test-local-engine-browser-access.mjs`, 백엔드 그룹은 `backend.test_analysis_errors`·`test_brand`·`test_job_checkpoints`·`test_storage_preflight`·`test_update_activity`다. 일반 프론트 소스와 위 독립 백엔드의 소유를 확인한 범위만 축소하며, API·저장·브랜드·네이티브 경계와 미확인 파일은 기존 양쪽 검사를 유지한다.
 
 다음 범위는 양쪽 기본 검사에 해당 회귀 검사(regression test)를 더한다. [검사 선택 함수](../scripts/check_pre_push.ps1)의 `Get-PrePushCheckPlan`에서 실제 전송 경로 전체를 대조해 같은 검사는 한 번만 실행한다. 검사 자체를 바꾸면 해당 범위를 포함한다. 훅 자체 회귀를 실행하는 경우에는 아래 범위를 모두 포함한다.
 

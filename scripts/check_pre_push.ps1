@@ -243,7 +243,8 @@ function Invoke-PrePushChecks(
             Invoke-PrePushCommand "corepack" (@(
                 "pnpm", "--dir", "desktop-app", "exec", "node", "--experimental-strip-types",
                 "--test", "--test-concurrency=1", "scripts/test-api-auth-boundary.mjs",
-                "scripts/test-desktop-release.mjs", "scripts/test-update-activity.mjs"
+                "scripts/test-desktop-release.mjs", "scripts/test-update-activity.mjs",
+                "scripts/test-local-engine-browser-access.mjs"
             ) + $ExtraNode)
         }
         if ($Backend -or $Hook) {

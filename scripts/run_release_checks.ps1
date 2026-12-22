@@ -56,7 +56,8 @@ $FrontendSimulationScripts = @(
     "test:desktop-diarization-readiness",
     "test:settings-backend-restart",
     "test:settings-model-management",
-    "test:topic-generation-ui"
+    "test:topic-generation-ui",
+    "test:local-engine-first-install"
 )
 
 function Invoke-External([string]$FilePath, [string[]]$ArgumentList) {
@@ -163,7 +164,8 @@ if (-not $SkipFrontend) {
                 "pnpm", "--dir", "desktop-app", "exec", "node", "--experimental-strip-types",
                 "--test", "--test-concurrency=1", "scripts/test-api-auth-boundary.mjs",
                 "scripts/test-desktop-release.mjs", "scripts/test-update-activity.mjs",
-                "scripts/test-meeting-deletion-policy.mjs", "scripts/test-desktop-startup-read.mjs"
+                "scripts/test-meeting-deletion-policy.mjs", "scripts/test-desktop-startup-read.mjs",
+                "scripts/test-local-engine-browser-access.mjs"
             )
         }
     }

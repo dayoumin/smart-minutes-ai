@@ -1,4 +1,4 @@
-export type AppView = 'minutes' | 'history' | 'asr-benchmark';
+export type AppView = 'minutes' | 'history';
 
 export const getInitialAppView = (): AppView => 'minutes';
 

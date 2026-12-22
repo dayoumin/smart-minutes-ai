@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AudioLines, ChevronRight, Download, FileSearch, MonitorDown, X } from 'lucide-react';
-import { Button, StatusBanner, TooltipIconButton } from './components/common';
+import { AudioLines, Download, FileSearch, MonitorDown, ShieldCheck, X } from 'lucide-react';
+import type { RuntimeKind } from './runtimeEnvironment';
+import { Button, Input, StatusBanner, TooltipIconButton } from './components/common';
 import { fetchDesktopInstallRelease, type DesktopInstallLookup } from './desktopRelease';
 import { LocalProcessingNotice } from './LocalProcessingNotice';
 import { requestTrial } from './reviewTrialDownload';
 
 type LoadRelease = typeof fetchDesktopInstallRelease;
 
-const downloadStyle = "btn btn-primary min-w-28 gap-2";
+const downloadStyle = "min-w-28 gap-2";
 const iconStyle = "hidden shrink-0 rounded-xl bg-primary/10 p-2 text-primary sm:block";
 const downloadLabel = <><Download size={16} aria-hidden="true" />다운로드</>;
 
@@ -78,35 +79,32 @@ function ReviewTrialDownload({ disabled, request }: { disabled: boolean; request
     const expanded = requested && !disabled;
     const trigger = useRef<HTMLButtonElement>(null);
     return <section className="border-t border-border pt-4">
-        <div className="flex min-h-[8rem] flex-wrap items-center gap-3 min-[480px]:min-h-[4.5rem]">
+        <div className="flex min-h-36 flex-wrap items-center gap-3 min-[480px]:min-h-24">
             <FileSearch size={40} className={iconStyle} aria-hidden="true" />
             <div className="flex-1 basis-60">
-                <h4 className="text-lg font-semibold">LMO 심사 지원 시스템 <span className="rounded bg-primary/10 px-2 py-1 text-xs text-primary">시험용</span></h4>
-                {!expanded && <>
-                    <p className="text-muted-foreground">심사자료에 질문하고 출처를 확인합니다.</p>
-                    <p className="mt-1 text-xs text-muted-foreground">EXE · 64비트{!disabled && ' · 비밀번호 필요'}</p>
-                </>}
+                <h4 className="text-lg font-semibold">LMO 심사 지원 시스템</h4>
+                {!expanded && <p className="mt-1 text-xs text-muted-foreground">EXE · 64비트{!disabled && ' · 비밀번호 필요'}</p>}
                 {expanded && <form autoComplete="off" className="mt-1 flex flex-wrap items-center gap-2" onSubmit={submit}>
-                    <input ref={input} readOnly={busy} aria-describedby={error ? 'review-error' : undefined}
-                        onChange={() => setError('')} autoFocus type="password" name="password" aria-label="테스트 다운로드 비밀번호" required maxLength={64}
-                        className="min-w-0 basis-44 flex-1 rounded border border-border bg-background px-2 py-1.5 text-foreground"
+                    <Input ref={input} readOnly={busy} aria-describedby={error ? 'review-error' : undefined}
+                        onChange={() => setError('')} autoFocus type="password" name="password" aria-label="다운로드 비밀번호" required maxLength={64}
+                        className="min-w-0 basis-44 flex-1"
                         placeholder="다운로드 비밀번호" />
-                    <button type="button" className="btn" onClick={() => {
+                    <Button variant="outline" onClick={() => {
                         pending.current?.abort();
                         pending.current = null;
                         setBusy(false);
                         setError('');
                         setRequested(false);
                         requestAnimationFrame(() => trigger.current?.focus());
-                    }}>취소</button>
-                    <button type="submit" disabled={busy} className={downloadStyle}>{busy ? '받는 중…' : '확인 후 다운로드'}</button>
+                    }}>취소</Button>
+                    <Button type="submit" disabled={busy} className={downloadStyle}>{busy ? '받는 중…' : downloadLabel}</Button>
                     <span id="review-error" role="alert" className="basis-full min-h-4 text-xs text-destructive">{error}</span>
                 </form>}
             </div>
-            {!expanded && <button type="button" disabled={disabled} ref={trigger} className={downloadStyle}
+            {!expanded && <Button disabled={disabled} ref={trigger} className={downloadStyle}
                 aria-label="LMO 심사 지원 시스템 다운로드" onClick={() => setRequested(true)}>
                 {downloadLabel}
-            </button>}
+            </Button>}
         </div>
     </section>;
 }
@@ -136,7 +134,7 @@ function DesktopInstallGuide({ loadRelease, onClose, platform = browserPlatform(
     return createPortal(
         <dialog style={{ maxWidth: '32rem' }} ref={dialogRef} className="local-engine-pairing-dialog m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-auto"
             aria-labelledby="desktop-install-title"
-            aria-describedby={incompatible ? 'desktop-install-platform desktop-install-description' : 'desktop-install-description'}
+            aria-describedby={incompatible ? 'desktop-install-platform' : undefined}
             onCancel={event => { event.preventDefault(); onClose(); }}
             onKeyDown={event => {
                 if (event.key === 'Tab' || event.key === 'Escape') event.stopPropagation();
@@ -162,10 +160,10 @@ function DesktopInstallGuide({ loadRelease, onClose, platform = browserPlatform(
                             </p>
                         </div>
                         {lookup?.status === 'available' && (incompatible
-                            ? <button type="button" disabled className={downloadStyle} aria-label="회의록 데스크톱 앱 ZIP 다운로드">
+                            ? <Button disabled className={downloadStyle} aria-label="회의록 데스크톱 앱 ZIP 다운로드">
                                 {downloadLabel}
-                            </button>
-                            : <a className={downloadStyle} href={lookup.release.downloadUrl}
+                            </Button>
+                            : <a className={`btn btn-primary ${downloadStyle}`} href={lookup.release.downloadUrl}
                                 aria-label="회의록 데스크톱 앱 ZIP 다운로드" download target="_blank" rel="noopener noreferrer">
                                 {downloadLabel}
                             </a>)}
@@ -177,9 +175,6 @@ function DesktopInstallGuide({ loadRelease, onClose, platform = browserPlatform(
                         setLookup(null);
                         setAttempt(current => current + 1);
                     }}>다시 확인</Button>}
-                    <p id="desktop-install-description" className="mt-3 text-[13px] leading-5 text-muted-foreground max-[479px]:min-h-10 sm:ml-[3.25rem]">
-                        웹 회의록은 자동으로 옮겨지지 않습니다. 기존 앱은 앱 안에서 업데이트하세요.
-                    </p>
                 </section>
                 {lookup?.status === 'available' && lookup.reviewTrial && <ReviewTrialDownload request={trialRequest} disabled={incompatible} />}
             </div>
@@ -203,15 +198,14 @@ export function DesktopDownloadButton({ compact = false, loadRelease = fetchDesk
     </>;
 }
 
-export function ProcessingInfoButton({ storageMessage }: { storageMessage: string }) {
+export function ProcessingInfoButton({ storageMessage, runtime = 'web-local-engine' }: { storageMessage: string; runtime?: RuntimeKind }) {
     const [open, setOpen] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
     return <>
-        <Button ref={trigger} variant="ghost" className="ml-auto -mr-1 h-7 shrink-0 gap-0.5 px-1 py-0 text-[13px] text-primary"
-            aria-label="처리·보관 방식 자세히" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-            자세히<ChevronRight size={15} aria-hidden="true" />
-        </Button>
-        {open && createPortal(<LocalProcessingNotice runtime="web-local-engine" mode="help"
+        <TooltipIconButton ref={trigger} variant="ghost" className="text-primary"
+            aria-label="처리·보관 방식 자세히" aria-haspopup="dialog" tooltip="처리·보관 방식" tooltipSide="top"
+            icon={<ShieldCheck size={19} aria-hidden="true" />} onClick={() => setOpen(true)} />
+        {open && createPortal(<LocalProcessingNotice runtime={runtime} mode="help"
             storageMessage={storageMessage} onClose={() => {
                 setOpen(false);
                 requestAnimationFrame(() => trigger.current?.focus());

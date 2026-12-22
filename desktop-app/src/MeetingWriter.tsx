@@ -13,7 +13,7 @@ import { createPortal } from 'react-dom';
 import { AlertCircle, CheckCircle2, CircleHelp, FileAudio, FolderOpen, Loader2, Pause, RefreshCw, Settings, ShieldCheck, Square, Trash2, UploadCloud, X } from 'lucide-react';
 import { ReplaceMeetingFileButton } from './ReplaceMeetingFileButton';
 import { WriterSpeechModelPicker } from './WriterSpeechModelPicker';
-import { getDefaultSpeechModel, useSpeechModelPreference } from './writerSpeechChoices';
+import { getDefaultSpeechModel, speechChoices, useSpeechModelPreference } from './writerSpeechChoices';
 import {
     ANALYSIS_RESUME_DRAFTS_UPDATED_EVENT,
     AnalysisResumeDraft,
@@ -38,7 +38,7 @@ import {
     upsertAnalysisResumeDraft,
 } from './analysisResumeDrafts';
 import type { LeaveGuard } from './appView';
-import { Button, IconButton, Input, ProgressBar, StatusBanner, AppToast, AppToastMessage, AppToastTone, getAppToastHost, useAppDialog } from './components/common';
+import { Button, TooltipIconButton, Input, ProgressBar, StatusBanner, AppToast, AppToastMessage, AppToastTone, getAppToastHost, useAppDialog } from './components/common';
 import { ProcessingInfoButton } from './DesktopInstallDownload';
 import type { MeetingRecord } from './meetingRepository';
 import { getApiBase, isTauriRuntime, openSavedFileLocation, writeFrontendLog } from './apiBase';
@@ -1290,9 +1290,10 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         const previous = lastUploadFocus.current;
         if (!previous || previous.isConnected || document.activeElement !== document.body) return;
         lastUploadFocus.current = null;
-        const nextSelector = speechModelSetup ? '[data-speech-model-action]' : '#meeting-file-drop, .writer-start-button';
+        const nextSelector = previous.hasAttribute('data-remove-file') ? '#meeting-file-drop'
+            : speechModelSetup ? '[data-speech-model-action]' : '#meeting-file-drop, .writer-start-button';
         uploadSectionRef.current?.querySelector<HTMLElement>(nextSelector)?.focus({ preventScroll: true });
-    }, [speechModelSetup, showStartAction]);
+    }, [speechModelSetup, speechDownload.status?.active, showStartAction, file]);
     const startActionFocusedRef = useRef(false);
     useEffect(() => {
         if (showStartAction || !startActionFocusedRef.current) return;
@@ -1498,6 +1499,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         setSttModelChoice(undefined);
         clearResumeSelectionOnly();
         setStatusMessage('');
+        document.getElementById('meeting-title')?.focus();
         showOperationToast('새 분석을 처음부터 시작합니다.');
     };
 
@@ -3123,6 +3125,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             recheckingReadiness={isRecheckingEngine}
             refreshingAnalysisStatus={analysisStatusRefreshPending}
             speechDownload={speechDownload}
+            speechModelLabel={speechChoices.find(choice => choice.id === selectedSttModel)?.label}
         >
             {(file || selectedResumeDraft) && !nanoResumeUnavailable && (speechInstalled || (selectedResumeDraft && modelsPayload)) && (
                 <WriterSpeechModelPicker
@@ -3130,6 +3133,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                     whisperInstalled={whisperInstalled}
                     nanoInstalled={nanoInstalled}
                     fullInstalled={fullInstalled}
+                    modelStatusConfirmed={Boolean(modelsPayload && (readinessState === 'ready' || readinessState === 'missing-models')
+                        && !isModelStatusInspectionFailure(modelsPayload) && writerStatusRow.stage !== 'connection')}
                     disabled={isAnalyzing || Boolean(selectedResumeDraft)}
                     onChange={setSttModelChoice}
                     onOpenModelSettings={isAnalyzing ? undefined : selectedResumeDraft
@@ -3243,7 +3248,13 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                     {/* Resuming: the status row says what to do (choose the same file, or why it cannot continue), so
                         the heading line only carries the two ways out, small enough not to push the form down. */}
                     <div className={`writer-section-heading ${selectedResumeDraft || showSample ? 'writer-section-heading-split' : ''}`}>
-                        <h3>{resumeSelectionActive ? '같은 영상·음성 파일 선택' : '영상·음성 파일'}<sup className="writer-required-mark" aria-hidden="true">*</sup></h3>
+                        <div className="writer-file-heading">
+                            <h3>{resumeSelectionActive ? '같은 영상·음성 파일 선택' : '영상·음성 파일'}<sup className="writer-required-mark" aria-hidden="true">*</sup></h3>
+                            <div className="writer-privacy">
+                                <span className="sr-only" id="writer-file-privacy">이 PC에서 분석합니다. 회의 파일은 외부 AI 서버로 보내지 않습니다.</span>
+                                <ProcessingInfoButton runtime={localEngineConnection.runtime} storageMessage={filePrivacyMessage} />
+                            </div>
+                        </div>
                         {showSample && (
                             <Button variant="ghost" className="writer-heading-action" disabled={sampleLoading} onClick={loadSample}>
                                 {sampleLoading ? <Loader2 className="animate-spin" size={15} /> : <FileAudio size={15} />}
@@ -3297,6 +3308,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                         tabIndex={-1}
                         hidden
                     />)}
+                    {showConnection && <div className="writer-file-support writer-connection">{writerActions}</div>}
                     <div className="writer-file-panel" data-connection={showConnection || undefined}>
                     {!file ? (
                         <div
@@ -3358,13 +3370,17 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                                     disabled={isAnalyzing || isExtractingAudio}
                                 />
                                 {!isAnalyzing && (
-                                    <IconButton
-                                        variant="outline"
+                                    <TooltipIconButton
+                                        variant="ghost"
                                         icon={<X size={16} />}
-                                        onClick={clearFile}
+                                        data-remove-file
+                                        onClick={event => {
+                                            lastUploadFocus.current = event.currentTarget;
+                                            clearFile();
+                                        }}
                                         disabled={isExtractingAudio}
                                         aria-label={`${file.name} 제거`}
-                                        title="파일 제거"
+                                        tooltip="파일 제거"
                                     />
                                 )}
                             </div>
@@ -3379,17 +3395,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                         </div>}
                     </div>
                     <div className="writer-file-support">
-                    <div className={showConnection ? 'writer-connection' : undefined}>
-                    <div className="writer-privacy" role="note" id="writer-file-privacy">
-                        <ShieldCheck size={22} aria-hidden="true" />
-                        <div className="writer-local-promise flex items-center gap-1">
-                            이 PC에서 분석
-                            {!desktopApp && <ProcessingInfoButton storageMessage={filePrivacyMessage} />}
-                        </div>
-                        <p>회의 파일은 외부 AI 서버로 보내지 않습니다.</p>
-                    </div>
-                    {showConnection && writerActions}
-                    </div>
+                    {!showConnection && file && !selectedResumeDraft && speechInstalled &&
+                        <span className="writer-model-heading" aria-hidden="true">음성 인식 모델</span>}
                     {selectedFileGuidance && (
                         <div className="detail-inline-note">
                             {selectedFileGuidance}

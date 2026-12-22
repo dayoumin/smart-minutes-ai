@@ -44,7 +44,7 @@ export const Harness = () => {
             <SetupReporter />
             <aside className="w-52"><UpdateEntry /></aside>
             <input aria-label="작성 중인 내용" defaultValue="저장 전 내용 유지" />
-            <WriterActionRow row={{ actions: [{ kind: 'download', label: '설치 파일' }], stage: 'connection', state: engineVersion ? 'unreachable' : 'intro', tone: 'info', busy: false, title: '설치', message: '', help: null, blocksStart: true }}
+            <WriterActionRow row={{ actions: [{ kind: 'download', label: '연결 프로그램 받기' }], stage: 'connection', state: engineVersion ? 'unreachable' : 'intro', tone: 'info', busy: false, title: '설치', message: '', help: null, blocksStart: true }}
                 statusRef={{ current: null }} onAction={() => undefined}
                 installerUrl={`${location.origin}/downloads/engine-test.exe`}><button>분석 시작</button></WriterActionRow>
             <button onClick={() => setSummarySettingsSection('summary-model')}>요약 모델 설정</button>

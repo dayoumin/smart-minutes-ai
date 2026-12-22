@@ -4,7 +4,7 @@
 
 ## 기록과 확인 근거
 
-- [현재 작업](../todo.md)과 [최근 완료 이력](../todo_history.md)을 먼저 대조한다. 루트의 `todo_history-archive-*.md`는 기록 기간이 겹칠 수 있다. [작업 기록 관리](../AGENTS.md#작업-기록-관리)와 [장기 계획](../roadmap.md)도 참고한다.
+- [현재 작업](../todo.md)과 [최근 완료 이력](../todo_history.md)을 먼저 대조한다. 판단 근거와 중단 지점은 [작업 일지](../worklog.md)에서 확인하고, 같은 작업을 별도 완료 건으로 세지 않는다. 루트의 `todo_history-archive-*.md`는 기록 기간이 겹칠 수 있다. [작업 기록 관리](../AGENTS.md#작업-기록-관리)와 [장기 계획](../roadmap.md)도 참고한다.
 - [화면 시뮬레이션 기록](frontend-simulation-testing.md)과 [릴리스 체크리스트](release-checklist.md#6-배포-전-자동-점검)에서 모의 엔진, 실제 설치본, 운영 환경의 근거를 구분한다. 선택 여부가 불명확할 때만 `scripts/check_pre_push.ps1`과 `scripts/run_release_checks.ps1`의 해당 경로를 확인한다.
 - 기존 릴리스·의존성 점검, 개발 회고, 수동 검사 결과는 재사용한다. 점검 중 회의 원문·음성·실제 사용자 자료는 열지 않는다.
 

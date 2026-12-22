@@ -14,7 +14,6 @@ import { completedAnalysis } from './meetingDetailUi.mjs';
 
 let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173/?view=minutes';
 
-const LOCAL_PROMISE = '회의 파일은 외부 AI 서버로 보내지 않습니다.';
 const shouldStartServer = !process.env.APP_URL;
 
 const waitForApp = async (url, timeoutMs = 30000) => {
@@ -171,11 +170,6 @@ const installBaseRoutes = async (page, { diarizationInstalled = false } = {}) =>
     }),
   }));
 
-  await page.route('**/api/dev/asr-benchmarks**', route => route.fulfill({
-    status: 404,
-    contentType: 'application/json',
-    body: JSON.stringify({ detail: 'benchmark fixtures disabled for this simulation' }),
-  }));
 };
 
 const multipartField = (body, name) => {
@@ -403,7 +397,7 @@ const runScenario = async (
     // Meeting information is a labelled region without a visible heading since a1307b8.
     await page.getByRole('heading', { name: '영상·음성 파일', exact: true, level: 3 }).waitFor();
     await page.getByRole('region', { name: '회의 정보' }).waitFor({ timeout: 10000 });
-    await page.locator('.writer-privacy').getByText(LOCAL_PROMISE, { exact: true }).waitFor({ timeout: 10000 });
+    await page.getByRole('button', { name: '처리·보관 방식 자세히', exact: true }).waitFor({ timeout: 10000 });
     const titleInput = page.getByLabel('회의 제목', { exact: true });
     await page.getByLabel('회의 목적', { exact: true }).fill('분석 중 중지와 취소 동작 확인');
     // Participants and key terms are edited after analysis in the meeting detail (2026-12-07).
@@ -525,7 +519,7 @@ const runScenario = async (
     // The shared detail owns the meeting identity; the old progress file row stays hidden.
     const localNote = analysisPanel.locator('.writer-analysis-local-note');
     assert.equal(await localNote.isVisible(), false, 'the shared detail does not add a second footer');
-    assert.equal(await page.locator('.writer-local-promise').count(), 0, 'the file processing note belongs to the input screen');
+    assert.equal(await page.locator('.writer-privacy').count(), 0, 'the file processing note belongs to the input screen');
     const progressLayout = await page.evaluate(() => {
       const panel = document.querySelector('.writer-analysis-panel');
       // Since f58aabe the panel sits in the scrollable meeting information column; a saved-transcript note may
@@ -1803,7 +1797,7 @@ const runNanoModelInventory = async (browser, fixture) => {
     });
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await assertProjectPage(page);
-    await page.getByText('음성 인식 모델 필요', { exact: true }).waitFor();
+    await page.getByText('음성을 텍스트로 바꿉니다.', { exact: true }).waitFor();
     await page.getByLabel('회의 목적', { exact: true }).fill('설치된 모델만 선택하고 분석 시작');
     await page.setInputFiles('#meeting-file-input', fixture.path);
     const start = page.getByRole('button', { name: '분석 시작', exact: true });
@@ -1813,7 +1807,7 @@ const runNanoModelInventory = async (browser, fixture) => {
     const picker = page.getByRole('combobox', { name: '음성 인식 모델' });
     const waitModel = label => picker.locator('option:checked').filter({ hasText: label }).waitFor({ state: 'attached' });
     // A fresh install downloads Nano through the main action, without visiting settings.
-    await page.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).click();
+    await page.getByRole('button', { name: '음성 인식 모델 Nano 받기', exact: true }).click();
     await waitModel('Nano');
     assert.ok(installed);
     assert.equal(whisperInstalled, false);
@@ -1823,7 +1817,7 @@ const runNanoModelInventory = async (browser, fixture) => {
     await waitModel('Whisper');
     const models = page.locator('.writer-model-picker').getByRole('radio');
     assert.equal(await models.count(), 0);
-    assert.equal(await page.getByRole('button', { name: 'Nano 받기', exact: true }).count(), 0);
+    assert.equal(await page.locator('.writer-action-row [data-speech-model-action]').count(), 0);
     await picker.selectOption('settings');
     const retry = page.getByRole('button', { name: 'Transcribe 2 Nano 다시 받기', exact: true });
     await retry.waitFor();
@@ -1876,11 +1870,15 @@ const runNanoModelInventory = async (browser, fixture) => {
     await page.getByRole('button', { name: '설정 닫기', exact: true }).click();
     await picker.selectOption('cohere-transcribe-2.0');
     await waitModel('Transcribe 2');
+    const modelBox = await picker.boundingBox();
+    const startBox = await start.boundingBox();
+    assert.ok(modelBox.width >= 140 && modelBox.y === startBox.y && modelBox.x + modelBox.width <= startBox.x,
+      'Transcribe 2 fits beside the start button');
     assert.equal(await start.getAttribute('aria-disabled'), null);
     fullInstalled = false;
     whisperInstalled = false;
     await refreshModels();
-    await page.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).click();
+    await page.getByRole('button', { name: '음성 인식 모델 Transcribe 2 받기', exact: true }).click();
     await waitModel('Transcribe 2');
     assert.ok(fullInstalled && !installed && !whisperInstalled);
     console.log('ok - selected Transcribe 2 restored without downloading another model');

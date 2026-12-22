@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, Trash2, X } from 'lucide-react';
-import { Button, IconButton, Input } from './components/common';
+import { Button, TooltipIconButton, Input } from './components/common';
 import {
     MAX_MEETING_KEY_TERMS,
     meetingKeyTermsError,
@@ -22,12 +22,12 @@ export function TermGlossaryDialog({ glossary, onClose, onSave, onDelete }: Term
     const descriptionId = useId();
     const nameId = useId();
     const dialogRef = useRef<HTMLDialogElement>(null);
-    const addedTermRef = useRef<HTMLInputElement>(null);
+    const termRefs = useRef<(HTMLInputElement | null)[]>([]);
     const addButtonRef = useRef<HTMLButtonElement>(null);
     const deleteTriggerRef = useRef<HTMLButtonElement>(null);
     const cancelDeleteRef = useRef<HTMLButtonElement>(null);
     const focusAddedTerm = useRef(false);
-    const focusAddButton = useRef(false);
+    const removedIndex = useRef<number | null>(null);
     const focusAfterDeleteToggle = useRef(false);
     const [id] = useState(() => glossary && !glossary.builtIn ? glossary.id : crypto.randomUUID());
     const [name, setName] = useState(() => glossary?.builtIn ? `${glossary.name} 복사본` : glossary?.name ?? '');
@@ -51,14 +51,14 @@ export function TermGlossaryDialog({ glossary, onClose, onSave, onDelete }: Term
         };
     }, []);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (focusAddedTerm.current) {
             focusAddedTerm.current = false;
-            addedTermRef.current?.focus();
-        } else if (focusAddButton.current) {
-            // Focus after the re-render: with a full list the add button is still disabled at click time.
-            focusAddButton.current = false;
-            addButtonRef.current?.focus();
+            termRefs.current[entries.length - 1]?.focus();
+        } else if (removedIndex.current !== null) {
+            const next = Math.min(removedIndex.current, entries.length - 1);
+            removedIndex.current = null;
+            (termRefs.current[next] ?? addButtonRef.current)?.focus();
         }
     }, [entries.length]);
 
@@ -158,16 +158,16 @@ export function TermGlossaryDialog({ glossary, onClose, onSave, onDelete }: Term
                         <legend>용어</legend>
                         {entries.map((entry, index) => (
                             <div key={entry.id} className="glossary-dialog-row">
-                                <Input ref={index === entries.length - 1 ? addedTermRef : undefined}
+                                <Input ref={element => { termRefs.current[index] = element; }}
                                     aria-label={`용어 ${index + 1}`} value={entry.canonical}
                                     onChange={event => {
                                         setEntries(current => current.map(item => item.id === entry.id
                                             ? { ...item, canonical: event.target.value } : item));
                                         setError('');
                                     }} />
-                                <IconButton variant="ghost" aria-label={`용어 ${index + 1} 삭제`} icon={<X size={16} />}
+                                <TooltipIconButton variant="ghost" tooltip="용어 삭제" allowEscapeThrough aria-label={`용어 ${index + 1} 삭제`} icon={<X size={16} />}
                                     onClick={() => {
-                                        focusAddButton.current = true;
+                                        removedIndex.current = index;
                                         setEntries(current => current.filter(item => item.id !== entry.id));
                                         setError('');
                                     }} />

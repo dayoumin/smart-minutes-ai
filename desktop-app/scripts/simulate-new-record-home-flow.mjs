@@ -272,11 +272,11 @@ const runEmptyHomeScene = async browser => {
       }
       assert.ok(layout.title.width >= 420 && layout.title.top === layout.date.top && layout.purpose.width === layout.info.width, 'meeting inputs leave space for long titles and purposes');
       assert.ok(layout.info.bottom <= layout.work.top, 'meeting information sits above the file work area');
-      assert.ok(layout.drop.left >= layout.work.left && layout.drop.right < layout.cta.left && layout.cta.right <= layout.work.right + 1, 'file stays left of the start action');
+      assert.ok(layout.drop.left >= layout.work.left && layout.drop.right <= layout.work.right + 1, 'the file picker fits the work area');
       assert.ok(layout.cta.bottom <= viewport.height, 'analysis start stays visible on the supported desktop window');
       assert.ok(layout.titleBeforeDate && layout.dateBeforePurpose && layout.purposeBeforeFile, 'reading order is title, date, purpose, then file');
       assert.ok(layout.date.width >= 190 && layout.dateOverflow <= 1 && layout.date.right <= layout.info.right, 'date and time input fits without clipping');
-      assert.equal(await page.locator('.writer-work-column .writer-local-promise').count(), 1, 'privacy guidance belongs to the file work area');
+      assert.equal(await page.locator('.writer-work-column .writer-privacy').count(), 1, 'privacy guidance belongs to the file work area');
       await assertNoHorizontalOverflow(page);
       const helpBounds = await help.boundingBox();
       if (viewport.height > 1000) {
@@ -415,7 +415,7 @@ const runIHomeLayoutScene = async browser => {
           await putMeeting(page, meetingAt('i-recent-second', '두 번째 최근 회의', Date.now() - 2 * DAY_MS));
           assert.equal((await readMeetingIds(page)).length, 2, 'records remain stored when the narrow sidebar is closed');
         }
-        let initialFileBounds;
+        let initialFileTop;
         for (const hasFile of [false, true]) {
           if (hasFile) {
             await page.getByLabel('회의 제목', { exact: true }).fill('주간 업무 협의');
@@ -426,6 +426,8 @@ const runIHomeLayoutScene = async browser => {
             const replace = selectedFileCard.getByRole('button', { name: '파일 바꾸기', exact: true });
             assert.equal((await replace.textContent()).trim(), '', 'the selected-file action is icon-only');
             assert.equal(await replace.locator('svg[aria-hidden="true"]').count(), 1);
+            assert.deepEqual(await selectedFileCard.getByRole('button').evaluateAll(buttons =>
+              buttons.map(button => getComputedStyle(button).borderWidth)), ['0px', '0px']);
           }
           await page.locator('.writer-action-row[data-state="ready"]').waitFor();
           assert.equal(await page.locator('.writer-status-title, .writer-status-icon').count(), 0, 'normal readiness needs no persistent connection notice');
@@ -437,28 +439,34 @@ const runIHomeLayoutScene = async browser => {
               return Object.fromEntries(['top', 'left', 'right', 'bottom', 'width'].map(key => [key, Math.round(r[key])]));
             };
             return {
-              info: rect('.writer-info-column'), content: rect('.writer-upload-layout'), upload: rect('.writer-upload-section'), guide: rect('.writer-privacy'),
+              title: rect('#meeting-title'), date: rect('#meeting-date'), info: rect('.writer-info-column'), content: rect('.writer-upload-layout'), upload: rect('.writer-upload-section'), guide: rect('.writer-privacy'),
               file: rect('.file-drop-zone, .selected-file-card'),
               action: rect('.writer-action-row'), cta: rect('.writer-action-buttons'), status: rect('.writer-status-line'),
             };
           });
-          if (!hasFile) initialFileBounds = layout.file;
+          if (!hasFile) initialFileTop = layout.file.top;
           else {
-            assert.deepEqual(layout.file, initialFileBounds, 'selection preserves the drop area bounds');
+            assert.equal(layout.file.top, initialFileTop, 'selection preserves the top of the file area');
+            if (layout.upload.width >= 688) {
+              assert.equal(layout.file.right, layout.title.right);
+              assert.equal(layout.action.left, layout.date.left);
+              assert.ok(layout.file.bottom - layout.file.top >= 80 && layout.file.bottom - layout.file.top <= 88,
+                'two lines of file name fit the compact card');
+              assert.ok(Math.abs(layout.file.top + layout.file.bottom - layout.cta.top - layout.cta.bottom) <= 2,
+                'the action row is centered against the selected file');
+              assert.equal(layout.cta.bottom - layout.cta.top, 40);
+            }
             const start = page.getByRole('button', { name: '분석 시작', exact: true });
             await expect(start).toBeInViewport({ ratio: 1 });
             const button = await start.boundingBox();
-            assert.ok(button && Math.abs(button.x + button.width - layout.guide.right) <= 1, 'start aligns with the right edge of the guidance');
+            assert.ok(button && Math.abs(button.x + button.width - layout.upload.right) <= 1, 'start aligns with the right edge of the form');
           }
           assert.ok(layout.info.width >= 324 && layout.upload.width >= 420, 'both columns remain usable');
-          assert.ok(layout.guide.left > layout.file.right && layout.action.top >= layout.guide.bottom, 'processing and start stay together on the right');
-          assert.ok(layout.guide.right <= layout.upload.right + 1, 'the processing note fits the upload area');
+          assert.ok(layout.guide.bottom <= layout.file.top && layout.guide.left >= layout.file.left, 'shield stays beside the file heading');
           assert.equal(layout.status.top, layout.status.bottom, 'empty live status consumes no space');
-          assert.equal(layout.cta.top - layout.guide.bottom, viewport.height <= 780 ? 12 : 20,
-            'only the normal support gap separates privacy and the ready action');
           assert.ok(layout.cta.top >= 0 && layout.cta.bottom <= viewport.height, 'analysis start is reachable inside the desktop viewport');
           const guidance = page.locator('.writer-privacy');
-          await guidance.getByText('회의 파일은 외부 AI 서버로 보내지 않습니다.', { exact: true }).waitFor();
+          await guidance.getByRole('button', { name: '처리·보관 방식 자세히' }).waitFor();
           assert.equal(await page.getByRole('button', { name: '분석 시작', exact: true }).count(), hasFile ? 1 : 0, 'analysis is offered only after selecting a file');
           for (const id of ['meeting-title', 'meeting-date', 'meeting-purpose']) {
             assert.equal(await page.locator(`label[for="${id}"] sup.writer-required-mark`).innerText(), '*');
@@ -489,8 +497,36 @@ const runIHomeLayoutScene = async browser => {
           }
           console.log(`ok - I home ${viewport.width}px file=${hasFile} records=${hasRecords}: ${JSON.stringify(layout)}`);
         }
-        await page.getByRole('button', { name: `${longName} 제거`, exact: true }).click();
+        const remove = page.getByRole('button', { name: `${longName} 제거`, exact: true });
+        await page.getByRole('button', { name: '파일 바꾸기', exact: true }).focus();
+        await page.keyboard.press('Tab');
+        await expect(remove).toBeFocused();
+        await page.getByRole('tooltip', { name: '파일 제거', exact: true }).waitFor();
+        await page.keyboard.press('Enter');
         await page.locator('.file-drop-zone').waitFor();
+        await expect(page.locator('#meeting-file-drop')).toBeFocused();
+        await page.evaluate(() => document.documentElement.classList.add('dark'));
+        await page.evaluate(async () => {
+          await Promise.all(document.getAnimations().filter(animation => animation instanceof CSSTransition)
+            .map(animation => animation.finished.catch(() => {})));
+        });
+        for (const selector of ['body', '#meeting-title', '#meeting-purpose']) {
+          const contrast = await page.locator(selector).evaluate(element => {
+            const luminance = color => color.match(/\d+/g).slice(0, 3).reduce((total, channel, i) => {
+              const value = Number(channel) / 255;
+              return total + [0.2126, 0.7152, 0.0722][i] *
+                (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+            }, 0);
+            let surface = element;
+            while (surface.parentElement && getComputedStyle(surface).backgroundColor === 'rgba(0, 0, 0, 0)') {
+              surface = surface.parentElement;
+            }
+            return (luminance(getComputedStyle(element).color) + 0.05) /
+              (luminance(getComputedStyle(surface).backgroundColor) + 0.05);
+          });
+          assert.ok(contrast >= 4.5, `${selector} dark text contrast: ${contrast}`);
+        }
+        await page.evaluate(() => document.documentElement.classList.remove('dark'));
       }
     } finally { await context.close(); }
   }
@@ -728,23 +764,9 @@ const runPrivacyNoteWithoutEngineScene = async browser => {
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor({ timeout: 10000 });
-    // The processing promise is fixed copy, so it shows even before (or without) an engine answer.
-    const privacyNote = page.locator('.writer-privacy');
-    await privacyNote.getByText('회의 파일은 외부 AI 서버로 보내지 않습니다.', { exact: true }).waitFor({ timeout: 10000 });
-    const promiseOverflow = await privacyNote.evaluate(el => el.scrollHeight - el.clientHeight);
-    assert.ok(promiseOverflow <= 1, 'privacy guidance is readable without clipping');
-    assert.equal(await privacyNote.evaluate(el => Boolean(el.closest('.writer-work-column'))), true, 'privacy guidance stays beside the file work');
-    // The short local-processing promise remains visible without a persistent details action.
-    assert.equal(await page.getByText('외부 AI 서비스 없이', { exact: false }).count(), 0);
-    const headerLayout = await page.evaluate(() => ({
-      flowLeft: Math.round(document.querySelector('.writer-privacy')?.getBoundingClientRect().left ?? -1),
-      fileRight: Math.round(document.querySelector('.file-drop-zone')?.getBoundingClientRect().right ?? Infinity),
-      startBottom: Math.round(document.querySelector('.writer-action-buttons')?.getBoundingClientRect().bottom ?? Infinity),
-      flowInWorkColumn: Boolean(document.querySelector('.writer-privacy')?.closest('.writer-work-column')),
-    }));
-    assert.equal(headerLayout.flowInWorkColumn, true);
-    assert.ok(headerLayout.flowLeft > headerLayout.fileRight, 'the local-processing note follows the file picker');
-    assert.ok(headerLayout.startBottom <= 720, `analysis start must stay on the first 1280x720 screen (bottom ${headerLayout.startBottom})`);
+    const privacyNote = page.locator('.writer-file-heading .writer-privacy');
+    await privacyNote.getByRole('button', { name: '처리·보관 방식 자세히' }).waitFor();
+    assert.equal(await privacyNote.innerText().then(text => text.includes('자세히')), false);
     const helpTitle = '회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다';
     // The first-visit notice belongs to the web connection build; the default dev UI opens straight to the writer.
     assert.equal(await page.getByRole('dialog', { name: helpTitle }).count(), 0, 'first-visit notice must not open without the connection build flag');
@@ -752,11 +774,11 @@ const runPrivacyNoteWithoutEngineScene = async browser => {
     assert.equal(await privacyNote.getByRole('button', { name: '처리·보관 방식 자세히', exact: true }).count(), 1);
     // The stacked fallback keeps privacy guidance readable without horizontal scrolling.
     await page.setViewportSize({ width: 800, height: 720 });
-    assert.equal(await privacyNote.isVisible(), true, 'the promise line stays in a narrow window');
+    assert.equal(await privacyNote.isVisible(), true, 'the shield stays in a narrow window');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
     await page.setViewportSize({ width: 1280, height: 720 });
     await settleHomePaint(page);
-    console.log('ok - new-record home keeps the local processing note without a repeated details link');
+    console.log('ok - new-record home offers processing details through the shield');
 
     // Participants are edited later in the meeting detail (2026-12-07), so the new-record form
     // shows only title, date, purpose and the file, and analysis start stays on the first screen.
@@ -924,10 +946,13 @@ const runStartVisibilityScene = async browser => {
         const title=el.querySelector('.writer-status-title').getBoundingClientRect();
         const actions=el.querySelector('.writer-status-actions').getBoundingClientRect();
         const button=el.querySelector('.writer-status-actions button').getBoundingClientRect();
-        return { gap:actions.left-line.right, center:(button.top+button.height/2)-(title.top+title.height/2), overflow:el.scrollWidth-el.clientWidth };
+        return { gap:actions.left-line.right, center:(button.top+button.height/2)-(title.top+title.height/2),
+          below: actions.top - line.bottom, aligned: actions.left === line.left, overflow:el.scrollWidth-el.clientWidth };
       });
-      assert.ok(Math.abs(geometry.gap-12)<=1 && Math.abs(geometry.center)<=1 && geometry.overflow<=1,
-        `problem and recovery sit immediately side by side: ${JSON.stringify(geometry)}`);
+      const beside = Math.abs(geometry.gap-12)<=1 && Math.abs(geometry.center)<=1;
+      const stacked = geometry.aligned && Math.abs(geometry.below-8)<=1;
+      assert.ok((beside || stacked) && geometry.overflow<=1,
+        `problem and recovery remain adjacent in the action column: ${JSON.stringify(geometry)}`);
     };
     try {
       await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
@@ -948,7 +973,7 @@ const runStartVisibilityScene = async browser => {
       await waitState('models-missing');
       assert.equal(await start.count(), 0);
       await page.waitForFunction(() => document.activeElement?.id === 'writer-local-engine-requirement');
-      await page.locator('.writer-upload-section').getByRole('button', { name: '음성 인식 모델 받기', exact: true }).click();
+      await page.locator('.writer-upload-section').getByRole('button', { name: '음성 인식 모델 Whisper 받기', exact: true }).click();
       await page.getByRole('progressbar', { name: '음성 인식 모델 받기 진행률' }).waitFor();
       assert.equal(await page.getByRole('dialog', { name: '설정', exact: true }).count(), 0);
       mode = 'ready';

@@ -1,4 +1,5 @@
 import { localEngineClient } from './localEngineClient';
+import { requestFiniteEngineJson } from './localEngineClientCore';
 import { readMeetingDeletionIntent } from './meetingDeletionIntents';
 import { getMeetingById, type MeetingRecord } from './meetingRepository';
 
@@ -23,12 +24,17 @@ export const requestMeetingOutputMutation = (
         if (readMeetingDeletionIntent(jobId)) return unavailable();
         const latest = await getMeetingById(meetingId);
         if (!latest || (latest.jobId || latest.id) !== jobId) return unavailable();
-        return localEngineClient.request(`/api/outputs/${encodeURIComponent(jobId)}/${action}`, {
+        const path = `/api/outputs/${encodeURIComponent(jobId)}/${action}`;
+        const init = {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload ?? latest),
             signal,
-        });
+        };
+        // Edits are already stored locally. A stalled sync must not keep editors locked.
+        return action === 'sync-record'
+            ? requestFiniteEngineJson(localEngineClient, path, init)
+            : localEngineClient.request(path, init);
     });
     // Queue writes across tabs. Read the newest IndexedDB snapshot only after
     // our turn starts. Generation still runs concurrently with user edits.

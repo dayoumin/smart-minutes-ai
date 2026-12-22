@@ -324,6 +324,15 @@ Wrangler `4.151.1`은 별도 의존성으로 고정했다. 설치는 저장소 �
 | GitHub Windows 실행 환경의 첫 수동 빌드 | 통과 · 2026-12-08 · `dab06b5c` | [실행 #1](https://github.com/dayoumin/smart-minutes-ai/actions/runs/47984990911)에서 웹 48초, Windows 엔진 8분 59초. 엔진 실행·연결과 설치 파일 매니페스트 대조가 통과했다. 실행 요약에 크기와 해시를 기록했고 보관된 빌드 파일은 0개다. |
 | 정식 FFmpeg Windows 빌드의 미디어 호환성 | 통과 · 2026-12-08 · `0b2434f8` | [실행 #2의 Windows 엔진 작업](https://github.com/dayoumin/smart-minutes-ai/actions/runs/47991276958/job/147223849452)에서 FFmpeg 9.1 ZIP의 SHA-256 대조, 격리 엔진 실행, MP4 음성 추출·MP3 및 WAV 변환, 설치 EXE 생성과 매니페스트 검증이 통과했다. 각 합성 입력은 16 kHz 모노 PCM 16,000샘플을 생성했다. 작업 시간은 10분 11초이고 보관된 빌드 파일은 0개다. |
 
+### GitHub 빌드와 Wrangler 웹 배포
+
+웹만 갱신할 때 GitHub Actions에서 웹과 Worker를 빌드한다. 이 PC에서는 기존 Wrangler OAuth를 사용하는 프로젝트 명령으로 후보를 등록하고 검증과 승인 후 운영으로 전환한다. GitHub에 Cloudflare 비밀값을 넣지 않는다.
+
+1. 검토한 main에서 `corepack pnpm --dir deploy/cloudflare run candidate:start web <전체-SHA>`를 실행한다. 같은 실행 시도의 웹 전송과 Worker 보관이 성공했으면 재사용한다. 웹 ZIP은 R2, 단일 Worker 모듈은 GitHub Actions에 7일 보관한다.
+2. `node --experimental-strip-types deploy/cloudflare/handoff/promote.mjs web-candidate <run-id> <attempt>`의 JSON을 보관한다. 웹 전용 명령은 복합 실행을 거부한다. GitHub CLI가 동일 시도의 Worker만 메모리로 전달한다. 원격 main과 체크아웃, 실행, 파일 크기와 SHA-256을 대조한다. 모듈이 없으면 전체 빌드를 다시 요청한다. 로컬 빌드로 대체하지 않는다.
+3. 결과의 `workerSha256`과 GitHub 산출물을 대조한다. [버전 지정 검사](https://developers.cloudflare.com/workers/versions-and-deployments/version-overrides/) 전에 현재 배포에 후보가 포함돼야 한다. `node deploy/cloudflare/wrangler.mjs deployments list --name barorok --json`으로 이전 운영 버전 100%와 다른 배포 진행 여부를 확인한다. 후보 준비 승인 범위 안에서 `node deploy/cloudflare/wrangler.mjs versions deploy "<이전-ID>@100%" "<후보-ID>@0%" --name barorok`로 검사 요청만 후보에 보낸다. 운영 기준이 달라졌다면 중단한다.
+4. [후보 검사 및 전환 절차](../deploy/cloudflare/DESKTOP-UPDATES.md#github-actions에서-데스크톱-신규-설치-후보-만들기)를 따른다. [웹 후보 QA](release-checklist.md) 통과와 운영 전환 승인 후 같은 버전을 적용한다. 운영 HTML과 다운로드 유지 여부를 확인하고 UTC 날짜 기준 annotated 태그를 기록한다.
+
 ### GitHub Actions에서 Cloudflare로 배포 후보 전달
 
 [후보 빌드 절차](../deploy/cloudflare/DESKTOP-UPDATES.md#github-actions에서-데스크톱-신규-설치-후보-만들기)에 따라 검토한 `main` SHA와 대상 및 엔진 버전을 먼저 확정한다. 웹은 운영 설정으로 빌드한 정적 자산 ZIP을 전송한다. 연결용 엔진은 입력한 버전으로 빌드한 설치 EXE를 새 호스팅 Windows 프로필에서 실행하고, 설치 버전과 실행 중인 엔진을 확인한 뒤 전송한다. 현재 설치 빌드의 매니페스트는 `signed=false`, `distributionReady=false`다. **Web, Windows engine and desktop build**는 결과 요약을 남기는 수동 검사에 사용한다.
@@ -333,6 +342,8 @@ Wrangler `4.151.1`은 별도 의존성으로 고정했다. 설치는 저장소 �
 파일은 GitHub에서 R2로 전송한다. GitHub에서 R2 파일 전체를 다시 읽어 빌드의 크기와 SHA-256과 대조한 뒤 실행 요약에 객체 키·크기·해시를 기록한다. 승격에 사용할 후보는 이 단계까지 성공한 실행에서 고른다. 수신 Worker는 운영 다운로드 버킷과 운영 Worker에 연결하지 않는다.
 
 #### PC 다운로드 없이 Cloudflare 버전 준비
+
+웹 단독 후보에는 위 [GitHub 빌드와 Wrangler 웹 배포](#github-빌드와-wrangler-웹-배포)를 적용한다. 아래 로컬 Worker 제작 설명은 로컬 빌드가 허용된 PC의 별도 설치 파일 공개와 시험 배포에만 해당한다.
 
 - `node deploy/cloudflare/handoff/promote.mjs inspect <run-id> <attempt>`는 GitHub 성공 이력과 R2 객체의 크기·SHA-256만 가져온다. `trial` 모드는 별도 `barorok-release-promotion-trial`의 트래픽 없는 새 버전과 준비 버킷 내의 시험 설치 사본을 만든다.
 - `node deploy/cloudflare/handoff/promote.mjs production-candidate <run-id> <attempt> <engine-version>`은 승인된 PC에서 실행한다. 웹 전용이면 엔진 버전 인자를 생략한다. 운영 모드에서는 [운영 후보 준비 Worker](../deploy/cloudflare/handoff/promotion-production.jsonc)를 별도로 설정하고 비공개 `barorok-release-control`의 승인 객체에 만료 규칙을 둔다. PC의 Wrangler OAuth는 계정 API 요청에만 쓴다. 짧게 유효한 승인 정보와 정적 자산 업로드 세션은 Cloudflare 내부 전송에 사용하고 GitHub에 넣지 않는다.

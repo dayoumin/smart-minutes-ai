@@ -16,6 +16,7 @@ const browser = await chromium.launch({ headless: true });
 try {
   const context = await browser.newContext();
   const page = await context.newPage();
+  await page.addInitScript(() => localStorage.setItem('localProcessingIntroSeen', '1'));
   await page.route('**/api/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -81,6 +82,7 @@ try {
   const oldUrl = await audio.getAttribute('src');
   assert.ok(oldUrl.includes('/__lmo_audio__/'));
   assert.equal(oldUrl.includes('Bearer'), false);
+  assert.equal(oldUrl.includes('browser-audio-test-session-long-enough'), false);
   await audio.evaluate(async element => { await element.play(); });
   await page.waitForFunction(() => document.querySelector('audio')?.currentTime > 0);
   await audio.evaluate(element => new Promise((resolve, reject) => {
@@ -94,11 +96,14 @@ try {
   });
   assert.ok(calls.some(call => call.method === 'GET' && call.range));
   assert.ok(calls.filter(call => call.method === 'GET').every(call => call.authorization === 'Bearer browser-audio-test-session-long-enough'));
+  const beforeSwitch = calls.length;
   await page.getByText('인증 음성 회의 B', { exact: true }).first().click();
   await page.waitForFunction(previous => {
     const element = document.querySelector('audio');
     return element && element.src !== previous && element.readyState >= 1;
   }, oldUrl);
+  assert.ok(calls.slice(beforeSwitch).some(call => call.method === 'GET' && call.authorization === 'Bearer browser-audio-test-session-long-enough'));
+  assert.equal((await audio.getAttribute('src')).includes('browser-audio-test-session-long-enough'), false);
   assert.equal(await page.evaluate(async url => (await fetch(url)).status, oldUrl), 404);
   assert.deepEqual(await page.evaluate(async () => await caches.keys()), []);
   assert.equal(await page.evaluate(async () => {
@@ -107,6 +112,7 @@ try {
   }), 1);
   const foreignContext = await browser.newContext();
   const foreignPage = await foreignContext.newPage();
+  await foreignPage.route('**/api/**', route => route.fulfill({ status: 404, json: {} }));
   await foreignPage.goto(APP_URL, { waitUntil: 'domcontentloaded' });
   const conflict = await foreignPage.evaluate(async () => {
     await navigator.serviceWorker.register('/local-audio-worker.js?foreign-owner=1', { scope: '/' });

@@ -71,19 +71,22 @@ interface WriterSpeechModelPickerProps {
     whisperInstalled: boolean;
     nanoInstalled: boolean;
     fullInstalled?: boolean;
+    modelStatusConfirmed?: boolean;
     disabled?: boolean;
     onChange: (model: SpeechModel) => void;
     onOpenModelSettings?: () => void;
 }
 
 export function WriterSpeechModelPicker({
-    value, whisperInstalled, nanoInstalled, fullInstalled, disabled, onChange, onOpenModelSettings,
+    value, whisperInstalled, nanoInstalled, fullInstalled, modelStatusConfirmed = true, disabled, onChange, onOpenModelSettings,
 }: WriterSpeechModelPickerProps) {
     const hint = useModelHint();
+    const statusDescriptionId = useId();
     const [nano, whisper, full] = speechChoices;
     const selected = value === nano.id ? nano : value === full.id ? full : whisper;
     const choices = speechChoices.filter(item => item === nano ? nanoInstalled : item === full ? fullInstalled : whisperInstalled);
     const selectedInstalled = choices.includes(selected);
+    const showSelectedCheck = selectedInstalled && modelStatusConfirmed;
     // The writer's download row owns initial setup. A draft still needs its original model.
     if (!choices.length && !disabled) return null;
     if (disabled) {
@@ -92,8 +95,8 @@ export function WriterSpeechModelPicker({
                 <legend>음성 인식 모델</legend>
                 <div className="writer-model-options">
                     <span key={value} className="writer-model-option writer-model-current" data-installed={selectedInstalled} tabIndex={0} role="group"
-                        aria-label={selectedInstalled ? selected.fullName : selected.fullName + ' · 미설치'} {...hint.events(value)}>
-                        {selectedInstalled && <Check size={16} strokeWidth={2.5} aria-hidden="true" />}
+                        aria-label={selectedInstalled ? selected.fullName + (modelStatusConfirmed ? '' : ' · 설치 확인 필요') : selected.fullName + ' · 미설치'} {...hint.events(value)}>
+                        {showSelectedCheck && <Check size={16} strokeWidth={2.5} aria-hidden="true" />}
                         <span>{selected.label}{!selectedInstalled && ' · 미설치'}</span>
                         {hint.bubble(selected)}
                     </span>
@@ -109,17 +112,22 @@ export function WriterSpeechModelPicker({
     }
 
     return <label className="writer-model-select">
-        <span>음성 인식</span>
-        <select aria-label="음성 인식 모델" data-settings-focus-fallback
-            value={selectedInstalled ? value : ''} title={selectedInstalled ? selected.fullName : undefined}
-            onChange={event => {
-                const choice = choices.find(item => item.id === event.target.value);
-                if (choice) onChange(choice.id);
-                else if (event.target.value === 'settings') onOpenModelSettings?.();
-            }}>
-            {!selectedInstalled && <option value="" disabled>다시 선택</option>}
-            {choices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-            {onOpenModelSettings && <option value="settings">모델 추가…</option>}
-        </select>
+        <span className="writer-model-select-label">음성 인식</span>
+        <span className="writer-model-select-value">
+            {showSelectedCheck && <Check size={16} aria-hidden="true" className="writer-model-select-check" />}
+            <select aria-label="음성 인식 모델" data-settings-focus-fallback data-selected-installed={selectedInstalled}
+                aria-describedby={selectedInstalled ? statusDescriptionId : undefined}
+                value={selectedInstalled ? value : ''} title={selectedInstalled ? selected.fullName : undefined}
+                onChange={event => {
+                    const choice = choices.find(item => item.id === event.target.value);
+                    if (choice) onChange(choice.id);
+                    else if (event.target.value === 'settings') onOpenModelSettings?.();
+                }}>
+                {!selectedInstalled && <option value="" disabled>다시 선택</option>}
+                {choices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+                {onOpenModelSettings && <option value="settings">모델 추가…</option>}
+            </select>
+            {selectedInstalled && <span id={statusDescriptionId} className="sr-only">{selected.fullName} · {modelStatusConfirmed ? '설치된 모델' : '설치 상태 확인 필요'}</span>}
+        </span>
     </label>;
 }

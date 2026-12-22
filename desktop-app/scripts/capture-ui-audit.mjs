@@ -408,7 +408,6 @@ const installRoutes = async (page, options = {}) => {
   await page.route('**/api/analyze/draft-statuses', route => route.fulfill(json({ drafts })));
   await page.route('**/api/analyze/resume-candidates', route => route.fulfill(json({ recommended_job_id: null, candidates: [] })));
   await page.route('**/api/analyze/preflight', route => route.fulfill(json({ ok: true, level: 'ok', reason: 'enough_storage', required_bytes: 1024, available_bytes: 1024 ** 3, message: '저장 공간을 확인했습니다.' })));
-  await page.route('**/api/dev/asr-benchmarks**', route => route.fulfill(json({ detail: 'disabled' }, 404)));
   if (analyze) await page.route('**/api/analyze', analyze);
   for (const [suffix, handler] of Object.entries(generation)) {
     await page.route(`**/${suffix}`, handler);
@@ -795,7 +794,7 @@ const captures = [
       await seedAndReload(page);
       await page.getByRole('button', { name: '설정', exact: true }).first().click();
       await page.getByRole('dialog').waitFor();
-      await page.locator('.settings-analysis-model-status').getByText('준비됨', { exact: true }).waitFor({ timeout: 20000 });
+      await page.locator('#settings-speech-model-value').getByRole('status', { name: / 있음$/ }).waitFor({ timeout: 20000 });
     },
   },
   {

@@ -422,8 +422,6 @@ def required_capability_for_request(method: str, path: str) -> str | None:
         if action.startswith(("generate-", "generation-")) or action == "stop-generation":
             return "analysis"
         return "export"
-    if path.startswith("/api/dev/asr-benchmarks"):
-        return "model-management"
     if path.startswith("/api/session/"):
         return SESSION_MANAGEMENT_CAPABILITY
     return None

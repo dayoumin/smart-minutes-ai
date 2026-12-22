@@ -142,11 +142,6 @@ const installBaseRoutes = async (page) => {
     }),
   }));
 
-  await page.route('**/api/dev/asr-benchmarks**', route => route.fulfill({
-    status: 404,
-    contentType: 'application/json',
-    body: JSON.stringify({ detail: 'benchmark fixtures disabled for this simulation' }),
-  }));
 };
 
 const createFixtureFile = async () => {
@@ -236,15 +231,15 @@ const runWriterLayoutScenario = async (browser) => {
         `${viewport.width}px app surfaces should remain inside viewport bounds`,
       );
       assert.ok(metrics.grid && metrics.work && metrics.upload && metrics.info && metrics.action && metrics.workspace, 'writer layout elements should exist');
-      assert.ok(metrics.grid.width <= 900.5, `${viewport.width}px writer content should stay within the 900px rail`);
+      assert.ok(metrics.grid.width <= 760.5, `${viewport.width}px writer content should stay within the 760px rail`);
       const leftGap = metrics.grid.left - metrics.workspace.left;
       const rightGap = metrics.workspace.right - metrics.grid.right;
       assert.ok(Math.abs(leftGap - rightGap) <= 16, `${viewport.width}px writer column should sit centered in the workspace`);
       assert.ok(metrics.info.width >= 324 && metrics.upload.width >= 420, `${viewport.width}px keeps room for metadata and upload`);
       assert.ok(metrics.info.bottom <= metrics.work.top + 1, `${viewport.width}px meeting information sits above the file work column`);
       assert.ok(metrics.upload.left >= metrics.work.left - 1 && metrics.upload.top <= metrics.action.top, `${viewport.width}px upload leads the file work column`);
-      assert.ok(typeof metrics.fileRight === 'number' && metrics.action.left > metrics.fileRight,
-        `${viewport.width}px action row belongs to the right of the file picker`);
+      assert.ok(Math.abs(metrics.fileRight - metrics.work.right) <= 1,
+        `${viewport.width}px empty file picker spans the ready workspace`);
       assert.ok(metrics.action.left >= metrics.work.left - 1 && metrics.action.right <= metrics.work.right + 1, `${viewport.width}px action row stays in the file work column`);
       assert.ok(['auto', 'scroll'].includes(metrics.overflowY), 'workspace should keep normal vertical scrolling');
       assert.ok(
@@ -271,6 +266,8 @@ const runWriterLayoutScenario = async (browser) => {
     }, droppedFilename);
     await page.getByText(droppedFilename, { exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByText(droppedFilename, { exact: true }).isVisible(), true, 'drag/drop should show the selected filename');
+    assert.ok((await startButton.boundingBox()).x >= (await page.locator('.selected-file-card').evaluate(card => card.getBoundingClientRect().right)),
+      'analysis start sits to the right of the selected file');
     await page.getByLabel('회의 제목', { exact: true }).fill('');
     await page.getByLabel('회의 목적', { exact: true }).fill('');
     await startButton.click();
@@ -2093,10 +2090,11 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, nanoA
     if (nanoAvailability === 'missing') {
       await page.getByText('Nano · 미설치', { exact: true }).waitFor();
       await page.getByRole('button', { name: '모델 설정', exact: true }).waitFor();
-      assert.equal(await page.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).count(), 0);
+      assert.equal(await page.getByRole('button', { name: '음성 인식 모델 Nano 받기', exact: true }).count(), 0);
       assert.equal(await page.getByRole('button', { name: '이어하기', exact: true }).count(), 0);
-      await page.getByRole('button', { name: '새 분석', exact: true }).click();
-      await page.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).waitFor();
+      await page.getByRole('button', { name: '새 분석', exact: true }).press('Enter');
+      await page.locator('#meeting-title:focus').waitFor();
+      await page.getByRole('button', { name: '음성 인식 모델 Nano 받기', exact: true }).waitFor();
       assert.equal(await page.getByRole('button', { name: '분석 시작', exact: true }).count(), 0);
       assert.equal(analyzeRequestSnapshot, null);
       console.log('ok - a Nano draft offers Nano settings before the fresh-analysis model download');
@@ -2110,7 +2108,8 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, nanoA
       assert.ok(await page.evaluate(id => JSON.parse(localStorage.getItem('analysisResumeDrafts') || '[]')
         .some(draft => draft.jobId === id), draft.jobId));
     }
-    await page.getByRole('button', { name: '새 분석', exact: true }).click();
+    await page.getByRole('button', { name: '새 분석', exact: true }).press('Enter');
+    await page.locator('#meeting-title:focus').waitFor();
     await page.getByRole('heading', { name: '새 회의록' }).waitFor({ timeout: 10000 });
     if (nanoAvailability === 'installed') {
       assert.equal(await page.getByRole('combobox', { name: '음성 인식 모델' }).inputValue(), 'cohere-transcribe-2.0-nano');

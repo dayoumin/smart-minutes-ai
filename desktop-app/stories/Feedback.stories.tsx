@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { fn } from 'storybook/test';
 import { AppToast, StatusBanner, Button } from '../src/components/common';
@@ -6,10 +7,22 @@ const meta = {
     id: 'common-feedback',
     title: 'Common/안내 선택',
     decorators: [Story => <div className="story-feedback"><Story /></div>],
-    parameters: { docs: { description: { component: '표시를 생략할지 먼저 판단합니다. 일시 결과는 맥락 가까이에, 복구가 필요한 오류는 해당 항목에 유지합니다. AppToast는 모양만 제공하며 인접 배치·수명·초점 처리는 포함하지 않습니다. 실제 인접 동작은 Settings의 음량 보정 예제를 확인합니다.' } } },
+    parameters: { docs: { description: { component: '표시를 생략할지 먼저 판단합니다. 일시 결과는 맥락 가까이에, 복구가 필요한 오류는 해당 항목에 유지합니다. 화면에서 배치와 수명을 정합니다. AppToast는 알림 안에서 Esc로 닫기를 요청하고 사라질 때 초점이 안에 있으면 이전 위치로 돌립니다.' } } },
 } satisfies Meta;
 export default meta;
 type Story = StoryObj<typeof meta>;
+export const SavedFile: Story = {
+    name: '파일 저장 · Tab으로 이동 후 Esc로 닫기',
+    render: function SavedFileExample() {
+        const [visible, setVisible] = useState(false);
+        return (
+            <>
+                <Button onClick={() => setVisible(true)}>저장 알림 표시</Button>
+                {visible && <AppToast tone="success" message="저장됨" closeLabel="저장 알림 닫기" onClose={() => setVisible(false)} />}
+            </>
+        );
+    },
+};
 export const Transient: Story = {
     name: '짧은 결과 · 모양만 확인',
     render: () => <AppToast message="복사했습니다." onClose={fn()} />,

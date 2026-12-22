@@ -25,6 +25,7 @@ export const WhisperOnly: Story = {
     play: async ({ canvasElement, args }) => {
         const canvas = within(canvasElement);
         await expect(canvas.getByText('Whisper', { exact: true })).toBeVisible();
+        await expect(canvasElement.querySelector('.writer-model-select-check')).toBeVisible();
         await expect(canvas.queryByRole('radio')).not.toBeInTheDocument();
         await userEvent.selectOptions(canvas.getByRole('combobox'), 'settings');
         await expect(args.onOpenModelSettings).toHaveBeenCalledOnce();
@@ -35,6 +36,17 @@ export const WhisperOnly: Story = {
 export const NanoOnly: Story = {
     name: 'Nano만 준비됨',
     args: { value: 'cohere-transcribe-2.0-nano', nanoInstalled: true, whisperInstalled: false },
+};
+
+export const UnconfirmedSelection: Story = {
+    name: '모델 상태 미확인 · 이전 선택 유지',
+    args: { ...NanoOnly.args, modelStatusConfirmed: false },
+    play: async ({ canvasElement }) => {
+        const select = await within(canvasElement).findByRole('combobox', { name: '음성 인식 모델' });
+        await expect(select).toHaveValue('cohere-transcribe-2.0-nano');
+        await expect(select).toHaveAccessibleDescription('Transcribe 2 Nano · 설치 상태 확인 필요');
+        await expect(canvasElement.querySelector('.writer-model-select-check')).not.toBeInTheDocument();
+    },
 };
 
 const exampleChoices = [
@@ -82,6 +94,7 @@ export const SelectedModelUnavailable: Story = {
         const canvas = within(canvasElement);
         await expect(canvas.queryByRole('radio', { checked: true })).not.toBeInTheDocument();
         await expect(canvas.queryByRole('radio', { name: 'Transcribe 2 Nano' })).not.toBeInTheDocument();
+        await expect(canvasElement.querySelector('.writer-model-select-check')).not.toBeInTheDocument();
         await userEvent.selectOptions(canvas.getByRole('combobox'), 'faster-whisper-large-v3');
         await expect(args.onChange).toHaveBeenCalledWith('faster-whisper-large-v3');
     },

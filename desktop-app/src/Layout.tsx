@@ -19,7 +19,6 @@ export interface LayoutProps {
     children: React.ReactNode;
     activeTab: AppView;
     selectedMeetingId?: string | null;
-    onTabChange?: (tab: AppView) => void;
     onSelectMeeting?: (id: string) => void;
     onCreateMeeting?: () => void;
     onDeleteMeeting?: (id: string, fallbackId: string | null) => void;
@@ -33,10 +32,9 @@ export interface LayoutProps {
     resumeSelectionBlocked?: boolean;
     onOpenSettings?: () => void;
     analysisStatus?: AnalysisStatus;
-    showAsrBenchmark?: boolean;
 }
 
-export const Layout: React.FC<LayoutProps> = ({ children, activeTab, selectedMeetingId, onTabChange, onSelectMeeting, onCreateMeeting, onDeleteMeeting, onSelectResumeDraft, onOpenStart, onOpenAnalysis, searchOpen, onOpenArchive, newMeetingBlocked, newMeetingBlockedReason, resumeSelectionBlocked, onOpenSettings, analysisStatus, showAsrBenchmark }) => {
+export const Layout: React.FC<LayoutProps> = ({ children, activeTab, selectedMeetingId, onSelectMeeting, onCreateMeeting, onDeleteMeeting, onSelectResumeDraft, onOpenStart, onOpenAnalysis, searchOpen, onOpenArchive, newMeetingBlocked, newMeetingBlockedReason, resumeSelectionBlocked, onOpenSettings, analysisStatus }) => {
     const { mode, narrow, expand, close } = useSidebarCollapse();
     const slotRef = useRef<HTMLDivElement>(null);
     const closeOverlay = () => {
@@ -81,7 +79,6 @@ export const Layout: React.FC<LayoutProps> = ({ children, activeTab, selectedMee
                     newMeetingBlockedReason={newMeetingBlockedReason}
                     resumeSelectionBlocked={resumeSelectionBlocked}
                     onOpenSettings={openSettings}
-                    onOpenAsrBenchmark={showAsrBenchmark ? navigate(() => onTabChange?.('asr-benchmark')) : undefined}
                     analysisStatus={analysisStatus}
                 />
                 </div>

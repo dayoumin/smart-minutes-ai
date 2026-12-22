@@ -38,6 +38,9 @@ export const isWriterSetupRow = (row: WriterStatusRow): boolean =>
     row.state === 'intro' || row.state === 'unreachable' || row.state === 'checking' || row.state === 'pairing' || row.stage === 'ready';
 
 export const getWriterVisibleActions = (row: WriterStatusRow): WriterStatusAction[] => {
+    if (row.state === 'intro' && row.actions.some(action => action.kind === 'download')) {
+        return [...row.actions].sort((a, b) => Number(b.kind === 'download') - Number(a.kind === 'download'));
+    }
     if (row.state === 'intro' || row.state === 'unreachable') {
         return [...row.actions].sort((a, b) => Number(b.kind === 'probe') - Number(a.kind === 'probe'));
     }
@@ -235,7 +238,7 @@ const selectReadinessRow = (input: SelectWriterStatusRowInput): WriterStatusRow 
         return readinessRow({
             state: 'models-missing',
             tone: 'info',
-            title: '음성 인식 모델 필요',
+            title: input.canOpenModelSettings ? '음성을 텍스트로 바꿉니다.' : '음성 인식 모델 필요',
             message: null,
             actions: input.canOpenModelSettings ? [{ kind: 'speech-model', label: '음성 인식 모델 받기' }] : [],
         });

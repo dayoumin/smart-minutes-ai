@@ -108,7 +108,7 @@ assert.equal(reached.blockedBy, undefined);
 const plainUnreachable = getLocalEngineConnectionView({
   snapshot: { ...initial, transport: 'unreachable' }, pairingPhase: 'idle', connectionStarted: true, installerAvailable: true,
 });
-assert.equal(plainUnreachable.scene, 'unreachable');
+assert.equal(plainUnreachable.scene, 'intro');
 assert.doesNotMatch(plainUnreachable.title, /브라우저/);
 for (const connectionStarted of [false, true]) {
   const permissionView = getLocalEngineConnectionView({
@@ -173,12 +173,13 @@ const introWithHint = getLocalEngineConnectionView({
 });
 assert.equal(introWithHint.scene, 'intro', 'not a failure before the user has done anything');
 assert.equal(introWithHint.tone, 'info');
-assert.equal(introWithHint.title, '이 PC의 연결을 확인해 주세요');
-assert.equal(introWithHint.message, '연결 확인 후 Chrome이 물으면 ‘허용’을 눌러 주세요.');
-assert.equal(introWithHint.primaryAction, 'probe');
-assert.equal(introWithHint.secondaryAction, 'download');
+assert.equal(introWithHint.title, '연결 프로그램 설치');
+assert.equal(introWithHint.message, '설치 후 연결을 허용해 주세요.');
+assert.equal(introWithHint.primaryAction, 'download');
+assert.equal(introWithHint.secondaryAction, 'probe');
+assert.equal(introWithHint.secondaryLabel, '연결 허용');
 const plainIntro = getLocalEngineConnectionView({ snapshot: initial, pairingPhase: 'idle', connectionStarted: false, installerAvailable: true });
-assert.equal(plainIntro.message, '');
+assert.equal(plainIntro.message, null);
 const checkingWithPrompt = getLocalEngineConnectionView({
   snapshot: { ...awaitingPermission, transport: 'checking', blockedBy: undefined },
   pairingPhase: 'idle', connectionStarted: true, permissionPromptPending: true,
@@ -194,15 +195,14 @@ assert.equal(getLocalEngineConnectionView({
 const undecidedAfterCheck = getLocalEngineConnectionView({
   snapshot: awaitingPermission, pairingPhase: 'idle', connectionStarted: true, installerAvailable: true,
 });
-assert.equal(undecidedAfterCheck.scene, 'unreachable');
-assert.equal(undecidedAfterCheck.message, `${withJosa(LOCAL_ENGINE_NAME, '을/를')} 실행하고, Chrome이 물으면 ‘허용’을 눌러 주세요.`);
-assert.match(undecidedAfterCheck.help, /‘기기에 있는 앱’을 물으면 ‘허용’을 누르세요/);
-assert.equal(undecidedAfterCheck.secondaryAction, 'download', 'a first-time user without the engine keeps the install path');
-assert.equal(undecidedAfterCheck.primaryAction, 'probe');
+assert.equal(undecidedAfterCheck.scene, 'intro');
+assert.match(undecidedAfterCheck.message, /설치했다면 ‘LMO 회의록 연결’을 실행하고, Chrome이 물으면 ‘허용’/);
+assert.equal(undecidedAfterCheck.primaryAction, 'download', 'a first-time user without the engine keeps the install path');
+assert.equal(undecidedAfterCheck.secondaryAction, 'probe');
 const heldBackground = getLocalEngineConnectionView({
   snapshot: updateLocalEngineTransport(awaitingPermission, 'checking', 15), pairingPhase: 'idle', connectionStarted: true, installerAvailable: true,
 });
-assert.equal(heldBackground.scene, 'unreachable', 'a held background re-check does not flash a spinner');
+assert.equal(heldBackground.scene, 'intro', 'a held background re-check does not flash a spinner');
 assert.equal(heldBackground.busy, false);
 assert.equal(getLocalEngineConnectionView({
   snapshot: { ...initial, transport: 'unreachable' }, pairingPhase: 'idle', connectionStarted: true,

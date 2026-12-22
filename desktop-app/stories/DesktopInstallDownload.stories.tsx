@@ -42,7 +42,7 @@ export const Available: Story = {
 };
 
 export const WithTrial: Story = {
-    name: '시험용 앱 함께 표시',
+    name: '심사 지원 시스템 함께 표시',
     args: { trialRequest: async () => new Response(null, { status: 403 }), loadRelease: async () => ({
         status: 'available', reviewTrial: true,
         release: {
@@ -59,7 +59,7 @@ export const WrongPassword: Story = {
         await userEvent.click(within(canvasElement).getByRole('button', { name: 'PC 버전 받기' }));
         const dialog = within(await within(document.body).findByRole('dialog'));
         await userEvent.click(await dialog.findByRole('button', { name: 'LMO 심사 지원 시스템 다운로드' }));
-        await userEvent.type(dialog.getByLabelText('테스트 다운로드 비밀번호'), 'fixture{Enter}');
+        await userEvent.type(dialog.getByLabelText('다운로드 비밀번호'), 'fixture{Enter}');
         await expect(await dialog.findByText('비밀번호가 맞지 않습니다.')).toBeVisible();
     },
 };

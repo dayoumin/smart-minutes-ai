@@ -132,7 +132,8 @@ try {
         if (!desktop) {
             assert.ok(await dialog.getByRole('note').getByText('파일 출처를 확인하세요.').isVisible());
         }
-        assert.equal(await dialog.getByRole('button', { name: desktop ? '다시 확인' : '나중에', exact: true })
+        assert.equal(await dialog.getByRole('button', { name: /^(나중에|닫기)$/ }).count(), 0);
+        assert.equal(await (desktop ? dialog.getByRole('button', { name: '다시 확인', exact: true }) : receive)
             .evaluate(element => element === document.activeElement), true, 'Tab moves within the active guide');
         await closeGuide.focus();
         await page.keyboard.press('Shift+Tab');
@@ -183,11 +184,12 @@ try {
         await dialog.getByText('작업이 끝난 뒤 다운로드할 수 있습니다', { exact: true }).waitFor();
         await page.setViewportSize({ width: 760, height: 540 });
         await closeGuide.focus();
-        const later = dialog.getByRole('button', { name: '나중에', exact: true });
-        for (let step = 0; step < 4 && !await later.evaluate(el => document.activeElement === el); step++) {
+        const busyAction = desktop ? dialog.getByRole('button', { name: '다시 확인', exact: true }) : closeGuide;
+        await page.keyboard.press('Tab');
+        for (let step = 0; step < 4 && !await busyAction.evaluate(el => document.activeElement === el); step++) {
             await page.keyboard.press('Tab');
         }
-        assert.ok(await later.evaluate(el => document.activeElement === el), 'Tab reaches actions in a short dialog');
+        assert.ok(await busyAction.evaluate(el => document.activeElement === el), 'Tab reaches available actions in a short dialog');
         await page.setViewportSize({ width: 1100, height: 850 });
         await page.evaluate(() => window.setUpdateBusy(false));
         await until(() => receive.isEnabled());
@@ -246,8 +248,8 @@ try {
         const again = dialog.getByRole('button', { name: '다시 받기', exact: true });
         await again.waitFor();
         await until(() => again.isEnabled());
-        assert.equal(await dialog.getByRole('button', { name: '나중에', exact: true }).count(), 0, 'after a download the dismiss action is 닫기');
-        assert.ok(await dialog.getByRole('button', { name: '닫기', exact: true }).isVisible());
+        assert.equal(await dialog.getByRole('button', { name: /^(나중에|닫기)$/ }).count(), 0);
+        assert.ok(await closeGuide.isVisible());
         assert.equal(await countDownloads(), 1);
         await again.click();
         await until(async () => await rawDownloads() === 2);
@@ -296,7 +298,7 @@ try {
             const originalRelease = { version: '0.1.12-beta-20261026', downloadUrl: `${origin}/downloads/engine-test.exe`, signed: false, testRelease: true };
             await page.evaluate(release => window.setTestEngineRelease(release), originalRelease);
             const beforeInstallRequests = requests;
-            await page.getByRole('button', { name: '연결 프로그램 설치', exact: true }).click();
+            await page.getByRole('button', { name: '연결 프로그램 받기', exact: true }).click();
             await dialog.getByRole('heading', { name: /설치$/ }).waitFor();
             assert.equal(await countDownloads(), 2, 'first-install guidance also waits for a receive click');
             assert.equal(await dialog.getByRole('checkbox').count(), 0, 'first install has no task-confirmation gate');
@@ -333,7 +335,7 @@ try {
             assert.equal(page.url(), fixture);
             assert.equal(await page.getByRole('textbox', { name: '작성 중인 내용', exact: true }).inputValue(), '저장 전 내용 유지');
             await dialog.waitFor({ state: 'hidden' });
-            const installEntry = page.getByRole('button', { name: '연결 프로그램 설치', exact: true });
+            const installEntry = page.getByRole('button', { name: '다시 받기', exact: true });
             await until(() => installEntry.evaluate(el => el === document.activeElement));
             await installEntry.click();
             await checkInstallLayout(receive, initialLayout);

@@ -3,7 +3,6 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
-import { createLocalEngineClient } from '../src/localEngineClientCore.ts';
 
 const src = new URL('../src/', import.meta.url);
 const sourceFiles = directory => readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
@@ -250,27 +249,9 @@ await test('a base resolved as web is replaced once the native bridge appears', 
   assert.equal(await api.getApiBase(), 'http://127.0.0.1:18300');
 });
 
-await test('the real development seed helper uses authenticated requests and preserves encoded IDs', async () => {
-  const appSource = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
-  const tree = ts.createSourceFile('App.tsx', appSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const statement = tree.statements.find(node => ts.isVariableStatement(node)
-    && node.declarationList.declarations.some(item => ts.isIdentifier(item.name) && item.name.text === 'fetchBenchmarkPayload'));
-  assert.ok(statement, 'The actual seed helper must be tested, not a duplicate implementation');
-  const calls = [];
-  const client = createLocalEngineClient({
-    resolveBaseUrl: async () => 'http://127.0.0.1:17863',
-    resolveRequestHeaders: async () => ({ Authorization: 'Bearer fake-benchmark-session' }),
-    fetch: async (url, init) => {
-      calls.push({ url: String(url), init });
-      return calls.length === 1 ? Response.json({ payload: { preview: 'test transcript' } }) : new Response(null, { status: 403 });
-    },
-  });
-  const exports = {};
-  runInNewContext(compile(statement.getText(tree) + '\nexport { fetchBenchmarkPayload };'), { exports, localEngineClient: client });
-  const id = 'asr_benchmark/a report.json';
-  assert.equal((await exports.fetchBenchmarkPayload(id)).preview, 'test transcript');
-  assert.equal(calls[0].url, 'http://127.0.0.1:17863/api/dev/asr-benchmarks/' + encodeURIComponent(id));
-  assert.equal(new Headers(calls[0].init.headers).get('Authorization'), 'Bearer fake-benchmark-session');
-  assert.equal(calls[0].init.cache, 'no-store');
-  await assert.rejects(exports.fetchBenchmarkPayload(id), /Failed to load benchmark/);
+await test('application sources exclude the experimental comparison UI and seed requests', () => {
+  for (const file of sourceFiles(src)) {
+    assert.doesNotMatch(readFileSync(file, 'utf8'),
+      /asr-benchmark|AsrBenchmark|VITE_ENABLE_ASR_BENCHMARK|ASR 테스트 결과|fetchBenchmarkPayload/i, file.pathname);
+  }
 });

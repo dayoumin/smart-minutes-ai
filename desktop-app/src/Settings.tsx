@@ -39,6 +39,7 @@ const SETTINGS_NOTICE_AUTO_DISMISS_MS = 7000;
 const pendingSettingsSaves = new Map<string, Promise<void>>();
 // A dialog reopened before the engine accepts a pull must not restore an idle snapshot.
 const pendingPullStarts = new Map<string, Promise<Response>>();
+const pendingSpeechStarts = new Map<string, Promise<Response>>();
 const pullStartKey = (base: string, model: string) => JSON.stringify([base, model]);
 const queueSettingsSave = (base: string) => {
     const previousSave = pendingSettingsSaves.get(base);
@@ -242,8 +243,7 @@ const formatModelDownloadEta = (seconds?: number | null): string => {
     return restMinutes ? `약 ${hours}시간 ${restMinutes}분 남음` : `약 ${hours}시간 남음`;
 };
 
-const getModelDownloadProgressText = (status?: ModelDownloadStatus): string => {
-    if (!status?.active && !status?.can_resume) return '';
+const getModelDownloadProgressText = (status: ModelDownloadStatus): string => {
     if (status.status === 'cancelling') return '';
     const downloaded = formatModelDownloadBytes(status.downloaded_bytes);
     const expected = formatModelDownloadBytes(status.expected_bytes);
@@ -259,8 +259,8 @@ const getModelDownloadProgressText = (status?: ModelDownloadStatus): string => {
     return parts.length > 0 ? parts.join(' · ') : '계산 중';
 };
 
-const getModelDownloadProgressPercent = (status?: ModelDownloadStatus): number => {
-    if ((!status?.active && !status?.can_resume) || typeof status.progress_percent !== 'number' || !Number.isFinite(status.progress_percent)) return 0;
+const getModelDownloadProgressPercent = (status: ModelDownloadStatus): number => {
+    if (typeof status.progress_percent !== 'number' || !Number.isFinite(status.progress_percent)) return 0;
     return Math.max(0, Math.min(100, Number(status.progress_percent)));
 };
 
@@ -310,13 +310,13 @@ const getOllamaPullProgressPercent = (status?: OllamaPullStatus): number => {
     return Math.max(0, Math.min(100, Number(status.progress_percent)));
 };
 
-const getOllamaPullProgressText = (status?: OllamaPullStatus): string => {
-    if (!status?.active && !status?.can_resume) return '';
+const getCompactProgressText = (status: OllamaPullStatus | ModelDownloadStatus): string => {
     if (status.status === 'cancelling') return '';
     const percent = typeof status.progress_percent === 'number' && Number.isFinite(status.progress_percent)
         ? `${Math.max(0, Math.min(100, Number(status.progress_percent))).toFixed(1)}% 진행`
         : '';
     const eta = status.active ? formatModelDownloadEta(status.eta_seconds) : '';
+    if (status.status === 'cancelled') return percent ? `중지됨 · ${percent}` : '중지됨';
     const parts = [percent, eta].filter(Boolean);
     return parts.length > 0 ? parts.join(' · ') : '계산 중';
 };
@@ -446,6 +446,24 @@ export const Settings: React.FC<SettingsProps> = ({
     const ollamaRuntimeRequestIdRef = useRef(0);
     const ollamaRuntimePollingRequestIdRef = useRef<number | null>(null);
     const modelDownloadRequestIdsRef = useRef<Record<string, number>>({});
+    const pendingActions = useRef(new Map<string, symbol>());
+    const [busyActions, setBusyActions] = useState<ReadonlySet<string>>(new Set());
+    const releaseModelAction = useCallback((key: string) => {
+        if (pendingActions.current.delete(key)) setBusyActions(new Set(pendingActions.current.keys()));
+    }, []);
+    const runModelAction = useCallback(async (key: string, action: (isPending: () => boolean) => Promise<void>) => {
+        if (pendingActions.current.has(key)) return;
+        const token = Symbol();
+        pendingActions.current.set(key, token);
+        setBusyActions(new Set(pendingActions.current.keys()));
+        // A poll may finish the action before the POST returns, even without a new request.
+        const isPending = () => pendingActions.current.get(key) === token;
+        try {
+            await action(isPending);
+        } finally {
+            if (isPending()) releaseModelAction(key);
+        }
+    }, [releaseModelAction]);
     const restoredOllamaPullsRef = useRef<Record<string, number>>({});
     const savedGeneralRef = useRef<GeneralSettings | null>(null);
     // Values whose save failed are not retried on their own; the banner offers 다시 저장, and changing a value saves again.
@@ -815,6 +833,7 @@ export const Settings: React.FC<SettingsProps> = ({
     }, [apiBase, loadModelsStatus]);
 
     const updateModelDownloadStatus = useCallback((status: ModelDownloadStatus) => {
+        if (!status.active) releaseModelAction(`speech:stop:${status.key}`);
         if ((status.key === 'stt_faster_whisper' || status.key === 'stt_cohere_nano' || status.key === 'stt_cohere_full') && status.status === 'completed') {
             const focused = document.activeElement;
             if (focused instanceof HTMLButtonElement && focused.dataset.modelDownloadAction === status.key) {
@@ -822,7 +841,7 @@ export const Settings: React.FC<SettingsProps> = ({
             }
         }
         setModelDownloads(previous => ({ ...previous, [status.key]: status }));
-    }, []);
+    }, [releaseModelAction]);
 
     const isCurrentModelDownloadRequest = useCallback((modelKey: string, requestId: number) => (
         mountedRef.current && modelDownloadRequestIdsRef.current[modelKey] === requestId
@@ -884,7 +903,11 @@ export const Settings: React.FC<SettingsProps> = ({
             const base = apiBase || await getApiBase();
             if (!isCurrentModelDownloadRequest(model.key, requestId)) return;
             setApiBase(base);
-            const response = await requestModelDownload(model.key);
+            const key = pullStartKey(base, model.key);
+            if (pendingSpeechStarts.has(key)) return;
+            const start = requestModelDownload(model.key);
+            pendingSpeechStarts.set(key, start);
+            const response = await start.finally(() => pendingSpeechStarts.delete(key));
             if (!isCurrentModelDownloadRequest(model.key, requestId)) return;
             if (!response.ok) {
                 throw new Error(await readApiErrorMessage(response, '음성 인식 모델 받기를 시작하지 못했습니다. 다시 시도해 주세요.'));
@@ -916,7 +939,7 @@ export const Settings: React.FC<SettingsProps> = ({
         }
     }, [apiBase, isCurrentModelDownloadRequest, loadModelsStatus, pollModelDownloadStatus, updateModelDownloadStatus]);
 
-    const handleStopModelDownload = useCallback(async (modelKey: string) => {
+    const handleStopModelDownload = useCallback(async (modelKey: string, isPending: () => boolean) => {
         const requestId = modelDownloadRequestIdsRef.current[modelKey] || 1;
         modelDownloadRequestIdsRef.current[modelKey] = requestId;
         setErrorMessage('');
@@ -924,19 +947,24 @@ export const Settings: React.FC<SettingsProps> = ({
         try {
             const base = apiBase || await getApiBase();
             setApiBase(base);
+            if (!isPending() || !isCurrentModelDownloadRequest(modelKey, requestId)) return;
             const response = await requestModelDownload(modelKey, true);
             if (!response.ok) {
                 throw new Error(await readApiErrorMessage(response, '음성 인식 모델 받기를 중지하지 못했습니다. 다시 시도해 주세요.'));
             }
             const status = await response.json() as ModelDownloadStatus;
+            if (!isPending() || !isCurrentModelDownloadRequest(modelKey, requestId)) return;
+            const nextId = requestId + 1;
+            modelDownloadRequestIdsRef.current[modelKey] = nextId;
             updateModelDownloadStatus(status);
             if (status.active) {
-                void pollModelDownloadStatus(base, modelKey, requestId).catch(() => {
-                    if (!isCurrentModelDownloadRequest(modelKey, requestId)) return;
+                void pollModelDownloadStatus(base, modelKey, nextId).catch(() => {
+                    if (!isCurrentModelDownloadRequest(modelKey, nextId)) return;
                     setErrorMessage('받기 상태를 확인하지 못했습니다. 다시 시도해 주세요.');
                 });
             }
         } catch {
+            if (!isPending() || !isCurrentModelDownloadRequest(modelKey, requestId)) return;
             setErrorMessage('중지하지 못했습니다. 다시 눌러 주세요.');
         }
     }, [apiBase, isCurrentModelDownloadRequest, pollModelDownloadStatus, updateModelDownloadStatus]);
@@ -1073,8 +1101,13 @@ export const Settings: React.FC<SettingsProps> = ({
     }, [apiBase, beginOllamaRuntimePolling, isCurrentOllamaRuntimeRequest, updateOllamaRuntimeDownloadStatus]);
 
     const updateOllamaPullStatus = useCallback((status: OllamaPullStatus) => {
+        if (!status.active) releaseModelAction(`summary:stop:${status.model}`);
+        const focused = document.activeElement;
+        if (status.status === 'completed' && focused instanceof HTMLButtonElement && focused.dataset.summaryDownloadAction === status.model) {
+            focused.closest<HTMLElement>('[data-model-name]')?.focus({ preventScroll: true });
+        }
         setOllamaPulls(previous => ({ ...previous, [status.model]: status }));
-    }, []);
+    }, [releaseModelAction]);
 
     const isCurrentPullRequest = useCallback((modelName: string, requestId: number) => (
         mountedRef.current && pullRequestIdsRef.current[modelName] === requestId
@@ -1177,7 +1210,7 @@ export const Settings: React.FC<SettingsProps> = ({
         }
     }, [apiBase, isCurrentPullRequest, loadModelsStatus, pollOllamaPullStatus, startingPulls, summaryModelInput, updateOllamaPullStatus]);
 
-    const handleStopOllamaModelDownload = useCallback(async (modelName: string) => {
+    const handleStopOllamaModelDownload = useCallback(async (modelName: string, isPending: () => boolean) => {
         const targetModel = normalizeSummaryModelName(modelName);
         if (!targetModel) return;
         const requestId = pullRequestIdsRef.current[targetModel] || 1;
@@ -1187,6 +1220,7 @@ export const Settings: React.FC<SettingsProps> = ({
         try {
             const base = apiBase || await getApiBase();
             setApiBase(base);
+            if (!isPending() || !isCurrentPullRequest(targetModel, requestId)) return;
             const response = await fetchWithTimeout(`${base}/api/models/ollama/pull/stop`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -1196,14 +1230,18 @@ export const Settings: React.FC<SettingsProps> = ({
                 throw new Error(await readApiErrorMessage(response, '요약 모델 받기를 중지하지 못했습니다. 다시 시도해 주세요.'));
             }
             const status = await response.json() as OllamaPullStatus;
+            if (!isPending() || !isCurrentPullRequest(targetModel, requestId)) return;
+            const nextId = requestId + 1;
+            pullRequestIdsRef.current[targetModel] = nextId;
             updateOllamaPullStatus(status);
             if (status.active) {
-                void pollOllamaPullStatus(base, targetModel, requestId).catch(error => {
-                    if (!isCurrentPullRequest(targetModel, requestId)) return;
+                void pollOllamaPullStatus(base, targetModel, nextId).catch(error => {
+                    if (!isCurrentPullRequest(targetModel, nextId)) return;
                     setErrorMessage(error instanceof Error ? error.message : '모델 받기 상태를 확인하지 못했습니다.');
                 });
             }
         } catch {
+            if (!isPending() || !isCurrentPullRequest(targetModel, requestId)) return;
             setErrorMessage('중지하지 못했습니다. 다시 눌러 주세요.');
         }
     }, [apiBase, isCurrentPullRequest, pollOllamaPullStatus, updateOllamaPullStatus]);
@@ -1408,7 +1446,12 @@ export const Settings: React.FC<SettingsProps> = ({
         analysisModels.forEach(model => {
             if (!model.downloadable || model.installed || modelDownloads[model.key]?.active) return;
             const observedRequestId = modelDownloadRequestIdsRef.current[model.key];
-            void (async () => {
+            const start = pendingSpeechStarts.get(pullStartKey(apiBase, model.key));
+            const restore = async () => {
+                if (start) {
+                    await start.catch(() => undefined);
+                    if (!mountedRef.current) return;
+                }
                 const response = await getModelDownloadStatus(model.key);
                 if (!response.ok) return;
                 const status = await response.json() as ModelDownloadStatus;
@@ -1428,7 +1471,8 @@ export const Settings: React.FC<SettingsProps> = ({
                     setMessage('');
                     setErrorMessage(error instanceof Error ? error.message : '모델 받기 상태를 확인하지 못했습니다.');
                 });
-            })().catch(() => {
+            };
+            void (start ? runModelAction(`speech:start:${model.key}`, restore) : restore()).catch(() => {
                 // Status refresh is best-effort; the normal model status refresh still runs.
             });
         });
@@ -1438,6 +1482,7 @@ export const Settings: React.FC<SettingsProps> = ({
         isCurrentModelDownloadRequest,
         modelDownloads,
         pollModelDownloadStatus,
+        runModelAction,
         updateModelDownloadStatus,
     ]);
 
@@ -1491,7 +1536,8 @@ export const Settings: React.FC<SettingsProps> = ({
                 if (!status.active) {
                     // Same for a summary model. Old runtime failures (needs an update, Ollama missing) stay out: the runtime status
                     // reports those itself and they may be fixed by now.
-                    if (status.status === 'failed' && status.error_code !== 'runtime_update_required' && !isOllamaMissingPullStatus(status)) {
+                    if ((status.status === 'cancelled' && status.can_resume)
+                        || (status.status === 'failed' && status.error_code !== 'runtime_update_required' && !isOllamaMissingPullStatus(status))) {
                         setOllamaPulls(previous => (previous[modelName] ? previous : { ...previous, [modelName]: status }));
                     }
                     return;
@@ -2117,14 +2163,13 @@ export const Settings: React.FC<SettingsProps> = ({
     const ollamaInstallNoticeTone: 'info' | 'warning' = ollamaInstallNotice.includes('열지 못했습니다') ? 'warning' : 'info';
     const errorHeading = ollamaMissing && errorMessage.includes('Ollama') ? 'Ollama 설치 필요' : '설정 확인 실패';
     const connectionRecoveryActive = !isTauriRuntime() && initialSection === 'troubleshooting';
+    const connectionRecoveryOnly = connectionRecoveryActive && !settings && !models;
     const settingsReadError = !settings && errorMessage.includes('설정을 불러오') ? errorMessage : '';
     // Explain a connection failure once. Unavailable controls keep their place.
     const showGlobalErrorMessage = Boolean(errorMessage && !ollamaInstallNotice && !settingsReadError);
     const modelStatusWarning = modelStatusCanAutoRetry && !isLoading
         ? `${modelStatusErrorMessage} 자동으로 다시 확인합니다. ${getEngineRecoveryStep()}` : '';
     const speechInventoryUnconfirmed = modelStatusCanAutoRetry || isCheckingModels;
-    const singleInstalledSpeechModel = !speechInventoryUnconfirmed && analysisModels.length === 1 && analysisModels[0].installed
-        ? analysisModels[0] : null;
     const installedSpeechModels = analysisModels.filter(model => model.installed).map(model => analysisSpeechModelIds.get(model.key));
     const installedSpeechChoices = speechChoices.filter(choice => installedSpeechModels.includes(choice.id));
     const defaultSpeechModel = getDefaultSpeechModel({
@@ -2134,7 +2179,19 @@ export const Settings: React.FC<SettingsProps> = ({
         preferred: preferredSpeechModel,
     });
     const defaultSpeechChoice = installedSpeechChoices.find(choice => choice.id === defaultSpeechModel);
+    const readySpeechModel = !speechInventoryUnconfirmed && defaultSpeechChoice
+        ? analysisModels.find(model => model.installed && analysisSpeechModelIds.get(model.key) === defaultSpeechChoice.id)
+        : undefined;
     const [removeKey, setRemoveKey] = useState('');
+    const removeSpeechTrigger = useRef<HTMLButtonElement | null>(null);
+    const removeSpeechCancel = useRef<HTMLButtonElement>(null);
+    useLayoutEffect(() => {
+        if (removeKey) removeSpeechCancel.current?.focus();
+    }, [removeKey]);
+    const cancelSpeechRemoval = () => {
+        setRemoveKey('');
+        removeSpeechTrigger.current?.focus();
+    };
     const [removing, setRemoving] = useState(false);
     const showSpeechModelPicker = !summaryOpen && (speechModelPickerOpen ?? (
         initialSection === 'speech-model' || initialSection === 'nano-model' || installedSpeechChoices.length === 0
@@ -2158,6 +2215,7 @@ export const Settings: React.FC<SettingsProps> = ({
     }, [showSpeechModelPicker]);
     const removeSpeechModel = async (key: string) => {
         if (removing || key !== removeKey || !defaultSpeechChoice || analysisSpeechModelIds.get(key) === defaultSpeechChoice.id) return;
+        speechModelPickerRef.current?.focus();
         const finish = beginSettingsUpdateActivity();
         setRemoving(true);
         try {
@@ -2228,19 +2286,20 @@ export const Settings: React.FC<SettingsProps> = ({
     const renderAnalysisModelAction = (model: ModelStatus) => {
         const status = modelDownloads[model.key];
         const active = Boolean(status?.active);
-        const stopping = status?.status === 'cancelling';
+        const actionKey = `speech:${active ? 'stop' : 'start'}:${model.key}`;
+        const stopping = status?.status === 'cancelling' || (active && busyActions.has(actionKey));
+        const starting = !active && busyActions.has(actionKey);
         const downloadLabel = status?.can_resume ? '이어받기'
             : status?.status === 'cancelled' || status?.status === 'failed' ? '다시 받기' : '받기';
         if (model.downloadable || active) return (
-            <TooltipIconButton className="settings-model-icon" data-model-download-action={model.key}
+            <TooltipIconButton variant="ghost" className="settings-model-icon" data-model-download-action={model.key}
                 aria-label={`${getUserModelLabel(model)} ${active ? '중지' : downloadLabel}`}
-                tooltip={stopping ? '중지 중' : active ? '받기 중지' : downloadLabel}
-                icon={modelDownloadIcon(stopping, active, status?.can_resume)}
-                aria-busy={stopping || undefined} aria-disabled={stopping || undefined}
+                tooltip={starting ? '받기 준비 중' : stopping ? '중지 중' : active ? '받기 중지' : downloadLabel}
+                icon={modelDownloadIcon(starting || stopping, active, status?.can_resume)}
+                aria-busy={starting || stopping || undefined} aria-disabled={starting || stopping || undefined}
                 onClick={() => {
-                    if (stopping) return;
-                    if (active) void handleStopModelDownload(model.key);
-                    else void handleDownloadModel(model);
+                    if (starting || stopping) return;
+                    void runModelAction(actionKey, isPending => active ? handleStopModelDownload(model.key, isPending) : handleDownloadModel(model));
                 }} />
         );
         const url = model.install_url || model.license_url;
@@ -2248,16 +2307,14 @@ export const Settings: React.FC<SettingsProps> = ({
             aria-label={`${getUserModelLabel(model)} 준비 안내 열기`}
             onClick={() => { void openExternalUrl(url).catch(() => setErrorMessage('모델 페이지를 열지 못했습니다. 잠시 후 다시 시도해 주세요.')); }}>안내</button> : null;
     };
-    const renderAnalysisModelProgress = (model: ModelStatus) => {
-        const status = modelDownloads[model.key];
-        if (!status?.active && (model.installed || !status?.can_resume || status.status !== 'cancelled')) return null;
+    const renderAnalysisModelProgress = (model: ModelStatus, status: ModelDownloadStatus) => {
         const percent = getModelDownloadProgressPercent(status);
         const detail = getModelDownloadProgressText(status) || getModelDownloadStatusMessage(status);
         return (
-            <div className="settings-analysis-progress" title={detail}>
-                <ProgressBar value={percent} size="sm" indeterminate={!Number.isFinite(status.progress_percent)} label={`${getUserModelLabel(model)} 받기 진행률`} />
-                <span aria-hidden="true">{Number.isFinite(status.progress_percent) ? `${percent.toFixed(1)}%` : '계산 중'}</span>
-                <span className="sr-only">{detail}</span>
+            <div className="settings-model-progress" title={detail}>
+                <ProgressBar value={percent} size="sm" tone="info" indeterminate={!Number.isFinite(status.progress_percent)} label={`${getUserModelLabel(model)} 받기 진행률`} />
+                <span aria-hidden="true">{getCompactProgressText(status) || '중지 중'}</span>
+                <span className="sr-only">{status.status === 'cancelled' ? '중지됨 · ' : ''}{detail}</span>
             </div>
         );
     };
@@ -2354,7 +2411,7 @@ export const Settings: React.FC<SettingsProps> = ({
                 inert={recovering}
                 aria-hidden={recovering}
                 aria-describedby={modelDeleteConfirmation ? 'settings-model-delete-description' : undefined}
-                className="settings-dialog relative flex w-full flex-col overflow-hidden border border-border bg-background"
+                className={`settings-dialog relative flex w-full flex-col overflow-hidden border border-border bg-background${connectionRecoveryOnly ? ' settings-connection-only' : ''}`}
                 ref={dialogRef}
                 tabIndex={-1}
             >
@@ -2567,6 +2624,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                 checkingSettings={isLoading}
                             />
                         </div>}
+                        {!connectionRecoveryOnly && <>
                         <section className="settings-group" aria-labelledby="settings-analysis-title">
                             <div className="settings-group-heading settings-analysis-heading">
                                 <h4 id="settings-analysis-title">분석</h4>
@@ -2660,7 +2718,8 @@ export const Settings: React.FC<SettingsProps> = ({
                                     onKeyDown={event => {
                                         if (event.key === 'Escape' && showSpeechModelPicker && speechModelPickerRef.current) {
                                             event.stopPropagation();
-                                            closeSpeechModelPicker();
+                                            if (removeKey && !removing) cancelSpeechRemoval();
+                                            else closeSpeechModelPicker();
                                         }
                                     }}>
                                     <div className="settings-analysis-model-status">
@@ -2675,18 +2734,19 @@ export const Settings: React.FC<SettingsProps> = ({
                                                     className="h-8 w-8" icon={<RefreshCw size={16} aria-hidden="true" />}
                                                     onClick={() => void handleRefreshModelsStatus()} />
                                                 : unavailableSetting
-                                        ) : singleInstalledSpeechModel && !showSpeechModelPicker ? (
-                                            <span role="status" aria-label={`${getUserModelLabel(singleInstalledSpeechModel)} 있음`} className="settings-analysis-readiness text-[var(--status-success-fg)]">
-                                                <Check size={14} aria-hidden="true" />준비됨
-                                            </span>
                                         ) : null}
                                     </div>
                                     {analysisModels.length > 0 && (
                                         <button type="button" ref={speechModelPickerRef} className="select-field settings-speech-model-picker"
-                                            aria-label="음성 인식 모델 선택" aria-describedby="settings-speech-model-value"
+                                            aria-label="음성 인식 모델 선택" aria-describedby={readySpeechModel ? 'settings-speech-model-name settings-speech-model-ready' : 'settings-speech-model-name'}
                                             aria-expanded={showSpeechModelPicker} aria-controls="settings-speech-model-options"
                                             onClick={() => showSpeechModelPicker ? closeSpeechModelPicker() : setSpeechModelPickerOpen(true)}>
-                                            <span id="settings-speech-model-value">{defaultSpeechChoice?.fullName ?? '설치된 모델 없음'}</span>
+                                            <span id="settings-speech-model-value" className="settings-speech-model-value">
+                                                {readySpeechModel && <span id="settings-speech-model-ready" role="status" aria-label={`${getUserModelLabel(readySpeechModel)} 있음`} className="settings-analysis-readiness text-[var(--status-success-fg)]">
+                                                    <Check size={16} aria-hidden="true" />
+                                                </span>}
+                                                <span id="settings-speech-model-name" className="truncate">{defaultSpeechChoice?.fullName ?? '설치된 모델 없음'}</span>
+                                            </span>
                                             <ChevronDown size={16} aria-hidden="true" className={showSpeechModelPicker ? 'rotate-180' : ''} />
                                         </button>
                                     )}
@@ -2717,7 +2777,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                             {analysisModels.map(model => {
                                                 const modelDownloadStatus = modelDownloads[model.key];
                                                 const modelDownloadActive = Boolean(modelDownloadStatus?.active);
-                                                const showProgress = modelDownloadActive || (modelDownloadStatus?.can_resume && modelDownloadStatus.status === 'cancelled');
+                                                const showProgress = modelDownloadActive || (!model.installed && modelDownloadStatus?.status === 'cancelled');
                                                 if (speechInventoryUnconfirmed && !modelDownloadActive) return null;
                                                 const choice = speechChoices.find(item => item.id === analysisSpeechModelIds.get(model.key));
                                                 const name = choice?.fullName ?? getUserModelLabel(model);
@@ -2736,21 +2796,28 @@ export const Settings: React.FC<SettingsProps> = ({
                                                                 ) : <div className="text-sm text-foreground">{name}</div>}
                                                                 {model.key === 'stt_cohere_full' && !model.installed && !modelDownloadActive && <div className="text-xs text-muted-foreground">약 4.3 GB</div>}
                                                             </div>
-                                                            {renderAnalysisModelProgress(model)}
                                                             {model.installed && !modelDownloadActive
                                                                 ? model.removable && choice && defaultSpeechChoice && choice.id !== defaultSpeechChoice.id && (
-                                                                    <button type="button" className="settings-model-icon settings-model-delete shrink-0"
-                                                                        aria-label={name + ' 삭제'} title="모델 삭제" disabled={removing}
-                                                                        onClick={() => setRemoveKey(model.key)}><Trash2 size={16} aria-hidden="true" /></button>
+                                                                    <TooltipIconButton variant="ghost" className="settings-model-icon settings-model-delete shrink-0"
+                                                                        aria-label={name + ' 삭제'} tooltip="모델 삭제" allowEscapeThrough disabled={removing}
+                                                                        icon={<Trash2 size={16} aria-hidden="true" />}
+                                                                        onClick={event => {
+                                                                            removeSpeechTrigger.current = event.currentTarget;
+                                                                            if (removeKey === model.key) removeSpeechCancel.current?.focus();
+                                                                            else setRemoveKey(model.key);
+                                                                        }} />
                                                                 )
                                                                 : renderAnalysisModelAction(model)}
                                                         </div>
+                                                        {showProgress && modelDownloadStatus && renderAnalysisModelProgress(model, modelDownloadStatus)}
                                                         {removeKey === model.key && model.installed && model.removable && choice && defaultSpeechChoice && choice.id !== defaultSpeechChoice.id && (
                                                             <div className="p-2 text-xs" role="group" aria-label={name + ' 삭제 확인'}>
-                                                                <p>{name} 가중치 파일을 이 기기에서 삭제할까요? 회의록은 유지되며 다시 사용하려면 모델을 받아야 합니다.</p>
+                                                                <p id="speech-model-delete-description">{name} 모델 파일을 이 PC에서 삭제할까요? 회의록은 유지되며 다시 사용하려면 모델을 받아야 합니다.</p>
                                                                 <div className="mt-2 flex justify-end gap-2">
-                                                                    <Button disabled={removing} onClick={() => setRemoveKey('')}>취소</Button>
-                                                                    <Button disabled={removing} onClick={() => void removeSpeechModel(model.key)}>삭제</Button>
+                                                                    <Button ref={removeSpeechCancel} variant="outline" aria-describedby="speech-model-delete-description"
+                                                                        disabled={removing} onClick={cancelSpeechRemoval}>취소</Button>
+                                                                    <Button variant="outline" style={{ color: 'var(--status-error-fg)', borderColor: 'var(--status-error-fg)' }}
+                                                                        disabled={removing} onClick={() => void removeSpeechModel(model.key)}>삭제</Button>
                                                                 </div>
                                                             </div>
                                                         )}
@@ -2807,7 +2874,8 @@ export const Settings: React.FC<SettingsProps> = ({
                                                     const pullStatus = ollamaPulls[optionModel];
                                                     const pullActive = Boolean(pullStatus?.active);
                                                     const pullStarting = startingPulls.includes(optionModel);
-                                                    const pullStopping = pullStatus?.status === 'cancelling';
+                                                    const stopKey = `summary:stop:${optionModel}`;
+                                                    const pullStopping = pullStatus?.status === 'cancelling' || (pullActive && busyActions.has(stopKey));
                                                     const installed = isSummaryOptionInstalled(optionModel);
                                                     const selected = optionModel === configuredSummaryModel;
                                                     const deleting = Boolean(deletingOllamaModels[optionModel]);
@@ -2829,18 +2897,23 @@ export const Settings: React.FC<SettingsProps> = ({
                                                                                 disabled={checkingSummaryModels || ollamaRuntimeActive || summaryModelInventoryUnknown || isSaving || deleting} onClick={() => { if (selected) { setSummaryOpen(false); summaryTrigger.current?.focus(); } }}
                                                                                 onChange={() => { if (!selected) void handleSaveSummaryModel(optionModel); }} />
                                                                         </label>
-                                                                            : <TooltipIconButton className="settings-model-icon"
+                                                                            : <TooltipIconButton variant="ghost" className="settings-model-icon" data-summary-download-action={optionModel}
                                                                                 aria-label={`${optionModel} ${pullActive ? '중지' : pullStatus?.can_resume ? '이어받기' : 'AI 모델 받기'}`}
                                                                                 tooltip={pullStarting ? '받기 준비 중' : pullActive ? (pullStopping ? '중지 중' : '받기 중지') : pullStatus?.can_resume ? '이어받기' : 'AI 모델 받기'}
                                                                                 icon={modelDownloadIcon(pullStarting || pullStopping, pullActive, pullStatus?.can_resume)}
                                                                                 disabled={!pullActive && (checkingSummaryModels || !canPull || deleting)}
                                                                                 aria-busy={pullStarting || pullStopping || undefined}
                                                                                 aria-disabled={pullStarting || pullStopping || undefined}
-                                                                                onClick={() => { if (!pullStarting && !pullStopping) void (pullActive ? handleStopOllamaModelDownload(optionModel) : handleDownloadOllamaModel(optionModel)); }} />}
+                                                                                onClick={() => {
+                                                                                    if (pullStarting || pullStopping) return;
+                                                                                    if (pullActive) void runModelAction(stopKey, isPending => handleStopOllamaModelDownload(optionModel, isPending));
+                                                                                    else void handleDownloadOllamaModel(optionModel);
+                                                                                }} />}
                                                                 {!selected && (canRemove || canDeleteFiles) && <div data-summary-model-menu-root>
-                                                                    <button type="button" className="settings-model-icon settings-model-delete" aria-label={`${optionModel} 삭제 옵션`} aria-haspopup="menu"
-                                                                        aria-expanded={openSummaryModelMenu === optionModel} aria-controls={menuId} disabled={deleteDisabled} title={deleteReason}
-                                                                        onClick={event => handleSummaryModelMenuToggle(event, optionModel)} onKeyDown={event => handleSummaryModelMenuTriggerKeyDown(event, optionModel)}><Trash2 size={16} aria-hidden="true" /></button>
+                                                                    <TooltipIconButton variant="ghost" className="settings-model-icon settings-model-delete" aria-label={`${optionModel} 삭제 옵션`} aria-haspopup="menu"
+                                                                        aria-expanded={openSummaryModelMenu === optionModel} aria-controls={menuId} disabled={deleteDisabled}
+                                                                        tooltip={deleteReason} allowEscapeThrough icon={<Trash2 size={16} aria-hidden="true" />}
+                                                                        onClick={event => handleSummaryModelMenuToggle(event, optionModel)} onKeyDown={event => handleSummaryModelMenuTriggerKeyDown(event, optionModel)} />
                                                                     {openSummaryModelMenu === optionModel && <div id={menuId} role="menu" aria-label={`${optionModel} 삭제 옵션`} tabIndex={-1}
                                                                         onKeyDown={handleSummaryModelMenuKeyDown} className="menu-panel settings-model-delete-menu" style={menuPosition}>
                                                                         <button type="button" role="menuitem" tabIndex={-1} className="menu-item" aria-label={`${optionModel} 목록에서 제거`} disabled={!canRemove || deleting}
@@ -2852,7 +2925,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                                             </div>
                                                         </div>
                                                         <div className="settings-model-progress" aria-live="polite">
-                                                            {(pullActive || (!installed && pullStatus?.status === 'cancelled' && pullStatus.can_resume)) && <><ProgressBar value={getOllamaPullProgressPercent(pullStatus)} size="sm" tone="info" label={`${optionModel} 모델 받기 진행률`} /><span>{!pullActive && pullStatus?.status === 'cancelled' ? '중지됨 · ' : ''}{getOllamaPullProgressText(pullStatus)}</span></>}
+                                                            {(pullActive || (!installed && pullStatus?.status === 'cancelled' && pullStatus.can_resume)) && <><ProgressBar value={getOllamaPullProgressPercent(pullStatus)} size="sm" tone="info" label={`${optionModel} 모델 받기 진행률`} /><span>{getCompactProgressText(pullStatus)}</span></>}
                                                             {!pullActive && !installed && pullStatus?.error_code !== 'runtime_update_required' && pullStatus?.status === 'failed' && <span>{getDownloadFailureMessage(pullStatus.message)}</span>}
                                                         </div>
                                                     </div>;
@@ -3047,6 +3120,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                 </div>
                             </div>
                         </section>
+                        </>}
                         {isTauriRuntime() && (initialSection === 'troubleshooting' || isRestartingBackend || requiresModelRepair
                             || Boolean(modelStatusErrorMessage || settingsReadError) || (!isLoading && !settings)) && (
                             <div className="settings-group" id="settings-troubleshooting" data-settings-highlighted={highlightedSetting === 'settings-troubleshooting'}>

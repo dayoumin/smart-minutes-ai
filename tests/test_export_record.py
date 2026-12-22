@@ -977,13 +977,13 @@ class ExportRecordTest(unittest.TestCase):
         with (
             patch.object(main, "_resolve_job_audio_path", return_value=str(wav_path)),
             patch("pipeline.chunk_audio.get_wav_duration_seconds", return_value=10.0),
-            patch.object(main, "model_exists", return_value=True),
-            patch.object(main, "resolve_model_path", return_value=self.work_dir.name),
-            patch("pipeline.diarize.diarize_audio", side_effect=RuntimeError("pyannote failed")),
+            patch.object(main, "resolve_diarization_model_path", return_value=self.work_dir.name),
+            patch("pipeline.diarize.diarize_audio", side_effect=RuntimeError("pyannote failed")) as diarize,
             patch.object(main.logging, "exception"),
         ):
             response = self.client.post(f"/api/outputs/{job_id}/generate-diarization")
 
+        diarize.assert_called_once()
         self.assertEqual(response.status_code, 500, response.text)
         self.assertEqual(response.json()["detail"], "diarization_runtime_error")
         result_data = json.loads(output_path.read_text(encoding="utf-8"))

@@ -10,7 +10,6 @@ let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173/?view=minutes';
 const shouldStartServer = !process.env.APP_URL;
 const PAGE_GOTO_TIMEOUT_MS = 60000;
 
-const LOCAL_PROMISE = '회의 파일은 외부 AI 서버로 보내지 않습니다.';
 const savedAudioPath = 'C:\\Users\\User\\Downloads\\meeting-demo.wav';
 
 const waitForApp = async (url, timeoutMs = 30000) => {
@@ -127,11 +126,6 @@ const installRoutes = async (page, getPrivacySettings) => {
     }),
   }));
 
-  await page.route('**/api/dev/asr-benchmarks**', route => route.fulfill({
-    status: 404,
-    contentType: 'application/json',
-    body: JSON.stringify({ detail: 'benchmark fixtures disabled for this simulation' }),
-  }));
 };
 
 const run = async () => {
@@ -186,7 +180,7 @@ const run = async () => {
     // Meeting information is a labelled region without a visible heading since a1307b8.
     await page.locator('.writer-section-heading').first().getByRole('heading', { name: '영상·음성 파일', exact: true }).waitFor();
     await page.getByRole('region', { name: '회의 정보' }).waitFor({ timeout: 10000 });
-    await page.locator('.writer-privacy').getByText(LOCAL_PROMISE, { exact: true }).waitFor({ timeout: 10000 });
+    await page.getByRole('button', { name: '처리·보관 방식 자세히', exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('button', { name: '처리 방식', exact: true }).count(), 0, 'the writer has no persistent processing-help button');
     const desktopLayout = await page.evaluate(() => {
       const dropZone = document.querySelector('.file-drop-zone')?.getBoundingClientRect();
@@ -199,10 +193,7 @@ const run = async () => {
         horizontalOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       };
     });
-    // The model picker and the local processing notice are visible before file selection.
-    assert.equal(desktopLayout.supportShown, true);
-    assert.ok(desktopLayout.supportLeft > desktopLayout.dropZoneLeft, 'desktop support sits beside the drop zone');
-    await page.locator('.writer-file-support').getByText('이 PC에서 분석', { exact: true }).waitFor();
+    await page.locator('.writer-file-heading .writer-privacy').waitFor();
     assert.ok(desktopLayout.dropZoneLeft > 0, 'the upload control must be laid out on desktop');
     assert.ok(desktopLayout.horizontalOverflow <= 2, 'desktop writer should not overflow horizontally');
 

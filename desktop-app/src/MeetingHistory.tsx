@@ -475,6 +475,7 @@ interface SpeakerLabelPanelProps {
     speakers: string[];
     drafts: Record<string, string>;
     hasChanges: boolean;
+    saving: boolean;
     getTone: (speaker: string, index: number) => string;
     getName: (speaker: string) => string;
     onChange: (speaker: string, value: string) => void;
@@ -487,6 +488,7 @@ const SpeakerLabelPanel = ({
     speakers,
     drafts,
     hasChanges,
+    saving,
     getTone,
     getName,
     onChange,
@@ -512,11 +514,12 @@ const SpeakerLabelPanel = ({
                     <div className="relative">
                         <Input
                             value={speakerDraft}
+                            readOnly={saving}
                             aria-label={`${speakerName} 이름`}
                             className={hasSpeakerLabelInput ? 'speaker-label-input' : ''}
                             onChange={event => onChange(speaker, event.target.value)}
                             onKeyDown={event => {
-                                if (event.key === 'Enter') {
+                                if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
                                     event.preventDefault();
                                     void onSave();
                                 }
@@ -530,7 +533,7 @@ const SpeakerLabelPanel = ({
                                     title="참석자 이름 저장"
                                     aria-label={`${speakerName} 참석자 이름 저장`}
                                     onClick={() => { void onSave(); }}
-                                    disabled={!hasChanges}
+                                    disabled={!hasChanges || saving}
                                 >
                                     ↵
                                 </button>
@@ -540,6 +543,7 @@ const SpeakerLabelPanel = ({
                                     title="입력 지우기"
                                     aria-label={`${speakerName} 이름 입력 지우기`}
                                     onClick={() => onClear(speaker)}
+                                    disabled={saving}
                                 >
                                     <X size={14} />
                                 </button>
@@ -977,6 +981,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     // 참석자 is entered here since 2026-12-08 (a summary reference, not needed to analyze).
     const [editParticipants, setEditParticipants] = useState('');
     const [speakerLabelDrafts, setSpeakerLabelDrafts] = useState<Record<string, string>>({});
+    const speakerSavePending = useRef(new Set<string>());
+    const [savingSpeakerMeetingIds, setSavingSpeakerMeetingIds] = useState<ReadonlySet<string>>(() => new Set());
+    const savingSpeakerLabels = Boolean(selectedMeeting && savingSpeakerMeetingIds.has(selectedMeeting.id));
     const [isTranscriptEditing, setIsTranscriptEditing] = useState(false);
     const [transcriptSegmentDrafts, setTranscriptSegmentDrafts] = useState<MeetingSegment[]>([]);
     const [searchQuery, setSearchQuery] = useState('');
@@ -1147,7 +1154,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         if (!savedFileToast?.path) return;
         try {
             await openSavedFileLocation(savedFileToast.path);
-            setSavedFileToast(null);
+            setSavedFileToast(current => current === savedFileToast ? null : current);
         } catch (error) {
             // The 저장됨 notice is a toast, so its follow-up failure is one too.
             showOperationToast(describeFailure(error, '저장 폴더를 열지 못했습니다.'), 'error');
@@ -1155,8 +1162,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     };
 
     useEffect(() => {
-        if (!savedFileToast) return undefined;
-        const timeoutId = window.setTimeout(() => setSavedFileToast(null), 3500);
+        if (!savedFileToast || (savedFileToast.path && isTauriRuntime())) return undefined;
+        const timeoutId = window.setTimeout(() => setSavedFileToast(current => current === savedFileToast ? null : current), 7000);
         return () => window.clearTimeout(timeoutId);
     }, [savedFileToast]);
 
@@ -1955,6 +1962,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const handleSaveSpeakerLabels = async () => {
         if (!selectedMeeting || !hasSpeakerLabelChanges) return;
         const targetMeetingId = selectedMeeting.id;
+        if (speakerSavePending.current.has(targetMeetingId)) return;
+        speakerSavePending.current.add(targetMeetingId);
+        setSavingSpeakerMeetingIds(new Set(speakerSavePending.current));
         const targetJobId = selectedMeeting.jobId;
         const cleanedLabels = Object.fromEntries(
             Object.entries(speakerLabelDrafts)
@@ -1964,14 +1974,19 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         try {
             clearDetailError();
             setNoticeMessage('');
-            await updateSelectedMeeting({ speakerLabels: cleanedLabels });
+            await updateSelectedMeeting({ speakerLabels: cleanedLabels }, targetMeetingId);
             const syncMessage = await syncMeetingOutputRecordSafely(targetMeetingId, targetJobId);
             if (syncMessage && currentSelectedMeetingIdRef.current === targetMeetingId) {
                 showDetailError('script', syncMessage, 'warning');
             }
         } catch (error) {
-            setNoticeMessage('');
-            showDetailError('script', describeFailure(error, '참석자 이름을 저장하지 못했습니다.'));
+            if (currentSelectedMeetingIdRef.current === targetMeetingId) {
+                setNoticeMessage('');
+                showDetailError('script', describeFailure(error, '참석자 이름을 저장하지 못했습니다.'));
+            }
+        } finally {
+            speakerSavePending.current.delete(targetMeetingId);
+            setSavingSpeakerMeetingIds(new Set(speakerSavePending.current));
         }
     };
 
@@ -3703,8 +3718,19 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 />
             )}
             {/* Portaled into the one shared stack so a sidebar or cleanup toast lines up with these instead of covering them. */}
-            {(noticeToast || operationToast || templateUndoToasts.length > 0 || analysisToastRef) && createPortal(
+            {(noticeToast || operationToast || savedFileToast || templateUndoToasts.length > 0 || analysisToastRef) && createPortal(
                 <div className={`meeting-history-toast-stack ${surfaceHidden ? 'hidden' : ''}`}>
+                    {savedFileToast && (
+                        <AppToast
+                            key={savedFileToast.id}
+                            message="저장됨"
+                            tone="success"
+                            actionLabel={savedFileToast.path && isTauriRuntime() ? '폴더 열기' : undefined}
+                            onAction={handleOpenSavedFileLocation}
+                            closeLabel="저장 알림 닫기"
+                            onClose={() => setSavedFileToast(null)}
+                        />
+                    )}
                     {noticeToast && (
                         <AppToast
                             message={noticeToast.message}
@@ -3800,28 +3826,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                         onClick={() => setIsEditing(true)}
                                         disabled={isDownloading}
                                     />
-                                    {savedFileToast && (
-                                        <div className="save-toast" role="status" aria-live="polite">
-                                            <span className="font-semibold text-foreground">저장됨</span>
-                                            {savedFileToast.path && isTauriRuntime() && (
-                                                <button
-                                                    type="button"
-                                                    className="save-toast-action"
-                                                    onClick={handleOpenSavedFileLocation}
-                                                >
-                                                    폴더 열기
-                                                </button>
-                                            )}
-                                            <button
-                                                type="button"
-                                                className="save-toast-close"
-                                                aria-label="저장 알림 닫기"
-                                                onClick={() => setSavedFileToast(null)}
-                                            >
-                                                <X size={14} />
-                                            </button>
-                                        </div>
-                                    )}
                                 </>
                             )}
                         </div>
@@ -4237,11 +4241,11 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                 {!!speakersInTranscript.length && !isTranscriptEditing && (
                                                     isSpeakerLabelPanelOpen || hasSpeakerLabelChanges ? (
                                                         <>
-                                                            <Button variant="outline" onClick={handleSaveSpeakerLabels} disabled={!hasSpeakerLabelChanges}>
+                                                            <Button variant="outline" onClick={handleSaveSpeakerLabels} disabled={!hasSpeakerLabelChanges || savingSpeakerLabels}>
                                                                 <Save size={15} />
                                                                 참석자 이름 저장
                                                             </Button>
-                                                            <Button variant="ghost" onClick={handleCancelSpeakerLabelEdit}>
+                                                            <Button variant="ghost" onClick={handleCancelSpeakerLabelEdit} disabled={savingSpeakerLabels}>
                                                                 취소
                                                             </Button>
                                                         </>
@@ -4308,6 +4312,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                 speakers={speakersInTranscript}
                                                 drafts={speakerLabelDrafts}
                                                 hasChanges={hasSpeakerLabelChanges}
+                                                saving={savingSpeakerLabels}
                                                 getTone={getSpeakerTone}
                                                 getName={defaultSpeakerName}
                                                 onChange={(speaker, value) => setSpeakerLabelDrafts(prev => ({

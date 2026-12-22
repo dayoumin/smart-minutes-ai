@@ -9,6 +9,10 @@ const context = await browser.newContext({ viewport: { width: 1100, height: 720 
 const page = await context.newPage();
 page.setDefaultTimeout(10000);
 const sidebar = page.locator('.barorok-navigation');
+const openFolders = async () => {
+  await sidebar.getByRole('button', { name: '메뉴', exact: true }).click();
+  await page.locator('.barorok-navigation[data-mode="overlay"]').waitFor();
+};
 const failure = sidebar.getByText('폴더를 불러오지 못했습니다.', { exact: true });
 const folder = sidebar.getByRole('button', { name: '복구 검증 폴더', exact: true });
 const record = sidebar.getByText('보존할 회의록', { exact: true });
@@ -41,6 +45,7 @@ try {
     }));
   }
   await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
+  await openFolders();
   await sidebar.getByRole('button', { name: '폴더 만들기', exact: true }).waitFor();
   await seed();
   await page.addInitScript(() => {
@@ -59,6 +64,7 @@ try {
     };
   });
   await page.reload({ waitUntil: 'domcontentloaded' });
+  await openFolders();
   await failure.waitFor();
   assert.equal(await folder.count(), 0, 'initial failure is explicit even with no cached folders');
   const initialFailures = await page.evaluate(() => {

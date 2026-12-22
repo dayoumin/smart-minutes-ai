@@ -1,15 +1,48 @@
 # LMO 회의록 완료 이력
 
-[현재 할 일](todo.md) · [장기 계획](roadmap.md) · [분리 기준](AGENTS.md#작업-기록-관리)
+[현재 할 일](todo.md) · [작업 일지](worklog.md) · [장기 계획](roadmap.md) · [분리 기준](AGENTS.md#작업-기록-관리)
 
 ## 이전 이력
 
 날짜는 각 파일에 담긴 기록의 범위다. 기존 기록은 주제별로 묶여 있어 기간이 겹친다.
 
-- [2026-05-12 ~ 2026-12-04](todo_history-archive-2026-05-12-to-2026-12-04.md) · 화면 구성, 분석 복구, 모델 경로와 디자인 결정
-- [2026-04-26 ~ 2026-10-20](todo_history-archive-2026-04-26-to-2026-10-20.md) · 초기 개발, 전처리 비교, 저장소와 패키징
-
+- [2026-12-15](todo_history-archive-2026-12-15-to-2026-12-15.md)
+- [2026-11-19 ~ 2026-12-14](todo_history-archive-2026-11-19-to-2026-12-14.md) · 설정·삭제 보호·설치와 복구
+- [2026-10-18 ~ 2026-12-12](todo_history-archive-2026-10-18-to-2026-12-12.md) · 진행 과제에서 마친 하위 작업
+- [2026-12-09 ~ 2026-12-10](todo_history-archive-2026-12-09-to-2026-12-10.md) · 회의록 상세와 릴리스 검사
 - [2026-12-04 ~ 2026-12-08](todo_history-archive-2026-12-04-to-2026-12-08.md) · 설치 안내와 UI 점검
+- [2026-05-12 ~ 2026-12-04](todo_history-archive-2026-05-12-to-2026-12-04.md) · 화면 구성, 분석 복구, 모델 경로와 디자인 결정
+- [2026-10-21 ~ 2026-10-28](todo_history-archive-2026-10-21-to-2026-10-28.md) · 설치·업데이트·모델 호환과 화면 점검
+- [2026-04-26 ~ 2026-10-20](todo_history-archive-2026-04-26-to-2026-10-20.md) · 초기 개발, 전처리 비교, 저장소와 패키징
+- [2026-10-05 ~ 2026-10-20](todo_history-archive-2026-10-05-to-2026-10-20.md) · 엔진·저장 복구와 장시간 분석
+- [2026-05-07 ~ 2026-07-29](todo_history-archive-2026-05-07-to-2026-07-29.md) · 초기 모델 비교·포터블과 화면 구성
+
+## 2026-12-22
+
+- 첫 방문 연결 프로그램 준비에서 받기 버튼 하나를 표시하고 브라우저 권한을 기다릴 때만 연결 허용을 추가하도록 정리했다. 요청 후 다운로드 목록에서 설치 파일 실행과 다시 받기를 안내하며 연결하면 사라진다. 준비 카드 배경·버튼 정렬, 좁은 화면 순서와 연결 복구 설정을 통일했다. 미응답·기존 연결·권한·설치 정보 실패 및 실제 파일 없이 모의 모델 준비로 이어지는 [시나리오 점검](docs/frontend-simulation-testing.md#첫-방문의-연결-프로그램-준비--2026-12-22)을 마쳤다.
+
+- [GitHub 빌드와 Wrangler 웹 배포](docs/web-local-engine-followup-plan.md#github-빌드와-wrangler-웹-배포) 최초 실행 완료. Worker 해시, 후보 화면, 운영 HTML과 기존 다운로드 유지, 태그는 [릴리스 검증 기록](docs/release-checklist.md)에 남겼다.
+
+- PC 버전 받기에서 심사 지원 시스템의 배지와 웹 회의록 이전 안내를 삭제하고 비밀번호 제출 버튼을 다운로드로 줄였다. [팝업 회귀 검사](docs/frontend-simulation-testing.md#팝업-회귀-검사)에서 입력 전후·오류 위치와 크기, 재시도·취소·닫기를 확인했다.
+
+- 음성 인식 모델명을 한 줄로 유지하고 요약 모델과 같은 하단 진행 줄을 쓴다. 새 회의록은 정지 아이콘과 중지 지점을 표시한다. `_model_download_snapshot`이 이어받기를 지원하지 않아도 중지 지점이 남도록 [모의 검사](docs/frontend-simulation-testing.md#새-분석과-모델-조작--2026-12-22)에서 두 상태를 구분했다.
+
+- `Settings`에서 모델별 중복 입력, 늦은 중지 응답, 요약 이어받기 복원과 완료 초점을 고쳤다. `MeetingWriter.handleStartFreshFromResume`은 제목에 초점을 돌린다. [모의 화면 검사](docs/frontend-simulation-testing.md#새-분석과-모델-조작--2026-12-22)의 `downloads`와 `writer-layout`을 현재 구조에 맞추고 지연 응답·재진입·키보드 회귀 검사를 추가했다. 독립 검토 후 설정 저장 대기·검색·모델 미설치까지 재검사했다.
+
+- 설정 모델 받기·중지·이어받기를 테두리 없는 아이콘으로, 설정·작성 화면의 준비 완료를 선택 모델명 옆 체크로 통일했다. 새 회의록을 760px로 맞추고 방패 안내·음성 인식 모델 버튼을 적용했다. Storybook 87건·CSS 검사·독립 리뷰 통과.
+
+- 병합 후 독립 검토에서 찾은 저장 알림 시간 제한·회의록 간 이름 저장 잠금·ASR 비교 안내를 수정했다. `MeetingHistory`에서 폴더 열기 알림 유지와 회의록 ID별 저장 상태를 적용하고 `simulate-meeting-detail-flow.mjs review-regressions`로 겹친 저장과 7초 후 Tab·Enter·Escape를 확인했다. [ASR 안내](docs/asr-model-benchmark.md), [작업 일지](worklog.md#2026-12-22). 실제 설치본은 미검증이다.
+
+## 2026-12-21
+
+- [기록 기준](AGENTS.md#작업-기록-관리)에 따라 작업 일지를 도입했다. 기존 할 일에서 완료된 묶음을 이력으로 옮기고 미결 과제와 검증 근거의 연결을 확인했다.
+
+- 모델이 없는 환경에서도 실행 오류를 확인하도록 `test_diarization_runtime_error_is_persisted_with_detail`의 모의 대상을 `resolve_diarization_model_path`로 바꾸고 호출 횟수를 검사했다.
+
+- 앱의 개발용 ASR 비교 화면과 메뉴, 샘플 회의 자동 등록·재시도, 웹·데스크톱 플래그와 엔진의 결과 목록·상세 API 및 권한 매핑을 제거했다. 일반 음성 인식, 독립 평가 도구와 기존 저장 자료는 유지한다. 재도입은 [로드맵](roadmap.md)에서 보류한다. `test-api-auth-boundary.mjs`와 `test_comparison_routes_are_absent_from_engine`에서 앱 참조와 엔진 경로가 없는지 검사한다. 기존 배포 파일은 교체하지 않았다.
+
+- [디자인 시스템](docs/design.md) 검토 후 폴더 생성 지연 중 초안 교체와 참석자 이름의 조합 중 저장을 막았다. `Sidebar.handleCreateFolder`에서 중복 제출을 막고 `addMeetingFolder`는 실패 시 이미 취소된 트랜잭션을 다시 취소하지 않는다. `MeetingHistory.handleSaveSpeakerLabels`의 중복 저장을 막고, 독립 리뷰에서 발견한 응답 지연에 대비해 `requestMeetingOutputMutation`의 동기화만 15초로 제한했다. `simulate-meeting-detail-flow.mjs`에서 실패·재시도, 입력·저장값, 본문 시간 초과와 재편집, 저장 알림의 수동·자동 닫기와 초점을 확인했다.
+- 저장 알림은 AppToast, 파일 제거는 TooltipIconButton, 시험판 암호는 공통 입력을 사용한다. 설정 모델 삭제와 용어 삭제 후 초점, 연결·업데이트의 중복 닫기, 작성 화면의 높이와 어두운 토큰 대비를 보완했다. [시뮬레이션](docs/frontend-simulation-testing.md)에서 중단됐던 작성·폴더 복구·연결·응답 지연·음성 재생·사이드바·보관함 7종 통과. 저장 알림과 음성 모델 삭제 예제를 추가한 Storybook 검사 153건 통과, 외부 요청 0건. Vite와 Chromium의 합성 자료 기준이며 실기 한글 입력·설치 엔진·운영 검증은 포함하지 않았다.
 
 ## 2026-12-19
 
@@ -32,7 +65,7 @@
 
 - [장문 출력 중단 복구](docs/prompt-evaluation.md#length-recovery-20261218) — `generation_gateway`가 길이 초과를 구분하고 `summary_evidence.summarize_with_evidence`가 중단된 구간만 한 번 재분할한다. `tests.run_model_review`도 같은 경로를 사용한다. 독립 리뷰 후 여러 줄 발언 보호를 추가하고 재검토했다. `test_structured_length_retries_only_the_truncated_unit_in_order`, `test_output_limit_never_recurses_or_splits_protected_input`, `test_output_limit_recovery_obeys_global_budget` 포함 229건과 합성 모의 16회 통과. Windows 환경 복구 시 빈 Git 설정이 사라지는 현상을 재현해 확대 검사 프로세스에서만 설정 주입을 분리했다. 실제 모델 2종 입력에서 횟수 예시의 중단 복구를 확인했다.
 
-- 집 PC에서 `422411b`의 요약 회귀 검사 140건 통과 후 로컬 `qwen3.5:4b`로 [합성 회의 8종을 두 방식으로 평가](docs/prompt-evaluation.md#home-eight-20261218)했다. 전환 경계가 11에서 9로 이동했으나 조건 반전과 출력 중단 등이 남아 기본값을 유지했다.
+- 집 PC에서 `422411b`의 요약 회귀 검사 140건 통과 후 로컬 `qwen3.5:4b`로 [합성 회의 8종을 두 방식으로 평가](docs/prompt-evaluation.md#home-eight-20261218)했다. 전환 경계가 11에서 9로 이동했으나 조건 반전과 출력 중단 등이 남아 기본값을 유지했다. 결과 폴더는 집 PC에만 있다. Python 3.12.16에서 `pip check`와 런타임 검사 7건은 통과했다.
 
 - 인계 전 합성 8종을 기본·경계 조정 방식으로 각각 모의 실행했다. 16회 모두 생성 오류 없이 끝났고 전환 표본에서만 후보 경계가 11에서 9로 이동했다. 독립 리뷰에 따라 `test_numbered_short_and_long_meetings`에서 사업 100건의 화자 배정까지 확인한 뒤 요약 검사 140건이 통과했다. [집 PC 시작 순서](todo.md#home-summary-start)에서 완료한 동등성 대조와 남은 실모델 평가를 구분했다.
 
@@ -119,28 +152,3 @@
 
 - [x] **첫 설치와 연결 확인 분리** — `UpdateProvider`의 설치창에는 보안 정보와 파일 받기만 남겼다. 연결·재시도와 음성 인식 모델 준비는 `MeetingWriter`에서 진행한다. `simulate-update-guide`는 360px·860px 창, 보안 안내와 다운로드 후 복귀, 재설치 보호를 확인한다. `simulate-local-engine-update`는 설치 파일 요청과 작성 화면에서 시작하는 연결 요청을 구분한다.
 - [x] **용어집 편집과 삭제 확인** — `TermGlossaryDialog`의 이름·용어 입력칸과 추가 버튼을 정렬하고, 삭제 확인은 같은 크기에서 돌아가기·삭제만 표시한다. 고정 높이는 편집창에만 적용해 주요 용어의 긴 항목도 지울 수 있다. Windows Vite·Chromium에서 `simulate-meeting-detail-flow`로 40자 용어 삭제와 초안 복귀·삭제 확정을 확인했다. `assertNoDialogScroll`로 짧은 단계의 내부 스크롤을 검사한다.
-
-## 2026-12-15
-
-- [x] **전체 요약 실패 뒤 주제별·참석자별 정리 실행** — `getMeetingGenerationAvailability`와 엔진의 생성 요청에서 전체 요약을 선행 조건에서 뺐다. 저장된 대화록으로 두 정리를 각각 실행할 수 있고, 첫 주제 생성은 이미 만든 참석자별 결과를 보존한다. 같은 회의록의 두 정리가 겹치거나 오래된 화면이 기존 결과를 덮으려 할 때는 저장을 보호한다. `test_topic_and_speaker_generation_can_start_without_whole_summary`와 `test:organize-ui`에서 실패·건너뜀·저장 보호를 확인했다. [실제 후보 확인](docs/release-checklist.md#최신-웹설치-엔진-조합-검증--2026-10-26)은 대기 중이다.
-
-- [x] **개발 PC별 설정 이전과 저장 격리** — `load_config`에서 일반 UTF-8과 Windows 저장 도구가 BOM을 붙인 UTF-8을 읽는다. `ConfigStorageTest`에서 집·회사 설정을 각각 저장하고 다시 읽었으며, 반대쪽 개인 파일과 두 공통 파일이 보존됐다. 손상된 JSON은 덮어쓰지 않고 설치본은 기존 설정 파일을 사용한다. [실제 회사 PC의 이전·재시작 확인](todo.md#회사-pc에서-이어서-할-일--2026-12-14)은 대기 중이다.
-- [x] **병합 직후 발견한 요약 시간 제한과 포터블 업데이트 회귀 수정** — `get_analysis_stall_timeout_seconds`가 자동 요약 준비 단계의 대기 시간을 반영한다. 복구와 새 내보내기는 구형 결과의 합성 안내 문구만 제외한다. 일반판 업데이트의 설치 정보 처리를 바꾸면서 체험판 차단까지 빠져 기록 접근이 끊길 수 있었다. 12월 16일 `update_lmo_audio.ps1`에서 배포된 체험판의 실행 파일과 설치 정보 검사를 복원했다. `test_trial_executable_is_rejected_without_valid_manifest`로 설치 정보가 없거나 손상돼도 파일을 변경하지 않는지 확인한다. 일반판 업데이트는 설치 정보가 없거나 손상돼도 `Get-PortablePackageEntries`로 파일 소유권을 보수적으로 판정한다. 모델 준비·취소·복구, 구형 결과, 손상된 설치 정보와 사용자 파일 보존을 격리 검사로 확인했다. [실제 후보 검증과 이전 배포 이력](docs/release-checklist.md#2026-12-15-windows-데스크톱-일반판-복귀).
-- [x] **설치 확인과 실패 안내 정리** — 첫 설치 화면에서 이미 설치한 사용자가 `연결 확인`을 누를 수 있게 안내하고, 필요한 브라우저 권한 설명을 함께 표시한다. 설치 프로그램은 임시 폴더 정리에 실패한 경우 설치 기록을 안내한다. Windows NSIS 3.13의 잠금·교체 복구·진단·패키징 격리 검사 20건이 통과했다. 모의 브라우저에서 설치·연결 12개 시나리오, 공개 주소 역할의 권한 요청·닫기·허용, 설정 재시작과 회의록 복구 5개 시나리오를 확인했다. [설치 후보 검증](docs/release-checklist.md#6-1-배포업데이트전달-스크립트를-바꿀-때-데이터-안전-체크)은 대기 중이다.
-
-## 2026-12-14
-
-- [x] **같은 분석 파일을 쓰는 회의록의 삭제·복구 규칙 통합과 검사 보강** — `47358a4f`에서 공유 기록 보호를 다뤘다. 수정 전 `152c3728`의 삭제·복구 경로도 유효한 `id`와 `jobId`를 모두 보호했다. 이 사례는 재발 증거가 없어 예방 개선으로 분류했다. `meetingRepository.ts`의 `analysisIdsForRecord`와 `hasAnalysisReference`로 참조 판단을 통일했다. `test:meeting-cleanup-flow`의 기본·복구 시나리오와 `test:meeting-archive-flow`에서 [파일 보호와 삭제 대기열](docs/frontend-simulation-testing.md)을 확인했다.
-
-- [x] **2026-12-14 회의록 모델 상태와 변경별 회귀 검사** — 새 회의록을 열거나 인증 상태가 달라지면 이전 조회 결과를 사용하지 않는다. 조회 실패 후 실행 차단과 설정 진입, 모델 준비 후 복구를 [모의 브라우저](docs/frontend-simulation-testing.md)에서 확인했다. 삭제·시작 시 재시도·모델 구성·요약 변경을 [자동 검사](docs/release-checklist.md#6-배포-전-자동-점검)에 연결하고 임시 저장소에서 검사 선택과 실행을 확인했다.
-
-- [x] **2026-12-14 Whisper 파일 크기 검사 일치 여부 확인** — 포터블 패키징·기존 설치·수동 업데이트 전후 검사에서 앱과 같은 최소 크기를 사용한다. 작업 폴더와 설치 폴더의 실제 모델은 모두 통과했고, 필수 파일이 1바이트인 모의 모델은 앱과 포터블 검사 모두 거부했다. 업데이트 적용 전 거부 시 기존 파일 보존과 적용 후 잘린 가중치 탐지도 확인했다. [검사 기준](docs/release-checklist.md#6-1-배포업데이트전달-스크립트를-바꿀-때-데이터-안전-체크)
-
-## 2026-12-10
-
-- [x] **다음 웹 릴리스의 실패 검사 정리.** Ollama 업데이트·모델 받기 테스트의 상태를 격리하고, 분석 중단·이어하기의 완료 체크와 재사용 안내를 복구했다. 전체 실행과 설정 검색 도움말 재실행을 합쳐 필수 자동 검사를 확인했다. [검증 기록](docs/release-checklist.md#2026-12-10-회의록-백업과-운영-주소-검증)
-
-## 회의록 상세 후속과 공개 릴리스 후보 — 2026-12-09
-
-- [x] **팝업·소요 시간 정렬의 검토·시뮬레이션.** 독립 에이전트가 팝업 배치·이동·초점, 좁은 창의 상태 배치, 시간 복구를 검토했다. 긴 인용과 화면 전환에서 찾은 문제를 수정하고 브라우저 시뮬레이션·Storybook 조작 검사·백엔드 집중 검사로 다시 확인했다. [검증 기록](docs/frontend-simulation-testing.md#결정사항-팝업과-처리-시간-정렬--2026-12-09)
-- [x] **기록 정리 버튼 두 곳에서 화면 문구와 접근성 이름 맞추기.** 전체 요약의 정리·정리 중·다시 정리와 파일 저장 범위·형식이 접근성 이름에 반영된다. `MeetingDetail / Organized`의 axe 검사와 생성·다운로드 시뮬레이션을 다시 통과했다. [검증 기록](docs/frontend-simulation-testing.md#기록-정리-버튼의-접근성-이름--2026-12-09)

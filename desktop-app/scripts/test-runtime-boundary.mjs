@@ -174,25 +174,24 @@ const introWithInstaller = getLocalEngineConnectionView({
   connectionStarted: false,
   installerAvailable: true,
 });
-assert.equal(introWithInstaller.primaryLabel, '연결 확인');
-assert.equal(introWithInstaller.title, '이 PC의 연결을 확인해 주세요');
-assert.equal(introWithInstaller.message, '');
-assert.equal(introWithInstaller.secondaryAction, 'download', 'a configured installer is offered before the first connection attempt');
-assert.equal(introWithInstaller.secondaryLabel, '설치 파일');
+assert.equal(introWithInstaller.primaryLabel, '연결 프로그램 받기');
+assert.equal(introWithInstaller.title, '연결 프로그램 설치');
+assert.equal(introWithInstaller.message, null);
+assert.equal(introWithInstaller.primaryAction, 'download');
+assert.equal(introWithInstaller.secondaryAction, null);
+assert.equal(introWithInstaller.secondaryLabel, null);
 const unreachableWithInstaller = getLocalEngineConnectionView({
   snapshot: { ...viewSnapshot, transport: 'unreachable' },
   pairingPhase: 'idle',
   connectionStarted: true,
   installerAvailable: true,
 });
-assert.equal(unreachableWithInstaller.primaryAction, 'probe', 'no response does not establish that installation is needed');
-assert.equal(unreachableWithInstaller.primaryLabel, '다시 확인');
-assert.equal(unreachableWithInstaller.secondaryAction, 'download', 'the installer stays a button, not only help text');
-assert.equal(unreachableWithInstaller.secondaryLabel, '설치 파일');
-assert.equal(unreachableWithInstaller.title, '이 PC의 연결 프로그램이 응답하지 않습니다');
-assert.equal(unreachableWithInstaller.tone, 'warning');
-assert.equal(unreachableWithInstaller.message, `Windows 시작 메뉴에서 ‘${LOCAL_ENGINE_NAME}’을 실행해 주세요.`);
-assert.ok(unreachableWithInstaller.help.startsWith(`Windows 시작 메뉴에서 ${withJosa(LOCAL_ENGINE_NAME, '을/를')} 실행하세요.`));
+assert.equal(unreachableWithInstaller.scene, 'intro');
+assert.equal(unreachableWithInstaller.primaryAction, 'download');
+assert.equal(unreachableWithInstaller.secondaryAction, null);
+assert.equal(unreachableWithInstaller.tone, 'info');
+assert.match(unreachableWithInstaller.message, /설치했다면 ‘LMO 회의록 연결’을 실행/);
+assert.equal(unreachableWithInstaller.help, null);
 const pairingRequiredView = getLocalEngineConnectionView({
   snapshot: { ...viewSnapshot, transport: 'reachable', authorization: 'unpaired' },
   pairingPhase: 'idle',
@@ -299,15 +298,22 @@ const knownEngineOffline = getLocalEngineConnectionView({
   pairingPhase: 'idle', connectionStarted: false, installerAvailable: true,
 });
 assert.equal(knownEngineOffline.scene, 'unreachable', 'an automatically connected engine stays known after it stops responding');
-for (const connection of [knownEngineOffline, unreachableWithInstaller]) {
+for (const connection of [knownEngineOffline, getLocalEngineConnectionView({ ...rememberedOffline, connectionStarted: true })]) {
   const recovery = selectWriterStatusRow(rowInput({ connection, canOpenTroubleshooting: true }));
-  assert.equal(recovery.offerFirstInstallHelp, connection === unreachableWithInstaller);
+  assert.equal(recovery.offerFirstInstallHelp, connection !== knownEngineOffline);
   assert.deepEqual(getWriterVisibleActions(recovery), [
     { kind: 'probe', label: '다시 확인', disabled: false },
     { kind: 'troubleshoot', label: '연결 문제 해결' },
   ]);
   assert.ok(recovery.message);
   assert.equal(recovery.blocksStart, true);
+}
+for (const connection of [introWithInstaller, unreachableWithInstaller]) {
+  const firstSetup = selectWriterStatusRow(rowInput({ connection, canOpenTroubleshooting: true }));
+  assert.deepEqual(getWriterVisibleActions(firstSetup), [
+    { kind: 'download', label: '연결 프로그램 받기', disabled: false },
+  ]);
+  assert.equal(firstSetup.blocksStart, true);
 }
 for (const connection of [unreachableView, ...['browser-permission', 'response-blocked'].map(blockedBy =>
   getLocalEngineConnectionView({
@@ -332,9 +338,9 @@ const blockedConnectionRow = selectWriterStatusRow(rowInput({
   connection: unreachableWithInstaller, readinessState: 'missing-models', missingModels: [sttMissing], gpuUnavailable: true,
 }));
 assert.equal(blockedConnectionRow.stage, 'connection', 'connection comes before models');
-assert.equal(blockedConnectionRow.state, 'unreachable');
+assert.equal(blockedConnectionRow.state, 'intro');
 assert.equal(blockedConnectionRow.blocksStart, true);
-assert.deepEqual(blockedConnectionRow.actions.map(action => action.label), ['설치 파일', '다시 확인'], 'the main fix sits right beside 분석 시작');
+assert.deepEqual(getWriterVisibleActions(blockedConnectionRow).map(action => action.label), ['연결 프로그램 받기']);
 assert.equal(blockedConnectionRow.help, unreachableWithInstaller.help);
 const sessionRow = selectWriterStatusRow(rowInput({ connection: { ...sessionEndedView } }));
 assert.deepEqual(sessionRow.actions, [{ kind: 'probe', label: '다시 확인' }, { kind: 'pair', label: '다시 연결', disabled: false }]);
@@ -362,7 +368,7 @@ assert.deepEqual(selectWriterStatusRow(rowInput({ readinessNoResponse: true })),
 assert.equal(selectWriterStatusRow(rowInput({ readinessState: 'error', readinessNoResponse: true })).state, 'readiness-error');
 assert.equal(selectWriterStatusRow(rowInput({ readinessState: 'missing-models', missingModels: [sttMissing], readinessNoResponse: true })).state, 'models-missing');
 const lostWhileSilent = selectWriterStatusRow(rowInput({ connection: unreachableWithInstaller, readinessState: 'server-waiting', readinessNoResponse: true }));
-assert.deepEqual([lostWhileSilent.stage, lostWhileSilent.state], ['connection', 'unreachable'], 'the connection step comes first');
+assert.deepEqual([lostWhileSilent.stage, lostWhileSilent.state], ['connection', 'intro'], 'the connection step comes first');
 assert.equal(selectWriterStatusRow(rowInput({ connection: checkingView, readinessState: 'checking', readinessNoResponse: true })).state, 'checking');
 const readinessErrorRow = selectWriterStatusRow(rowInput({ readinessState: 'error', readinessMessage: '모델 상태를 확인하지 못했습니다.' }));
 assert.deepEqual(
@@ -376,7 +382,7 @@ const modelsRow = selectWriterStatusRow(rowInput({
 }));
 assert.deepEqual(
   [modelsRow.state, modelsRow.tone, modelsRow.title, modelsRow.message, modelsRow.help],
-  ['models-missing', 'info', '음성 인식 모델 필요', null, null],
+  ['models-missing', 'info', '음성을 텍스트로 바꿉니다.', null, null],
   'the missing speech model comes first even when speaker separation and GPU are also blocked',
 );
 assert.deepEqual(getWriterVisibleActions(modelsRow), [{ kind: 'speech-model', label: '음성 인식 모델 받기' }]);
@@ -465,7 +471,7 @@ for (const key of ['resumeUnavailable', 'sameFileRunning', 'otherAnalysisRunning
 assert.deepEqual(order, ['resume-unavailable', 'same-file-running', 'other-analysis', 'file-too-long', 'resume-other-file', 'required-fields']);
 assert.deepEqual(inputStateRow(allBlocked), readyRow, 'with everything cleared the row is 연결됨 again');
 const formBlocked = { otherAnalysisRunning: true, missingRequired: ['회의 제목'] };
-assert.equal(selectWriterStatusRow(rowInput({ connection: unreachableWithInstaller, input: formBlocked })).state, 'unreachable', 'connection comes before the form');
+assert.equal(selectWriterStatusRow(rowInput({ connection: unreachableWithInstaller, input: formBlocked })).state, 'intro', 'connection comes before the form');
 assert.equal(selectWriterStatusRow(rowInput({ readinessState: 'missing-models', missingModels: [sttMissing], input: formBlocked })).state, 'models-missing', 'readiness comes before the form');
 assert.equal(selectWriterStatusRow(rowInput({ readinessState: 'checking', input: formBlocked })).state, 'readiness-checking');
 // Desktop app and development UI: no connection step. The desktop app calls its engine 분석 기능, offers 문제 해결

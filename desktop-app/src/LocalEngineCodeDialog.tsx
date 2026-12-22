@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
 import { LOCAL_ENGINE_NAME } from './brand';
-import { Button, IconButton, Input } from './components/common';
+import { Button, TooltipIconButton, Input } from './components/common';
 import { useLocalEngineConnection } from './LocalEngineConnectionContext';
 
 const PAIRING_CODE_PATTERN = /^\d{6,8}$/;
@@ -112,7 +112,7 @@ export const LocalEngineCodeDialog: React.FC<{ onClose: (force?: boolean) => voi
                         <h3 id="local-engine-pairing-title">이 브라우저 연결</h3>
                         <p id="local-engine-pairing-description">{LOCAL_ENGINE_NAME} 창에 표시된 일회성 코드를 입력합니다.</p>
                     </div>
-                    <IconButton
+                    <TooltipIconButton tooltip="닫기" allowEscapeThrough
                         variant="ghost"
                         icon={<X size={18} />}
                         onClick={() => onClose()}
@@ -149,9 +149,6 @@ export const LocalEngineCodeDialog: React.FC<{ onClose: (force?: boolean) => voi
                         </p>
                     )}
                     <div className="local-engine-pairing-actions">
-                        <Button variant="outline" onClick={() => onClose()} disabled={completing}>
-                            취소
-                        </Button>
                         <Button type="submit" disabled={completing}>
                             {completing && <Loader2 size={15} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
                             {completing ? '확인 중' : '연결'}

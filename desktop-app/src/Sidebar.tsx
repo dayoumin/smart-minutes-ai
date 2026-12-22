@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, AudioLines, BarChart3, ChevronDown, ChevronUp, Clock3, Folder, FolderOpen, FolderPlus, Loader2, Menu, MoreVertical, Pencil, Pin, PinOff, Plus, Search, Settings, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, AudioLines, ChevronDown, ChevronUp, Clock3, Folder, FolderOpen, FolderPlus, Loader2, Menu, MoreVertical, Pencil, Pin, PinOff, Plus, Search, Settings, Trash2, X } from 'lucide-react';
 import { AnalysisResumeDraft } from './analysisResumeDrafts';
 import type { AppView } from './appView';
 import { selectVisibleRecoveryDrafts, useAnalysisResumeSnapshot } from './analysisResumeState';
@@ -50,7 +50,6 @@ export interface SidebarProps {
     newMeetingBlockedReason?: string;
     resumeSelectionBlocked?: boolean;
     onOpenSettings?: () => void;
-    onOpenAsrBenchmark?: () => void;
     analysisStatus?: {
         active: boolean;
         completionVisible?: boolean;
@@ -184,7 +183,7 @@ const nextSidebarToastId = () => {
     return sidebarToastSeq;
 };
 
-export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse, onExpand, onRequestClose, activeTab, selectedMeetingId, onSelectMeeting, onCreateMeeting, onDeleteMeeting, onSelectResumeDraft, onOpenStart, onOpenAnalysis, onOpenArchive, newMeetingBlocked, newMeetingBlockedReason = '진행 중인 분석이 끝나면 새 회의록을 만들 수 있습니다.', resumeSelectionBlocked, onOpenSettings, onOpenAsrBenchmark, analysisStatus }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse, onExpand, onRequestClose, activeTab, selectedMeetingId, onSelectMeeting, onCreateMeeting, onDeleteMeeting, onSelectResumeDraft, onOpenStart, onOpenAnalysis, onOpenArchive, newMeetingBlocked, newMeetingBlockedReason = '진행 중인 분석이 끝나면 새 회의록을 만들 수 있습니다.', resumeSelectionBlocked, onOpenSettings, analysisStatus }) => {
     const webWriter = activeTab === 'minutes' && !isTauriRuntime();
     const [records, setRecords] = useState<MeetingRecord[]>([]);
     const recordLoadSequence = useRef(0);
@@ -196,6 +195,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
     const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(() => new Set());
     const [folderVisibleCounts, setFolderVisibleCounts] = useState<Record<string, number>>({});
     const [showFolderForm, setShowFolderForm] = useState(false);
+    const folderCreateTrigger = useRef<HTMLButtonElement>(null);
+    const folderCreationPending = useRef(false);
     const [openFolderMenuId, setOpenFolderMenuId] = useState<string | null>(null);
     const [isCreatingFolder, setIsCreatingFolder] = useState(false);
     const [folderName, setFolderName] = useState('');
@@ -616,25 +617,38 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
         }
     };
 
-    const handleCreateFolder = async (event: React.FormEvent) => {
+    const closeFolderForm = () => {
+        setFolderName('');
+        setFolderError('');
+        setShowFolderForm(false);
+        folderCreateTrigger.current?.focus();
+    };
+
+    const handleCreateFolder = async (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault();
+        const form = event.currentTarget;
         const nextName = folderName.trim();
-        if (isCreatingFolder || !nextName) return;
+        if (folderCreationPending.current || !nextName) return;
         if (folders.some(folder => folder.name === nextName)) {
             setFolderError('같은 이름의 폴더가 이미 있습니다.');
             return;
         }
         setFolderError('');
+        folderCreationPending.current = true;
         setIsCreatingFolder(true);
         try {
             await addMeetingFolder(nextName);
             await loadFolders();
+            if (form.contains(document.activeElement) || document.activeElement === document.body) {
+                folderCreateTrigger.current?.focus();
+            }
             setFolderName('');
             setShowFolderForm(false);
         } catch (error) {
             setFolderError(error instanceof Error ? error.message : '폴더를 만들지 못했습니다.');
             await loadFolders();
         } finally {
+            folderCreationPending.current = false;
             setIsCreatingFolder(false);
         }
     };
@@ -1058,9 +1072,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                         type="button"
                         className={folders.length ? 'sidebar-section-action' : 'sidebar-create-button'}
                         aria-label="폴더 만들기"
+                        ref={folderCreateTrigger}
+                        aria-disabled={isCreatingFolder || undefined}
                         title="폴더 만들기"
                         aria-expanded={showFolderForm}
                         onClick={() => {
+                            if (folderCreationPending.current) return;
                             setOpenFolderMenuId(null);
                             setShowFolderForm(current => !current);
                         }}
@@ -1275,10 +1292,19 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                     </div>
                 )}
                 {showFolderForm && (
-                    <form className="sidebar-folder-form" onSubmit={handleCreateFolder}>
+                    <form className="sidebar-folder-form" onSubmit={handleCreateFolder} aria-busy={isCreatingFolder}
+                        onKeyDown={event => {
+                            if (event.key !== 'Escape' || event.nativeEvent.isComposing || folderCreationPending.current) return;
+                            event.preventDefault();
+                            event.stopPropagation();
+                            closeFolderForm();
+                        }}
+                    >
                         <label htmlFor="sidebar-folder-name">새 폴더 이름</label>
                         <input
                             id="sidebar-folder-name"
+                            autoFocus
+                            readOnly={isCreatingFolder}
                             className="input-field"
                             value={folderName}
                             maxLength={40}
@@ -1289,11 +1315,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                         />
                         {folderError && <p className="text-xs text-destructive" role="alert">{folderError}</p>}
                         <div>
-                            <button type="button" className="btn btn-ghost" onClick={() => {
-                                setFolderName('');
-                                setFolderError('');
-                                setShowFolderForm(false);
-                            }}>취소</button>
+                            <button type="button" className="btn btn-ghost" disabled={isCreatingFolder} onClick={closeFolderForm}>취소</button>
                             <button type="submit" className="btn btn-primary" disabled={isCreatingFolder || !folderName.trim()}>
                                 {isCreatingFolder ? '만드는 중' : '만들기'}
                             </button>
@@ -1424,34 +1446,22 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                         </button>
                     )}
                 </div>
-                {(onOpenSettings || onOpenAsrBenchmark) && (
+                {onOpenSettings && (
                     <div className="mt-2 grid gap-0.5">
-                        {onOpenSettings && (
-                            <button
-                                type="button"
-                                className="sidebar-utility-button"
-                                data-settings-focus-fallback
-                                onClick={() => {
-                                    setOpenMenuId(null);
-                                    onOpenSettings();
-                                }}
-                            >
-                                <Settings size={15} />
-                                설정
-                            </button>
-                        )}
-                        {!isTauriRuntime() && <DesktopDownloadButton />}
-                        {!webWriter && <UpdateEntry />}
-                        {onOpenAsrBenchmark && (
                         <button
                             type="button"
-                            className={`sidebar-utility-button ${activeTab === 'asr-benchmark' ? 'sidebar-utility-button-active' : ''}`}
-                            onClick={onOpenAsrBenchmark}
+                            className="sidebar-utility-button"
+                            data-settings-focus-fallback
+                            onClick={() => {
+                                setOpenMenuId(null);
+                                onOpenSettings();
+                            }}
                         >
-                            <BarChart3 size={15} />
-                            ASR 테스트 결과
+                            <Settings size={15} />
+                            설정
                         </button>
-                        )}
+                        {!isTauriRuntime() && <DesktopDownloadButton />}
+                        {!webWriter && <UpdateEntry />}
                     </div>
                 )}
             </div>

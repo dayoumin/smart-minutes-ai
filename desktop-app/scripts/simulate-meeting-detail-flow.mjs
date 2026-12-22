@@ -765,14 +765,6 @@ const installRoutes = async (page) => {
     body: JSON.stringify({ ok: true }),
   }));
 
-  await page.route('**/api/dev/asr-benchmarks**', route => {
-    return route.fulfill({
-      status: 404,
-      contentType: 'application/json',
-      body: JSON.stringify({ detail: 'benchmark fixtures disabled for this simulation' }),
-    });
-  });
-
   await page.route('**/api/settings', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -1085,6 +1077,127 @@ const openKeyTermsMenuItem = async (page, name = '주요 용어 편집') => {
   await item.click();
 };
 
+const verifyReviewedFixes = async page => {
+  const selectMeeting = async title => {
+    await page.getByText(title, { exact: true }).first().click();
+    await page.getByRole('heading', { name: title, exact: true }).waitFor();
+    await page.locator('.tab-list').getByRole('tab', { name: '대화록', exact: true }).click();
+  };
+  const editSpeaker = async () => {
+    await page.getByRole('button', { name: '참석자 이름 변경', exact: true }).click();
+    return page.locator('.speaker-label-field input').first();
+  };
+  const waitForSpeakerEditable = () => page.waitForFunction(() =>
+    document.querySelector('.speaker-label-field input')?.readOnly === false);
+  const syncBodies = new Map();
+  let releaseFirstSync;
+  const firstSyncDelay = new Promise(resolve => { releaseFirstSync = resolve; });
+  for (const targetJobId of [jobId, otherJobId]) {
+    await page.route(`**/api/outputs/${targetJobId}/sync-record`, async route => {
+      syncBodies.set(targetJobId, route.request().postDataJSON());
+      if (targetJobId === jobId) {
+        await firstSyncDelay;
+      }
+      await route.fulfill({ json: { outputs: {}, export_error: null } });
+    });
+  }
+  try {
+    await selectMeeting('시뮬레이션 회의록');
+    const firstInput = await editSpeaker();
+    await firstInput.fill('첫 회의 이름');
+    await Promise.all([
+      page.waitForRequest(request => request.url().endsWith(`/${jobId}/sync-record`)),
+      firstInput.press('Enter'),
+    ]);
+    assert.equal(await firstInput.isEditable(), false);
+
+    await selectMeeting('다른 회의록');
+    const secondInput = await editSpeaker();
+    assert.equal(await secondInput.isEditable(), true);
+    await secondInput.fill('다른 회의 이름');
+    await secondInput.press('Enter');
+    await waitForSpeakerEditable();
+    assert.ok(Object.values(syncBodies.get(otherJobId).speakerLabels).includes('다른 회의 이름'));
+
+    await selectMeeting('시뮬레이션 회의록');
+    const pendingInput = await editSpeaker();
+    assert.equal(await pendingInput.isEditable(), false);
+    assert.ok(Object.values(syncBodies.get(jobId).speakerLabels).includes('첫 회의 이름'));
+    releaseFirstSync();
+    await waitForSpeakerEditable();
+    assert.equal(await pendingInput.inputValue(), '첫 회의 이름');
+    await page.locator('.detail-command-bar-script').getByRole('button', { name: '취소', exact: true }).click();
+    await selectMeeting('다른 회의록');
+    const savedSecondInput = await editSpeaker();
+    assert.equal(await savedSecondInput.inputValue(), '다른 회의 이름');
+    await page.locator('.detail-command-bar-script').getByRole('button', { name: '취소', exact: true }).click();
+  } finally {
+    releaseFirstSync();
+  }
+
+  const trigger = page.locator('.detail-command-bar-script .detail-download-button');
+  const toast = page.locator('.app-toast-stack .operation-toast').filter({ hasText: '저장됨' });
+  const openFolder = toast.getByRole('button', { name: '폴더 열기', exact: true });
+  const saveFile = async () => {
+    await trigger.press('Enter');
+    await page.getByRole('button', { name: '파일 저장', exact: true }).press('Enter');
+    await openFolder.waitFor({ state: 'visible' });
+    await page.waitForFunction(() => document.activeElement?.classList.contains('detail-download-button'));
+  };
+  const tabToFolder = async () => {
+    for (let index = 0; index < 100; index += 1) {
+      if (await openFolder.evaluate(button => button === document.activeElement)) return;
+      await page.keyboard.press('Tab');
+    }
+    assert.fail('Keyboard navigation did not reach the saved-file action.');
+  };
+  await saveFile();
+  await sleep(7200);
+  assert.equal(await openFolder.isVisible(), true, 'The desktop follow-up stays available after the transient toast timeout.');
+  await tabToFolder();
+  await page.keyboard.press('Enter');
+  await toast.waitFor({ state: 'hidden' });
+  assert.deepEqual(await page.evaluate(() => window.reviewOpenedPaths), ['C:\\Users\\User\\Downloads\\simulation.txt']);
+
+  await saveFile();
+  await tabToFolder();
+  await page.keyboard.press('Escape');
+  await toast.waitFor({ state: 'hidden' });
+  assert.deepEqual(await page.evaluate(() => window.reviewOpenedPaths), ['C:\\Users\\User\\Downloads\\simulation.txt']);
+  console.log('Cross-meeting speaker saving and persistent native saved-file keyboard action passed.');
+};
+
+const runReviewedFixes = async browser => {
+  const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+  const page = await context.newPage();
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  try {
+    await installAppDialogs(page);
+    await page.route('**/api/**', route => route.fulfill({ status: 404, body: 'Unmocked review API' }));
+    await page.addInitScript(() => {
+      window.reviewOpenedPaths = [];
+      window.__TAURI__ = { core: { invoke: async (command, args) => {
+        if (command === 'get_backend_base_url') return window.location.origin;
+        if (command === 'get_desktop_action_token') return 'review-native-token';
+        if (command === 'open_saved_file_location') window.reviewOpenedPaths.push(args.savedPath);
+      } } };
+    });
+    await installRoutes(page);
+    await page.route('**/api/export-record/txt/save-copy', route => route.fulfill({
+      json: { kind: 'txt', saved_path: 'C:\\Users\\User\\Downloads\\simulation.txt', size_bytes: 16 },
+    }));
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+    await seedMeeting(page);
+    await seedOtherMeeting(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await verifyReviewedFixes(page);
+    assert.deepEqual(pageErrors, []);
+  } finally {
+    await context.close();
+  }
+};
+
 const verifyKeyTermsSync = async page => {
   const syncPath = '/api/outputs/' + jobId + '/sync-record';
   await page.route('**' + syncPath, route => route.fulfill({ json: { outputs: {}, export_error: null } }));
@@ -1195,6 +1308,11 @@ const run = async () => {
   try {
     server = await startServer();
     browser = await chromium.launch({ headless: true });
+    const reviewRegressions = process.argv.includes('review-regressions');
+    if (reviewRegressions || (!designCaptureOnly && !process.argv.includes('key-terms-sync') && !process.argv.includes('model-setup'))) {
+      await runReviewedFixes(browser);
+      if (reviewRegressions) return;
+    }
     const loadErrorContext = await browser.newContext({ viewport: { width: 1200, height: 800 } });
     const loadErrorPage = await loadErrorContext.newPage();
     try {
@@ -1269,7 +1387,8 @@ const run = async () => {
 
     page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     const appDialogs = await installAppDialogs(page);
-    page.on('pageerror', error => console.error('page error:', error.message));
+    const pageErrors = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
     page.on('request', request => {
       if (request.url().includes('/api/')) {
         apiCalls.push(`${request.method()} ${request.url()}`);
@@ -1305,6 +1424,7 @@ const run = async () => {
     await seedMeeting(page);
     if (process.argv.includes('key-terms-sync')) {
       await verifyKeyTermsSync(page);
+      assert.deepEqual(pageErrors, []);
       return;
     }
     await seedSkippedSummaryMeeting(page);
@@ -1312,6 +1432,7 @@ const run = async () => {
     if (process.argv.includes('model-setup')) {
       await page.reload({ waitUntil: 'domcontentloaded' });
       await verifyModelSetup(page);
+      assert.deepEqual(pageErrors, []);
       return;
     }
     await seedOtherMeeting(page);
@@ -1328,11 +1449,60 @@ const run = async () => {
       0,
       'folder create action should not render a management menu',
     );
-    await page.getByRole('button', { name: '폴더 만들기', exact: true }).click();
-    await page.getByLabel('새 폴더 이름').fill('UI 검수 폴더');
-    await page.getByRole('button', { name: '만들기', exact: true }).click();
+    const createFolderTrigger = page.getByRole('button', { name: '폴더 만들기', exact: true });
+    const folderDraft = page.getByLabel('새 폴더 이름');
+    await createFolderTrigger.click();
+    assert.equal(await folderDraft.evaluate(input => input === document.activeElement), true);
+    await folderDraft.fill('취소할 이름');
+    await folderDraft.press('Escape');
+    assert.equal(await createFolderTrigger.evaluate(button => button === document.activeElement), true);
+    await createFolderTrigger.click();
+    assert.equal(await folderDraft.inputValue(), '');
+    await folderDraft.fill('UI 검수 폴더');
+    await page.evaluate(() => {
+      const getAll = IDBObjectStore.prototype.getAll;
+      IDBObjectStore.prototype.getAll = function (...args) {
+        const result = getAll.apply(this, args);
+        if (this.name === 'folders' && this.transaction.mode === 'readwrite') {
+          IDBObjectStore.prototype.getAll = getAll;
+          this.transaction.abort();
+        }
+        return result;
+      };
+    });
+    await folderDraft.press('Enter');
+    await page.locator('.sidebar-folder-form [role="alert"]').waitFor();
+    assert.deepEqual(pageErrors, []);
+    assert.equal(await folderDraft.inputValue(), 'UI 검수 폴더');
+    await page.evaluate(() => new Promise((resolve, reject) => {
+      const request = indexedDB.open('MeetingHistoryDB');
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const store = db.transaction('folders', 'readwrite').objectStore('folders');
+        store.transaction.oncomplete = () => db.close();
+        let hold = true;
+        window.releaseFolderWrite = () => { hold = false; };
+        setTimeout(window.releaseFolderWrite, 10000);
+        const keepAlive = () => { if (hold) store.get('missing').onsuccess = keepAlive; };
+        keepAlive();
+        resolve();
+      };
+    }));
+    await folderDraft.evaluate(input => {
+      input.form.requestSubmit();
+      input.form.requestSubmit();
+      document.querySelector('[aria-label="폴더 만들기"]').click();
+    });
+    await folderDraft.press('Escape');
+    assert.equal(await folderDraft.isEditable(), false);
+    assert.equal(await page.locator('.sidebar-folder-form button[type="button"]').isDisabled(), true);
+    assert.equal(await folderDraft.inputValue(), 'UI 검수 폴더');
+    await page.evaluate(() => window.releaseFolderWrite());
     const createdFolderButton = page.getByRole('button', { name: 'UI 검수 폴더', exact: true });
     await createdFolderButton.waitFor({ state: 'visible' });
+    await folderDraft.waitFor({ state: 'hidden' });
+    assert.equal(await createFolderTrigger.evaluate(button => button === document.activeElement), true);
     let folderMenuName = 'UI 검수 폴더';
     const getFolderMenuTrigger = () => page.getByRole('button', { name: `${folderMenuName} 폴더 메뉴`, exact: true });
     const folderMenu = page.locator('[data-sidebar-folder-menu]');
@@ -2294,6 +2464,24 @@ const run = async () => {
     assert.deepEqual(exportCalls, ['hwpx:save-copy', 'txt:save-copy']);
     assert.equal(exportBodies[1]?.exportScope, 'transcript');
     assert.match(exportBodies[1]?.title ?? '', /_대화록$/);
+    const savedToastClose = page.locator('.app-toast-stack .operation-toast').getByRole('button', { name: '저장 알림 닫기' });
+    await savedToastClose.waitFor({ state: 'visible' });
+    const txtTrigger = page.getByRole('button', { name: '대화록 TXT 저장', exact: true });
+    await txtTrigger.focus();
+    await savedToastClose.press('Escape');
+    await savedToastClose.waitFor({ state: 'hidden' });
+    assert.equal(await txtTrigger.evaluate(button => button === document.activeElement), true);
+    for (const moveAway of [false, true]) {
+      await txtTrigger.click();
+      await page.getByRole('button', { name: '파일 저장', exact: true }).click();
+      await savedToastClose.waitFor();
+      await txtTrigger.focus();
+      await savedToastClose.focus();
+      const target = moveAway ? page.getByRole('button', { name: '편집', exact: true }) : txtTrigger;
+      if (moveAway) await target.focus();
+      await savedToastClose.waitFor({ state: 'hidden', timeout: 10000 });
+      assert.equal(await target.evaluate(button => button === document.activeElement), true);
+    }
 
     await page.getByRole('button', { name: '편집' }).click();
     const unsavedTranscriptDraft = page.getByLabel('김검토 대화록 수정').first();
@@ -2639,6 +2827,48 @@ const run = async () => {
     await page.getByText('시뮬레이션 회의록', { exact: true }).first().click();
     await page.getByRole('heading', { name: '시뮬레이션 회의록', exact: true }).waitFor();
     await page.locator('.tab-list').getByRole('tab', { name: '대화록', exact: true }).click();
+    await page.getByRole('button', { name: '참석자 이름 변경', exact: true }).click();
+    const speakerInput = page.locator('.speaker-label-field input').first();
+    const originalSpeaker = await speakerInput.inputValue();
+    const beforeSpeakerSync = syncBodies.length;
+    await speakerInput.fill('조합중');
+    await speakerInput.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+    assert.equal(await speakerInput.isEditable(), true);
+    await speakerInput.fill('김확정');
+    await speakerInput.evaluate(input => {
+      for (let n = 0; n < 2; n++) input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    const waitForSpeakerSave = () => page.waitForFunction(() => {
+      const input = document.querySelector('.speaker-label-field input');
+      return input && !input.readOnly && !document.querySelector('.speaker-label-panel-header');
+    });
+    await waitForSpeakerSave();
+    assert.equal(syncBodies.length, beforeSpeakerSync + 1);
+    assert.ok(Object.values(syncBodies.at(-1).speakerLabels).includes('김확정'));
+    await page.evaluate(id => {
+      const fetch = window.fetch;
+      window.fetch = function (input, init) {
+        if (String(input.url ?? input).endsWith('/' + id + '/sync-record')) {
+          window.fetch = fetch;
+          return Promise.resolve(new Response(new ReadableStream({
+            cancel() { window.speakerSyncCancelled = true; },
+          }), { status: 500 }));
+        }
+        return fetch.call(window, input, init);
+      };
+    }, jobId);
+    await speakerInput.fill('동기화 지연');
+    await speakerInput.press('Enter');
+    await page.waitForFunction(() => window.speakerSyncCancelled, null, { timeout: 25000 });
+    await page.getByText(/저장 내용은 반영됐지만 분석 원본과 동기화하지 못했습니다/).first().waitFor();
+    await waitForSpeakerSave();
+    assert.ok(Object.values((await readStoredMeeting(meetingId)).speakerLabels).includes('동기화 지연'));
+    await speakerInput.fill(originalSpeaker);
+    await speakerInput.press('Enter');
+    await waitForSpeakerSave();
+    assert.deepEqual(syncBodies.at(-1).speakerLabels, (await readStoredMeeting(meetingId)).speakerLabels);
+    assert.equal(await speakerInput.inputValue(), originalSpeaker);
+    await page.locator('.detail-command-bar-script').getByRole('button', { name: '취소', exact: true }).click();
     await page.getByRole('button', { name: '편집', exact: true }).click();
     const reopenedText = '재열기 검증: 화면에서 저장한 최신 발언입니다.';
     await page.getByLabel('김검토 대화록 수정').first().fill(reopenedText);
@@ -2722,6 +2952,17 @@ const run = async () => {
     await keyTermsDialog.getByRole('button', { name: '새 용어집', exact: true }).click();
     const glossaryDialog = page.getByRole('dialog', { name: '새 용어집' });
     await glossaryDialog.getByLabel('이름', { exact: true }).fill('기술 회의');
+    const addTermButton = glossaryDialog.getByRole('button', { name: '용어 추가' });
+    for (const value of ['첫 번째', '두 번째', '세 번째']) {
+      await addTermButton.click();
+      await glossaryDialog.getByRole('textbox').last().fill(value);
+    }
+    for (const [index, focusIndex, value] of [[2, 2, '세 번째'], [2, 1, '첫 번째'], [1, 0, null]]) {
+      await glossaryDialog.getByRole('button', { name: `용어 ${index} 삭제` }).press('Enter');
+      const next = focusIndex ? glossaryDialog.getByRole('textbox', { name: `용어 ${focusIndex}`, exact: true }) : addTermButton;
+      if (focusIndex) assert.equal(await next.inputValue(), value);
+      assert.ok(await next.evaluate(el => el === document.activeElement));
+    }
     await glossaryDialog.getByRole('button', { name: '용어 추가' }).click();
     await glossaryDialog.getByRole('textbox', { name: '용어 1', exact: true }).fill('1,000톤');
     await glossaryDialog.getByRole('button', { name: '저장', exact: true }).click();
@@ -2795,6 +3036,7 @@ const run = async () => {
     assert.deepEqual((exportBodies.at(-1).termGlossaries ?? []).filter(glossary => glossary.id === 'meeting-key-terms')
       .flatMap(glossary => glossary.entries.map(entry => entry.canonical)), ['수산과학원', '연근해 자원조사'],
       'the meeting record sent to the engine carries the saved key terms');
+    assert.deepEqual(pageErrors, []);
     console.log('ok - meeting detail flow simulation (cross-meeting completion, edit/reopen and latest export payload)');
   } catch (error) {
     console.error(error);

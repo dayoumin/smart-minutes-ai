@@ -6,6 +6,7 @@
 
 날짜는 각 파일에 담긴 기록의 범위다. 기존 기록은 주제별로 묶여 있어 기간이 겹친다.
 
+- [2026-12-16](todo_history-archive-2026-12-16-to-2026-12-16.md)
 - [2026-12-15](todo_history-archive-2026-12-15-to-2026-12-15.md)
 - [2026-11-19 ~ 2026-12-14](todo_history-archive-2026-11-19-to-2026-12-14.md) · 설정·삭제 보호·설치와 복구
 - [2026-10-18 ~ 2026-12-12](todo_history-archive-2026-10-18-to-2026-12-12.md) · 진행 과제에서 마친 하위 작업
@@ -19,6 +20,13 @@
 
 ## 2026-12-22
 
+- 첫 방문 준비 카드에서 막히던 상태를 고쳤다. Mac 등에는 받기 대신 안내만 표시한다(`canRunWindowsPrograms`). 받기 요청은 `firstInstallRequest`에 하루 저장해 새로고침 뒤에도 잇는다. 권한 미응답·거부, 설치 정보 실패, 꺼진 프로그램의 안내와 모델 받기 카드도 정리했다. `test-local-engine-browser-access.mjs`, `test:local-engine-first-install`, Storybook `writer`에서 확인하며 앞의 두 검사를 배포 검사에 넣었다. `vite.config.js`에서 빌드 산출물 감시를 빼 새 개발 서버가 1분 넘게 멈추던 문제도 고쳤다. [검증 기록](docs/frontend-simulation-testing.md#첫-방문의-연결-프로그램-준비--2026-12-22)
+- 닫은 권한 창이 10초마다 다시 뜨던 문제를 고쳤다. 실제 Chrome은 꺼진 프로그램에도 창을 띄우는데 모의 검사는 그렇지 않다고 가정했다. `LocalEngineConnectionCoordinator.probe`에서 사용자가 누를 때만 묻는다. 설치 정보 실패가 ‘응답하지 않습니다’로 바뀌던 문제는 `promptClosed`로 구분했다. `test:local-engine-first-install`과 `connection-flow`에서 확인한다. [검증 기록](docs/frontend-simulation-testing.md#첫-방문의-연결-프로그램-준비--2026-12-22)
+- 첫 설치 파일을 받은 뒤 ‘다시 받기’가 계속 강조되고, ‘연결 허용’을 눌러도 응답이 없으면 화면 문구가 그대로인 문제를 고쳤다. 권한 재시도 안내는 `getLocalEngineConnectionView`에 있었지만 나중에 추가한 받기 후 안내가 `WriterActionRow`에서 이를 덮었다. `permissionTried`로 재시도를 구분한다. Storybook `PermissionStillUnanswered`에서 확인한다. [검증 기록](docs/frontend-simulation-testing.md#첫-방문의-연결-프로그램-준비--2026-12-22)
+
+- 연결 프로그램과 음성 인식 모델 준비 카드를 흰 바탕과 얇은 테두리로 바꾸고, 첫 설치 안내를 단계별 제목과 설명 한 줄로 줄였다. 높이는 빈 파일 선택 영역에 맞췄다. `permission-prompt`와 Storybook `writer`에서 확인한다. [화면 기준](docs/design.md)
+- 첫 화면의 연결 준비를 `연결 프로그램 받기` 하나로 줄이고 설치 안내 창을 없앴다. `checkBeforeInstall`이 먼저 연결을 시도하고 응답이 없을 때만 받는다. `simulate-local-engine-update.mjs`의 `engine-off`와 아래의 `permission-prompt`에서 확인한다.
+- 연결 프로그램을 받으면 연결 버튼 없이 자동으로 연결하도록 바꿨다. (배경 확인의 권한 요청은 실제 Chrome 확인 뒤 없앴다. 지금은 허용된 뒤에만 자동 연결한다. 위의 권한 창 항목 참고.) 당시에는 `LocalEngineConnectionCoordinator.allowAutomaticPrompt`가 받기 요청 뒤의 배경 확인에만 권한 요청을 허용하고, 권한 창이 한 번 닫히면 멈춘다. `test-local-engine-browser-access.mjs`와 `simulate-local-engine-connection-ui.mjs`의 `permission-prompt`에서 확인한다. 실제 Chrome 확인은 [이어할 작업](todo.md#2026-12-22--웹-첫-방문과-연결-프로그램-설치-확인-이어할-작업)에 남겼다.
 - 첫 방문 연결 프로그램 준비에서 받기 버튼 하나를 표시하고 브라우저 권한을 기다릴 때만 연결 허용을 추가하도록 정리했다. 요청 후 다운로드 목록에서 설치 파일 실행과 다시 받기를 안내하며 연결하면 사라진다. 준비 카드 배경·버튼 정렬, 좁은 화면 순서와 연결 복구 설정을 통일했다. 미응답·기존 연결·권한·설치 정보 실패 및 실제 파일 없이 모의 모델 준비로 이어지는 [시나리오 점검](docs/frontend-simulation-testing.md#첫-방문의-연결-프로그램-준비--2026-12-22)을 마쳤다.
 
 - [GitHub 빌드와 Wrangler 웹 배포](docs/web-local-engine-followup-plan.md#github-빌드와-wrangler-웹-배포) 최초 실행 완료. Worker 해시, 후보 화면, 운영 HTML과 기존 다운로드 유지, 태그는 [릴리스 검증 기록](docs/release-checklist.md)에 남겼다.
@@ -132,23 +140,3 @@
 - [조립식 프롬프트](backend/pipeline/summary_prompts.py)로 분리하고 진단 기록에 해당 파일의 해시를 포함했다. 분리 전과 후에 `test_exact_baseline_requests`로 45개 시나리오의 요청 99건을 대조했다. 독립 검토 후 `test_only_final_merge_receives_decision_history`를 추가했다. [관련 unittest 193건](docs/prompt-evaluation.md)이 통과했다. 공용 playbook에는 검토 과제만 등록했다.
 
 - [프롬프트 비교 계획](docs/prompt-evaluation.md)과 [오프라인 검사](tests/test_prompt_comparison.py)를 추가했다. 생성 7경로의 요청·재시도와 표준 보고서 무호출을 확인했다. Windows Python 3.12.16에서 관련 unittest 183건이 통과했다. 모델을 실행하지 않았으며 제품 프롬프트와 공용 playbook은 유지했다.
-
-## 2026-12-16
-
-- Transcribe 2 전체 모델의 중단 기록이 설정 불일치 뒤 계속 숨겨지던 문제를 수정했다. `AnalysisRecoveryCoordinator`가 설정 저장과 모델 상태 변경에서 다시 조회하고, `/api/analyze/draft-statuses`가 전체 모델과 Nano의 저장 설정을 각각 비교한다. `test_full_stt_draft_recheck_requires_its_own_installed_model_and_config`와 Windows Chrome의 이어하기 시뮬레이션에서 호환되는 기록만 다시 열리는 것을 확인했다.
-  - 실제 로컬 웹과 개발 엔진으로 37초 한국어 합성 음성을 두 번 분석했다. 같은 브라우저에서 재개하는 경우와 브라우저를 다시 열어 재개하는 경우 모두 4구간 중 처리된 첫 구간을 재사용했다. 같은 작업 ID, `reused_stt`, 첫 구간 파일의 SHA-256 및 수정 시각 보존, 대화록 저장을 확인했다. 로컬 근거는 `.tmp/fqa1216/evidence.json` 및 `reopened-browser-evidence.json`에 있다. 공개 HTTPS와 설치 엔진 조합은 todo.md에서 추적한다.
-  - 허용된 개발 주소 `127.0.0.1:5173`에서 같은 작업의 저장 결과를 격리 Chrome 159 프로필에 복구해 회의록을 열었다. 음성 확인 요청은 `200`, 범위 요청은 `206`을 반환했다. 재생 버튼을 누른 뒤 36.665초 음성의 재생 시각이 2.255초까지 진행했고, 0이 아닌 오디오 샘플과 정상 일시정지를 확인했다. 로컬 근거는 `.tmp/fqa1216/playback-evidence.json` 및 `playback.png`에 있다.
-  - 커밋 전 격리 Chrome에서 `simulate-resume-draft-flow.mjs`의 Nano·전체 모델 호환 검사, Nano 미지원·미설치 검사, 같은 파일의 진행 중 작업 보존, 다른 탭에서 재개한 뒤 도착한 취소·완료 응답까지 7개를 확인했다. 타입 검사·변경 파일 ESLint와 독립 재검토에서 차단 사항이 없었다.
-
-- `tests.test_source_python_runtime`을 Python 시작·빌드 관련 푸시 검사와 `check:release`·`check:portable`에 연결했다. `Get-PrePushCheckPlan`은 관련 경로가 여럿이어도 한 번만 선택하고, 개발 서버 재사용 검사는 임시 환경에서 실행한다. Windows Python 3.12.16의 집중 unittest 32개에서 버전 기준 미달 차단, 압축 해제 전 SHA-256 불일치 거부, 실행 환경 격리, 푸시 경로 선택·실패 전달과 릴리스 목록 일치를 확인했다. 독립 재검토에서 차단 사항이 없었고, 실제 Windows 후보 빌드 검증은 릴리스 체크리스트에서 추적한다.
-
-- 모델 선택과 PC별 Python 점검 안내, 시험용 다운로드 오류·비밀번호 재발급 안내를 갱신했다. 팝업은 하위 경로를 직접 확인한 뒤 회귀 검사에 반영하도록 정리했다. 검사 스크립트와 링크를 대조하고 Windows ZIP 모의 검사와 비지원 운영체제 Storybook 예제를 구분했다. 실제 다운로드나 배포는 수행하지 않았다.
-
-- Windows 개발 서버·검사·빌드의 Python 3.12 정식판 기준을 `scripts/python_security.py`로 통합했다. Windows 빌드 두 경로는 검증한 3.12.16을 사용하도록 지정했다. 개발 서버 재사용과 구버전 차단, 평가 환경 복구, 설치 파일 검증값 불일치 거부를 `tests/test_source_python_runtime.py`에서 확인했다. 실제 후보 검증은 [릴리스 체크리스트](docs/release-checklist.md)에 남겼다.
-
-- 작성 화면에서 연결 안내를 파일 옆에 합치고 모델 선택을 분석 시작 옆에 배치했다. `MeetingWriter.tsx`에서 Transcribe 2의 받기·준비 확인 키를 통일하고 미설치 시 이어하기 기록을 보호했다. `UpdateProvider.tsx`에서 업데이트 버튼이 사라지면 시작 버튼에 초점을 돌리고, 좁은 폭에서 모델 이름만 남겨 위치를 유지했다. 모의 Vite의 `simulate-local-engine-update`(760·1280px), `simulate-analysis-stop-flow`의 nano-diarization, 이어하기 3경로, Python 18개 검사와 독립 재검토를 마쳤다. 실제 모델 검증은 todo.md에 남겼다.
-
-- LMO 심사 지원 시스템의 시험용 다운로드 폼이 새 탭으로 오류를 열던 동작을 `DesktopInstallDownload.tsx`에서 팝업 내 안내로 변경했다. `simulate-review-trial.mjs`에서 잘못된 비밀번호, 미공개, 잘못된 응답, 연결 실패, 길이 정보 유무에 따른 모의 저장, 취소·닫기와 새 창 미생성을 확인했다. 실제 파일과 운영 서버는 사용하지 않았다.
-
-- [x] **첫 설치와 연결 확인 분리** — `UpdateProvider`의 설치창에는 보안 정보와 파일 받기만 남겼다. 연결·재시도와 음성 인식 모델 준비는 `MeetingWriter`에서 진행한다. `simulate-update-guide`는 360px·860px 창, 보안 안내와 다운로드 후 복귀, 재설치 보호를 확인한다. `simulate-local-engine-update`는 설치 파일 요청과 작성 화면에서 시작하는 연결 요청을 구분한다.
-- [x] **용어집 편집과 삭제 확인** — `TermGlossaryDialog`의 이름·용어 입력칸과 추가 버튼을 정렬하고, 삭제 확인은 같은 크기에서 돌아가기·삭제만 표시한다. 고정 높이는 편집창에만 적용해 주요 용어의 긴 항목도 지울 수 있다. Windows Vite·Chromium에서 `simulate-meeting-detail-flow`로 40자 용어 삭제와 초안 복귀·삭제 확정을 확인했다. `assertNoDialogScroll`로 짧은 단계의 내부 스크롤을 검사한다.

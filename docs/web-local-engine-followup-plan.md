@@ -330,7 +330,8 @@ Wrangler `4.151.1`은 별도 의존성으로 고정했다. 설치는 저장소 �
 
 1. 검토한 main에서 `corepack pnpm --dir deploy/cloudflare run candidate:start web <전체-SHA>`를 실행한다. 같은 실행 시도의 웹 전송과 Worker 보관이 성공했으면 재사용한다. 웹 ZIP은 R2, 단일 Worker 모듈은 GitHub Actions에 7일 보관한다.
 2. `node --experimental-strip-types deploy/cloudflare/handoff/promote.mjs web-candidate <run-id> <attempt>`의 JSON을 보관한다. 웹 전용 명령은 복합 실행을 거부한다. GitHub CLI가 동일 시도의 Worker만 메모리로 전달한다. 원격 main과 체크아웃, 실행, 파일 크기와 SHA-256을 대조한다. 모듈이 없으면 전체 빌드를 다시 요청한다. 로컬 빌드로 대체하지 않는다.
-3. 결과의 `workerSha256`과 Actions 요약을 대조하고 [후보 검사 및 전환 절차](../deploy/cloudflare/DESKTOP-UPDATES.md#github-actions에서-데스크톱-신규-설치-후보-만들기)를 따른다. [웹 후보 QA](release-checklist.md) 통과와 운영 전환 승인 후 같은 버전을 적용한다. 운영 HTML과 다운로드 유지 여부를 확인하고 UTC 날짜 기준 annotated 태그를 기록한다.
+3. 결과의 `workerSha256`과 GitHub 산출물을 대조한다. [버전 지정 검사](https://developers.cloudflare.com/workers/versions-and-deployments/version-overrides/) 전에 현재 배포에 후보가 포함돼야 한다. `node deploy/cloudflare/wrangler.mjs deployments list --name barorok --json`으로 이전 운영 버전 100%와 다른 배포 진행 여부를 확인한다. 후보 준비 승인 범위 안에서 `node deploy/cloudflare/wrangler.mjs versions deploy "<이전-ID>@100%" "<후보-ID>@0%" --name barorok`로 검사 요청만 후보에 보낸다. 운영 기준이 달라졌다면 중단한다.
+4. [후보 검사 및 전환 절차](../deploy/cloudflare/DESKTOP-UPDATES.md#github-actions에서-데스크톱-신규-설치-후보-만들기)를 따른다. [웹 후보 QA](release-checklist.md) 통과와 운영 전환 승인 후 같은 버전을 적용한다. 운영 HTML과 다운로드 유지 여부를 확인하고 UTC 날짜 기준 annotated 태그를 기록한다.
 
 ### GitHub Actions에서 Cloudflare로 배포 후보 전달
 

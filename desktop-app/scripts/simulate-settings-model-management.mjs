@@ -355,7 +355,7 @@ const installRoutes = async (page, state) => {
     const hold = state.settingsResponseHold;
     if (hold?.method === method && (!hold.summaryModel || patch?.summary?.model === hold.summaryModel)) {
       state.settingsResponseHold = null;
-      hold.notifyArrived();
+      hold.notifyArrived(route.request());
       await hold.gate;
     }
     await route.fulfill({
@@ -2232,6 +2232,10 @@ const run = async () => {
     await revealModel(summaryPanel, 'user-ready:1b');
     const deleteTrigger = summaryPanel.getByRole('button', { name: 'user-ready:1b 삭제 옵션', exact: true });
     await deleteTrigger.focus();
+    // Drain the scroll event from revealModel/focus before opening the
+    // menu, which intentionally dismisses itself on subsequent scrolls.
+    await deleteTrigger.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(await deleteTrigger.evaluate(element => document.activeElement === element && !element.disabled));
     await deleteTrigger.press('Enter');
     const deleteMenu = settingsDialog.getByRole('menu');
     await deleteMenu.waitFor();
@@ -2279,8 +2283,18 @@ const run = async () => {
     await revealModel(summaryPanel, 'gemma4:e2b');
     await selection('gemma4:e2b').click();
     await summaryPanel.locator('#settings-summary-value').getByText('gemma4:e2b', { exact: true }).waitFor();
+    // Keep the stale GET pending, but settle the preceding debounced edits
+    // before addModel snapshots the PATCH count and active model.
+    await waitForSaved(page, () => state.settingsState.summary.model === 'gemma4:e2b'
+      && !state.settingsState.diarization.generate_during_analysis
+      && !state.settingsState.privacy.auto_save_hwpx_copy,
+      'model selection and general edits must save before testing registration');
     await addModel('added-during-delete:1b');
+    const staleRequest = await deleteSettings.arrived;
+    const staleResponse = page.waitForResponse(response => response.request() === staleRequest);
     deleteSettings.release();
+    assert.equal(await (await staleResponse).finished(), null);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await waitForSaved(page, () => !state.settingsState.diarization.generate_during_analysis && !state.settingsState.privacy.auto_save_hwpx_copy, 'edits during post-delete settings refresh must save');
     assert.deepEqual(state.deleteRequests.at(-1), { model: 'user-ready:1b', deleteFiles: true });
     assert.equal(await diarizationToggle.isChecked(), false);

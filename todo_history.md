@@ -19,6 +19,8 @@
 
 ## 2026-12-22
 
+- [GitHub 빌드와 Wrangler 웹 배포](docs/web-local-engine-followup-plan.md#github-빌드와-wrangler-웹-배포) 최초 실행 완료. Worker 해시, 후보 화면, 운영 HTML과 기존 다운로드 유지, 태그는 [릴리스 검증 기록](docs/release-checklist.md)에 남겼다.
+
 - PC 버전 받기에서 심사 지원 시스템의 배지와 웹 회의록 이전 안내를 삭제하고 비밀번호 제출 버튼을 다운로드로 줄였다. [팝업 회귀 검사](docs/frontend-simulation-testing.md#팝업-회귀-검사)에서 입력 전후·오류 위치와 크기, 재시도·취소·닫기를 확인했다.
 
 - 음성 인식 모델명을 한 줄로 유지하고 요약 모델과 같은 하단 진행 줄을 쓴다. 새 회의록은 정지 아이콘과 중지 지점을 표시한다. `_model_download_snapshot`이 이어받기를 지원하지 않아도 중지 지점이 남도록 [모의 검사](docs/frontend-simulation-testing.md#새-분석과-모델-조작--2026-12-22)에서 두 상태를 구분했다.

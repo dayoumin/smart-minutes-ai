@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react';
 import type {
     LocalEngineConnectionSnapshot, LocalEngineProbePayload, LocalEngineTransportState,
 } from './localEngineConnection';
-import type { LocalEnginePairingState } from './localEngineConnectionCoordinator';
+import type { LocalEngineInstallCheck, LocalEnginePairingState } from './localEngineConnectionCoordinator';
 import type { LocalEnginePairingStart } from './localEngineSession';
 import type { LocalEngineRelease } from './localEngineRelease';
 
@@ -10,11 +10,18 @@ export interface LocalEngineConnectionContextValue {
     snapshot: LocalEngineConnectionSnapshot;
     rememberedBrowser?: boolean;
     latestRelease: LocalEngineRelease | null;
+    /** The installer's address could not be loaded. */
+    installerLookupFailed: boolean;
+    retryInstallerLookup: () => void;
     beginTransportCheck: () => number;
     reportTransport: (checkId: number, transport: LocalEngineTransportState) => void;
     pairingState: LocalEnginePairingState;
     /** userInitiated: the user pressed a check button, so the browser may ask for access now. */
     probeLocalEngine: (options?: { userInitiated?: boolean }) => Promise<LocalEngineProbePayload | null>;
+    /** The installer was requested here: connect, and let the browser ask, as soon as the engine runs. */
+    connectAfterInstall: () => void;
+    /** Connects when the engine already runs; the answer tells whether the installer is needed. */
+    checkBeforeInstall: () => Promise<LocalEngineInstallCheck>;
     startPairing: () => Promise<LocalEnginePairingStart | null>;
     completePairing: (pairingId: string, code: string) => Promise<boolean>;
     resetPairing: (reason?: string) => void;

@@ -1,7 +1,9 @@
+import { wasFirstInstallRequested } from './firstInstallRequest';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocalEngineConnection } from './LocalEngineConnectionContext';
 import type { LocalEngineProbePayload, LocalEngineTransportState } from './localEngineConnection';
 import { getDistributionUrl } from './localEngineDistribution';
+import { canRunWindowsPrograms } from './devicePlatform';
 import {
     getLocalEngineConnectionView,
     LocalEngineConnectionAction,
@@ -15,6 +17,8 @@ interface LocalEngineConnectionControlsOptions {
     connectionRequested?: boolean;
     /** That recovery probe is still running, so the row shows the check like its own. */
     checkRequested?: boolean;
+    /** 설정의 연결 문제 해결: explains the connection even when the installer could not be found. */
+    recoveryPage?: boolean;
     onProbeCompleted?: (probe: LocalEngineProbePayload) => Promise<void>;
 }
 
@@ -41,12 +45,15 @@ export const useLocalEngineConnectionControls = ({
     updateUrl: configuredUpdateUrl = getDistributionUrl(import.meta.env.VITE_LOCAL_ENGINE_UPDATE_URL),
     connectionRequested = false,
     checkRequested = false,
+    recoveryPage = false,
     onProbeCompleted,
 }: LocalEngineConnectionControlsOptions = {}): LocalEngineConnectionControls => {
     const {
         snapshot,
         rememberedBrowser,
         latestRelease,
+        installerLookupFailed,
+        retryInstallerLookup,
         pairingState,
         probeLocalEngine,
         startPairing,
@@ -55,7 +62,8 @@ export const useLocalEngineConnectionControls = ({
     const updateUrl = latestRelease?.downloadUrl ?? configuredUpdateUrl;
     // The published latest installer is also the first-install file, so a deploy built without an installer
     // address still offers one once the release note loads.
-    const installerUrl = configuredInstallerUrl ?? latestRelease?.downloadUrl;
+    const supportedPlatform = canRunWindowsPrograms();
+    const installerUrl = supportedPlatform ? configuredInstallerUrl ?? latestRelease?.downloadUrl : undefined;
     const [connectionStarted, setConnectionStarted] = useState(false);
     const [manualCheckPending, setManualCheckPending] = useState(false);
     const [showHelp, setShowHelp] = useState(false);
@@ -79,12 +87,17 @@ export const useLocalEngineConnectionControls = ({
         rememberedBrowser,
         connectionStarted: connectionStarted || connectionRequested,
         installerAvailable: Boolean(installerUrl),
+        supportedPlatform,
+        // The recovery page explains the connection; a missing installer is the writer's first step.
+        installerLookupFailed: installerLookupFailed && !recoveryPage,
+        installRequested: installerLookupFailed && wasFirstInstallRequested(),
         updateAvailable: Boolean(updateUrl),
         latestRelease,
         // The cause survives the 'checking' state, so it tells whether the prompt may be up now.
-        permissionPromptPending: userCheckPending && snapshot.blockedBy === 'permission-prompt',
+        permissionPromptPending: userCheckPending
+            && (snapshot.blockedBy === 'permission-prompt' || snapshot.blockedBy === 'permission-pending'),
         pairingErrorReason: pairingState.phase === 'error' ? pairingState.reason : undefined,
-    }), [connectionRequested, connectionStarted, installerUrl, latestRelease, pairingState.phase, pairingState.reason, rememberedBrowser, settledTransport, snapshot, updateUrl, userCheckPending]);
+    }), [connectionRequested, connectionStarted, installerLookupFailed, installerUrl, latestRelease, recoveryPage, pairingState.phase, pairingState.reason, rememberedBrowser, settledTransport, snapshot, supportedPlatform, updateUrl, userCheckPending]);
 
     useEffect(() => {
         if (pairingState.phase !== 'awaiting-code') return;
@@ -110,6 +123,7 @@ export const useLocalEngineConnectionControls = ({
         setShowHelp(false);
         setManualCheckPending(true);
         const startedAt = Date.now();
+        if (installerLookupFailed) retryInstallerLookup();
         try {
             const result = await probeLocalEngine({ userInitiated: true });
             if (result) await onProbeCompleted?.(result);
@@ -120,7 +134,7 @@ export const useLocalEngineConnectionControls = ({
             if (remaining > 0) await new Promise(resolve => window.setTimeout(resolve, remaining));
             setManualCheckPending(false);
         }
-    }, [onProbeCompleted, probeLocalEngine]);
+    }, [installerLookupFailed, onProbeCompleted, probeLocalEngine, retryInstallerLookup]);
 
     const beginPairing = useCallback(async () => {
         setConnectionStarted(true);

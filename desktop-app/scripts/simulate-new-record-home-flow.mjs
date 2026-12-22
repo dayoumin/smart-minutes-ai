@@ -973,7 +973,7 @@ const runStartVisibilityScene = async browser => {
       await waitState('models-missing');
       assert.equal(await start.count(), 0);
       await page.waitForFunction(() => document.activeElement?.id === 'writer-local-engine-requirement');
-      await page.locator('.writer-upload-section').getByRole('button', { name: '음성 인식 모델 Whisper 받기', exact: true }).click();
+      await page.locator('.writer-upload-section').getByRole('button', { name: 'Whisper 음성 인식 모델 받기', exact: true }).click();
       await page.getByRole('progressbar', { name: '음성 인식 모델 받기 진행률' }).waitFor();
       assert.equal(await page.getByRole('dialog', { name: '설정', exact: true }).count(), 0);
       mode = 'ready';

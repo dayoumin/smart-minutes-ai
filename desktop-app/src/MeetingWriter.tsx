@@ -3115,6 +3115,10 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     );
 
     const showConnection = writerStatusRow.stage === 'connection';
+    // Connection and the first model share one card before the file area, so neither step moves the page.
+    // With another model installed the card also holds the model picker and stays beside 분석 시작.
+    const showSetupCard = showConnection || (speechModelSetup && !speechInstalled);
+    const modelDownloading = Boolean(speechDownload.status?.active);
     const writerActions = (
         <WriterActionRow
             row={writerStatusRow}
@@ -3308,8 +3312,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                         tabIndex={-1}
                         hidden
                     />)}
-                    {showConnection && <div className="writer-file-support writer-connection">{writerActions}</div>}
-                    <div className="writer-file-panel" data-connection={showConnection || undefined}>
+                    {showSetupCard && <div className={`writer-file-support ${showConnection ? 'writer-connection' : 'writer-setup'}`}>{writerActions}</div>}
+                    <div className="writer-file-panel" data-setup-first={(showSetupCard && !modelDownloading) || undefined}>
                     {!file ? (
                         <div
                             id="meeting-file-drop"
@@ -3449,7 +3453,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                             </span>
                         </div>
                     )}
-                    {!showConnection && writerActions}
+                    {!showSetupCard && writerActions}
                     </div>
                     {stoppedTranscript && (
                         <StatusBanner tone="neutral" action={(

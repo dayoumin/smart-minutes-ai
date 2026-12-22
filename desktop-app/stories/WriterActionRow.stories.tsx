@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fn, userEvent, within } from 'storybook/test';
 import { WriterActionRow } from '../src/WriterActionRow';
+import { UpdateContext, useUpdateControls, type UpdateControls } from '../src/UpdateContext';
 import { Button } from '../src/components/common';
 import { createInitialLocalEngineConnection } from '../src/localEngineConnection';
 import { getLocalEngineConnectionView, type LocalEngineConnectionViewModel } from '../src/localEngineConnectionView';
@@ -54,13 +55,18 @@ type Story = StoryObj<typeof meta>;
 
 export const Missing: Story = {
     name: '0개 설치 · 모델 받기 필요',
-    args: { speechModelInstalled: false },
+    args: {
+        speechModelInstalled: false,
+        speechStatus: { key: 'stt_faster_whisper', active: false, status: 'idle', message: '', expected_bytes: 3_090_839_274 },
+    },
     play: async ({ args, canvasElement }) => {
         const canvas = within(canvasElement);
-        await expect(canvas.getByText('음성을 텍스트로 바꿉니다.')).toBeVisible();
+        await expect(canvas.getByText('음성 인식 모델 받기')).toBeVisible();
+        await expect(canvas.getByText('처음 한 번만 받습니다. 약 3.1GB')).toBeVisible();
         await expect(canvas.queryByRole('button', { name: '분석 시작' })).not.toBeInTheDocument();
-        const download = canvas.getByRole('button', { name: '음성 인식 모델 Whisper 받기' });
-        await expect(download).toHaveTextContent(/^음성 인식 모델$/);
+        const download = canvas.getByRole('button', { name: 'Whisper 음성 인식 모델 받기' });
+        await expect(download).toHaveTextContent(/^모델 받기$/);
+        await expect(download).toHaveClass('btn-primary');
         await userEvent.click(download);
         await expect(args.onAction).toHaveBeenCalledWith({ kind: 'speech-model', label: '음성 인식 모델 받기' });
     },
@@ -167,7 +173,7 @@ export const Install: Story = {
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
         await expect(canvas.getByRole('button', { name: '연결 프로그램 받기' })).toBeVisible();
-        await expect(canvas.getByRole('status')).toHaveTextContent('실행해 주세요');
+        await expect(canvas.getByRole('status')).toHaveTextContent('이 PC에서 분석하려면 필요합니다.');
         await expect(canvas.getAllByRole('button')[0]).toHaveAccessibleName('연결 프로그램 받기');
         await expect(canvas.queryByRole('button', { name: '이미 설치했어요' })).not.toBeInTheDocument();
         await expect(canvas.getAllByRole('button')).toHaveLength(1);
@@ -185,9 +191,9 @@ export const Reconnect: Story = {
     },
     play: async ({ args, canvasElement }) => {
         const canvas = within(canvasElement);
-        await expect(canvas.getByText(/Windows 시작 메뉴/)).toBeVisible();
+        await expect(canvas.getByText(/시작 메뉴/)).toBeVisible();
         await expect(canvas.queryByRole('button', { name: '연결 프로그램 받기' })).not.toBeInTheDocument();
-        await userEvent.click(canvas.getByRole('button', { name: '연결 확인' }));
+        await userEvent.click(canvas.getByRole('button', { name: '다시 확인' }));
         await expect(args.onAction).toHaveBeenCalledWith(expect.objectContaining({ kind: 'probe' }));
     },
 };
@@ -203,8 +209,9 @@ export const RetryConnection: Story = {
     },
     play: async ({ args, canvasElement }) => {
         const canvas = within(canvasElement);
-        await expect(canvas.getByRole('button', { name: '연결 문제 해결' })).toBeVisible();
-        await expect(canvas.getByRole('button', { name: '설치 안내' })).toBeVisible();
+        await expect(canvas.getByRole('status')).toHaveTextContent('연결 프로그램을 실행하세요');
+        await expect(canvas.queryByRole('button', { name: '연결 문제 해결' })).not.toBeInTheDocument();
+        await expect(canvas.getByRole('button', { name: '다시 받기' })).not.toHaveClass('btn-primary');
         await userEvent.click(canvas.getByRole('button', { name: '다시 확인' }));
         await expect(args.onAction).toHaveBeenCalledWith(expect.objectContaining({ kind: 'probe' }));
     },
@@ -222,12 +229,12 @@ export const FirstCheckNoResponse: Story = {
         const canvas = within(canvasElement);
         await expect(canvas.getByRole('button', { name: '연결 프로그램 받기' })).toBeVisible();
         await expect(canvas.queryByRole('button', { name: '이미 설치했어요' })).not.toBeInTheDocument();
-        await expect(canvas.getByText(/설치했다면.*실행해 주세요/)).toBeVisible();
+        await expect(canvas.getByText('이 PC에서 분석하려면 필요합니다.')).toBeVisible();
     },
 };
 
 export const PermissionNeeded: Story = {
-    name: '첫 방문 · 브라우저 연결 권한 대기',
+    name: '첫 방문 · 권한이 정해지지 않아도 버튼 하나',
     args: {
         ...Install.args,
         connection: getLocalEngineConnectionView({
@@ -235,11 +242,221 @@ export const PermissionNeeded: Story = {
             connectionStarted: false, pairingPhase: 'idle', installerAvailable: true,
         }),
     },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('status')).toHaveTextContent('이 PC에서 분석하려면 필요합니다.');
+        await expect(canvas.getAllByRole('button')).toHaveLength(1);
+        await expect(canvas.getByRole('button', { name: '연결 프로그램 받기' })).toHaveClass('btn-primary');
+    },
+};
+
+function InstallState({ value, children }: { value: Partial<UpdateControls>; children: React.ReactNode }) {
+    return <UpdateContext.Provider value={{ ...useUpdateControls(), ...value }}>{children}</UpdateContext.Provider>;
+}
+
+export const AskingWhileRunning: Story = {
+    name: '버튼을 누른 뒤 · 권한 창 대기',
+    args: {
+        ...Install.args,
+        connection: getLocalEngineConnectionView({
+            snapshot: { ...offlineEngine, blockedBy: 'permission-pending' },
+            connectionStarted: false, pairingPhase: 'idle', installerAvailable: true,
+        }),
+    },
+    decorators: [Story => <InstallState value={{ firstInstallChecking: true }}><Story /></InstallState>],
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('status')).toHaveTextContent('브라우저가 물으면 ‘허용’');
+        await expect(canvas.getByRole('button', { name: '연결 확인 중' })).toHaveAttribute('aria-disabled', 'true');
+    },
+};
+
+export const PromptOverlooked: Story = {
+    name: '권한 창을 오래 두면 · 위치 안내와 파일 받기',
+    args: AskingWhileRunning.args,
+    decorators: [Story => <InstallState value={{ firstInstallChecking: true, firstInstallWaiting: true }}><Story /></InstallState>],
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('status')).toHaveTextContent('주소창 아래 창에서 ‘허용’');
+        await expect(canvas.getByRole('button', { name: '설치 파일 받기' })).not.toHaveAttribute('aria-disabled');
+    },
+};
+
+export const OtherDevice: Story = {
+    name: 'Mac·휴대폰 · 받기 없이 안내만',
+    args: {
+        ...Install.args,
+        connection: getLocalEngineConnectionView({
+            snapshot: offlineEngine, connectionStarted: false, pairingPhase: 'idle', supportedPlatform: false,
+        }),
+    },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('status')).toHaveTextContent('Windows PC에서 이용해 주세요');
+        await expect(canvas.queryByRole('button')).not.toBeInTheDocument();
+    },
+};
+
+export const PermissionDenied: Story = {
+    name: '권한을 거부함 · 허용할 위치와 다시 확인',
+    args: {
+        ...Install.args,
+        connection: getLocalEngineConnectionView({
+            snapshot: { ...offlineEngine, blockedBy: 'browser-permission' }, connectionStarted: false, pairingPhase: 'idle', installerAvailable: true,
+        }),
+    },
     play: async ({ args, canvasElement }) => {
         const canvas = within(canvasElement);
-        await expect(canvas.getByRole('button', { name: '연결 프로그램 받기' })).toBeVisible();
-        await userEvent.click(canvas.getByRole('button', { name: '연결 허용' }));
+        await expect(canvas.getByRole('status')).toHaveTextContent('주소창 왼쪽 아이콘에서 ‘기기에 있는 앱’을 허용하세요.');
+        await expect(canvas.getAllByRole('button')).toHaveLength(1);
+        await userEvent.click(canvas.getByRole('button', { name: '다시 확인' }));
         await expect(args.onAction).toHaveBeenCalledWith(expect.objectContaining({ kind: 'probe' }));
+    },
+};
+
+export const InstallerUnavailable: Story = {
+    name: '설치 파일 정보를 불러오지 못함 · 다시 시도',
+    args: {
+        speechModelInstalled: true,
+        connection: getLocalEngineConnectionView({
+            snapshot: offlineEngine, connectionStarted: false, pairingPhase: 'idle', installerLookupFailed: true,
+        }),
+    },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('status')).toHaveTextContent('설치 파일을 불러오지 못했습니다');
+        await expect(canvas.getByRole('button', { name: '다시 시도' })).toHaveClass('btn-primary');
+    },
+};
+
+export const ReturningUserChecking: Story = {
+    name: '이전 연결 기록 · 받기 전 연결 확인 중',
+    args: RetryConnection.args,
+    decorators: AskingWhileRunning.decorators,
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('status')).toHaveTextContent('연결을 확인하고 있습니다');
+        await expect(canvas.getByRole('button', { name: '연결 확인 중' })).toHaveAttribute('aria-disabled', 'true');
+    },
+};
+
+export const Unresponsive: Story = {
+    name: '버튼을 누른 뒤 · 프로그램 무응답',
+    args: FirstCheckNoResponse.args,
+    decorators: [Story => <InstallState value={{ firstInstallHeld: 'unresponsive' }}><Story /></InstallState>],
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('status')).toHaveTextContent('응답하지 않습니다');
+        await expect(canvas.getByRole('button', { name: '연결 프로그램 받기' })).toHaveClass('btn-primary');
+    },
+};
+
+export const ErrorAnswer: Story = {
+    name: '첫 방문 · 프로그램이 오류로 응답',
+    args: {
+        ...Install.args,
+        connection: getLocalEngineConnectionView({
+            snapshot: { ...offlineEngine, transport: 'error' }, connectionStarted: false, pairingPhase: 'idle', installerAvailable: true,
+        }),
+    },
+    play: async ({ args, canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('status')).toHaveTextContent('연결 상태를 확인하지 못했습니다');
+        await userEvent.click(canvas.getAllByRole('button')[0]);
+        await expect(args.onAction).toHaveBeenCalled();
+    },
+};
+
+export const PromptClosedWhileRunning: Story = {
+    name: '권한 창을 닫음 · 받지 않고 연결하기',
+    args: PermissionNeeded.args,
+    decorators: [Story => <InstallState value={{ firstInstallHeld: 'prompt-closed' }}><Story /></InstallState>],
+    play: async ({ args, canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('button', { name: '연결 프로그램 받기' })).not.toHaveClass('btn-primary');
+        await userEvent.click(canvas.getByRole('button', { name: '연결하기' }));
+        await expect(args.onAction).toHaveBeenCalledWith(expect.objectContaining({ kind: 'probe' }));
+    },
+};
+
+function InstallerRequested({ children }: { children: React.ReactNode }) {
+    return <InstallState value={{ firstInstallDownloadRequested: true, installerNotice: '서명되지 않은 시험용 설치 파일입니다.' }}>{children}</InstallState>;
+}
+
+export const ConnectsAfterInstall: Story = {
+    name: '파일 받은 뒤 · 설치하면 자동 연결',
+    args: {
+        ...Install.args,
+        connection: getLocalEngineConnectionView({
+            snapshot: { ...offlineEngine, blockedBy: 'permission-pending' },
+            connectionStarted: false, pairingPhase: 'idle', installerAvailable: true,
+        }),
+    },
+    decorators: [Story => <InstallerRequested><Story /></InstallerRequested>],
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('status')).toHaveTextContent('브라우저가 물으면 ‘허용’');
+        await expect(canvas.getByText('받은 파일을 실행하세요')).toBeVisible();
+        await expect(canvas.getAllByRole('button')).toHaveLength(1);
+        await userEvent.click(canvas.getByRole('button', { name: '설치가 안 되나요?' }));
+        await expect(canvas.getByText(/다운로드 목록/)).toBeVisible();
+        await expect(canvas.queryByText(/시작 메뉴/)).not.toBeInTheDocument();
+        await expect(canvas.getByRole('button', { name: '다시 받기' })).not.toHaveClass('btn-primary');
+    },
+};
+
+export const PermissionAfterDownload: Story = {
+    name: '설치하고 돌아옴 · 아직 허용하지 않음',
+    args: PermissionNeeded.args,
+    decorators: ConnectsAfterInstall.decorators,
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('status')).toHaveTextContent('설치가 끝났나요?');
+        await expect(canvas.getByRole('button', { name: '연결하기' })).toHaveClass('btn-primary');
+        await expect(canvas.getAllByRole('button')).toHaveLength(2);
+        await userEvent.click(canvas.getByRole('button', { name: '설치가 안 되나요?' }));
+        await expect(canvas.getByRole('button', { name: '다시 받기' })).toBeVisible();
+        await expect(canvas.getByRole('status')).toHaveTextContent('설치가 끝났나요?');
+        await expect(canvas.getByRole('button', { name: '연결하기' })).toBeVisible();
+    },
+};
+
+export const PermissionPromptClosed: Story = {
+    name: '프로그램 실행 중 · 권한 창을 닫음',
+    args: {
+        ...Install.args,
+        connection: getLocalEngineConnectionView({
+            snapshot: { ...offlineEngine, blockedBy: 'permission-prompt', promptClosed: true },
+            connectionStarted: true, pairingPhase: 'idle', installerAvailable: true,
+        }),
+    },
+    decorators: PermissionAfterDownload.decorators,
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('status')).toHaveTextContent('연결을 허용해 주세요');
+        await expect(canvas.getByRole('status')).not.toHaveTextContent('설치 파일을 실행');
+        await expect(canvas.getAllByRole('button')).toHaveLength(1);
+        await expect(canvas.getByRole('button', { name: '연결하기' })).toHaveClass('btn-primary');
+    },
+};
+
+export const PermissionStillUnanswered: Story = {
+    name: '파일 받은 뒤 · 연결하기 후 미응답',
+    args: {
+        ...Install.args,
+        connection: getLocalEngineConnectionView({
+            snapshot: { ...offlineEngine, blockedBy: 'permission-prompt' },
+            connectionStarted: true, pairingPhase: 'idle', installerAvailable: true,
+        }),
+    },
+    decorators: PermissionAfterDownload.decorators,
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('status')).toHaveTextContent('연결되지 않았습니다');
+        await expect(canvas.getByRole('button', { name: '연결하기' })).toBeVisible();
+        await userEvent.click(canvas.getByRole('button', { name: '설치가 안 되나요?' }));
+        await expect(canvas.getByText('설치했다면 시작 메뉴에서 ‘LMO 회의록 연결’을 여세요.')).toBeVisible();
+        await expect(canvas.queryByText(/다운로드 목록/)).not.toBeInTheDocument();
     },
 };
 

@@ -13,6 +13,7 @@ import { installAppDialogs } from './appDialogHarness.mjs';
 
 let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173/?view=minutes&localEngineConnection=1';
 const shouldStartServer = !process.env.APP_URL;
+const SCENARIO = process.env.LOCAL_ENGINE_UI_SCENARIO ?? process.argv[2];
 const PAGE_GOTO_TIMEOUT_MS = 60_000;
 
 const waitForApp = async (url, timeoutMs = 30_000) => {
@@ -109,7 +110,7 @@ const statusRowOf = page => page.locator('.writer-action-row');
 const statusOf = page => page.locator('#writer-local-engine-requirement');
 const rowState = page => statusRowOf(page).getAttribute('data-state');
 const isAriaDisabled = async locator => (await locator.getAttribute('aria-disabled')) === 'true';
-const whisperSetupAction = page => page.getByRole('button', { name: '음성 인식 모델 Whisper 받기', exact: true });
+const whisperSetupAction = page => page.getByRole('button', { name: 'Whisper 음성 인식 모델 받기', exact: true });
 const assertWebWriterFirstScreen = async page => {
   const header = page.locator('.writer-header');
   await page.locator('.writer-privacy').getByRole('button', { name: '처리·보관 방식 자세히', exact: true }).waitFor();
@@ -495,16 +496,17 @@ const verifyMissingModelsAfterPairing = async browser => {
     const action = whisperSetupAction(upload);
     const picker = upload.locator('#meeting-file-drop');
     await action.waitFor();
-    const firstLiveRegion = await statusOf(page).elementHandle();
     assert.equal(await rowState(page), 'models-missing');
-    await upload.getByText('음성을 텍스트로 바꿉니다.', { exact: true }).waitFor();
-    assert.equal(await action.innerText(), '음성 인식 모델');
+    await upload.getByText('음성 인식 모델 받기', { exact: true }).waitFor();
+    assert.equal(await action.innerText(), '모델 받기');
+    assert.match(await action.getAttribute('class'), /btn-primary/, 'the model is the next step');
     assert.ok(await action.evaluate(button => {
       const icon = button.querySelector('svg')?.getBoundingClientRect();
       const row = button.closest('.writer-issue-row');
-      return icon?.width >= 15 && button.offsetWidth === row.clientWidth
+      const center = el => { const box = el.getBoundingClientRect(); return box.left + box.width / 2; };
+      return icon?.width >= 15 && Math.abs(center(button) - center(row)) <= 1
         && row.querySelector('.writer-status-title').getBoundingClientRect().bottom <= button.getBoundingClientRect().top;
-    }), 'download icon and full-width button sit below the explanation');
+    }), 'download icon and centered button sit below the explanation');
     assert.equal(await whisperSetupAction(page).count(), 1, 'there is one setup action');
     await picker.waitFor();
     assert.equal(await page.getByText('분석 준비 완료', { exact: true }).count(), 0, 'connected is not ready while a required model is missing');
@@ -559,8 +561,8 @@ const verifyMissingModelsAfterPairing = async browser => {
     await expectQuietReady(page);
     await picker.waitFor();
     await page.waitForFunction(() => document.activeElement?.id === 'meeting-file-drop');
-    assert.equal(await firstLiveRegion.evaluate(node => node === document.getElementById('writer-local-engine-requirement')), true,
-      'the same live region reports both missing and ready states');
+    // The setup card is gone; the focus checked above reports the next step.
+    assert.equal(await page.locator('[id="writer-local-engine-requirement"]').count(), 1, 'one status region reports the step');
     assert.equal(await action.count(), 0, 'confirmed installation clears the setup action');
     assert.equal(downloadRequests, 4, 'only explicit start and retry clicks send requests');
     assert.equal(stopRequests, 2);
@@ -757,26 +759,30 @@ const verifyBrowserBlockedConnection = async browser => {
     const status = statusOf(page);
     await status.getByText('브라우저가 연결을 막고 있습니다', { exact: true }).waitFor();
     assert.equal(await rowState(page), 'browser-blocked', 'the automatic check reports the block before any click');
-    assert.equal(await status.locator('.writer-status-message').count(), 0, 'permission guidance belongs in the recovery destination');
+    await status.getByText('주소창 왼쪽 아이콘에서 ‘기기에 있는 앱’을 허용하세요.', { exact: true }).waitFor();
     assert.ok(!(await rail.innerText()).includes(`${withJosa(LOCAL_ENGINE_NAME, '을/를')} 실행`), 'a browser block is not explained as a stopped engine');
     assert.equal(await rail.getByRole('link').count(), 0, 'reinstalling is not offered for a denied permission');
-    assert.deepEqual(await rail.getByRole('button').allInnerTexts(), ['문제해결']);
+    assert.deepEqual(await rail.getByRole('button').allInnerTexts(), ['다시 확인']);
     assert.ok(probes >= 1);
-    await rail.getByRole('button', { name: '문제해결', exact: true }).click();
     const settings = page.getByRole('dialog', { name: '설정', exact: true });
-    await settings.getByText(/주소창 왼쪽의 사이트 정보 아이콘/).waitFor();
-    assert.equal(await settings.getByRole('link', { name: '연결 프로그램 받기' }).count(), 0, 'permission refusal does not offer reinstall');
     await page.evaluate(() => { window.__loopbackPermission = 'granted'; });
-    const before = probes;
-    await settings.locator('#settings-troubleshooting').getByRole('button', { name: '다시 확인', exact: true }).click();
+    let before = probes;
+    engineAnswersOpaque = true;
+    await rail.getByRole('button', { name: '다시 확인', exact: true }).click();
+    await waitUntil(() => probes > before, 'the card checks again after the permission changes');
+    await rail.getByRole('button', { name: '문제해결', exact: true }).click();
+    engineAnswersOpaque = false;
+    before = probes;
+    await settings.locator('#settings-troubleshooting').getByRole('button', { name: '연결 다시 확인', exact: true }).click();
     await waitUntil(() => probes > before, 'recovery checks the connection after permissions change');
-    await settings.locator('#settings-troubleshooting').getByText(/Windows 시작 메뉴에서/).waitFor();
+    await settings.locator('#settings-troubleshooting').getByText(/시작 메뉴에서/).waitFor();
     assert.equal(await settings.getByText('이미 설치했다면', { exact: true }).count(), 0, 'run instructions are not repeated in a second row');
     await settings.getByRole('button', { name: '설정 닫기', exact: true }).click();
-    assert.equal(await rowState(page), 'unreachable');
-    await rail.getByRole('button', { name: '연결 문제 해결', exact: true }).click();
+    await rail.getByText('설치 파일을 불러오지 못했습니다', { exact: true }).waitFor();
     engineAnswersOpaque = true;
-    await settings.locator('#settings-troubleshooting').getByRole('button', { name: '다시 확인', exact: true }).click();
+    await rail.getByRole('button', { name: '다시 시도', exact: true }).click();
+    await rail.getByRole('button', { name: '문제해결', exact: true }).click();
+    await settings.locator('#settings-troubleshooting').getByRole('button', { name: '연결 다시 확인', exact: true }).click();
     await settings.getByText(/다시 설치해 주세요/).waitFor();
     await settings.getByText(/로컬 AI 도우미 같은 확장 프로그램을 끈 뒤/).waitFor();
     await settings.getByRole('button', { name: '설정 닫기', exact: true }).click();
@@ -795,7 +801,7 @@ const verifyPermissionPromptWaitsForUser = async browser => {
   page.setDefaultTimeout(15000);
   await page.route(`${PUBLIC_TEST_ORIGIN}/**`, async route => {
     const requested = new URL(route.request().url());
-    const response = await route.fetch({ url: new URL(`${requested.pathname}${requested.search}`, APP_URL).toString() });
+    const response = await route.fetch({ url: new URL(`${requested.pathname}${requested.search}`, APP_URL).toString(), timeout: PAGE_GOTO_TIMEOUT_MS });
     return route.fulfill({ response });
   });
   await page.addInitScript(() => {
@@ -850,9 +856,8 @@ const verifyPermissionPromptWaitsForUser = async browser => {
     const rail = statusRowOf(page);
     const status = statusOf(page);
     // domcontentloaded returns before a cold Vite has served the app's modules through the route.
-    await status.getByText('연결 확인 후 Chrome이 물으면 ‘허용’을 눌러 주세요.', { exact: true })
-      .waitFor({ timeout: PAGE_GOTO_TIMEOUT_MS });
-    await status.getByText(`${withJosa(LOCAL_ENGINE_NAME, '이/가')} 필요합니다`, { exact: true }).waitFor();
+    // This origin serves no installer, so the card says so and offers a retry.
+    await status.getByText('설치 파일을 불러오지 못했습니다', { exact: true }).waitFor({ timeout: PAGE_GOTO_TIMEOUT_MS });
     assert.equal(await rowState(page), 'intro', 'an undecided permission is not shown as a failure');
     assert.equal(await whisperSetupAction(page).count(), 0, 'connection permission pending is not a confirmed missing model');
     assert.doesNotMatch(await rail.innerText(), /자동/, 'the first visit does not promise an automatic connection');
@@ -863,13 +868,15 @@ const verifyPermissionPromptWaitsForUser = async browser => {
 
     // The user clicks, Chrome asks, and the user closes the prompt. The page cannot tell this
     // from an engine that never answered, so it keeps the install guidance and adds the hint.
-    await rail.getByRole('button', { name: '연결 확인', exact: true }).click();
-    await status.getByText('Chrome이 ‘기기에 있는 앱’을 물으면 ‘허용’을 눌러 주세요.', { exact: true }).waitFor();
+    await rail.getByRole('button', { name: '다시 시도', exact: true }).click();
+    await status.getByText('브라우저가 물으면 ‘허용’을 누르세요.', { exact: true }).waitFor();
     assert.equal(await rowState(page), 'checking');
     await page.waitForFunction(() => typeof window.__dismissPermissionPrompt === 'function');
+    // Reading and closing the prompt takes longer than a stopped engine's refusal.
+    await sleep(2700);
     await page.evaluate(() => window.__dismissPermissionPrompt());
     await page.waitForFunction(() => document.querySelector('.writer-action-row')?.dataset.state === 'unreachable');
-    await status.getByText(/Chrome이 물으면 ‘허용’/).waitFor();
+    await status.getByText(/브라우저가 물으면 ‘허용’/).waitFor();
     assert.equal(await page.evaluate(() => window.__promptsShown), 1);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await sleep(1500);
@@ -878,18 +885,233 @@ const verifyPermissionPromptWaitsForUser = async browser => {
 
     // The user clicks again and allows this time.
     await page.evaluate(() => { window.__allowWhenAsked = true; });
-    await rail.getByRole('button', { name: '다시 확인', exact: true }).click();
+    await rail.getByRole('button', { name: '연결하기', exact: true }).click();
     assert.equal(await page.getByRole('dialog', { name: '설정', exact: true }).count(), 0);
     await expectQuietReady(page);
     assert.equal(await page.evaluate(() => window.__promptsShown), 2);
     assert.equal(engineRequests[0], '/api/probe', 'the first request to this PC is the user\'s own check');
     assert.ok(engineRequests.includes('/api/pair/start'));
-    console.log('ok - an undecided browser permission waits for 연결 확인 and explains the prompt');
+    console.log('ok - an undecided browser permission waits for the button and explains the prompt');
   } finally {
     // A proxied module still in route.fetch would otherwise fail the run with TargetClosedError and hide the real error.
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await page.close();
   }
+};
+
+// One button: it connects a running engine, otherwise downloads the installer. Chrome asks at that press,
+// even when no engine runs (measured on Chrome 159). Once allowed, the page connects by itself; until then
+// only a press may ask again, because repeated prompts would get the site blocked.
+const verifyInstallConnectsAutomatically = async (browser, closePrompt, alreadyRunning = false) => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(20000);
+  const version = '0.1.22-beta-20261215';
+  const downloadPath = `/downloads/Barorok-Local-Engine-Setup-${version}.exe`;
+  await page.route(`${PUBLIC_TEST_ORIGIN}/**`, async route => {
+    const requested = new URL(route.request().url());
+    if (requested.pathname === '/downloads/engine-beta.json') return route.fulfill({ json: { engineVersion: version,
+      origin: PUBLIC_TEST_ORIGIN, downloadPath, bytes: 442841356, signed: false, testRelease: true,
+      sha256: 'dca637330e3f010d346b9d60ea426e50fb59cab304266c3ef026b776a9979f6b' } });
+    if (requested.pathname.startsWith('/downloads/')) return route.abort();
+    const response = await route.fetch({ url: new URL(`${requested.pathname}${requested.search}`, APP_URL).toString(), timeout: PAGE_GOTO_TIMEOUT_MS });
+    return route.fulfill({ response });
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem('localProcessingIntroSeen', '1');
+    Object.assign(window, { __permission: 'prompt', __engineRunning: false, __requests: 0, __prompts: 0, __downloads: 0, __refusalMs: 2000 });
+    const query = navigator.permissions.query.bind(navigator.permissions);
+    navigator.permissions.query = descriptor => descriptor?.name === 'loopback-network'
+      ? Promise.resolve({ state: window.__permission }) : query(descriptor);
+    document.addEventListener('click', event => {
+      if (event.target instanceof HTMLAnchorElement && event.target.pathname.startsWith('/downloads/')) {
+        event.preventDefault(); window.__downloads += 1;
+      }
+    }, true);
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (!String(input instanceof Request ? input.url : input).startsWith('http://127.0.0.1')) return originalFetch(input, init);
+      window.__requests += 1;
+      if (!window.__engineRunning) {
+        // Chrome 159 leaves its prompt up although the request to a closed port has already failed.
+        if (window.__permission === 'prompt') window.__prompts += 1;
+        window.__allowPrompt = () => { window.__permission = 'granted'; };
+        // Windows retries a closed port for about 2s in Edge 145; Chrome 159 fails at once.
+        return new Promise((_, reject) => setTimeout(() => reject(new TypeError('Failed to fetch')), window.__refusalMs));
+      }
+      if (window.__permission === 'granted') return originalFetch(input, init);
+      window.__prompts += 1;
+      return new Promise((resolvePrompt, reject) => {
+        window.__closePrompt = () => reject(new TypeError('Failed to fetch'));
+        window.__allowPrompt = () => { window.__permission = 'granted'; resolvePrompt(originalFetch(input, init)); };
+      });
+    };
+  });
+  const grant = { session_token: 'install-auto-connect-session-token', expires_at: Math.floor(Date.now() / 1000) + 300,
+    capabilities: ['analysis', 'model-management', 'meeting-storage', 'export'] };
+  await page.route('http://127.0.0.1:17863/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json',
+      headers: { 'Access-Control-Allow-Origin': PUBLIC_TEST_ORIGIN }, body: JSON.stringify(body) });
+    if (path === '/api/probe') return json({ product_id: 'barorok-local-engine', engine_version: version,
+      api_contract_version: 1, capabilities: grant.capabilities, auth_state: 'pairing-required',
+      pairing_available: true, pairing_mode: 'browser-connection', update_required: false });
+    if (path === '/api/health') return json({ ok: true });
+    if (path === '/api/pair/start') return json({ mode: 'browser-connection', pairing_id: 'install-auto-connect', expires_in_seconds: 120 });
+    if (path === '/api/pair/complete' || path === '/api/pair/restore') return json(grant);
+    if (path === '/api/models/status') return json({ ready: true, models: [{ key: 'stt_faster_whisper', installed: true, required: true }], errors: [] });
+    if (path === '/api/settings') return json({});
+    if (path === '/api/analyze/draft-statuses') return json({ drafts: [] });
+    return json({}, 404);
+  });
+  const recheck = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  try {
+    const url = new URL(APP_URL);
+    await page.goto(`${PUBLIC_TEST_ORIGIN}${url.pathname}${url.search}`, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+    const rail = statusRowOf(page);
+    await rail.getByRole('button', { name: '연결 프로그램 받기', exact: true }).waitFor({ timeout: PAGE_GOTO_TIMEOUT_MS });
+    assert.deepEqual((await rail.getByRole('button').allTextContents()).map(text => text.trim()), ['연결 프로그램 받기']);
+    await rail.getByText('이 PC에서 분석하려면 필요합니다.', { exact: true }).waitFor();
+    const assertSetupCard = async () => {
+      const card = await page.evaluate(() => {
+        const connection = document.querySelector('.writer-connection');
+        const files = document.querySelector('.writer-file-panel .file-drop-zone');
+        return { height: connection.offsetHeight, files: files.offsetHeight,
+          beside: connection.getBoundingClientRect().left >= files.getBoundingClientRect().right,
+          background: getComputedStyle(connection).backgroundColor };
+      });
+      assert.equal(card.background, 'rgb(255, 255, 255)', 'the setup card is white like the file area');
+      if (card.beside) assert.ok(Math.abs(card.height - card.files) <= 1, `the setup card keeps the file area height: ${JSON.stringify(card)}`);
+    };
+    await assertSetupCard();
+    await recheck();
+    await sleep(500);
+    assert.equal(await page.evaluate(() => window.__requests), 0, 'nothing reaches this PC before the installer is requested');
+    if (alreadyRunning) await page.evaluate(() => { window.__engineRunning = true; });
+    await rail.getByRole('button', { name: '연결 프로그램 받기', exact: true }).click();
+    if (alreadyRunning) {
+      await rail.getByText('브라우저가 물으면 ‘허용’을 누르세요.', { exact: true }).waitFor();
+      await rail.getByRole('button', { name: '연결 확인 중', exact: true }).click({ force: true });
+    } else {
+      await rail.getByText('받은 파일을 실행하세요', { exact: true }).waitFor();
+      await rail.getByText('브라우저가 물으면 ‘허용’을 누르세요.', { exact: true }).waitFor();
+      await assertSetupCard();
+      assert.equal(await page.evaluate(() => window.__downloads), 1);
+      assert.deepEqual((await rail.getByRole('button').allTextContents()).map(text => text.trim()), ['설치가 안 되나요?'], 'running the file is the only step now');
+      if (!closePrompt) await page.evaluate(() => window.__allowPrompt());
+    }
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    const reloaded = !alreadyRunning && !closePrompt;
+    if (reloaded) {
+      await page.reload({ waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+      await rail.getByText('설치가 끝났나요?', { exact: true }).waitFor({ timeout: PAGE_GOTO_TIMEOUT_MS });
+      await rail.getByRole('button', { name: '연결하기', exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => window.__prompts), 0, 'a reload does not ask by itself');
+      await page.evaluate(() => { window.__permission = 'granted'; });
+    }
+    if (!alreadyRunning) {
+      await recheck();
+      await sleep(2200);
+      assert.equal(await page.evaluate(() => window.__prompts), reloaded ? 0 : 1, 'waiting for the engine does not ask again');
+      await page.evaluate(() => { window.__engineRunning = true; });
+      // Without focus the 10s check has to find the engine by itself.
+      if (closePrompt) await recheck();
+    }
+    if (alreadyRunning) await page.waitForFunction(() => window.__prompts === 1);
+    if (closePrompt) {
+      if (alreadyRunning) {
+        await sleep(2700);
+        await page.evaluate(() => window.__closePrompt());
+      }
+      const connectButton = rail.getByRole('button', { name: '연결하기', exact: true });
+      let allow = alreadyRunning ? rail.getByRole('button', { name: '연결하기', exact: true }) : connectButton;
+      if (!alreadyRunning) {
+        assert.equal(await allow.count(), 0, 'connecting is not offered before the user has been to the installer');
+        const visit = milliseconds => page.evaluate(async wait => {
+          window.dispatchEvent(new Event('blur'));
+          await new Promise(done => setTimeout(done, wait));
+          window.dispatchEvent(new Event('focus'));
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+          return [...document.querySelectorAll('.writer-action-row button')].filter(button => button.checkVisibility()).map(button => button.innerText.trim());
+        }, milliseconds);
+        await visit(300);
+        await sleep(200);
+        assert.equal(await allow.count(), 0, 'closing the prompt itself is not a visit to the installer');
+        assert.deepEqual(await visit(3100), ['설치가 안 되나요?'], 'the card does not change under the click that brings the window back');
+        const help = rail.getByRole('button', { name: '설치가 안 되나요?', exact: true });
+        await help.click();
+        await sleep(700);
+        assert.equal(await allow.count(), 0, 'the card waits while the help is open');
+        await page.keyboard.press('Escape');
+      }
+      await allow.waitFor();
+      assert.match(await allow.getAttribute('class'), /btn-primary/, 'allowing is now the next step');
+      await rail.getByRole('button', { name: alreadyRunning ? '연결 프로그램 받기' : '설치가 안 되나요?', exact: true }).waitFor();
+      await recheck();
+      await sleep(500);
+      assert.equal(await page.evaluate(() => window.__prompts), 1, 'a closed prompt is not raised again by itself');
+      if (alreadyRunning) {
+        // Taking the file anyway and reloading must not raise the closed prompt by itself.
+        await rail.getByRole('button', { name: '연결 프로그램 받기', exact: true }).click();
+        await page.waitForFunction(() => window.__downloads === 1);
+        await page.reload({ waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+        await page.evaluate(() => { window.__engineRunning = true; });
+        allow = connectButton;
+        await allow.waitFor({ timeout: PAGE_GOTO_TIMEOUT_MS });
+        await recheck();
+        await sleep(500);
+        assert.equal(await page.evaluate(() => window.__prompts), 0, 'a reload does not raise a closed prompt again');
+      }
+      const promptsBefore = await page.evaluate(() => window.__prompts);
+      await allow.click();
+      await page.waitForFunction(before => window.__prompts === before + 1, promptsBefore);
+      if (!alreadyRunning) {
+        // The engine runs by now: closing the prompt again is about allowing, not about installing.
+        await sleep(2700);
+        await page.evaluate(() => window.__closePrompt());
+        await rail.getByText('연결을 허용해 주세요', { exact: true }).waitFor();
+        await allow.click();
+        await page.waitForFunction(before => window.__prompts === before + 2, promptsBefore);
+        await rail.getByText('허용을 기다리고 있습니다', { exact: true }).waitFor({ timeout: 15_000 });
+      }
+    } else if (alreadyRunning) {
+      // The prompt can stay open for a while; further checks must not stack another one.
+      await recheck();
+      await sleep(500);
+      assert.equal(await page.evaluate(() => window.__prompts), 1);
+    }
+    if (closePrompt || alreadyRunning) await page.evaluate(() => window.__allowPrompt());
+    await expectQuietReady(page);
+    assert.equal(await page.evaluate(() => window.__downloads), alreadyRunning || reloaded ? 0 : 1, 'a running engine is never downloaded again');
+    assert.equal(await page.evaluate(() => localStorage.getItem('localEngineInstallRequest')), null, 'a connected engine ends the installation');
+    if (!reloaded) assert.notEqual(await page.evaluate(() => document.activeElement?.tagName), 'BODY', 'connecting by itself keeps the keyboard position');
+    console.log(`ok - first install: engine ${alreadyRunning ? 'already running' : 'installed after the download'}, prompt ${closePrompt ? 'closed, then allowed' : 'allowed'}`);
+  } finally {
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.close();
+  }
+};
+
+// The connection program is a Windows build: elsewhere the page says so and offers nothing to download.
+const verifyOtherDevice = async browser => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await page.addInitScript(() => {
+    localStorage.setItem('localProcessingIntroSeen', '1');
+    Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
+    Object.defineProperty(navigator, 'userAgentData', { get: () => undefined });
+  });
+  await page.route('**/downloads/engine-beta.json', route => route.fulfill({ json: { engineVersion: '0.1.22-beta-20261215',
+    origin: new URL(APP_URL).origin, downloadPath: '/downloads/Barorok-Local-Engine-Setup-0.1.22-beta-20261215.exe', bytes: 442841356,
+    signed: false, testRelease: true, sha256: 'dca637330e3f010d346b9d60ea426e50fb59cab304266c3ef026b776a9979f6b' } }));
+  await page.route('**/api/**', route => route.abort('connectionrefused'));
+  try {
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+    const rail = statusRowOf(page);
+    await rail.getByText('Windows PC에서 이용해 주세요', { exact: true }).waitFor({ timeout: PAGE_GOTO_TIMEOUT_MS });
+    await sleep(2500);
+    assert.equal(await rowState(page), 'unsupported-platform');
+    assert.equal(await rail.getByRole('button').count(), 0);
+    console.log('ok - a Mac gets guidance instead of a Windows installer');
+  } finally { await page.close(); }
 };
 
 const verifyAutomaticEngineConnection = async browser => {
@@ -954,7 +1176,7 @@ const verifyAutomaticEngineConnection = async browser => {
     engineStopped = true;
     await page.reload({ waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
     const returning = statusRowOf(page);
-    await returning.getByText(/Windows 시작 메뉴/).waitFor().catch(async error => {
+    await returning.getByText(/시작 메뉴/).waitFor().catch(async error => {
       throw new Error(`Expected restart guidance, got: ${await returning.innerText()}`, { cause: error });
     });
     assert.equal(await returning.getByRole('button', { name: '연결 프로그램 설치' }).count(), 0);
@@ -1401,44 +1623,51 @@ const run = async () => {
   try {
     server = await startServer();
     browser = await chromium.launch({ headless: true });
-    if (process.env.LOCAL_ENGINE_UI_SCENARIO === 'whisper-first-visit') {
+    if (SCENARIO === 'whisper-first-visit') {
       await verifyMissingModelsAfterPairing(browser);
       await verifyAutomaticEngineConnection(browser);
       return;
     }
-    if (process.env.LOCAL_ENGINE_UI_SCENARIO === 'automatic') {
+    if (SCENARIO === 'automatic') {
       await verifyAutomaticEngineConnection(browser);
       return;
     }
-    if (process.env.LOCAL_ENGINE_UI_SCENARIO === 'permission-prompt') {
+    if (SCENARIO === 'permission-prompt') {
       await verifyPermissionPromptWaitsForUser(browser);
+      // Two pages at a time: more proxied pages can stall a dev server that has just started.
+      await Promise.all([verifyOtherDevice(browser), verifyInstallConnectsAutomatically(browser, false)]);
+      await Promise.all([
+        verifyInstallConnectsAutomatically(browser, true),
+        verifyInstallConnectsAutomatically(browser, false, true),
+      ]);
+      await verifyInstallConnectsAutomatically(browser, true, true);
       return;
     }
-    if (process.env.LOCAL_ENGINE_UI_SCENARIO === 'browser-blocked') {
+    if (SCENARIO === 'browser-blocked') {
       await verifyBrowserBlockedConnection(browser);
       return;
     }
-    if (process.env.LOCAL_ENGINE_UI_SCENARIO === 'writer-guidance') {
+    if (SCENARIO === 'writer-guidance') {
       await verifyDefaultWriterGuidance(browser);
       return;
     }
-    if (process.env.LOCAL_ENGINE_UI_SCENARIO === 'summary-readiness') {
+    if (SCENARIO === 'summary-readiness') {
       await verifySummaryReadinessAfterPairing(browser);
       return;
     }
-    if (process.env.LOCAL_ENGINE_UI_SCENARIO === 'missing-models') {
+    if (SCENARIO === 'missing-models') {
       await verifyMissingModelsAfterPairing(browser);
       return;
     }
-    if (process.env.LOCAL_ENGINE_UI_SCENARIO === 'no-response') {
+    if (SCENARIO === 'no-response') {
       await verifyReadinessNoResponse(browser);
       return;
     }
-    if (process.env.LOCAL_ENGINE_UI_SCENARIO === 'intro-dismissal') {
+    if (SCENARIO === 'intro-dismissal') {
       await verifyIntroDismissals(browser);
       return;
     }
-    if (process.env.LOCAL_ENGINE_UI_SCENARIO === 'input-stage') {
+    if (SCENARIO === 'input-stage') {
       await verifyInputStage(browser);
       return;
     }
@@ -1578,10 +1807,8 @@ const run = async () => {
     await page.reload({ waitUntil: 'networkidle', timeout: PAGE_GOTO_TIMEOUT_MS });
     const rail = statusRowOf(page);
     const status = statusOf(page);
-    await status.getByText(`${withJosa(LOCAL_ENGINE_NAME, '이/가')} 필요합니다`, { exact: true }).waitFor({ state: 'visible' });
-    // The second sentence applies while Chrome has not decided the loopback permission (headless may report that).
-    assert.ok(['설치했다면 연결 확인을 눌러 주세요.', '연결 확인 후 Chrome이 물으면 ‘허용’을 눌러 주세요.']
-      .includes(await status.locator('.writer-status-message').innerText()), 'the first visit asks for 연결 확인 without promising an automatic connection');
+    await status.getByText('설치 파일을 불러오지 못했습니다', { exact: true }).waitFor({ state: 'visible' });
+    assert.equal(await status.locator('.writer-status-message').innerText(), '잠시 뒤 다시 시도하세요.', 'a missing installer has one clear next step');
     assert.equal(await page.getByRole('dialog', { name: introTitle }).count(), 0, 'the first-visit notice must not repeat in the same browser');
     const analyzeButton = page.getByRole('button', { name: '분석 시작', exact: true });
     assert.equal(await analyzeButton.count(), 0, 'first connection setup exposes only the next applicable action');
@@ -1603,17 +1830,15 @@ const run = async () => {
     });
     await page.getByText('연결 확인.mp3').waitFor({ state: 'visible' });
     const connectionButtonRight = button => button.evaluate(el => Math.round(el.getBoundingClientRect().right));
-    const connectionRight = await connectionButtonRight(rail.getByRole('button', { name: '연결 확인', exact: true }));
+    const connectionRight = await connectionButtonRight(rail.getByRole('button', { name: '다시 시도', exact: true }));
     assert.equal(await analyzeButton.count(), 0, 'choosing a file cannot bypass connection setup');
 
-    await rail.getByRole('button', { name: '연결 확인', exact: true }).click();
+    await rail.getByRole('button', { name: '다시 시도', exact: true }).click();
     await page.waitForFunction(() => document.activeElement?.id === 'writer-local-engine-requirement');
-    await status.getByText('이 PC의 연결 프로그램이 응답하지 않습니다').waitFor({ state: 'visible' });
-    assert.equal(await rowState(page), 'unreachable');
+    await status.getByText('설치 파일을 불러오지 못했습니다').waitFor({ state: 'visible' });
+    assert.equal(await rowState(page), 'intro');
     assert.equal(await rail.getByRole('button', { name: '설치 파일 준비 중', exact: true }).count(), 0);
-    await rail.getByRole('button', { name: '연결 문제 해결', exact: true }).waitFor();
-    await rail.getByRole('button', { name: '다시 확인', exact: true }).waitFor();
-    assert.equal(await connectionButtonRight(rail.getByRole('button', { name: '다시 확인', exact: true })), connectionRight);
+    assert.equal(await connectionButtonRight(rail.getByRole('button', { name: '다시 시도', exact: true })), connectionRight);
     assert.equal(await analyzeButton.count(), 0, 'connection errors expose their recovery action without start');
 
     // The status and its recovery controls fit inside the file panel at a narrow viewport.
@@ -1623,7 +1848,7 @@ const run = async () => {
       const line = box('.writer-status-line');
       const buttons = box('.writer-status-actions');
       const row = box('.writer-action-row');
-      const recovery = box('.writer-hint-action');
+      const recovery = box('.writer-status-actions .btn');
       return { separated: buttons.top >= line.bottom || buttons.left >= line.right, fits: buttons.right <= row.right && buttons.left >= row.left, recoveryWidth: recovery.width, areaWidth: row.width, actionHeight: buttons.height };
     });
     assert.ok(narrow.separated && narrow.fits, 'recovery controls fit without covering the status');
@@ -1632,11 +1857,7 @@ const run = async () => {
     await page.setViewportSize({ width: 1280, height: 900 });
 
     probeMode = 'reachable';
-    await rail.getByRole('button', { name: '연결 문제 해결', exact: true }).click();
-    const recoverySettings = page.getByRole('dialog', { name: '설정', exact: true });
-    await recoverySettings.locator('#settings-troubleshooting').getByRole('button', { name: '연결 다시 확인', exact: true }).click();
-    await recoverySettings.getByRole('button', { name: '연결 시작', exact: true }).waitFor();
-    await recoverySettings.getByRole('button', { name: '설정 닫기', exact: true }).click();
+    await rail.getByRole('button', { name: '다시 시도', exact: true }).click();
     await status.getByText('이 브라우저를 연결해 주세요').waitFor({ state: 'visible' });
     await rail.getByRole('button', { name: '문제해결', exact: true }).click();
 
@@ -1703,7 +1924,7 @@ const run = async () => {
     assert.equal(await page.getByLabel('회의 제목', { exact: true }).inputValue(), '연결 상태 보존 회의');
     assert.equal(await page.getByLabel('회의 목적', { exact: true }).inputValue(), '연결 전 입력 보존 확인');
     await page.getByText('연결 확인.mp3').waitFor({ state: 'visible' });
-    if (process.env.LOCAL_ENGINE_UI_SCENARIO === 'connection-flow') {
+    if (SCENARIO === 'connection-flow') {
       console.log('ok - connection recovery destination preserves input, native approval and session expiry');
       return;
     }

@@ -48,7 +48,7 @@ export const localEngineClient = createLocalEngineClient({
     },
     fetch: async (input, init) => {
         const response = await fetch(input, init);
-        permissionGate.noteResponse();
+        await permissionGate.noteResponse();
         return response;
     },
     captureAuthorizationRecovery: authorization => authorizationRecoveryHandler?.(authorization) ?? null,

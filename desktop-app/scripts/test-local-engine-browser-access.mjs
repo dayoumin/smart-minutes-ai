@@ -1,5 +1,9 @@
+import { canRunWindowsPrograms } from '../src/devicePlatform.ts';
+import { forgetFirstInstallRequest, rememberFirstInstallRequest, wasFirstInstallRequested } from '../src/firstInstallRequest.ts';
+import { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  closedPortFailureLimitMs,
   createLocalEnginePermissionGate,
   getLocalEngineBrowserAccessState,
   LocalEnginePermissionPromptDeferredError,
@@ -79,9 +83,18 @@ await gated.gate({ userInitiated: false });
 assert.equal(gated.asked(), 0, 'pages served from this PC and the desktop app are never held back');
 gated = gateWith('prompt');
 await assert.rejects(gated.gate({ userInitiated: false }), LocalEnginePermissionPromptDeferredError);
-gated.noteResponse();
+await gated.noteResponse();
 await gated.gate({ userInitiated: false });
-assert.equal(gated.asked(), 1, 'once the engine answered, a browser reporting prompt without enforcing it is not waited on');
+assert.equal(gated.asked(), 2, 'once the engine answered, a browser reporting prompt without enforcing it is not waited on');
+
+{
+  let state = 'granted';
+  const permissionGate = createLocalEnginePermissionGate({ applies: () => true, accessState: async () => state });
+  await permissionGate.noteResponse();
+  await permissionGate.beforeRequest({ userInitiated: false });
+  state = 'prompt';
+  await assert.rejects(permissionGate.beforeRequest({ userInitiated: false }), LocalEnginePermissionPromptDeferredError, 'a permission taken back holds background requests again');
+}
 
 // Snapshot: the cause only survives while the engine is unreachable.
 const initial = createInitialLocalEngineConnection('web-local-engine');
@@ -116,7 +129,7 @@ for (const connectionStarted of [false, true]) {
   });
   assert.equal(permissionView.scene, 'browser-blocked');
   assert.equal(permissionView.title, '브라우저가 연결을 막고 있습니다');
-  assert.equal(permissionView.message, '사이트 정보에서 ‘기기에 있는 앱’을 허용해 주세요.');
+  assert.equal(permissionView.message, '주소창 왼쪽 아이콘에서 ‘기기에 있는 앱’을 허용하세요.');
   assert.match(permissionView.help, /주소창 왼쪽/, 'help says where the site information is');
   assert.match(permissionView.help, /새로고침/);
   assert.doesNotMatch(`${permissionView.message} ${permissionView.help}`, /확장 프로그램/);
@@ -166,6 +179,61 @@ assert.equal(getLocalEngineConnectionView({
   snapshot: { ...reached, authorization: 'authenticated', capabilities: new Set(['analysis']) }, pairingPhase: 'connected', connectionStarted: true,
 }).scene, 'connected');
 
+// Only Windows can run the connection program; an unknown platform is not turned away.
+for (const platform of ['macOS', 'MacIntel', 'iPhone', 'iPad', 'Android', 'Linux x86_64', 'Chrome OS', 'Chromium OS']) {
+  assert.equal(canRunWindowsPrograms(platform), false, platform);
+}
+for (const platform of ['Windows', 'Win32', '']) assert.equal(canRunWindowsPrograms(platform), true, platform);
+for (const transport of ['unknown', 'checking', 'unreachable', 'error']) {
+  const other = getLocalEngineConnectionView({
+    snapshot: { ...initial, transport }, pairingPhase: 'idle', connectionStarted: true, supportedPlatform: false, installerLookupFailed: true,
+  });
+  assert.equal(other.scene, 'unsupported-platform');
+  assert.deepEqual([other.primaryAction, other.secondaryAction], [null, null], 'nothing to download or check there');
+}
+
+// The installer's address could not be loaded: say so and retry, unless the program is known to be there.
+const lookupFailed = overrides => getLocalEngineConnectionView({
+  snapshot: { ...initial, transport: 'unreachable' }, pairingPhase: 'idle', connectionStarted: false, installerLookupFailed: true, ...overrides,
+});
+assert.deepEqual([lookupFailed().title, lookupFailed().primaryLabel], ['설치 파일을 불러오지 못했습니다', '다시 시도']);
+assert.equal(lookupFailed({ installerAvailable: true }).title, '연결 프로그램 설치');
+assert.equal(lookupFailed({ rememberedBrowser: true }).title, '연결 프로그램을 실행하세요');
+const promptClosed = updateLocalEngineTransport(initial, 'unreachable', 1, 'permission-prompt', true);
+const closedView = lookupFailed({ connectionStarted: true, snapshot: promptClosed });
+assert.deepEqual([closedView.scene, closedView.title, closedView.primaryLabel], ['unreachable', '연결을 허용해 주세요', '연결하기']);
+const closedCard = lookupFailed({ connectionStarted: true, installerAvailable: true, snapshot: promptClosed });
+assert.deepEqual([closedCard.scene, closedCard.promptClosed], ['intro', true]);
+const hasFile = lookupFailed({ installRequested: true });
+assert.deepEqual([hasFile.title, hasFile.primaryLabel], ['받은 파일을 실행하세요', '연결하기'], 'the file is already here');
+const heldRecheck = updateLocalEngineTransport(updateLocalEngineTransport(promptClosed, 'checking', 2), 'unreachable', 3, 'permission-prompt');
+assert.equal(lookupFailed({ connectionStarted: true, snapshot: heldRecheck }).scene, 'unreachable', 'a background check keeps what the last press found');
+// Chrome leaves the permission undecided for a stopped engine too, so the missing file stays the problem.
+const refused = updateLocalEngineTransport(promptClosed, 'unreachable', 4, 'permission-prompt', false);
+assert.equal(lookupFailed({ connectionStarted: true, snapshot: refused }).title, '설치 파일을 불러오지 못했습니다');
+assert.equal(updateLocalEngineTransport(promptClosed, 'reachable', 5).promptClosed, undefined);
+
+// The request survives a reload for a day.
+{
+  const saved = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value), removeItem: key => saved.delete(key) } });
+  try {
+    const at = Date.now();
+    assert.equal(wasFirstInstallRequested(at), false);
+    rememberFirstInstallRequest(at);
+    assert.equal(wasFirstInstallRequested(at), true);
+    assert.equal(wasFirstInstallRequested(at + 25 * 60 * 60 * 1000), false);
+    forgetFirstInstallRequest();
+    assert.equal(wasFirstInstallRequested(at), false);
+    saved.set('localEngineInstallRequest', '{broken');
+    assert.equal(wasFirstInstallRequested(at), false);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous); else delete globalThis.localStorage;
+  }
+}
+
 // View: an undecided permission is explained before the click, during the check and after a closed prompt.
 const awaitingPermission = updateLocalEngineTransport(initial, 'unreachable', 14, 'permission-prompt');
 const introWithHint = getLocalEngineConnectionView({
@@ -174,10 +242,11 @@ const introWithHint = getLocalEngineConnectionView({
 assert.equal(introWithHint.scene, 'intro', 'not a failure before the user has done anything');
 assert.equal(introWithHint.tone, 'info');
 assert.equal(introWithHint.title, '연결 프로그램 설치');
-assert.equal(introWithHint.message, '설치 후 연결을 허용해 주세요.');
+assert.equal(introWithHint.message, null, 'the first visit offers the installer without a permission lecture');
 assert.equal(introWithHint.primaryAction, 'download');
 assert.equal(introWithHint.secondaryAction, 'probe');
-assert.equal(introWithHint.secondaryLabel, '연결 허용');
+assert.equal(introWithHint.secondaryLabel, '연결하기');
+assert.equal(introWithHint.permissionTried, undefined);
 const plainIntro = getLocalEngineConnectionView({ snapshot: initial, pairingPhase: 'idle', connectionStarted: false, installerAvailable: true });
 assert.equal(plainIntro.message, null);
 const checkingWithPrompt = getLocalEngineConnectionView({
@@ -185,7 +254,7 @@ const checkingWithPrompt = getLocalEngineConnectionView({
   pairingPhase: 'idle', connectionStarted: true, permissionPromptPending: true,
 });
 assert.equal(checkingWithPrompt.scene, 'checking');
-assert.equal(checkingWithPrompt.message, 'Chrome이 ‘기기에 있는 앱’을 물으면 ‘허용’을 눌러 주세요.');
+assert.equal(checkingWithPrompt.message, '브라우저가 물으면 ‘허용’을 누르세요.');
 assert.equal(getLocalEngineConnectionView({
   snapshot: { ...awaitingPermission, transport: 'checking', blockedBy: undefined },
   pairingPhase: 'idle', connectionStarted: true,
@@ -196,7 +265,11 @@ const undecidedAfterCheck = getLocalEngineConnectionView({
   snapshot: awaitingPermission, pairingPhase: 'idle', connectionStarted: true, installerAvailable: true,
 });
 assert.equal(undecidedAfterCheck.scene, 'intro');
-assert.match(undecidedAfterCheck.message, /설치했다면 ‘LMO 회의록 연결’을 실행하고, Chrome이 물으면 ‘허용’/);
+assert.equal(undecidedAfterCheck.permissionTried, true, 'the card can answer a pressed 연결하기');
+assert.equal(getLocalEngineConnectionView({
+  snapshot: awaitingPermission, pairingPhase: 'idle', connectionStarted: true, installerAvailable: true, rememberedBrowser: true,
+}).permissionTried, true, 'a browser that connected before gets the same answer');
+assert.match(undecidedAfterCheck.message, /설치했다면 ‘LMO 회의록 연결’을 실행하고, 브라우저가 물으면 ‘허용’/);
 assert.equal(undecidedAfterCheck.primaryAction, 'download', 'a first-time user without the engine keeps the install path');
 assert.equal(undecidedAfterCheck.secondaryAction, 'probe');
 const heldBackground = getLocalEngineConnectionView({
@@ -206,7 +279,16 @@ assert.equal(heldBackground.scene, 'intro', 'a held background re-check does not
 assert.equal(heldBackground.busy, false);
 assert.equal(getLocalEngineConnectionView({
   snapshot: { ...initial, transport: 'unreachable' }, pairingPhase: 'idle', connectionStarted: true,
-}).message, `Windows 시작 메뉴에서 ‘${LOCAL_ENGINE_NAME}’을 실행해 주세요.`, 'a decided permission keeps the plain message');
+}).message, `시작 메뉴에서 ‘${LOCAL_ENGINE_NAME}’을 여세요.`, 'a decided permission keeps the plain message');
+
+// An error answer keeps a way out on the first visit, with or without a previous connection.
+for (const rememberedBrowser of [false, true]) {
+  const errorAnswer = getLocalEngineConnectionView({
+    snapshot: { ...initial, transport: 'error' }, pairingPhase: 'idle', connectionStarted: false, installerAvailable: true, rememberedBrowser,
+  });
+  assert.equal(errorAnswer.scene, 'invalid-response');
+  assert.equal(errorAnswer.primaryAction, 'probe');
+}
 
 // Coordinator: a failed probe asks the browser, then whether the engine answered at all.
 const credentials = { current: () => null, replace: () => true, clear: () => {}, requestHeaders: () => ({}) };
@@ -276,8 +358,10 @@ result = await runFailedProbe({ browserAccessState: async () => 'granted', reach
 assert.deepEqual(result.probeCalls, [{ cache: 'no-store', userInitiated: false, timeoutMs: 15000 }], 'background checks never ask');
 // While Chrome may be showing its prompt, the user's check waits for the answer instead of running out of time.
 result = await runFailedProbe({ userInitiated: true, browserAccessState: async () => 'prompt', reach: engineAnswers });
-assert.deepEqual(result.probeCalls, [{ cache: 'no-store', userInitiated: true }]);
+assert.equal(result.probeCalls.length, 1);
+assert.equal(result.probeCalls[0].userInitiated, true);
 assert.equal(result.probeCalls[0].timeoutMs, undefined);
+assert.equal(result.probeCalls[0].signal.aborted, false);
 result = await runFailedProbe({ userInitiated: true, browserAccessState: async () => { throw new Error('permissions API broke'); }, reach: engineStopped });
 assert.equal(result.probeCalls[0].timeoutMs, 15000, 'a failing permission lookup keeps the time limit');
 // A probe that ran out of time reached an engine that never answered: no browser diagnosis, no extra request.
@@ -302,6 +386,110 @@ result = await runFailedProbe({ browserAccessState: async () => { throw new Erro
 assert.deepEqual(result.transports, [['checking', undefined], ['unreachable', { blockedBy: undefined }]], 'a failing permission lookup falls back');
 result = await runFailedProbe({});
 assert.deepEqual(result.transports, [['checking', undefined], ['unreachable', { blockedBy: undefined }]], 'clients without a reach check fall back');
+
+// Coordinator: Chrome 159 shows its prompt even for a stopped engine, so only a press may send a request that asks.
+{
+  const inits = [];
+  const transports = [];
+  const coordinator = new LocalEngineConnectionCoordinator(
+    { probe: async init => { inits.push(init.userInitiated); throw new TypeError('Failed to fetch'); },
+      reach: async () => { throw new TypeError('Failed to fetch'); } }, credentials,
+    { onTransport: (transport, detail) => { if (transport !== 'checking') transports.push(detail?.blockedBy); },
+      browserAccessState: async () => 'prompt', onProbe: () => {}, onAuthorization: () => {}, onPairingState: () => {} },
+    parsers, undefined, browserCredentials,
+  );
+  assert.equal(await coordinator.checkBeforeInstall(), 'no-response');
+  assert.equal(transports.at(-1), 'permission-prompt', 'the prompt is still unanswered');
+  for (let i = 0; i < 3; i += 1) await assert.rejects(coordinator.probe());
+  assert.deepEqual(inits, [true, false, false, false], 'waiting for the installed engine never asks again');
+}
+
+// The first-visit button downloads only when nothing answered.
+{
+  const chrome = version => `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/${version}.0.0.0 Safari/537.36`;
+  assert.equal(closedPortFailureLimitMs(chrome(159)), 600);
+  assert.equal(closedPortFailureLimitMs(chrome(145)), 2500, 'a refusal Windows retries for 2s is not a closed prompt');
+  assert.equal(closedPortFailureLimitMs(`${chrome(160)} Edg/160.0.0.0`), 2500, 'newer Edge versions are not measured');
+  assert.equal(closedPortFailureLimitMs(''), 2500);
+  let asked = [];
+  const install = async ({ access, elapsed, answer, reach }) => {
+    const realNow = Date.now;
+    let now = 1_000_000;
+    Date.now = () => now;
+    try {
+      const coordinator = new LocalEngineConnectionCoordinator(
+        { probe: async init => { asked.push(init.userInitiated); now += elapsed ?? 4; if (answer) return answer(); throw new TypeError('Failed to fetch'); },
+          reach: async () => { if (reach) return new Response(null); throw new TypeError('Failed to fetch'); } }, credentials,
+        { onTransport: () => {}, closedPortFailureLimitMs: () => 250, browserAccessState: async () => access,
+          onProbe: () => {}, onAuthorization: () => {}, onPairingState: () => {} },
+        parsers, undefined, browserCredentials,
+      );
+      const result = await coordinator.checkBeforeInstall();
+      if (access === 'denied') {
+        asked = [];
+        await coordinator.probe().catch(() => {});
+        assert.deepEqual(asked, [false], 'a denied site stops asking');
+      }
+      return result;
+    } finally { Date.now = realNow; }
+  };
+  assert.equal(await install({ access: 'prompt' }), 'no-response');
+  assert.equal(await install({ access: 'granted' }), 'no-response');
+  assert.equal(await install({ access: 'prompt', elapsed: 800 }), 'prompt-closed', 'a running engine is not downloaded again');
+  assert.equal(await install({ access: 'granted', answer: () => { throw new DOMException('The operation was aborted.', 'AbortError'); } }),
+    'unresponsive', 'a silent engine is not a missing one');
+  assert.equal(await install({ access: 'denied' }), 'settled', 'a denied site gets the permission guidance');
+  assert.equal(await install({ access: 'granted', reach: true }), 'settled');
+  assert.equal(await install({ access: 'granted', answer: () => new Response('{}', { status: 500 }) }), 'settled');
+}
+
+// A second user check while the prompt is open shares its answer instead of raising another prompt.
+{
+  let sent = 0;
+  let close;
+  const coordinator = new LocalEngineConnectionCoordinator(
+    { probe: () => { sent += 1; return new Promise((_, reject) => { close = () => reject(new TypeError('Failed to fetch')); }); } }, credentials,
+    { onTransport: () => {}, closedPortFailureLimitMs: () => 0, browserAccessState: async () => 'prompt',
+      onProbe: () => {}, onAuthorization: () => {}, onPairingState: () => {} },
+    parsers, undefined, browserCredentials,
+  );
+  const install = coordinator.checkBeforeInstall();
+  const recheck = assert.rejects(coordinator.probe({ userInitiated: true }));
+  await new Promise(done => setImmediate(done));
+  assert.equal(sent, 1);
+  close();
+  await recheck;
+  assert.equal(await install, 'prompt-closed', 'the button still learns that the prompt was closed');
+}
+
+// Coordinator: the prompt may stay open, but an engine that stays silent after the answer is given up.
+{
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  try {
+    let access = 'prompt';
+    const transports = [];
+    const coordinator = new LocalEngineConnectionCoordinator(
+      { probe: init => new Promise((_, reject) => init.signal.addEventListener('abort',
+        () => reject(new DOMException('The operation was aborted.', 'AbortError')))) }, credentials,
+      { onTransport: (transport, detail) => transports.push([transport, detail?.blockedBy]),
+        browserAccessState: async () => access, onProbe: () => {}, onAuthorization: () => {}, onPairingState: () => {} },
+      parsers, undefined, browserCredentials,
+    );
+    const settle = () => new Promise(done => setImmediate(done));
+    const pending = assert.rejects(coordinator.probe({ userInitiated: true }), error => error.code === 'unreachable');
+    await settle();
+    mock.timers.tick(60_000);
+    await settle();
+    assert.deepEqual(transports, [['checking', undefined], ['checking', 'permission-pending']], 'an unanswered prompt has no time limit and is explained');
+    access = 'granted';
+    mock.timers.tick(1000);
+    await settle();
+    assert.deepEqual(transports.at(-1), ['checking', undefined], 'once answered, the card stops asking for 허용');
+    mock.timers.tick(15_000);
+    await pending;
+    assert.deepEqual(transports.at(-1), ['unreachable', undefined]);
+  } finally { mock.timers.reset(); }
+}
 
 // Coordinator: background re-checks do not supersede the user's check while Chrome may be asking.
 {

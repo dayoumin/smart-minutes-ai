@@ -17,7 +17,8 @@ export type LocalEngineConnectionScene =
     | 'update-available'
     | 'session-ended'
     | 'update-required'
-    | 'capability-missing';
+    | 'capability-missing'
+    | 'unsupported-platform';
 
 export type LocalEngineConnectionAction =
     | 'probe'
@@ -45,6 +46,16 @@ export interface LocalEngineConnectionViewModel {
     analysisReady: boolean;
     /** The first manual check received no engine response and a verified installer is available. */
     offerFirstInstallHelp?: boolean;
+    /** The user already pressed 연결하기 on the first-install card and it did not connect. */
+    permissionTried?: boolean;
+    /** The user's own check is running, so the browser's prompt may be on screen. */
+    promptExpected?: boolean;
+    /** The browser will not be asked again until the user presses a button. */
+    needsPermission?: boolean;
+    /** The engine runs, but the user closed the browser's prompt. */
+    promptClosed?: boolean;
+    /** The user refused the permission; only the browser's site settings can undo that. */
+    permissionDenied?: boolean;
 }
 
 export interface GetLocalEngineConnectionViewInput {
@@ -54,6 +65,12 @@ export interface GetLocalEngineConnectionViewInput {
     rememberedBrowser?: boolean;
     installerAvailable?: boolean;
     updateAvailable?: boolean;
+    /** False on a device that cannot run the Windows connection program. */
+    supportedPlatform?: boolean;
+    /** The installer's address could not be loaded, so there is nothing to offer yet. */
+    installerLookupFailed?: boolean;
+    /** This browser already took the installer, so running it is the next step. */
+    installRequested?: boolean;
     latestRelease?: LocalEngineRelease | null;
     /** The user's check is running while the browser may be showing its allow prompt. */
     permissionPromptPending?: boolean;
@@ -61,8 +78,10 @@ export interface GetLocalEngineConnectionViewInput {
     pairingErrorReason?: string;
 }
 
-const ALLOW_PROMPT_HINT = 'Chrome이 ‘기기에 있는 앱’을 물으면 ‘허용’을 눌러 주세요.';
-const NOT_RUNNING_HELP = `Windows 시작 메뉴에서 ${withJosa(LOCAL_ENGINE_NAME, '을/를')} 실행하세요. Chrome이 ‘기기에 있는 앱’을 물으면 ‘허용’을 누르세요. 회사 정책으로 막히면 관리자에게 문의하세요.`;
+export const ALLOW_PROMPT_HINT = '브라우저가 물으면 ‘허용’을 누르세요.';
+const RUN_ENGINE_TITLE = '연결 프로그램을 실행하세요';
+const RUN_ENGINE_MESSAGE = `시작 메뉴에서 ‘${LOCAL_ENGINE_NAME}’을 여세요.`;
+const NOT_RUNNING_HELP = `Windows 시작 메뉴에서 ${withJosa(LOCAL_ENGINE_NAME, '을/를')} 실행하세요. ${ALLOW_PROMPT_HINT} 회사 정책으로 막히면 관리자에게 문의하세요.`;
 
 const view = (
     value: Omit<LocalEngineConnectionViewModel, 'help' | 'primaryDisabled' | 'secondaryAction' | 'secondaryLabel' | 'busy' | 'analysisReady'>
@@ -84,6 +103,9 @@ export const getLocalEngineConnectionView = ({
     rememberedBrowser = false,
     installerAvailable = false,
     updateAvailable = false,
+    supportedPlatform = true,
+    installerLookupFailed = false,
+    installRequested = false,
     latestRelease,
     permissionPromptPending = false,
     pairingErrorReason,
@@ -132,6 +154,17 @@ export const getLocalEngineConnectionView = ({
         });
     }
 
+    if (!supportedPlatform && !snapshot.engineVersion) {
+        return view({
+            scene: 'unsupported-platform',
+            tone: 'info',
+            title: 'Windows PC에서 이용해 주세요',
+            message: '음성 분석은 Windows에서만 할 수 있습니다.',
+            primaryAction: null,
+            primaryLabel: null,
+        });
+    }
+
     // Comes before every other state, and before the first click: while the browser refuses
     // the request, session, pairing or update guidance would send the user to the wrong fix.
     // A background re-check keeps this view; a manual retry clears the flag to show progress.
@@ -144,7 +177,7 @@ export const getLocalEngineConnectionView = ({
             tone: 'warning',
             title: '브라우저가 연결을 막고 있습니다',
             message: permissionDenied
-                ? '사이트 정보에서 ‘기기에 있는 앱’을 허용해 주세요.'
+                ? '주소창 왼쪽 아이콘에서 ‘기기에 있는 앱’을 허용하세요.'
                 : '요청을 바꾸는 확장 프로그램을 꺼 주세요.',
             // A response-blocked answer may also come from an older install that does not list
             // this site, so reinstalling stays offered there; a denied permission it cannot fix.
@@ -153,7 +186,7 @@ export const getLocalEngineConnectionView = ({
                 : `로컬 AI 도우미 같은 확장 프로그램을 끈 뒤 새로고침해 주세요. 계속되면 ${withJosa(LOCAL_ENGINE_NAME, '을/를')} 다시 설치해 주세요.`,
             primaryAction: 'probe',
             primaryLabel: '다시 확인',
-            ...(permissionDenied ? {} : installer),
+            ...(permissionDenied ? { permissionDenied: true } : installer),
         });
     }
 
@@ -168,6 +201,7 @@ export const getLocalEngineConnectionView = ({
             tone: 'neutral',
             title: '연결 확인 중',
             message: permissionPromptPending ? ALLOW_PROMPT_HINT : null,
+            ...(permissionPromptPending ? { promptExpected: true } : {}),
             primaryAction: null,
             primaryLabel: null,
             primaryDisabled: true,
@@ -271,36 +305,70 @@ export const getLocalEngineConnectionView = ({
     if (!rememberedBrowser && !snapshot.engineVersion && installerAvailable
         && (snapshot.transport === 'unreachable' || snapshot.transport === 'checking')) {
         // No response alone cannot establish whether the engine is installed.
-        // Automatic probes will connect once the engine runs. Only a browser permission
-        // deferred until a user gesture still needs an explicit action here.
+        // Automatic probes connect once the engine runs, also after the installer was requested here.
+        // The download button connects a running engine first; the card shows this action only for a closed prompt.
         const needsPermission = snapshot.blockedBy === 'permission-prompt';
+        const promptExpected = snapshot.blockedBy === 'permission-pending';
         return view({
             scene: 'intro',
             tone: 'info',
             title: '연결 프로그램 설치',
             message: needsPermission
                 ? connectionStarted
-                    ? `설치했다면 ‘${LOCAL_ENGINE_NAME}’을 실행하고, Chrome이 물으면 ‘허용’을 눌러 주세요.`
-                    : '설치 후 연결을 허용해 주세요.'
+                    ? `설치했다면 ‘${LOCAL_ENGINE_NAME}’을 실행하고, 브라우저가 물으면 ‘허용’을 눌러 주세요.`
+                    : null
                 : snapshot.transport === 'unreachable'
                     ? `설치했다면 ‘${LOCAL_ENGINE_NAME}’을 실행해 주세요.`
                     : null,
             primaryAction: 'download',
             primaryLabel: '연결 프로그램 받기',
-            ...(needsPermission ? { secondaryAction: 'probe' as const, secondaryLabel: '연결 허용' } : {}),
+            ...(needsPermission ? { secondaryAction: 'probe' as const, secondaryLabel: '연결하기' } : {}),
+            ...(promptExpected ? { promptExpected: true } : {}),
+            ...(needsPermission ? { needsPermission: true } : {}),
+            ...(needsPermission && connectionStarted ? { permissionTried: true } : {}),
+            ...(needsPermission && snapshot.promptClosed ? { promptClosed: true } : {}),
         });
     }
 
-    if (!connectionStarted && !snapshot.engineVersion) {
+    // A closed prompt with a running engine means the file is not what is missing. An undecided permission
+    // alone does not say so: Chrome asks even when no engine is running.
+    const promptJustClosed = connectionStarted && snapshot.blockedBy === 'permission-prompt' && Boolean(snapshot.promptClosed);
+    if (installerLookupFailed && !promptJustClosed && !installerAvailable && !rememberedBrowser && !snapshot.engineVersion
+        && (snapshot.transport === 'unreachable' || heldBackgroundCheck)) {
+        // Someone who already has the file needs the next step, not the missing address.
+        if (installRequested) {
+            return view({
+                scene: 'intro',
+                tone: 'info',
+                title: '받은 파일을 실행하세요',
+                message: snapshot.blockedBy === 'permission-prompt' ? ALLOW_PROMPT_HINT : null,
+                primaryAction: 'probe',
+                primaryLabel: '연결하기',
+            });
+        }
+        return view({
+            scene: 'intro',
+            tone: 'warning',
+            title: '설치 파일을 불러오지 못했습니다',
+            message: '잠시 뒤 다시 시도하세요.',
+            primaryAction: 'probe',
+            primaryLabel: '다시 시도',
+        });
+    }
+
+    // Something answered with an error: that needs a retry, not the first-visit introduction.
+    // A browser that connected before goes straight to 'run the program', with the installer beside it.
+    const returning = rememberedBrowser && installerAvailable && (snapshot.transport === 'unreachable' || heldBackgroundCheck);
+    if (!connectionStarted && !returning && !snapshot.engineVersion && snapshot.transport !== 'error') {
         // A previous browser approval is a hint, not proof that the engine is still installed.
         if (rememberedBrowser && snapshot.transport === 'unreachable' && !snapshot.blockedBy) {
             return view({
                 scene: 'intro',
                 tone: 'info',
-                title: '이 PC에 다시 연결해 주세요',
-                message: `Windows 시작 메뉴에서 ‘${LOCAL_ENGINE_NAME}’을 실행해 주세요.`,
+                title: RUN_ENGINE_TITLE,
+                message: RUN_ENGINE_MESSAGE,
                 primaryAction: 'probe',
-                primaryLabel: '연결 확인',
+                primaryLabel: '다시 확인',
             });
         }
         // Before any check the page cannot know whether the engine is installed, so it never
@@ -309,8 +377,8 @@ export const getLocalEngineConnectionView = ({
             scene: 'intro',
             tone: 'info',
             title: installerAvailable ? '이 PC의 연결을 확인해 주세요' : `${withJosa(LOCAL_ENGINE_NAME, '이/가')} 필요합니다`,
-            message: snapshot.blockedBy === 'permission-prompt'
-                ? '연결 확인 후 Chrome이 물으면 ‘허용’을 눌러 주세요.'
+            message: snapshot.blockedBy === 'permission-prompt' || snapshot.blockedBy === 'permission-pending'
+                ? ALLOW_PROMPT_HINT
                 : installerAvailable ? '' : '설치했다면 연결 확인을 눌러 주세요.',
             primaryAction: 'probe',
             primaryLabel: '연결 확인',
@@ -319,16 +387,33 @@ export const getLocalEngineConnectionView = ({
     }
 
     if (snapshot.transport === 'unreachable' || heldBackgroundCheck) {
+        const offerInstall = !snapshot.engineVersion && installerAvailable;
+        if (promptJustClosed) {
+            return view({
+                scene: 'unreachable',
+                offerFirstInstallHelp: offerInstall,
+                tone: 'info',
+                title: '연결을 허용해 주세요',
+                message: ALLOW_PROMPT_HINT,
+                needsPermission: true,
+                promptClosed: true,
+                primaryAction: 'probe',
+                primaryLabel: '연결하기',
+                ...installer,
+            });
+        }
         return view({
             scene: 'unreachable',
-            offerFirstInstallHelp: !snapshot.engineVersion && installerAvailable,
+            offerFirstInstallHelp: offerInstall,
             tone: 'warning',
-            title: '이 PC의 연결 프로그램이 응답하지 않습니다',
+            title: offerInstall ? RUN_ENGINE_TITLE : '이 PC의 연결 프로그램이 응답하지 않습니다',
             // Undecided permission after a check: the prompt was closed, or nothing answered so
             // Chrome never asked. The page cannot tell which, so it names both fixes.
-            message: snapshot.blockedBy === 'permission-prompt'
-                ? `${withJosa(LOCAL_ENGINE_NAME, '을/를')} 실행하고, Chrome이 물으면 ‘허용’을 눌러 주세요.`
-                : `Windows 시작 메뉴에서 ‘${LOCAL_ENGINE_NAME}’을 실행해 주세요.`,
+            ...(snapshot.blockedBy === 'permission-pending' ? { promptExpected: true } : {}),
+            ...(snapshot.blockedBy === 'permission-prompt' ? { needsPermission: true, ...(connectionStarted ? { permissionTried: true } : {}) } : {}),
+            message: snapshot.blockedBy === 'permission-prompt' || snapshot.blockedBy === 'permission-pending'
+                ? `${withJosa(LOCAL_ENGINE_NAME, '을/를')} 실행하고, 브라우저가 물으면 ‘허용’을 눌러 주세요.`
+                : RUN_ENGINE_MESSAGE,
             help: NOT_RUNNING_HELP,
             primaryAction: 'probe',
             primaryLabel: '다시 확인',

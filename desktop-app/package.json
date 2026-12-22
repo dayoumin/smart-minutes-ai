@@ -38,6 +38,7 @@
     "test:writer-model-readiness": "node scripts/simulate-writer-model-readiness.mjs",
     "test:desktop-diarization-readiness": "node scripts/simulate-writer-model-readiness.mjs --desktop-diarization",
     "test:local-engine-connection-ui": "node scripts/simulate-local-engine-connection-ui.mjs",
+    "test:local-engine-first-install": "node scripts/simulate-local-engine-connection-ui.mjs permission-prompt",
     "test:runtime-boundary": "node --experimental-strip-types scripts/test-runtime-boundary.mjs",
     "test:dual-runtime-isolation": "node --experimental-strip-types scripts/simulate-dual-runtime-isolation.mjs",
     "test:auth-recovery": "node --experimental-strip-types scripts/test-auth-recovery.mjs",

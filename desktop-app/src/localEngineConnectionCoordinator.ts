@@ -10,7 +10,7 @@ import type {
     LocalEngineTransportState,
 } from './localEngineConnection';
 // Explicit extension: the Node test scripts load this module without a bundler.
-import { LocalEnginePermissionPromptDeferredError } from './localEngineBrowserAccess.ts';
+import { closedPortFailureLimitMs, LocalEnginePermissionPromptDeferredError } from './localEngineBrowserAccess.ts';
 import type { LocalEngineBrowserAccessState } from './localEngineBrowserAccess';
 import type {
     LocalEnginePairingStart,
@@ -25,6 +25,7 @@ const REACH_CHECK_TIMEOUT_MS = 3000;
 const PROBE_TIMEOUT_MS = 15_000;
 // Discovery continues through restoration and approval; those requests must also settle.
 const PAIRING_REQUEST_TIMEOUT_MS = 15_000;
+const PROMPT_ANSWER_POLL_MS = 1000;
 
 export type LocalEnginePairingPhase =
     | 'idle'
@@ -44,9 +45,11 @@ export interface LocalEnginePairingState {
 }
 
 export interface LocalEngineConnectionCoordinatorCallbacks {
-    onTransport: (transport: LocalEngineTransportState, detail?: { blockedBy?: LocalEngineBlockedCause }) => void;
+    onTransport: (transport: LocalEngineTransportState, detail?: { blockedBy?: LocalEngineBlockedCause; promptClosed?: boolean }) => void;
     /** Asked after a probe gets no response, to separate a browser block from a stopped engine. */
     browserAccessState?: () => Promise<LocalEngineBrowserAccessState>;
+    /** See closedPortFailureLimitMs: separates a stopped engine from a closed prompt. */
+    closedPortFailureLimitMs?: () => number;
     onProbe: (probe: LocalEngineProbePayload) => void;
     onAuthorization: (
         authorization: LocalEngineAuthorizationState,
@@ -67,7 +70,16 @@ interface ProtectedActivityClock {
     clearTimeout: (timer: ReturnType<typeof globalThis.setTimeout>) => void;
 }
 
+/**
+ * - no-response: nothing answered, so the installer is the next step.
+ * - prompt-closed: the engine runs, but the user closed the browser's question.
+ * - unresponsive: something accepted the connection but never answered.
+ * - settled: connected, or the connection state itself now explains what to do.
+ */
+export type LocalEngineInstallCheck = 'no-response' | 'prompt-closed' | 'unresponsive' | 'settled';
+
 export class LocalEngineConnectionRequestError extends Error {
+    installCheck: LocalEngineInstallCheck = 'settled';
     readonly code: 'unreachable' | 'invalid-response' | 'pairing-rejected' | 'rate-limited' | 'session-expired';
 
     constructor(
@@ -115,7 +127,7 @@ export class LocalEngineConnectionCoordinator {
     private approvalAbort: AbortController | null = null;
     private readonly browserCredentials: LocalEngineBrowserCredentialStore;
     private explicitlyDisconnected = false;
-    private userProbesInFlight = 0;
+    private askingProbe: Promise<LocalEngineProbePayload | null> | null = null;
 
     constructor(
         client: LocalEngineClient,
@@ -180,30 +192,57 @@ export class LocalEngineConnectionCoordinator {
         return true;
     }
 
+    /** One button serves both cases: connect when the engine already runs, otherwise download it. */
+    async checkBeforeInstall(): Promise<LocalEngineInstallCheck> {
+        try {
+            await this.probe({ userInitiated: true });
+            return 'settled';
+        } catch (error) {
+            return error instanceof LocalEngineConnectionRequestError ? error.installCheck : 'settled';
+        }
+    }
+
     async probe({ userInitiated = false }: { userInitiated?: boolean } = {}): Promise<LocalEngineProbePayload | null> {
         // A background re-check would supersede the user's check while Chrome's prompt is open,
-        // so the user's allow would land on a stale operation and skip pairing.
-        if (!userInitiated && this.userProbesInFlight > 0) return null;
-        if (userInitiated) this.userProbesInFlight += 1;
+        // so the user's allow would land on a stale operation and skip pairing. A second user check
+        // shares the first one's answer instead of raising another prompt.
+        if (this.askingProbe) return userInitiated ? this.askingProbe : null;
+        // Only a press may raise the prompt: Chrome shows it even when no engine is running, so a repeated
+        // background request would reopen a prompt the user closed until Chrome blocks the site.
+        if (!userInitiated) return await this.runProbe(false);
+        const asking = this.runProbe(true);
+        this.askingProbe = asking;
         try {
-            return await this.runProbe(userInitiated);
+            return await asking;
         } finally {
-            if (userInitiated) this.userProbesInFlight -= 1;
+            if (this.askingProbe === asking) this.askingProbe = null;
         }
     }
 
     private async runProbe(userInitiated: boolean): Promise<LocalEngineProbePayload | null> {
         const operationId = this.beginTransportOperation();
+        let sentAt = Date.now();
+        let stopPromptWait = () => {};
+        let answered = false;
+        let installCheck: LocalEngineInstallCheck = 'settled';
         this.callbacks.onTransport('checking');
         try {
-            // Only the user's own check may wait longer: the browser holds it while its '기기에 있는 앱'
+            // Only a check that may ask can wait longer: the browser holds it while its '기기에 있는 앱'
             // prompt is up, and the user may take a while to answer.
             const promptMayHold = userInitiated && await this.browserAccessState() === 'prompt';
+            if (promptMayHold && this.isLatestTransport(operationId)) this.callbacks.onTransport('checking', { blockedBy: 'permission-pending' });
+            const promptWait = promptMayHold ? this.limitAfterPromptAnswer(() => {
+                // Answered: stop asking for 허용 while the engine gets its usual time.
+                if (this.isLatestTransport(operationId)) this.callbacks.onTransport('checking');
+            }) : null;
+            if (promptWait) stopPromptWait = promptWait.stop;
+            sentAt = Date.now();
             const response = await this.client.probe({
                 cache: 'no-store',
                 userInitiated,
-                ...(promptMayHold ? {} : { timeoutMs: PROBE_TIMEOUT_MS }),
+                ...(promptWait ? { signal: promptWait.signal } : { timeoutMs: PROBE_TIMEOUT_MS }),
             });
+            answered = true;
             if (!response.ok) throw await responseError(response, 'probe');
             const parsed = this.parsers.probe(await response.json());
             if (!parsed) {
@@ -225,6 +264,7 @@ export class LocalEngineConnectionCoordinator {
                 if (this.isLatestTransport(operationId)) this.callbacks.onTransport('error');
                 throw error;
             }
+            const refusedAtOnce = Date.now() - sentAt < (this.callbacks.closedPortFailureLimitMs ?? closedPortFailureLimitMs)();
             if (this.isLatestTransport(operationId)) {
                 // A probe that ran out of time reached something that never answered, not a browser block.
                 const timedOut = error instanceof DOMException && error.name === 'AbortError';
@@ -232,11 +272,46 @@ export class LocalEngineConnectionCoordinator {
                     ? 'permission-prompt'
                     : timedOut ? undefined : await this.diagnoseUnreachable();
                 if (this.isLatestTransport(operationId)) {
-                    this.callbacks.onTransport('unreachable', { blockedBy });
+                    // A running engine's request waits for the prompt; a stopped one fails while the prompt is still up.
+                    if (!answered && blockedBy === 'permission-prompt') installCheck = refusedAtOnce ? 'no-response' : 'prompt-closed';
+                    else if (!answered && timedOut) installCheck = 'unresponsive';
+                    else if (!answered && !blockedBy) installCheck = 'no-response';
+                    this.callbacks.onTransport('unreachable', {
+                        blockedBy,
+                        ...(userInitiated && blockedBy === 'permission-prompt' ? { promptClosed: installCheck === 'prompt-closed' } : {}),
+                    });
                 }
             }
-            throw new LocalEngineConnectionRequestError('unreachable', '로컬 엔진에 연결할 수 없습니다.');
+            const failure = new LocalEngineConnectionRequestError('unreachable', '로컬 엔진에 연결할 수 없습니다.');
+            failure.installCheck = installCheck;
+            throw failure;
+        } finally {
+            stopPromptWait();
         }
+    }
+
+    // The prompt may stay open as long as the user likes, but once it is answered the engine gets the
+    // usual limit; otherwise one silent engine would hold back every later background check.
+    private limitAfterPromptAnswer(onAnswered: () => void): { signal: AbortSignal; stop: () => void } {
+        const controller = new AbortController();
+        let limit: ReturnType<typeof globalThis.setTimeout> | undefined;
+        let stopped = false;
+        const poll = globalThis.setInterval(() => {
+            void this.browserAccessState().then(access => {
+                if (access === 'prompt' || limit !== undefined || stopped) return;
+                globalThis.clearInterval(poll);
+                limit = globalThis.setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+                onAnswered();
+            });
+        }, PROMPT_ANSWER_POLL_MS);
+        return {
+            signal: controller.signal,
+            stop: () => {
+                stopped = true;
+                globalThis.clearInterval(poll);
+                globalThis.clearTimeout(limit);
+            },
+        };
     }
 
     private async browserAccessState(): Promise<LocalEngineBrowserAccessState> {
@@ -247,9 +322,8 @@ export class LocalEngineConnectionCoordinator {
     private async diagnoseUnreachable(): Promise<LocalEngineBlockedCause | undefined> {
         const access = await this.browserAccessState();
         if (access === 'denied') return 'browser-permission';
-        // Still undecided after a request: either the prompt was closed, or nothing answered
-        // and Chrome never asked (Chrome 155 fails a closed port in ms without a prompt).
-        // Another request here would raise (or re-raise) the prompt, so classify without one.
+        // Still undecided: the prompt is open or was closed, whether or not an engine runs.
+        // Another request here would raise it again, so classify without one.
         if (access === 'prompt') return 'permission-prompt';
         try {
             // A no-cors request still completes against a running engine when only the
@@ -575,6 +649,8 @@ export class LocalEngineConnectionCoordinator {
     }
 
     dispose(): void {
+        // A page that mounts again starts its own check instead of waiting for the abandoned one.
+        this.askingProbe = null;
         this.beginTransportOperation();
         this.beginUserAuthorizationOperation(false);
         this.currentChallenge = null;

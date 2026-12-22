@@ -22,6 +22,12 @@ function SetupReporter() {
     return null;
 }
 
+/** Settings opens the same first-install guide while nothing is connected. */
+function InstallGuideButton() {
+    const { openGuide } = useUpdateControls();
+    return <button onClick={() => openGuide('install')}>설정의 설치 안내</button>;
+}
+
 export const Harness = () => {
     const [busy, setBusy] = useState(false);
     const [summarySettingsSection, setSummarySettingsSection] = useState<SettingsSection>();
@@ -38,6 +44,8 @@ export const Harness = () => {
             capabilities: new Set(['analysis']), updateRequired: required,
         },
         latestRelease: engineRelease,
+        connectAfterInstall: () => undefined,
+        checkBeforeInstall: async () => 'no-response',
     } as LocalEngineConnectionContextValue;
     return <LocalEngineConnectionContext.Provider value={context}>
         <UpdateProvider busy={busy} isBusy={() => busy}>
@@ -47,6 +55,7 @@ export const Harness = () => {
             <WriterActionRow row={{ actions: [{ kind: 'download', label: '연결 프로그램 받기' }], stage: 'connection', state: engineVersion ? 'unreachable' : 'intro', tone: 'info', busy: false, title: '설치', message: '', help: null, blocksStart: true }}
                 statusRef={{ current: null }} onAction={() => undefined}
                 installerUrl={`${location.origin}/downloads/engine-test.exe`}><button>분석 시작</button></WriterActionRow>
+            <InstallGuideButton />
             <button onClick={() => setSummarySettingsSection('summary-model')}>요약 모델 설정</button>
             {summarySettingsSection && <AppDialogProvider>
                 <Settings onClose={() => setSummarySettingsSection(undefined)} initialSection={summarySettingsSection} />

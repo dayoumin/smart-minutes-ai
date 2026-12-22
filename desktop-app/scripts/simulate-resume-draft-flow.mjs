@@ -2090,11 +2090,11 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, nanoA
     if (nanoAvailability === 'missing') {
       await page.getByText('Nano · 미설치', { exact: true }).waitFor();
       await page.getByRole('button', { name: '모델 설정', exact: true }).waitFor();
-      assert.equal(await page.getByRole('button', { name: '음성 인식 모델 Nano 받기', exact: true }).count(), 0);
+      assert.equal(await page.getByRole('button', { name: 'Nano 음성 인식 모델 받기', exact: true }).count(), 0);
       assert.equal(await page.getByRole('button', { name: '이어하기', exact: true }).count(), 0);
       await page.getByRole('button', { name: '새 분석', exact: true }).press('Enter');
       await page.locator('#meeting-title:focus').waitFor();
-      await page.getByRole('button', { name: '음성 인식 모델 Nano 받기', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Nano 음성 인식 모델 받기', exact: true }).waitFor();
       assert.equal(await page.getByRole('button', { name: '분석 시작', exact: true }).count(), 0);
       assert.equal(analyzeRequestSnapshot, null);
       console.log('ok - a Nano draft offers Nano settings before the fresh-analysis model download');

@@ -22,6 +22,7 @@ import {
 } from './localEngineSession';
 import { LocalEngineConnectionContext } from './LocalEngineConnectionContext';
 import { getLocalEngineBrowserAccessState } from './localEngineBrowserAccess';
+import { forgetFirstInstallRequest } from './firstInstallRequest';
 import { fetchLocalEngineRelease, isNewerEngineVersion, type LocalEngineRelease } from './localEngineRelease';
 
 export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
@@ -30,6 +31,8 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
         createInitialLocalEngineConnection(environment.kind)
     ));
     const [latestRelease, setLatestRelease] = useState<LocalEngineRelease | null>(null);
+    const [installerLookupFailed, setInstallerLookupFailed] = useState(false);
+    const retryInstallerLookupRef = useRef<() => void>(() => undefined);
     const [pairingState, setPairingState] = useState<LocalEnginePairingState>({
         phase: 'idle',
         challenge: null,
@@ -46,7 +49,7 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
         setSnapshot(previous => updateLocalEngineTransport(previous, transport));
     }, []);
     const [coordinator] = useState(() => {
-        return new LocalEngineConnectionCoordinator(
+        const created = new LocalEngineConnectionCoordinator(
             localEngineClient,
             localEngineSessionCredentials,
             {
@@ -56,10 +59,12 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
                         transport,
                         Date.now(),
                         detail?.blockedBy,
+                        detail?.promptClosed,
                     ));
                 },
                 browserAccessState: () => getLocalEngineBrowserAccessState(),
                 onProbe: probe => {
+                    forgetFirstInstallRequest();
                     setSnapshot(previous => applyLocalEngineProbe(previous, probe));
                 },
                 onAuthorization: (authorization, capabilities = []) => {
@@ -77,10 +82,25 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
                 sessionCredential: parseLocalEngineSessionCredential,
             },
         );
+        return created;
     });
     const probeLocalEngine = useCallback((options?: { userInitiated?: boolean }) => (
         coordinator.probe(options)
     ), [coordinator]);
+    const expectPrompt = useCallback(() => {
+        // The first check keeps the previous cause, which would show the button until it settles.
+        setSnapshot(previous => previous.blockedBy === 'permission-prompt'
+            ? { ...previous, blockedBy: 'permission-pending' } : previous);
+    }, []);
+    const checkBeforeInstall = useCallback(() => {
+        expectPrompt();
+        return coordinator.checkBeforeInstall();
+    }, [coordinator, expectPrompt]);
+    const connectAfterInstall = useCallback(() => {
+        // Allowing now lets the page connect by itself once the installed engine runs.
+        expectPrompt();
+        void coordinator.probe({ userInitiated: true }).catch(() => undefined);
+    }, [coordinator, expectPrompt]);
     const startPairing = useCallback(() => (
         coordinator.startBrowserApproval()
     ), [coordinator]);
@@ -101,20 +121,29 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
         const controller = new AbortController();
         let checking = false;
         let lastCheckedAt = 0;
-        const checkRelease = async () => {
-            if (checking || Date.now() - lastCheckedAt < 60000) return;
+        let retryTimer: number | undefined;
+        const retryDelays = [3000, 10000];
+        const checkRelease = async (force = false) => {
+            if (checking || (!force && Date.now() - lastCheckedAt < 60000)) return;
             checking = true;
             lastCheckedAt = Date.now();
             const release = await fetchLocalEngineRelease(window.location.origin, controller.signal);
             // A temporary metadata outage keeps the last verified release and never blocks analysis.
-            if (!controller.signal.aborted && release) setLatestRelease(release);
             checking = false;
+            if (controller.signal.aborted) return;
+            if (release) setLatestRelease(release);
+            setInstallerLookupFailed(!release);
+            const delay = release ? undefined : retryDelays.shift();
+            if (delay) retryTimer = window.setTimeout(() => void checkRelease(true), delay);
         };
+        retryInstallerLookupRef.current = () => void checkRelease(true);
+        const onFocus = () => void checkRelease();
         void checkRelease();
-        window.addEventListener('focus', checkRelease);
+        window.addEventListener('focus', onFocus);
         return () => {
             controller.abort();
-            window.removeEventListener('focus', checkRelease);
+            window.clearTimeout(retryTimer);
+            window.removeEventListener('focus', onFocus);
         };
     }, [environment.kind]);
     const engineUpdateRequired = requiresLocalEngineUpdate(snapshot);
@@ -201,15 +230,20 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
         synchronizeExpiration();
         return () => window.clearInterval(interval);
     }, [coordinator, environment.kind, snapshot.authorization]);
+    const retryInstallerLookup = useCallback(() => retryInstallerLookupRef.current(), []);
     const rememberedBrowser = environment.kind === 'web-local-engine' && coordinator.shouldRestoreBrowser();
     const value = useMemo(() => ({
         snapshot,
         rememberedBrowser,
         latestRelease,
+        installerLookupFailed,
+        retryInstallerLookup,
         beginTransportCheck,
         reportTransport,
         pairingState,
         probeLocalEngine,
+        connectAfterInstall,
+        checkBeforeInstall,
         startPairing,
         completePairing,
         resetPairing,
@@ -217,7 +251,9 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
         revokeSession,
     }), [
         beginTransportCheck,
+        checkBeforeInstall,
         completePairing,
+        connectAfterInstall,
         pairingState,
         probeLocalEngine,
         reportTransport,
@@ -226,6 +262,8 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
         revokeSession,
         snapshot,
         rememberedBrowser,
+        installerLookupFailed,
+        retryInstallerLookup,
         latestRelease,
         startPairing,
     ]);

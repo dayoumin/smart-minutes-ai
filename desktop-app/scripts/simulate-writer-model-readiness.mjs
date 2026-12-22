@@ -472,7 +472,7 @@ const verifyDesktopDiarizationFallback = async browser => {
       name: '회의.wav', mimeType: 'audio/wav', buffer: Buffer.from('readiness fixture'),
     });
     assert.equal(await startButtonOf(page).count(), 0, 'a selected file cannot start without a speech model');
-    await rowOf(page).getByRole('button', { name: '음성 인식 모델 Whisper 받기' }).waitFor();
+    await rowOf(page).getByRole('button', { name: 'Whisper 음성 인식 모델 받기' }).waitFor();
     assert.equal(speech.downloading, false, 'selecting a file does not start a model download');
     assert.equal(analysisRequests.length, 0, 'selecting a file does not submit it');
 
@@ -676,7 +676,7 @@ const verifyDesktopStatusRow = async (browser) => {
     await page.clock.runFor(11_000);
     await waitForRowState(page, 'models-missing');
     assert.deepEqual(await readRow(page), {
-      state: 'models-missing', title: '음성을 텍스트로 바꿉니다.', message: null, buttons: ['음성 인식 모델'],
+      state: 'models-missing', title: '음성 인식 모델 받기', message: '처음 한 번만 받습니다.', buttons: ['모델 받기'],
     });
     await assertDesktopSurfaces();
 
@@ -1106,9 +1106,9 @@ const run = async () => {
     // The direct speech-model action opens model preparation without an unusable analysis action.
     await waitForRowState(page, 'models-missing');
     assert.deepEqual(await readRow(page), {
-      state: 'models-missing', title: '음성을 텍스트로 바꿉니다.', message: null, buttons: ['음성 인식 모델'],
+      state: 'models-missing', title: '음성 인식 모델 받기', message: '처음 한 번만 받습니다.', buttons: ['모델 받기'],
     });
-    const speechModelAction = rowOf(page).getByRole('button', { name: '음성 인식 모델 Whisper 받기', exact: true });
+    const speechModelAction = rowOf(page).getByRole('button', { name: 'Whisper 음성 인식 모델 받기', exact: true });
     assert.equal(await speechModelAction.count(), 1);
     assert.equal(await page.getByRole('button', { name: '모델 준비', exact: true }).count(), 0);
     assert.equal(await page.getByText('models 폴더', { exact: false }).count(), 0, 'the writer should not mention the models folder');

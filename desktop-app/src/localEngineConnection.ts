@@ -31,6 +31,8 @@ export interface LocalEngineConnectionSnapshot {
     reason?: string;
     /** Why an unreachable engine is not the engine's fault, when the browser lets us tell. */
     blockedBy?: LocalEngineBlockedCause;
+    /** The last press found a running engine but the user closed the browser's prompt. */
+    promptClosed?: boolean;
 }
 
 export const requiresLocalEngineUpdate = (snapshot: LocalEngineConnectionSnapshot): boolean =>
@@ -39,10 +41,11 @@ export const requiresLocalEngineUpdate = (snapshot: LocalEngineConnectionSnapsho
 /**
  * - browser-permission: the browser denied this site access to apps on this PC.
  * - permission-prompt: the browser has not been allowed yet; it asks on the user's next check.
+ * - permission-pending: the user's own check is running and the browser's prompt may be on screen.
  * - response-blocked: the engine answered but the browser refused the response,
  *   e.g. an extension rewrote the request's Origin so CORS no longer matched.
  */
-export type LocalEngineBlockedCause = 'browser-permission' | 'permission-prompt' | 'response-blocked';
+export type LocalEngineBlockedCause = 'browser-permission' | 'permission-prompt' | 'permission-pending' | 'response-blocked';
 
 export interface LocalEngineProbePayload {
     product_id: string;
@@ -82,14 +85,19 @@ export const updateLocalEngineTransport = (
     transport: LocalEngineTransportState,
     checkedAt = Date.now(),
     blockedBy?: LocalEngineBlockedCause,
+    promptClosed?: boolean,
 ): LocalEngineConnectionSnapshot => ({
         ...previous,
         transport,
         checkedAt,
         // A background re-check keeps the known block so its guidance does not flicker away.
+        // A check names a cause only when the browser may ask during it; otherwise the last one stays.
         blockedBy: transport === 'checking'
-            ? previous.blockedBy
+            ? blockedBy ?? previous.blockedBy
             : transport === 'unreachable' ? blockedBy : undefined,
+        // A background check cannot tell while the permission is undecided, so the last press decides.
+        promptClosed: transport === 'checking' || (transport === 'unreachable' && blockedBy === 'permission-prompt')
+            ? promptClosed ?? previous.promptClosed : undefined,
     });
 
 export const parseLocalEngineProbe = (value: unknown): LocalEngineProbePayload | null => {
@@ -139,6 +147,7 @@ export const applyLocalEngineProbe = (
         updateRequired: probeRequiresLocalEngineUpdate(payload),
         checkedAt,
         blockedBy: undefined,
+        promptClosed: undefined,
         reason: compatible ? undefined : '지원하지 않는 로컬 엔진 API 버전입니다.',
     };
 };

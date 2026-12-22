@@ -35,7 +35,7 @@ export interface WriterStatusAction {
 }
 
 export const isWriterSetupRow = (row: WriterStatusRow): boolean =>
-    row.state === 'intro' || row.state === 'unreachable' || row.state === 'checking' || row.state === 'pairing' || row.stage === 'ready';
+    row.state === 'intro' || row.state === 'unsupported-platform' || Boolean(row.permissionDenied) || row.state === 'unreachable' || row.state === 'checking' || row.state === 'pairing' || row.stage === 'ready';
 
 export const getWriterVisibleActions = (row: WriterStatusRow): WriterStatusAction[] => {
     if (row.state === 'intro' && row.actions.some(action => action.kind === 'download')) {
@@ -64,6 +64,16 @@ export interface WriterStatusRow {
     /** Set when form fields point at the message with aria-describedby. */
     messageId?: string;
     offerFirstInstallHelp?: boolean;
+    /** 연결하기 was pressed without connecting, so the card must not repeat the same text. */
+    permissionTried?: boolean;
+    /** The user's own check is running, so the browser's prompt may be on screen. */
+    promptExpected?: boolean;
+    /** The prompt was closed, so connecting needs the user's own press. */
+    needsPermission?: boolean;
+    /** The engine runs, but the user closed the browser's prompt. */
+    promptClosed?: boolean;
+    /** The permission was refused; the row says where to allow it. */
+    permissionDenied?: boolean;
     help: string | null;
     /** In visual order; the last one sits right beside 분석 시작. */
     actions: WriterStatusAction[];
@@ -159,6 +169,11 @@ const connectionRow = (connection: LocalEngineConnectionViewModel): WriterStatus
         help: connection.help,
         actions,
         blocksStart: true,
+        ...(connection.permissionTried ? { permissionTried: true } : {}),
+        ...(connection.promptExpected ? { promptExpected: true } : {}),
+        ...(connection.needsPermission ? { needsPermission: true } : {}),
+        ...(connection.promptClosed ? { promptClosed: true } : {}),
+        ...(connection.permissionDenied ? { permissionDenied: true } : {}),
     };
 };
 
@@ -238,8 +253,8 @@ const selectReadinessRow = (input: SelectWriterStatusRowInput): WriterStatusRow 
         return readinessRow({
             state: 'models-missing',
             tone: 'info',
-            title: input.canOpenModelSettings ? '음성을 텍스트로 바꿉니다.' : '음성 인식 모델 필요',
-            message: null,
+            title: input.canOpenModelSettings ? '음성 인식 모델 받기' : '음성 인식 모델 필요',
+            message: input.canOpenModelSettings ? '처음 한 번만 받습니다.' : null,
             actions: input.canOpenModelSettings ? [{ kind: 'speech-model', label: '음성 인식 모델 받기' }] : [],
         });
     }
@@ -464,6 +479,19 @@ export const selectWriterStatusRow = (input: SelectWriterStatusRowInput): Writer
         && (row.state === 'models-reinstall' || row.state === 'update-required')) {
         return { ...row, help: null, actions: [{ kind: 'troubleshoot', label: '문제해결' }] };
     }
+    if (row.permissionDenied) return { ...row, help: null };
+    if (row.state === 'unreachable' && !input.desktopApp && input.connection?.offerFirstInstallHelp) {
+        // One thing to do, and the installer for a PC where the program is gone.
+        return {
+            ...row,
+            help: null,
+            actions: [
+                ...row.actions.filter(action => action.kind === 'probe'),
+                { kind: 'download', label: '다시 받기' },
+            ],
+            offerFirstInstallHelp: true,
+        };
+    }
     if (!input.desktopApp && input.canOpenTroubleshooting
         && ['no-response', 'readiness-error', 'readiness-blocked', 'unreachable', 'invalid-response', 'browser-blocked'].includes(row.state)) {
         return {
@@ -478,7 +506,6 @@ export const selectWriterStatusRow = (input: SelectWriterStatusRowInput): Writer
                 { kind: 'troubleshoot', label: '연결 문제 해결' },
                 ...(row.state === 'unreachable' ? row.actions.filter(action => action.kind === 'probe') : []),
             ],
-            offerFirstInstallHelp: row.state === 'unreachable' && input.connection?.offerFirstInstallHelp,
         };
     }
     return row;

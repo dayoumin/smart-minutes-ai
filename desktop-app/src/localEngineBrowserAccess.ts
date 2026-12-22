@@ -26,6 +26,16 @@ export const getLocalEngineBrowserAccessState = async (
     return 'unsupported';
 };
 
+/**
+ * How long a request may take to fail while the permission is undecided and still count as a stopped
+ * engine. Chrome 159 shows its prompt either way, but only a running engine's request waits for the answer. Windows retries a closed port for
+ * about 2s, which Edge 145 and Chromium 147 wait out, while Chrome 155 and 159 fail within milliseconds.
+ * The limit leaves room for a busy PC, yet stays below the time it takes to read and close a prompt.
+ * Newer Edge versions have not been measured, so they keep the longer limit.
+ */
+export const closedPortFailureLimitMs = (userAgent: string = globalThis.navigator?.userAgent ?? ''): number =>
+    !userAgent.includes('Edg/') && Number(/Chrome\/(\d+)/.exec(userAgent)?.[1] ?? 0) >= 155 ? 600 : 2500;
+
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 
 /** A page served from this PC reaches 127.0.0.1 without asking; only other sites get the prompt. */
@@ -63,6 +73,9 @@ export const createLocalEnginePermissionGate = ({
             const state = await accessState().catch(() => 'unsupported' as const);
             if (state === 'prompt') throw new LocalEnginePermissionPromptDeferredError();
         },
-        noteResponse: (): void => { engineAnswered = true; },
+        // Once allowed, the state itself lets requests through; undoing that in the browser holds them again.
+        noteResponse: async (): Promise<void> => {
+            if (applies()) engineAnswered = await accessState().catch(() => 'unsupported' as const) === 'prompt';
+        },
     };
 };

@@ -2231,12 +2231,12 @@
     .writer-section.writer-upload-section {
       grid-template-columns: minmax(0, 1fr) 14.75rem;
     }
-    .writer-section.writer-upload-section:has(.writer-connection) {
+    .writer-section.writer-upload-section:has(.writer-connection, .writer-setup) {
       grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr);
       grid-auto-flow: row dense;
     }
-    .writer-upload-section > .writer-connection { grid-column: 2; }
-    .writer-upload-section:has(> .writer-connection) > .writer-file-panel { grid-column: 1; }
+    .writer-upload-section > :is(.writer-connection, .writer-setup) { grid-column: 2; }
+    .writer-upload-section:has(> :is(.writer-connection, .writer-setup)) > .writer-file-panel { grid-column: 1; }
   }
 
   .writer-work-column .recent-meetings {
@@ -3092,22 +3092,13 @@
     margin: 0;
   }
 
-  .writer-action-row[data-offer-download] .writer-issue-row { display: grid; grid-template-columns: minmax(0, 1fr); }
-  .writer-action-row[data-offer-download] .writer-status-line:not(.writer-status-has-help) { grid-area: auto; grid-template-columns: 1fr; }
-  .writer-action-row[data-offer-download] .writer-status-title {
-    @apply text-[13px] font-normal text-center;
-    grid-column: 1;
-    color: var(--text-muted);
-  }
-  .writer-action-row[data-offer-download] .writer-status-actions { margin: 0; }
-  .writer-action-row[data-offer-download] .writer-status-actions .btn { @apply h-10 text-sm; }
 
   .writer-action-row-model-setup .progress-track {
     grid-area: progress;
     margin-top: .625rem;
   }
 
-  .writer-action-row-model-setup .btn {
+  .writer-action-row-model-setup .writer-action-buttons .btn {
     @apply h-9 px-3 text-[13px];
   }
 
@@ -3206,15 +3197,25 @@
     .writer-field .writer-purpose-input { min-height: 5.75rem; }
     .writer-file-panel .file-drop-zone { min-height: 9.875rem; }
   }
-  .writer-file-panel[data-connection] .file-drop-zone-action {
+  .writer-file-panel[data-setup-first] .file-drop-zone-action {
     background: var(--bg-page);
     color: var(--text-default);
     border-color: var(--border-default);
   }
   .writer-connection,
   .writer-upload-main .writer-action-row-model-setup {
-    @apply rounded-[var(--radius-btn)] px-4 py-3;
-    background: color-mix(in srgb, var(--brand-primary-soft) 60%, var(--bg-page));
+    /* White like the file area: teal marks only the button to press. */
+    @apply justify-center rounded-[var(--radius-card)] border px-4 py-3;
+    border-color: var(--border-default);
+    background: var(--bg-page);
+  }
+  .writer-upload-main .writer-action-row-model-setup { align-content: center; }
+  @container writer-work (min-width: 43rem) {
+    /* Same height as the empty file area, so the card keeps its size from step to step. */
+    .writer-upload-section:has(.file-drop-zone) :is(.writer-connection, .writer-action-row-model-setup) { min-height: 10.875rem; }
+    @media (max-height: 780px) {
+      .writer-upload-section:has(.file-drop-zone) :is(.writer-connection, .writer-action-row-model-setup) { min-height: 9.875rem; padding-block: .5rem; }
+    }
   }
   .writer-connection .writer-action-row { gap: 0; }
   .writer-upload-section > .writer-file-support:empty { display: none; }
@@ -3226,9 +3227,20 @@
   .writer-connection .writer-status-line { grid-area: auto; }
   .writer-connection .writer-action-buttons:empty { display: none; }
   .writer-connection .writer-status-actions { flex-wrap: wrap; justify-content: center; }
-  .writer-connection [data-state="intro"] .writer-status-line:not(.writer-status-has-help) { grid-template-columns: 1fr; }
-  .writer-connection [data-state="intro"] .writer-status-message { grid-column: 1; text-align: center; }
-  .writer-connection [data-state="intro"] .writer-status-line:has(.writer-status:empty) { display: none; }
+  /* Setup steps: one centered title, at most one line, then the button to press. */
+  .writer-action-row[data-centered] .writer-status-line {
+    grid-area: auto;
+    grid-template-columns: 1fr;
+    min-height: 0;
+  }
+  .writer-action-row[data-centered] :is(.writer-status-title, .writer-status-message) { grid-column: 1; text-align: center; }
+  .writer-action-row[data-centered] .writer-status-title { font-size: 15px; }
+  .writer-action-row[data-centered] .writer-issue-row { row-gap: .75rem; }
+  .writer-action-row[data-centered] .writer-issue-row:not(:has(.btn-primary)) { row-gap: .25rem; }
+  .writer-action-row[data-centered] .writer-status-actions:empty { display: none; }
+  .writer-action-row[data-centered] .writer-hint-action { color: var(--text-muted); }
+  /* A quiet link goes under the primary button, not beside it. */
+  .writer-action-row[data-centered] .writer-status-actions:has(.btn-primary + .writer-hint-action) { flex-direction: column; gap: .25rem; }
   .writer-model-select { @apply inline-flex items-center gap-2 text-sm text-muted-foreground; }
   .writer-file-support:has(.writer-model-heading) .writer-model-select-label { display: none; }
   @container writer-actions (max-width: 22rem) {
@@ -4029,6 +4041,19 @@
     min-height: 3.5rem;
   }
   .summary-editor::backdrop { background: rgb(0 0 0 / 35%); }
+  /* Opens under its link, so the setup card keeps its size. */
+  .writer-install-help {
+    @apply fixed m-0 flex-col items-center gap-2 border bg-background px-4 py-3 text-center text-[13px] leading-5 text-foreground;
+    border-color: var(--border-default);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-overlay);
+    inset: auto;
+    width: max-content;
+    max-width: min(22rem, calc(100vw - 24px));
+    transform: translateX(-50%);
+    word-break: keep-all;
+  }
+  .writer-install-help:popover-open { display: flex; }
   .summary-history {
     @apply fixed m-0 flex-col rounded-xl border bg-background text-foreground shadow-lg;
     inset: auto;

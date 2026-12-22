@@ -126,17 +126,17 @@ const rememberedOffline = {
   rememberedBrowser: true, connectionStarted: false, pairingPhase: 'idle', installerAvailable: true,
 };
 const reconnect = getLocalEngineConnectionView(rememberedOffline);
-assert.match(reconnect.message, /Windows 시작 메뉴/);
+assert.match(reconnect.message, /시작 메뉴/);
 assert.equal(reconnect.primaryAction, 'probe');
-assert.equal(reconnect.secondaryAction, null);
+assert.equal(reconnect.secondaryAction, 'download', 'the program may have been removed, so the installer is one press away');
 assert.equal(reconnect.analysisReady, false);
-assert.equal(getLocalEngineConnectionView({ ...rememberedOffline, connectionStarted: true }).offerFirstInstallHelp, true);
+assert.equal(reconnect.offerFirstInstallHelp, true, 'a reload after downloading again keeps the run-the-file step');
 for (const blockedBy of ['browser-permission', 'permission-prompt']) {
   const blocked = getLocalEngineConnectionView({
     ...rememberedOffline, snapshot: { ...rememberedOffline.snapshot, blockedBy },
   });
   assert.match(blocked.message, /허용/);
-  assert.equal(blocked.secondaryAction, null);
+  assert.equal(blocked.primaryAction, 'probe');
 }
 const introView = getLocalEngineConnectionView({
   snapshot: viewSnapshot,
@@ -300,10 +300,11 @@ const knownEngineOffline = getLocalEngineConnectionView({
 assert.equal(knownEngineOffline.scene, 'unreachable', 'an automatically connected engine stays known after it stops responding');
 for (const connection of [knownEngineOffline, getLocalEngineConnectionView({ ...rememberedOffline, connectionStarted: true })]) {
   const recovery = selectWriterStatusRow(rowInput({ connection, canOpenTroubleshooting: true }));
-  assert.equal(recovery.offerFirstInstallHelp, connection !== knownEngineOffline);
+  const reinstallable = connection !== knownEngineOffline;
+  assert.equal(Boolean(recovery.offerFirstInstallHelp), reinstallable);
   assert.deepEqual(getWriterVisibleActions(recovery), [
     { kind: 'probe', label: '다시 확인', disabled: false },
-    { kind: 'troubleshoot', label: '연결 문제 해결' },
+    reinstallable ? { kind: 'download', label: '다시 받기' } : { kind: 'troubleshoot', label: '연결 문제 해결' },
   ]);
   assert.ok(recovery.message);
   assert.equal(recovery.blocksStart, true);
@@ -382,7 +383,7 @@ const modelsRow = selectWriterStatusRow(rowInput({
 }));
 assert.deepEqual(
   [modelsRow.state, modelsRow.tone, modelsRow.title, modelsRow.message, modelsRow.help],
-  ['models-missing', 'info', '음성을 텍스트로 바꿉니다.', null, null],
+  ['models-missing', 'info', '음성 인식 모델 받기', '처음 한 번만 받습니다.', null],
   'the missing speech model comes first even when speaker separation and GPU are also blocked',
 );
 assert.deepEqual(getWriterVisibleActions(modelsRow), [{ kind: 'speech-model', label: '음성 인식 모델 받기' }]);

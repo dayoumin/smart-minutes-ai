@@ -4,6 +4,7 @@ import { AudioLines, Download, FileSearch, MonitorDown, ShieldCheck, X } from 'l
 import type { RuntimeKind } from './runtimeEnvironment';
 import { Button, Input, StatusBanner, TooltipIconButton } from './components/common';
 import { fetchDesktopInstallRelease, type DesktopInstallLookup } from './desktopRelease';
+import { browserPlatform, canRunWindowsPrograms } from './devicePlatform';
 import { LocalProcessingNotice } from './LocalProcessingNotice';
 import { requestTrial } from './reviewTrialDownload';
 
@@ -12,11 +13,6 @@ type LoadRelease = typeof fetchDesktopInstallRelease;
 const downloadStyle = "min-w-28 gap-2";
 const iconStyle = "hidden shrink-0 rounded-xl bg-primary/10 p-2 text-primary sm:block";
 const downloadLabel = <><Download size={16} aria-hidden="true" />다운로드</>;
-
-function browserPlatform() {
-    const { userAgentData } = navigator as Navigator & { userAgentData?: { platform?: string } };
-    return userAgentData?.platform || navigator.platform;
-}
 
 type TrialRequest = typeof requestTrial;
 
@@ -114,7 +110,7 @@ function DesktopInstallGuide({ loadRelease, onClose, platform = browserPlatform(
     const titleRef = useRef<HTMLHeadingElement>(null);
     const [lookup, setLookup] = useState<DesktopInstallLookup | null>(null);
     const [attempt, setAttempt] = useState(0);
-    const incompatible = /^(mac|ios|iphone|ipad|ipod|android|linux|chrome os|cros|freebsd)/i.test(platform);
+    const incompatible = !canRunWindowsPrograms(platform);
 
     useEffect(() => {
         const dialog = dialogRef.current;

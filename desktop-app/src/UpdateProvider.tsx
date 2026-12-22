@@ -9,6 +9,7 @@ import { requiresLocalEngineUpdate } from './localEngineConnection';
 import { getLocalEngineInstallerNotice, isNewerEngineVersion } from './localEngineRelease';
 import { getDistributionUrl } from './localEngineDistribution';
 import { getRuntimeEnvironment, getTauriInvoke } from './runtimeEnvironment';
+import { rememberFirstInstallRequest, wasFirstInstallRequested } from './firstInstallRequest';
 import { openExternalUrl } from './apiBase';
 import { LOCAL_ENGINE_NAME } from './brand';
 import { localEngineClient } from './localEngineClient';
@@ -33,9 +34,21 @@ const shortVersions = (from: string, to: string) => {
     return core(from) === core(to) ? `${from} → ${to}` : `${core(from)} → ${core(to)}`;
 };
 
+const requestInstallerFile = (url: string) => {
+    // Attachment errors must never replace a tab containing an unsaved meeting.
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = '';
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.append(link);
+    link.click();
+    link.remove();
+};
+
 export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
     const desktop = getRuntimeEnvironment().kind === 'tauri-desktop';
-    const { snapshot, latestRelease } = useLocalEngineConnection();
+    const { snapshot, latestRelease, connectAfterInstall, checkBeforeInstall } = useLocalEngineConnection();
     const [installed, setInstalled] = useState<DesktopReleaseIdentity | null>(null);
     const [release, setRelease] = useState<DesktopRelease | null>(null);
     const [checking, setChecking] = useState(false);
@@ -43,7 +56,11 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
     const [open, setOpen] = useState(false);
     const [purpose, setPurpose] = useState<'install' | 'update'>('update');
     const [firstEngineInstall, setFirstEngineInstall] = useState(false);
-    const [firstInstallDownloadRequested, setFirstInstallDownloadRequested] = useState(false);
+    const [firstInstallDownloadRequested, setFirstInstallDownloadRequested] = useState(() => wasFirstInstallRequested());
+    const [firstInstallWaiting, setFirstInstallWaiting] = useState(false);
+    const [firstInstallChecking, setFirstInstallChecking] = useState(false);
+    const [firstInstallHeld, setFirstInstallHeld] = useState<UpdateControls['firstInstallHeld']>(null);
+    const firstInstallCheckRef = useRef<object | null>(null);
     const [setup, reportSetup] = useState<SetupProgress>('disconnected');
     const setupPendingRef = useRef(false);
     const [updateInstall, setUpdateInstall] = useState<{ from: string; at: number } | null>(null);
@@ -121,7 +138,9 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
     const engineUpdateRequired = !desktop && requiresLocalEngineUpdate(snapshot);
     const firstInstallDetected = firstEngineInstall && Boolean(snapshot.engineVersion);
     useEffect(() => {
-        if (snapshot.engineVersion) setFirstInstallDownloadRequested(false);
+        if (!snapshot.engineVersion) return;
+        setFirstInstallDownloadRequested(false);
+        setFirstInstallHeld(null);
     }, [snapshot.engineVersion]);
     const available = desktop
         ? Boolean(release && installed && isNewerDesktopRelease(release, installed))
@@ -318,20 +337,12 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
             }
             // The only navigation to the artifact is this explicit user action.
             if (desktop) await openExternalUrl(downloadUrl);
-            else {
-                // Attachment errors must never replace a tab containing an unsaved meeting.
-                const link = document.createElement('a');
-                link.href = downloadUrl;
-                link.download = '';
-                link.target = '_blank';
-                link.rel = 'noopener noreferrer';
-                document.body.append(link);
-                link.click();
-                link.remove();
-            }
+            else requestInstallerFile(downloadUrl);
             if (epoch !== guideEpochRef.current) return;
             if (firstEngineInstall) {
+                rememberFirstInstallRequest();
                 setFirstInstallDownloadRequested(true);
+                connectAfterInstall();
                 close();
                 return;
             }
@@ -354,8 +365,43 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
         }
     };
 
-    const controls = useMemo(() => ({ available, openGuide, guideOpen: open, updateInstalling: Boolean(updateInstall), firstInstallDownloadRequested, reportSetup }),
-        [available, open, openGuide, updateInstall, firstInstallDownloadRequested]);
+    const startFirstInstall = useCallback(async () => {
+        // While the browser's question goes unanswered the file can still be taken.
+        const skipWait = Boolean(firstInstallCheckRef.current) && firstInstallWaiting && snapshot.blockedBy === 'permission-pending';
+        if (firstInstallCheckRef.current && !skipWait) return;
+        if (!installerUrl || snapshot.engineVersion || latestBusyRef.current()) { openGuide('install'); return; }
+        // Asking here is the evidence that this PC is being set up here.
+        setupPendingRef.current = true;
+        // A repeat, or a download chosen after closing the browser's question, wants the file itself.
+        if (skipWait) {
+            firstInstallCheckRef.current = null;
+            setFirstInstallWaiting(false);
+            setFirstInstallChecking(false);
+        } else if (!firstInstallDownloadRequested && !firstInstallHeld) {
+            const check = {};
+            firstInstallCheckRef.current = check;
+            // A stopped engine refuses at once; only a wait worth explaining is shown.
+            const showWait = window.setTimeout(() => setFirstInstallChecking(true), 400);
+            // By then an open prompt was probably overlooked; the card says so only when one may be open.
+            const showPromptPlace = window.setTimeout(() => setFirstInstallWaiting(true), 10_000);
+            const result = await checkBeforeInstall();
+            window.clearTimeout(showWait);
+            window.clearTimeout(showPromptPlace);
+            if (firstInstallCheckRef.current !== check) return;
+            firstInstallCheckRef.current = null;
+            setFirstInstallWaiting(false);
+            setFirstInstallChecking(false);
+            if (result === 'prompt-closed' || result === 'unresponsive') setFirstInstallHeld(result);
+            if (result !== 'no-response') return;
+        }
+        requestInstallerFile(installerUrl);
+        rememberFirstInstallRequest();
+        setFirstInstallDownloadRequested(true);
+    }, [checkBeforeInstall, firstInstallDownloadRequested, firstInstallHeld, firstInstallWaiting, installerUrl, openGuide, snapshot.blockedBy, snapshot.engineVersion]);
+    const firstInstallNotice = getLocalEngineInstallerNotice(latestRelease, import.meta.env.VITE_LOCAL_ENGINE_TEST_RELEASE === 'true');
+    const controls = useMemo(() => ({ available, openGuide, guideOpen: open, updateInstalling: Boolean(updateInstall), firstInstallDownloadRequested,
+        startFirstInstall: () => void startFirstInstall(), firstInstallChecking, firstInstallWaiting, firstInstallHeld, installerNotice: firstInstallNotice, reportSetup }),
+        [available, open, openGuide, updateInstall, firstInstallDownloadRequested, startFirstInstall, firstInstallChecking, firstInstallWaiting, firstInstallHeld, firstInstallNotice]);
     const title = desktop ? '데스크톱 앱 업데이트' : purpose === 'install' ? '연결 프로그램 설치' : `${LOCAL_ENGINE_NAME} 업데이트`;
     const summaryState = checking || (desktop && !checked) ? 'checking' : engineUpdateRequired ? 'required' : available ? 'available'
         : updateFinished ? 'finished'

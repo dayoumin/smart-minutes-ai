@@ -264,17 +264,38 @@ try {
       }
       if (modelSetup) {
         await row.getByRole('button', { name: '연결 프로그램 받기', exact: true }).click();
-        await installerWarning.waitFor();
-        await assertNoDialogScroll(guide);
-        assert.equal(await guide.getByRole('button', { name: /연결 확인|다시 확인|문제 해결|모델/ }).count(), 0);
-        const beforeDownload = engineProbes;
-        await guide.getByRole('button', { name: '파일 받기', exact: true }).click();
-        await guide.waitFor({ state: 'hidden' });
+        await row.getByText('받은 파일을 실행하세요', { exact: true }).waitFor();
+        assert.equal(await guide.count(), 0, 'one press downloads without another window');
         assert.deepEqual(await installerClicks(), [origin + downloadPath]);
-        assert.equal(engineProbes, beforeDownload);
+        const warning = row.getByText('서명되지 않은 시험용 설치 파일입니다.', { exact: true });
+        assert.equal(await warning.isVisible(), false);
+        const warningHelp = row.getByRole('button', { name: '설치가 안 되나요?', exact: true });
+        const cardHeight = () => row.evaluate(element => element.getBoundingClientRect().height);
+        const closedHeight = await cardHeight();
+        await warningHelp.click();
+        await warning.waitFor();
+        assert.equal(await cardHeight(), closedHeight, 'the help opens over the card instead of stretching it');
+        await page.keyboard.press('Escape');
+        await warning.waitFor({ state: 'hidden' });
+        assert.equal(await warningHelp.evaluate(element => element === document.activeElement), true, 'closing returns to the link');
+        const fullSize = page.viewportSize();
+        const link = await warningHelp.boundingBox();
+        await page.setViewportSize({ width: fullSize.width, height: Math.ceil(link.y + link.height + 20) });
+        await warningHelp.click();
+        await warning.waitFor();
+        const popup = await page.getByRole('dialog', { name: '설치 도움말' }).boundingBox();
+        const linkNow = await warningHelp.boundingBox();
+        assert.ok(popup.y >= 0 && popup.y + popup.height <= linkNow.y, 'a short window opens the help above the link');
+        await page.keyboard.press('Escape');
+        await page.setViewportSize(fullSize);
+        await warningHelp.click();
+        await warning.waitFor();
+        await row.getByText('받은 파일을 실행하세요', { exact: true }).waitFor();
+        assert.equal(await row.getByText('브라우저가 물으면 ‘허용’을 누르세요.', { exact: true }).count(), retrySpeechDownload ? 1 : 0);
         await row.getByRole('button', { name: '다시 받기', exact: true }).waitFor();
-        await row.getByText('브라우저 오른쪽 상단 다운로드에서 받은 설치 파일을 실행하세요.', { exact: true }).waitFor();
+        assert.equal(await row.locator('.btn-primary').count(), 0, 'downloading again is not the next step');
         if (retrySpeechDownload) {
+          assert.equal(await row.getByRole('button', { name: /연결/ }).count(), 0, 'the connection follows by itself after installing');
           // This loopback page is exempt from the browser gate. The public-origin
           // permission-prompt scenario covers suppressing probes before the click.
           await page.evaluate(() => { window.simulatedEnginePermission = 'granted'; });
@@ -297,8 +318,8 @@ try {
           await required.getByRole('button', { name: '음성 인식 모델 중지', exact: true }).click();
           assert.equal(speechStopRequests, 1);
         }
-        const receiveLabel = resumeSpeechDownload || activeSpeechDownload ? '이어받기' : 'Whisper 받기';
-        await required.getByRole('button', { name: '음성 인식 모델 ' + receiveLabel, exact: true }).click();
+        const receiveLabel = resumeSpeechDownload || activeSpeechDownload ? '음성 인식 모델 이어받기' : 'Whisper 음성 인식 모델 받기';
+        await required.getByRole('button', { name: receiveLabel, exact: true }).click();
         await speechProgress.waitFor();
         assert.equal(await speechProgress.getAttribute('aria-valuenow'), '42');
         assert.equal(await settings.count(), 0);
@@ -349,32 +370,19 @@ try {
         const install = row.getByRole('button', { name: '연결 프로그램 받기', exact: true });
         assert.deepEqual(await row.locator('.writer-status-actions button').allTextContents(), ['연결 프로그램 받기']);
         assert.doesNotMatch(await row.innerText(), /Windows 보안 경고/, 'the file warning belongs with the download action');
-        await install.click();
-        const firstStep = guide;
-        await firstStep.getByRole('button', { name: '파일 받기', exact: true }).waitFor();
-        await installerWarning.waitFor();
-        await page.screenshot({ path: join(outputDir, 'first-install-guide-1280.png') });
-        await page.keyboard.press('Escape');
-        await guide.waitFor({ state: 'hidden' });
         assert.deepEqual(await installerClicks(), []);
         assert.equal(await page.locator('#meeting-file-drop').isVisible(), true, 'the upload area remains present while setup is pending');
         const probesBeforeClick = engineProbes;
         await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-        await row.getByText(/설치했다면.*실행해 주세요/).waitFor();
+        await row.getByText('이 PC에서 분석하려면 필요합니다.', { exact: true }).waitFor();
         await waitState('intro');
-        await install.click();
-        await firstStep.getByRole('button', { name: '파일 받기', exact: true }).waitFor();
-        assert.equal(await page.getByRole('dialog', { name: '설정', exact: true }).count(), 0,
-          'the first failed check can open installation help on the writer');
-        assert.deepEqual(await installerClicks(), [], 'opening help never downloads a file');
-        await assertNoDialogScroll(guide);
-        assert.deepEqual(await guide.getByRole('button').allTextContents(), ['', '파일 받기']);
-        await guide.getByRole('button', { name: '설치 안내 닫기' }).click();
-        await guide.waitFor({ state: 'hidden' });
+        assert.deepEqual(await installerClicks(), [], 'background checks never download a file');
         engineOff = false;
         engineVersion = latestVersion;
-        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await install.click();
         await waitState('ready');
+        assert.deepEqual(await installerClicks(), [], 'a running engine connects from the same button without a download');
+        assert.equal(await guide.count(), 0);
         assert.ok(engineProbes > probesBeforeClick, '연결 확인 checks the engine before reporting readiness');
         assert.equal(await install.count(), 0);
         assert.equal(await page.getByLabel('회의 제목', { exact: true }).inputValue(), '주간 업무 회의');

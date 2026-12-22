@@ -18,7 +18,7 @@ interface LocalEngineConnectionHelpProps {
 }
 
 export const LocalEngineConnectionHelp: React.FC<LocalEngineConnectionHelpProps> = ({ onReturnToWriter, preparationReady, remainingIssue, requiresReinstall = false, loadError, onRetrySettings, checkingSettings }) => {
-    const controls = useLocalEngineConnectionControls({ connectionRequested: true });
+    const controls = useLocalEngineConnectionControls({ connectionRequested: true, recoveryPage: true });
     const { openGuide } = useUpdateControls();
     const { view, installerUrl, updateUrl } = controls;
     const updateNeeded = view.scene === 'update-required' || view.primaryAction === 'update';

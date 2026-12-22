@@ -1797,7 +1797,7 @@ const runNanoModelInventory = async (browser, fixture) => {
     });
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await assertProjectPage(page);
-    await page.getByText('음성을 텍스트로 바꿉니다.', { exact: true }).waitFor();
+    await page.getByText('음성 인식 모델 받기', { exact: true }).waitFor();
     await page.getByLabel('회의 목적', { exact: true }).fill('설치된 모델만 선택하고 분석 시작');
     await page.setInputFiles('#meeting-file-input', fixture.path);
     const start = page.getByRole('button', { name: '분석 시작', exact: true });
@@ -1807,7 +1807,7 @@ const runNanoModelInventory = async (browser, fixture) => {
     const picker = page.getByRole('combobox', { name: '음성 인식 모델' });
     const waitModel = label => picker.locator('option:checked').filter({ hasText: label }).waitFor({ state: 'attached' });
     // A fresh install downloads Nano through the main action, without visiting settings.
-    await page.getByRole('button', { name: '음성 인식 모델 Nano 받기', exact: true }).click();
+    await page.getByRole('button', { name: 'Nano 음성 인식 모델 받기', exact: true }).click();
     await waitModel('Nano');
     assert.ok(installed);
     assert.equal(whisperInstalled, false);
@@ -1878,7 +1878,7 @@ const runNanoModelInventory = async (browser, fixture) => {
     fullInstalled = false;
     whisperInstalled = false;
     await refreshModels();
-    await page.getByRole('button', { name: '음성 인식 모델 Transcribe 2 받기', exact: true }).click();
+    await page.getByRole('button', { name: 'Transcribe 2 음성 인식 모델 받기', exact: true }).click();
     await waitModel('Transcribe 2');
     assert.ok(fullInstalled && !installed && !whisperInstalled);
     console.log('ok - selected Transcribe 2 restored without downloading another model');

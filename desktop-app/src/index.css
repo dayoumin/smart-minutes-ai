@@ -510,6 +510,8 @@
 
   .settings-dialog:has(.settings-model-column) { height: auto; }
   .settings-dialog:has(.settings-model-column) .settings-content { flex-basis: auto; }
+  .settings-dialog.settings-connection-only { height: auto; max-width: 448px; }
+  .settings-dialog.settings-connection-only .settings-content { flex-basis: auto; }
   .settings-page {
     @apply mx-auto flex w-full max-w-3xl flex-col gap-3;
   }
@@ -2231,7 +2233,10 @@
     }
     .writer-section.writer-upload-section:has(.writer-connection) {
       grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr);
+      grid-auto-flow: row dense;
     }
+    .writer-upload-section > .writer-connection { grid-column: 2; }
+    .writer-upload-section:has(> .writer-connection) > .writer-file-panel { grid-column: 1; }
   }
 
   .writer-work-column .recent-meetings {
@@ -3062,7 +3067,6 @@
 
   .writer-upload-main .writer-action-row-model-setup {
     @apply min-w-0 content-start;
-    background: var(--bg-page);
     grid-template-areas: "status" "progress" "actions";
     row-gap: 0;
   }
@@ -3072,8 +3076,20 @@
     min-height: 2.5rem;
   }
 
-  .writer-action-row-model-setup .writer-status-actions {
+  .writer-action-row-model-setup[data-model-downloading] .writer-status-actions {
     margin-left: auto;
+  }
+
+  .writer-action-row-model-setup:not([data-model-downloading]) .writer-issue-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+  }
+  .writer-action-row-model-setup:not([data-model-downloading]) .writer-status-line { grid-area: auto; }
+
+  .writer-action-row-model-setup:not([data-model-downloading]) .writer-status-actions {
+    justify-content: center;
+    margin: 0;
   }
 
   .writer-action-row[data-offer-download] .writer-issue-row { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -3084,7 +3100,7 @@
     color: var(--text-muted);
   }
   .writer-action-row[data-offer-download] .writer-status-actions { margin: 0; }
-  .writer-action-row[data-offer-download] .writer-status-actions .btn { @apply h-10 w-full text-sm; }
+  .writer-action-row[data-offer-download] .writer-status-actions .btn { @apply h-10 text-sm; }
 
   .writer-action-row-model-setup .progress-track {
     grid-area: progress;
@@ -3195,13 +3211,23 @@
     color: var(--text-default);
     border-color: var(--border-default);
   }
-  .writer-connection {
+  .writer-connection,
+  .writer-upload-main .writer-action-row-model-setup {
     @apply rounded-[var(--radius-btn)] px-4 py-3;
     background: color-mix(in srgb, var(--brand-primary-soft) 60%, var(--bg-page));
   }
   .writer-connection .writer-action-row { gap: 0; }
+  .writer-upload-section > .writer-file-support:empty { display: none; }
+  .writer-connection .writer-issue-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+  }
+  .writer-connection .writer-status-line { grid-area: auto; }
   .writer-connection .writer-action-buttons:empty { display: none; }
-  .writer-connection .writer-status-actions { flex-wrap: wrap; }
+  .writer-connection .writer-status-actions { flex-wrap: wrap; justify-content: center; }
+  .writer-connection [data-state="intro"] .writer-status-line:not(.writer-status-has-help) { grid-template-columns: 1fr; }
+  .writer-connection [data-state="intro"] .writer-status-message { grid-column: 1; text-align: center; }
   .writer-connection [data-state="intro"] .writer-status-line:has(.writer-status:empty) { display: none; }
   .writer-model-select { @apply inline-flex items-center gap-2 text-sm text-muted-foreground; }
   .writer-file-support:has(.writer-model-heading) .writer-model-select-label { display: none; }

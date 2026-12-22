@@ -8,6 +8,8 @@ export interface UpdateControls {
     guideOpen: boolean;
     /** An engine update was downloaded here and the installed version has not changed yet. */
     updateInstalling: boolean;
+    /** A first-install download was handed to the browser; completion is unknown. */
+    firstInstallDownloadRequested: boolean;
     reportSetup: (progress: SetupProgress) => void;
 }
 
@@ -16,6 +18,7 @@ export const UpdateContext = createContext<UpdateControls>({
     openGuide: () => undefined,
     guideOpen: false,
     updateInstalling: false,
+    firstInstallDownloadRequested: false,
     reportSetup: () => undefined,
 });
 export const useUpdateControls = (): UpdateControls => useContext(UpdateContext);

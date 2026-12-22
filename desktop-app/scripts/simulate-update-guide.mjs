@@ -298,7 +298,7 @@ try {
             const originalRelease = { version: '0.1.12-beta-20261026', downloadUrl: `${origin}/downloads/engine-test.exe`, signed: false, testRelease: true };
             await page.evaluate(release => window.setTestEngineRelease(release), originalRelease);
             const beforeInstallRequests = requests;
-            await page.getByRole('button', { name: '연결 프로그램 설치', exact: true }).click();
+            await page.getByRole('button', { name: '연결 프로그램 받기', exact: true }).click();
             await dialog.getByRole('heading', { name: /설치$/ }).waitFor();
             assert.equal(await countDownloads(), 2, 'first-install guidance also waits for a receive click');
             assert.equal(await dialog.getByRole('checkbox').count(), 0, 'first install has no task-confirmation gate');
@@ -335,7 +335,7 @@ try {
             assert.equal(page.url(), fixture);
             assert.equal(await page.getByRole('textbox', { name: '작성 중인 내용', exact: true }).inputValue(), '저장 전 내용 유지');
             await dialog.waitFor({ state: 'hidden' });
-            const installEntry = page.getByRole('button', { name: '연결 프로그램 설치', exact: true });
+            const installEntry = page.getByRole('button', { name: '다시 받기', exact: true });
             await until(() => installEntry.evaluate(el => el === document.activeElement));
             await installEntry.click();
             await checkInstallLayout(receive, initialLayout);

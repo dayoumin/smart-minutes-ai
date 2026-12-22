@@ -2163,6 +2163,7 @@ export const Settings: React.FC<SettingsProps> = ({
     const ollamaInstallNoticeTone: 'info' | 'warning' = ollamaInstallNotice.includes('열지 못했습니다') ? 'warning' : 'info';
     const errorHeading = ollamaMissing && errorMessage.includes('Ollama') ? 'Ollama 설치 필요' : '설정 확인 실패';
     const connectionRecoveryActive = !isTauriRuntime() && initialSection === 'troubleshooting';
+    const connectionRecoveryOnly = connectionRecoveryActive && !settings && !models;
     const settingsReadError = !settings && errorMessage.includes('설정을 불러오') ? errorMessage : '';
     // Explain a connection failure once. Unavailable controls keep their place.
     const showGlobalErrorMessage = Boolean(errorMessage && !ollamaInstallNotice && !settingsReadError);
@@ -2410,7 +2411,7 @@ export const Settings: React.FC<SettingsProps> = ({
                 inert={recovering}
                 aria-hidden={recovering}
                 aria-describedby={modelDeleteConfirmation ? 'settings-model-delete-description' : undefined}
-                className="settings-dialog relative flex w-full flex-col overflow-hidden border border-border bg-background"
+                className={`settings-dialog relative flex w-full flex-col overflow-hidden border border-border bg-background${connectionRecoveryOnly ? ' settings-connection-only' : ''}`}
                 ref={dialogRef}
                 tabIndex={-1}
             >
@@ -2623,6 +2624,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                 checkingSettings={isLoading}
                             />
                         </div>}
+                        {!connectionRecoveryOnly && <>
                         <section className="settings-group" aria-labelledby="settings-analysis-title">
                             <div className="settings-group-heading settings-analysis-heading">
                                 <h4 id="settings-analysis-title">분석</h4>
@@ -3118,6 +3120,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                 </div>
                             </div>
                         </section>
+                        </>}
                         {isTauriRuntime() && (initialSection === 'troubleshooting' || isRestartingBackend || requiresModelRepair
                             || Boolean(modelStatusErrorMessage || settingsReadError) || (!isLoading && !settings)) && (
                             <div className="settings-group" id="settings-troubleshooting" data-settings-highlighted={highlightedSetting === 'settings-troubleshooting'}>

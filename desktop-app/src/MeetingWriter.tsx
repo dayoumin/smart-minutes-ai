@@ -3308,6 +3308,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                         tabIndex={-1}
                         hidden
                     />)}
+                    {showConnection && <div className="writer-file-support writer-connection">{writerActions}</div>}
                     <div className="writer-file-panel" data-connection={showConnection || undefined}>
                     {!file ? (
                         <div
@@ -3394,7 +3395,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                         </div>}
                     </div>
                     <div className="writer-file-support">
-                    {showConnection && <div className="writer-connection">{writerActions}</div>}
                     {!showConnection && file && !selectedResumeDraft && speechInstalled &&
                         <span className="writer-model-heading" aria-hidden="true">음성 인식 모델</span>}
                     {selectedFileGuidance && (

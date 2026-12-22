@@ -268,6 +268,29 @@ export const getLocalEngineConnectionView = ({
         });
     }
 
+    if (!rememberedBrowser && !snapshot.engineVersion && installerAvailable
+        && (snapshot.transport === 'unreachable' || snapshot.transport === 'checking')) {
+        // No response alone cannot establish whether the engine is installed.
+        // Automatic probes will connect once the engine runs. Only a browser permission
+        // deferred until a user gesture still needs an explicit action here.
+        const needsPermission = snapshot.blockedBy === 'permission-prompt';
+        return view({
+            scene: 'intro',
+            tone: 'info',
+            title: '연결 프로그램 설치',
+            message: needsPermission
+                ? connectionStarted
+                    ? `설치했다면 ‘${LOCAL_ENGINE_NAME}’을 실행하고, Chrome이 물으면 ‘허용’을 눌러 주세요.`
+                    : '설치 후 연결을 허용해 주세요.'
+                : snapshot.transport === 'unreachable'
+                    ? `설치했다면 ‘${LOCAL_ENGINE_NAME}’을 실행해 주세요.`
+                    : null,
+            primaryAction: 'download',
+            primaryLabel: '연결 프로그램 받기',
+            ...(needsPermission ? { secondaryAction: 'probe' as const, secondaryLabel: '연결 허용' } : {}),
+        });
+    }
+
     if (!connectionStarted && !snapshot.engineVersion) {
         // A previous browser approval is a hint, not proof that the engine is still installed.
         if (rememberedBrowser && snapshot.transport === 'unreachable' && !snapshot.blockedBy) {

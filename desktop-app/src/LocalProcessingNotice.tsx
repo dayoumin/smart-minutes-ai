@@ -104,7 +104,7 @@ export const LocalProcessingNotice: React.FC<LocalProcessingNoticeProps> = ({
                     </div>
                     {isWeb && mode === 'intro' && (
                         <section className="local-processing-setup" aria-labelledby="local-processing-setup-title">
-                            <h3 id="local-processing-setup-title">처음 한 번 준비해 주세요</h3>
+                            <h3 id="local-processing-setup-title">처음 사용 준비</h3>
                             <p>‘{LOCAL_ENGINE_NAME}’ 설치와 분석에 필요한 파일 받기는 다음 화면에서 진행합니다.</p>
                         </section>
                     )}

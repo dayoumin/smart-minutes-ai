@@ -38,6 +38,9 @@ export const isWriterSetupRow = (row: WriterStatusRow): boolean =>
     row.state === 'intro' || row.state === 'unreachable' || row.state === 'checking' || row.state === 'pairing' || row.stage === 'ready';
 
 export const getWriterVisibleActions = (row: WriterStatusRow): WriterStatusAction[] => {
+    if (row.state === 'intro' && row.actions.some(action => action.kind === 'download')) {
+        return [...row.actions].sort((a, b) => Number(b.kind === 'download') - Number(a.kind === 'download'));
+    }
     if (row.state === 'intro' || row.state === 'unreachable') {
         return [...row.actions].sort((a, b) => Number(b.kind === 'probe') - Number(a.kind === 'probe'));
     }

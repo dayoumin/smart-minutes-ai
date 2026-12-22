@@ -43,6 +43,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
     const [open, setOpen] = useState(false);
     const [purpose, setPurpose] = useState<'install' | 'update'>('update');
     const [firstEngineInstall, setFirstEngineInstall] = useState(false);
+    const [firstInstallDownloadRequested, setFirstInstallDownloadRequested] = useState(false);
     const [setup, reportSetup] = useState<SetupProgress>('disconnected');
     const setupPendingRef = useRef(false);
     const [updateInstall, setUpdateInstall] = useState<{ from: string; at: number } | null>(null);
@@ -119,6 +120,9 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
 
     const engineUpdateRequired = !desktop && requiresLocalEngineUpdate(snapshot);
     const firstInstallDetected = firstEngineInstall && Boolean(snapshot.engineVersion);
+    useEffect(() => {
+        if (snapshot.engineVersion) setFirstInstallDownloadRequested(false);
+    }, [snapshot.engineVersion]);
     const available = desktop
         ? Boolean(release && installed && isNewerDesktopRelease(release, installed))
         : Boolean(engineUpdateRequired || (latestRelease && snapshot.engineVersion
@@ -327,6 +331,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
             }
             if (epoch !== guideEpochRef.current) return;
             if (firstEngineInstall) {
+                setFirstInstallDownloadRequested(true);
                 close();
                 return;
             }
@@ -349,8 +354,8 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
         }
     };
 
-    const controls = useMemo(() => ({ available, openGuide, guideOpen: open, updateInstalling: Boolean(updateInstall), reportSetup }),
-        [available, open, openGuide, updateInstall]);
+    const controls = useMemo(() => ({ available, openGuide, guideOpen: open, updateInstalling: Boolean(updateInstall), firstInstallDownloadRequested, reportSetup }),
+        [available, open, openGuide, updateInstall, firstInstallDownloadRequested]);
     const title = desktop ? '데스크톱 앱 업데이트' : purpose === 'install' ? '연결 프로그램 설치' : `${LOCAL_ENGINE_NAME} 업데이트`;
     const summaryState = checking || (desktop && !checked) ? 'checking' : engineUpdateRequired ? 'required' : available ? 'available'
         : updateFinished ? 'finished'
@@ -387,7 +392,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
                     {purpose === 'install' && !firstEngineInstall && <p id="update-guide-description">기존 회의록·설정·모델은 유지됩니다.</p>}
                     {purpose === 'update' && noNewerPackage && <p>설치된 버전보다 새로운 파일이 없습니다. 관리자에게 문의해 주세요.</p>}
                     {firstEngineInstall && <>
-                        <p>설치 후 작성 화면에서 연결을 확인하세요.</p>
+                        <p>설치 파일을 실행한 뒤 작성 화면으로 돌아오세요.</p>
                         {securityWarning}
                     </>}
                     {desktop && available && <>

@@ -40,7 +40,7 @@ export const LocalEngineConnectionHelp: React.FC<LocalEngineConnectionHelpProps>
                         {disconnected ? `시작 메뉴에서 ‘${LOCAL_ENGINE_NAME}’을 실행하고, 권한을 물으면 허용하세요.` : repairRequired ? `${withJosa(LOCAL_ENGINE_NAME, '을/를')} 다시 설치해 주세요.` : loadFailed ? loadError : view.analysisReady ? remainingIssue?.description || (preparationReady ? '작성 화면에서 계속할 수 있습니다.' : '연결은 확인됐습니다. 분석에 필요한 상태를 확인하고 있습니다.') : view.help || view.message}
                     </span>
                 </span>
-                {repairRequired ? null : loadFailed || (!view.analysisReady && view.primaryAction === 'probe')
+                {repairRequired ? null : loadFailed || (!view.analysisReady && (view.primaryAction === 'probe' || view.primaryAction === 'download'))
                     ? <TooltipIconButton aria-label={retryLabel} tooltip={retryLabel} className="h-8 w-8 shrink-0"
                         icon={<RefreshCw size={16} aria-hidden="true" className={retrying ? 'animate-spin' : undefined} />}
                         onClick={loadFailed ? onRetrySettings : () => void controls.runAction('probe')}

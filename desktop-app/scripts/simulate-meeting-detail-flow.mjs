@@ -1077,6 +1077,127 @@ const openKeyTermsMenuItem = async (page, name = '주요 용어 편집') => {
   await item.click();
 };
 
+const verifyReviewedFixes = async page => {
+  const selectMeeting = async title => {
+    await page.getByText(title, { exact: true }).first().click();
+    await page.getByRole('heading', { name: title, exact: true }).waitFor();
+    await page.locator('.tab-list').getByRole('tab', { name: '대화록', exact: true }).click();
+  };
+  const editSpeaker = async () => {
+    await page.getByRole('button', { name: '참석자 이름 변경', exact: true }).click();
+    return page.locator('.speaker-label-field input').first();
+  };
+  const waitForSpeakerEditable = () => page.waitForFunction(() =>
+    document.querySelector('.speaker-label-field input')?.readOnly === false);
+  const syncBodies = new Map();
+  let releaseFirstSync;
+  const firstSyncDelay = new Promise(resolve => { releaseFirstSync = resolve; });
+  for (const targetJobId of [jobId, otherJobId]) {
+    await page.route(`**/api/outputs/${targetJobId}/sync-record`, async route => {
+      syncBodies.set(targetJobId, route.request().postDataJSON());
+      if (targetJobId === jobId) {
+        await firstSyncDelay;
+      }
+      await route.fulfill({ json: { outputs: {}, export_error: null } });
+    });
+  }
+  try {
+    await selectMeeting('시뮬레이션 회의록');
+    const firstInput = await editSpeaker();
+    await firstInput.fill('첫 회의 이름');
+    await Promise.all([
+      page.waitForRequest(request => request.url().endsWith(`/${jobId}/sync-record`)),
+      firstInput.press('Enter'),
+    ]);
+    assert.equal(await firstInput.isEditable(), false);
+
+    await selectMeeting('다른 회의록');
+    const secondInput = await editSpeaker();
+    assert.equal(await secondInput.isEditable(), true);
+    await secondInput.fill('다른 회의 이름');
+    await secondInput.press('Enter');
+    await waitForSpeakerEditable();
+    assert.ok(Object.values(syncBodies.get(otherJobId).speakerLabels).includes('다른 회의 이름'));
+
+    await selectMeeting('시뮬레이션 회의록');
+    const pendingInput = await editSpeaker();
+    assert.equal(await pendingInput.isEditable(), false);
+    assert.ok(Object.values(syncBodies.get(jobId).speakerLabels).includes('첫 회의 이름'));
+    releaseFirstSync();
+    await waitForSpeakerEditable();
+    assert.equal(await pendingInput.inputValue(), '첫 회의 이름');
+    await page.locator('.detail-command-bar-script').getByRole('button', { name: '취소', exact: true }).click();
+    await selectMeeting('다른 회의록');
+    const savedSecondInput = await editSpeaker();
+    assert.equal(await savedSecondInput.inputValue(), '다른 회의 이름');
+    await page.locator('.detail-command-bar-script').getByRole('button', { name: '취소', exact: true }).click();
+  } finally {
+    releaseFirstSync();
+  }
+
+  const trigger = page.locator('.detail-command-bar-script .detail-download-button');
+  const toast = page.locator('.app-toast-stack .operation-toast').filter({ hasText: '저장됨' });
+  const openFolder = toast.getByRole('button', { name: '폴더 열기', exact: true });
+  const saveFile = async () => {
+    await trigger.press('Enter');
+    await page.getByRole('button', { name: '파일 저장', exact: true }).press('Enter');
+    await openFolder.waitFor({ state: 'visible' });
+    await page.waitForFunction(() => document.activeElement?.classList.contains('detail-download-button'));
+  };
+  const tabToFolder = async () => {
+    for (let index = 0; index < 100; index += 1) {
+      if (await openFolder.evaluate(button => button === document.activeElement)) return;
+      await page.keyboard.press('Tab');
+    }
+    assert.fail('Keyboard navigation did not reach the saved-file action.');
+  };
+  await saveFile();
+  await sleep(7200);
+  assert.equal(await openFolder.isVisible(), true, 'The desktop follow-up stays available after the transient toast timeout.');
+  await tabToFolder();
+  await page.keyboard.press('Enter');
+  await toast.waitFor({ state: 'hidden' });
+  assert.deepEqual(await page.evaluate(() => window.reviewOpenedPaths), ['C:\\Users\\User\\Downloads\\simulation.txt']);
+
+  await saveFile();
+  await tabToFolder();
+  await page.keyboard.press('Escape');
+  await toast.waitFor({ state: 'hidden' });
+  assert.deepEqual(await page.evaluate(() => window.reviewOpenedPaths), ['C:\\Users\\User\\Downloads\\simulation.txt']);
+  console.log('Cross-meeting speaker saving and persistent native saved-file keyboard action passed.');
+};
+
+const runReviewedFixes = async browser => {
+  const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+  const page = await context.newPage();
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  try {
+    await installAppDialogs(page);
+    await page.route('**/api/**', route => route.fulfill({ status: 404, body: 'Unmocked review API' }));
+    await page.addInitScript(() => {
+      window.reviewOpenedPaths = [];
+      window.__TAURI__ = { core: { invoke: async (command, args) => {
+        if (command === 'get_backend_base_url') return window.location.origin;
+        if (command === 'get_desktop_action_token') return 'review-native-token';
+        if (command === 'open_saved_file_location') window.reviewOpenedPaths.push(args.savedPath);
+      } } };
+    });
+    await installRoutes(page);
+    await page.route('**/api/export-record/txt/save-copy', route => route.fulfill({
+      json: { kind: 'txt', saved_path: 'C:\\Users\\User\\Downloads\\simulation.txt', size_bytes: 16 },
+    }));
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+    await seedMeeting(page);
+    await seedOtherMeeting(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await verifyReviewedFixes(page);
+    assert.deepEqual(pageErrors, []);
+  } finally {
+    await context.close();
+  }
+};
+
 const verifyKeyTermsSync = async page => {
   const syncPath = '/api/outputs/' + jobId + '/sync-record';
   await page.route('**' + syncPath, route => route.fulfill({ json: { outputs: {}, export_error: null } }));
@@ -1187,6 +1308,11 @@ const run = async () => {
   try {
     server = await startServer();
     browser = await chromium.launch({ headless: true });
+    const reviewRegressions = process.argv.includes('review-regressions');
+    if (reviewRegressions || (!designCaptureOnly && !process.argv.includes('key-terms-sync') && !process.argv.includes('model-setup'))) {
+      await runReviewedFixes(browser);
+      if (reviewRegressions) return;
+    }
     const loadErrorContext = await browser.newContext({ viewport: { width: 1200, height: 800 } });
     const loadErrorPage = await loadErrorContext.newPage();
     try {

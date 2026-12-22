@@ -981,8 +981,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     // 참석자 is entered here since 2026-12-08 (a summary reference, not needed to analyze).
     const [editParticipants, setEditParticipants] = useState('');
     const [speakerLabelDrafts, setSpeakerLabelDrafts] = useState<Record<string, string>>({});
-    const speakerSavePending = useRef(false);
-    const [savingSpeakerLabels, setSavingSpeakerLabels] = useState(false);
+    const speakerSavePending = useRef(new Set<string>());
+    const [savingSpeakerMeetingIds, setSavingSpeakerMeetingIds] = useState<ReadonlySet<string>>(() => new Set());
+    const savingSpeakerLabels = Boolean(selectedMeeting && savingSpeakerMeetingIds.has(selectedMeeting.id));
     const [isTranscriptEditing, setIsTranscriptEditing] = useState(false);
     const [transcriptSegmentDrafts, setTranscriptSegmentDrafts] = useState<MeetingSegment[]>([]);
     const [searchQuery, setSearchQuery] = useState('');
@@ -1161,7 +1162,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     };
 
     useEffect(() => {
-        if (!savedFileToast) return undefined;
+        if (!savedFileToast || (savedFileToast.path && isTauriRuntime())) return undefined;
         const timeoutId = window.setTimeout(() => setSavedFileToast(current => current === savedFileToast ? null : current), 7000);
         return () => window.clearTimeout(timeoutId);
     }, [savedFileToast]);
@@ -1959,10 +1960,11 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     };
 
     const handleSaveSpeakerLabels = async () => {
-        if (!selectedMeeting || !hasSpeakerLabelChanges || speakerSavePending.current) return;
-        speakerSavePending.current = true;
-        setSavingSpeakerLabels(true);
+        if (!selectedMeeting || !hasSpeakerLabelChanges) return;
         const targetMeetingId = selectedMeeting.id;
+        if (speakerSavePending.current.has(targetMeetingId)) return;
+        speakerSavePending.current.add(targetMeetingId);
+        setSavingSpeakerMeetingIds(new Set(speakerSavePending.current));
         const targetJobId = selectedMeeting.jobId;
         const cleanedLabels = Object.fromEntries(
             Object.entries(speakerLabelDrafts)
@@ -1972,17 +1974,19 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         try {
             clearDetailError();
             setNoticeMessage('');
-            await updateSelectedMeeting({ speakerLabels: cleanedLabels });
+            await updateSelectedMeeting({ speakerLabels: cleanedLabels }, targetMeetingId);
             const syncMessage = await syncMeetingOutputRecordSafely(targetMeetingId, targetJobId);
             if (syncMessage && currentSelectedMeetingIdRef.current === targetMeetingId) {
                 showDetailError('script', syncMessage, 'warning');
             }
         } catch (error) {
-            setNoticeMessage('');
-            showDetailError('script', describeFailure(error, '참석자 이름을 저장하지 못했습니다.'));
+            if (currentSelectedMeetingIdRef.current === targetMeetingId) {
+                setNoticeMessage('');
+                showDetailError('script', describeFailure(error, '참석자 이름을 저장하지 못했습니다.'));
+            }
         } finally {
-            speakerSavePending.current = false;
-            setSavingSpeakerLabels(false);
+            speakerSavePending.current.delete(targetMeetingId);
+            setSavingSpeakerMeetingIds(new Set(speakerSavePending.current));
         }
     };
 

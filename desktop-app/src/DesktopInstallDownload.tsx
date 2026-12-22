@@ -78,17 +78,14 @@ function ReviewTrialDownload({ disabled, request }: { disabled: boolean; request
     const expanded = requested && !disabled;
     const trigger = useRef<HTMLButtonElement>(null);
     return <section className="border-t border-border pt-4">
-        <div className="flex min-h-[8rem] flex-wrap items-center gap-3 min-[480px]:min-h-[4.5rem]">
+        <div className="flex min-h-36 flex-wrap items-center gap-3 min-[480px]:min-h-24">
             <FileSearch size={40} className={iconStyle} aria-hidden="true" />
             <div className="flex-1 basis-60">
-                <h4 className="text-lg font-semibold">LMO 심사 지원 시스템 <span className="rounded bg-primary/10 px-2 py-1 text-xs text-primary">시험용</span></h4>
-                {!expanded && <>
-                    <p className="text-muted-foreground">심사자료에 질문하고 출처를 확인합니다.</p>
-                    <p className="mt-1 text-xs text-muted-foreground">EXE · 64비트{!disabled && ' · 비밀번호 필요'}</p>
-                </>}
+                <h4 className="text-lg font-semibold">LMO 심사 지원 시스템</h4>
+                {!expanded && <p className="mt-1 text-xs text-muted-foreground">EXE · 64비트{!disabled && ' · 비밀번호 필요'}</p>}
                 {expanded && <form autoComplete="off" className="mt-1 flex flex-wrap items-center gap-2" onSubmit={submit}>
                     <Input ref={input} readOnly={busy} aria-describedby={error ? 'review-error' : undefined}
-                        onChange={() => setError('')} autoFocus type="password" name="password" aria-label="테스트 다운로드 비밀번호" required maxLength={64}
+                        onChange={() => setError('')} autoFocus type="password" name="password" aria-label="다운로드 비밀번호" required maxLength={64}
                         className="min-w-0 basis-44 flex-1"
                         placeholder="다운로드 비밀번호" />
                     <Button variant="outline" onClick={() => {
@@ -99,7 +96,7 @@ function ReviewTrialDownload({ disabled, request }: { disabled: boolean; request
                         setRequested(false);
                         requestAnimationFrame(() => trigger.current?.focus());
                     }}>취소</Button>
-                    <Button type="submit" disabled={busy} className={downloadStyle}>{busy ? '받는 중…' : '확인 후 다운로드'}</Button>
+                    <Button type="submit" disabled={busy} className={downloadStyle}>{busy ? '받는 중…' : downloadLabel}</Button>
                     <span id="review-error" role="alert" className="basis-full min-h-4 text-xs text-destructive">{error}</span>
                 </form>}
             </div>
@@ -136,7 +133,7 @@ function DesktopInstallGuide({ loadRelease, onClose, platform = browserPlatform(
     return createPortal(
         <dialog style={{ maxWidth: '32rem' }} ref={dialogRef} className="local-engine-pairing-dialog m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-auto"
             aria-labelledby="desktop-install-title"
-            aria-describedby={incompatible ? 'desktop-install-platform desktop-install-description' : 'desktop-install-description'}
+            aria-describedby={incompatible ? 'desktop-install-platform' : undefined}
             onCancel={event => { event.preventDefault(); onClose(); }}
             onKeyDown={event => {
                 if (event.key === 'Tab' || event.key === 'Escape') event.stopPropagation();
@@ -177,9 +174,6 @@ function DesktopInstallGuide({ loadRelease, onClose, platform = browserPlatform(
                         setLookup(null);
                         setAttempt(current => current + 1);
                     }}>다시 확인</Button>}
-                    <p id="desktop-install-description" className="mt-3 text-[13px] leading-5 text-muted-foreground max-[479px]:min-h-10 sm:ml-[3.25rem]">
-                        웹 회의록은 자동으로 옮겨지지 않습니다. 기존 앱은 앱 안에서 업데이트하세요.
-                    </p>
                 </section>
                 {lookup?.status === 'available' && lookup.reviewTrial && <ReviewTrialDownload request={trialRequest} disabled={incompatible} />}
             </div>

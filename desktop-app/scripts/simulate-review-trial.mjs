@@ -69,18 +69,26 @@ try {
   }
   const button = name => page.getByRole('button', { name, exact: true });
   const open = button('LMO 심사 지원 시스템 다운로드');
-  const input = page.getByLabel('테스트 다운로드 비밀번호');
+  const input = page.getByLabel('다운로드 비밀번호');
+  const submit = button('다운로드');
   const dialog = page.getByRole('dialog');
   await button('PC 버전 받기').click();
+  await open.waitFor();
+  const size = await dialog.boundingBox();
+  assert.equal(await dialog.getByText('시험용', { exact: true }).count(), 0);
+  assert.equal(await dialog.getByText(/웹 회의록은 자동으로/).count(), 0);
+  assert.equal(await dialog.getAttribute('aria-describedby'), null);
+  if (process.env.QA_OUTPUT_DIR) await dialog.screenshot({ path: resolve(process.env.QA_OUTPUT_DIR, 'review-ready.png') });
   await open.click();
   assert.ok(await input.evaluate(field => field.classList.contains('input-field') && field === document.activeElement));
-  const size = await dialog.boundingBox();
+  assert.deepEqual(await dialog.boundingBox(), size);
+  assert.equal(await submit.isVisible(), true);
   for (const [mode, message] of [['wrong','비밀번호가 맞지 않습니다.'], ['missing','지금은 다운로드할 수 없습니다.'],
     ['html','지금은 다운로드할 수 없습니다.'], ['offline','연결을 확인하고 다시 시도해 주세요.']]) {
     scenario = mode;
     await input.fill('fixture');
     if (mode === 'wrong') await input.press('Enter');
-    else await button('확인 후 다운로드').click();
+    else await submit.click();
     await dialog.getByText(message, { exact: true }).waitFor();
     assert.equal(await input.inputValue(), '');
     assert.ok(await input.evaluate(el => el === document.activeElement));
@@ -104,7 +112,7 @@ try {
       });
     }
     await input.fill('fixture');
-    await button('확인 후 다운로드').click();
+    await submit.click();
     await open.waitFor();
     assert.deepEqual(await page.evaluate(() => window.saves), Array(streamed ? 2 : 1).fill(['LMO_Review_Test_x64.exe','blob:']));
   }
@@ -113,7 +121,7 @@ try {
     await open.click();
     await input.fill('fixture');
     const sent = page.waitForRequest(origin + 'downloads/review-test');
-    await button('확인 후 다운로드').click();
+    await submit.click();
     await sent;
     assert.ok(await button('받는 중…').isDisabled());
     const aborted = page.waitForEvent('requestfailed', r => r.url().endsWith('/review-test'));

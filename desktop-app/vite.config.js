@@ -25,6 +25,11 @@ export default defineConfig({
     react(),
     brandNameHtml(),
   ],
+  server: {
+    // Build output is not page source. Watching its 25,000 files stalls a new server for a minute on a hard disk,
+    // and a Storybook build replacing its folder used to stop the running server.
+    watch: { ignored: ['**/src-tauri/**', '**/storybook-static/**', '**/dist/**', '**/.tmp/**'] },
+  },
   resolve: {
     alias: {
       "@": srcPath,

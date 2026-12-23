@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
 import { requireUnchangedDesktopPublication } from './check-published-desktop.mjs';
 import { promote, unpackWeb } from './promote-worker.mjs';
-import { activateProductionCandidate, captureDesktopRollback, engineWebBaseline, requireProductionBaseline, verifyProductionDesktopFeeds, requireDesktopArchives } from './promote.mjs';
+import { activateProductionCandidate, captureDesktopRollback, engineWebBaseline, requireProductionBaseline, verifyProductionDesktopFeeds, requireDesktopArchives, parseEngineWorkerOption } from './promote.mjs';
 import trialApp from './trial-desktop.mjs';
 import { desktopInstallFile, desktopInstallKind, desktopUpdateFile, desktopUpdateKind } from './contract.mjs';
 import { approvedWebArchiveKey, approvedWebVersionKey, combineDesktopPublication, combineEnginePublication,
@@ -18,6 +18,18 @@ const secret = '1'.repeat(64);
 const ticket = '2'.repeat(32);
 const web = zipSync({ './index.html': strToU8('<!doctype html>'), './assets/app.js': strToU8('test();') });
 const installer = strToU8('installer fixture');
+
+test('engine-only production can use a separate reviewed GitHub Worker attempt', () => {
+    assert.equal(parseEngineWorkerOption('production-candidate', true, []), null);
+    assert.deepEqual(parseEngineWorkerOption('production-candidate', true, ['--worker-run', '123', '1']), { id: '123', attempt: '1' });
+    for (const [mode, paired, extra] of [
+        ['trial', true, ['--worker-run', '123', '1']],
+        ['production-candidate', false, ['--worker-run', '123', '1']],
+        ['production-candidate', true, ['--worker-run', '123']],
+        ['production-candidate', true, ['--worker-run', '0', '1']],
+        ['production-candidate', true, ['--worker-run', '123', '1', 'extra']],
+    ]) assert.throws(() => parseEngineWorkerOption(mode, paired, extra), /production engine-only/);
+});
 const prefix = `${'3'.repeat(40)}/100/1/11111111-1111-1111-1111-111111111111`;
 const webRecord = { key: `${prefix}/web.zip`, size: web.length, sha256: digest(web) };
 const engineRecord = { key: `${prefix}/engine.exe`, name: 'Barorok-Local-Engine-Setup-0.0.0-handoff-check.exe',

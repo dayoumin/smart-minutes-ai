@@ -48,6 +48,7 @@
 - 모든 운영 후보는 준비할 때의 운영 버전을 `previousWorkerVersion`에 기록한다. Windows PowerShell에서는 후보 준비 명령 끝에 `| Out-File -Encoding utf8 (Join-Path $env:TEMP 'barorok-candidate.json')`을 붙여 출력 JSON을 보관할 수 있다. 후보 검증과 운영 전환 승인 뒤 `node deploy/cloudflare/handoff/promote.mjs activate-production <후보-결과.json>`으로 전환한다. 그사이 운영 버전이 바뀌었으면 도구가 전환을 중단한다. 운영 전환은 한 번에 하나씩 실행한다.
 - 전환 명령은 같은 Windows 사용자 프로필의 `.barorok-release/production-activation.lock`을 사용해 다른 터미널과 작업 트리의 전환을 막는다. 다른 PC·사용자·관리 도구를 통한 전환도 운영 승인자가 한 번에 하나씩 진행한다. 전환 요청 결과를 확인하지 못하면 잠금 파일에 실행 시각·PID·대상과 이전 버전이 남는다. 파일이 비어 있으면 전환 명령을 실행한 터미널에서 종료를 확인한다. 시간 초과 직후에는 요청이 남아 있을 수 있으므로 Cloudflare 배포 이력과 실제 운영 버전으로 전환 결과가 확정된 뒤에만 잠금 파일을 제거한다. 현재 운영 버전이 달라졌으면 새 기준에서 후보를 준비한다.
 - 연결용 엔진만 바꿀 때는 현재 운영 웹의 실행·시도와 새 엔진 전용 실행을 지정한다. `node deploy/cloudflare/handoff/promote.mjs production-candidate <웹-실행> <웹-시도> --engine-run <엔진-실행> <엔진-시도> <엔진-버전>`으로 준비한다. 도구는 트래픽 100%를 받는 Worker 버전에서 보관된 웹 ZIP을 찾고 해당 실행·시도, 실제 웹 HTML과 데스크톱 설치·업데이트 공개 정보를 대조한다. 이 경로는 기존 웹과 데스크톱 산출물을 재사용한다.
+  - GitHub에서 Worker까지 빌드하는 PC에서는 새 엔진의 검증된 `release.json`을 커밋한 뒤 그 커밋으로 웹 전용 Actions 후보를 만든다. 위 명령 뒤 `--worker-run <Worker-빌드-실행> <시도>`를 추가하면 동일 실행의 검증된 Worker 모듈을 메모리에서 사용하고 기존 운영 웹 ZIP은 재사용한다. 운영 Worker 코드 및 설정과 기존 웹의 대응, GitHub main 및 모듈 해시를 대조한다.
 
 #### 운영 웹 ZIP의 보관
 

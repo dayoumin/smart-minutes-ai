@@ -289,7 +289,7 @@ function checkWebSource(source) {
     run('git', ['diff', '--quiet', source, '--', 'deploy/cloudflare', 'desktop-app/src/desktopRelease.ts']);
 }
 
-async function prepare(cf, receipt, mode, id, engineVersion, attempt) {
+async function prepare(cf, receipt, mode, id, engineVersion, attempt, workerHandoff = null) {
     const isTrial = mode === 'trial';
     const relay = isTrial ? 'barorok-release-promotion-trial' : 'barorok-release-promotion';
     const target = isTrial ? relay : production;
@@ -330,10 +330,19 @@ async function prepare(cf, receipt, mode, id, engineVersion, attempt) {
     } : undefined;
     let bundle;
     const webOnly = !isTrial && !receipt.engine && !receipt.desktop && !receipt.desktopUpdate;
-    if (webOnly) {
-        checkWebSource(receipt.source);
+    const workerSource = workerHandoff?.source ?? (webOnly ? receipt.source : null);
+    if (workerSource) {
+        checkWebSource(workerSource);
+        if (workerHandoff) {
+            // Engine-only releases retain the operating web and Worker behavior; only the
+            // committed engine publication descriptor may differ from that baseline.
+            run('git', ['diff', '--quiet', receipt.source, '--', 'deploy/cloudflare/src',
+                'deploy/cloudflare/wrangler.jsonc', 'deploy/cloudflare/wrangler.mjs',
+                'deploy/cloudflare/package.json', 'deploy/cloudflare/pnpm-lock.yaml',
+                'deploy/cloudflare/handoff/build-worker.mjs', 'desktop-app/src/desktopRelease.ts']);
+        }
         const base = JSON.parse(await readFile(join(deploymentDir, 'wrangler.jsonc'), 'utf8'));
-        bundle = { ...githubWorker(receipt.source, id, attempt), base, assets: base.assets };
+        bundle = { ...githubWorker(workerSource, workerHandoff?.id ?? id, workerHandoff?.attempt ?? attempt), base, assets: base.assets };
     } else {
         bundle = await workerBundle(receipt.source, target, !isTrial && Boolean(receipt.engine), !isTrial, trialDesktop);
     }
@@ -407,7 +416,7 @@ async function prepare(cf, receipt, mode, id, engineVersion, attempt) {
         if (trialDesktop) metadata.bindings.push({ type: 'plain_text', name: 'TRIAL_DESKTOP', text: JSON.stringify(trialDesktop) });
         form.set('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }), 'metadata.json');
         form.set(main, new Blob([contents], { type: 'application/javascript+module' }), main);
-        if (webOnly) requireCurrentMain(receipt.source);
+        if (workerSource) requireCurrentMain(workerSource);
         if (!isTrial) await requireProductionBaseline(cf, previousWorkerVersion);
         const version = (await data(await cf(`${route}/versions`, { method: 'POST', body: form }), 'Worker version upload')).result;
         if (!isTrial && !isDeepStrictEqual(await relayCall('web-version', { version: version.id }), approvedWebReceipt(receipt.web))) {
@@ -415,7 +424,7 @@ async function prepare(cf, receipt, mode, id, engineVersion, attempt) {
         }
         if (!isTrial) await requireProductionBaseline(cf, previousWorkerVersion);
         return { source: receipt.source, ...(receipt.engineSource ? { engineSource: receipt.engineSource } : {}),
-            ...(webOnly ? { workerSha256: bundle.workerSha256, workerArtifact: bundle.workerArtifact } : {}),
+            ...(workerSource ? { workerSource, workerSha256: bundle.workerSha256, workerArtifact: bundle.workerArtifact } : {}),
             worker: target, version: version.id, webIndexHash, assetCount: Object.keys(manifest).length, installer, desktop, desktopUpdate, desktopRollback,
             ...(!isTrial ? { webArchive: approvedWebReceipt(receipt.web) } : {}),
             ...(previousWorkerVersion ? { previousWorkerVersion } : {}) };
@@ -429,13 +438,24 @@ async function prepare(cf, receipt, mode, id, engineVersion, attempt) {
     }
 }
 
+export function parseEngineWorkerOption(mode, pairEngine, extra) {
+    if (extra.length === 0) return null;
+    const counter = /^[1-9]\d{0,19}$/;
+    if (mode !== 'production-candidate' || !pairEngine || extra.length !== 3 || extra[0] !== '--worker-run' ||
+        !counter.test(extra[1]) || !counter.test(extra[2])) {
+        throw new Error('The optional --worker-run <run-id> <attempt> requires a production engine-only candidate');
+    }
+    return { id: extra[1], attempt: extra[2] };
+}
+
 async function main() {
     if (process.argv[2] === 'activate-production') {
         if (process.argv.length !== 4) throw new Error('Usage: node promote.mjs activate-production <candidate-receipt.json>');
         const candidate = JSON.parse((await readFile(resolve(process.argv[3]), 'utf8')).replace(/^\uFEFF/, ''));
         if (candidate.workerArtifact) {
-            checkWebSource(candidate.source);
-            requireCurrentMain(candidate.source);
+            const workerSource = candidate.workerSource ?? candidate.source;
+            checkWebSource(workerSource);
+            requireCurrentMain(workerSource);
         }
         console.log(JSON.stringify(await activateProductionCandidate(cloudflare(), candidate), null, 2));
         return;
@@ -445,9 +465,10 @@ async function main() {
     const pairDesktop = releaseOption === '--desktop-run';
     const pairEngine = releaseOption === '--engine-run';
     const paired = pairDesktop || pairEngine;
+    const workerOption = parseEngineWorkerOption(mode, pairEngine, extra);
     if (!['inspect', 'trial', 'production-candidate', 'web-candidate'].includes(mode) || !counter.test(id ?? '') || !counter.test(attempt) ||
         (mode === 'web-candidate' && process.argv.length > 5) ||
-        extra.length || (paired && (!counter.test(pairedRun ?? '') || !counter.test(pairedAttempt))) ||
+        (paired && (!counter.test(pairedRun ?? '') || !counter.test(pairedAttempt))) ||
         (!paired && pairedRun !== undefined) || (!pairEngine && pairedEngineVersion !== undefined) ||
         (pairEngine && (mode === 'trial' || (!pairedEngineVersion && mode !== 'inspect')))) {
         throw new Error('Usage: node promote.mjs web-candidate <run-id> [attempt] or <inspect|trial|production-candidate> <run-id> [attempt] [engine-version|--desktop-run <run-id> [attempt]|--engine-run <run-id> <attempt> <engine-version>]');
@@ -459,10 +480,11 @@ async function main() {
         const other = await candidates(cf, pairedRun, pairedAttempt);
         receipt = pairEngine ? combineEnginePublication(webReceipt, other) : combineDesktopPublication(webReceipt, other);
     }
+    const workerHandoff = workerOption ? { ...workerOption, source: (await candidates(cf, workerOption.id, workerOption.attempt, true)).source } : null;
     const result = mode === 'inspect'
         ? { ...receipt, ...(receipt.desktop ? { desktopPublication: desktopDescriptor(receipt.desktop) } : {}),
             ...(receipt.desktopUpdate ? { desktopUpdatePublication: desktopDescriptor(receipt.desktopUpdate, desktopUpdateKind) } : {}) }
-        : await prepare(cf, receipt, mode, id, pairEngine ? pairedEngineVersion : pairDesktop ? '' : releaseOption, attempt);
+        : await prepare(cf, receipt, mode, id, pairEngine ? pairedEngineVersion : pairDesktop ? '' : releaseOption, attempt, workerHandoff);
     console.log(JSON.stringify(result, null, 2));
 }
 

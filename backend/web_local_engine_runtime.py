@@ -201,6 +201,7 @@ def build_web_local_engine_environment(
         "LMO_API_AUTH_ENFORCEMENT": "enabled",
         "LMO_WEB_ALLOWED_ORIGINS": normalized_origin,
         "LMO_ENGINE_VERSION": normalized_version,
+        "LMO_BUNDLED_DIARIZATION_MODEL_DIR": str(layout.defaults_dir / "models" / "speaker-diarization-community-1"),
         "LMO_LOCAL_OLLAMA_RUNTIME_DIR": str(layout.runtime_dir / "ollama"),
         "LMO_LOCAL_OLLAMA_MODELS_DIR": str(layout.models_dir / "ollama"),
         "LMO_EMBEDDED_OLLAMA_DIR": str(layout.runtime_dir / "ollama"),

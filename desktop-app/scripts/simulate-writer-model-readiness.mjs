@@ -45,7 +45,7 @@ let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173/?view=minutes';
 const shouldStartServer = !process.env.APP_URL;
 const PAGE_GOTO_TIMEOUT_MS = 60000;
 
-const waitForApp = async (url, timeoutMs = 30000) => {
+const waitForApp = async (url, timeoutMs = 90000) => {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -166,8 +166,15 @@ const startServer = async () => {
   }
 };
 
+const isolateModelTestPage = async (page) => {
+  await page.route('**/*', route => new URL(route.request().url()).origin === new URL(APP_URL).origin ? route.continue() : route.abort());
+  await page.route('**/downloads/**', route => route.abort());
+  await page.route('**/api/**', route => route.fulfill({ status: 404, json: { detail: 'Not used by this scenario' } }));
+};
+
 const installRoutes = async (page) => {
-  const state = { ready: false, downloadable: true, downloading: false };
+  await isolateModelTestPage(page);
+  const state = { ready: false, downloadable: true, downloading: false, paused: false, starts: 0, stops: 0, extraSpeech: false };
   await page.route('**/api/health', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -188,18 +195,29 @@ const installRoutes = async (page) => {
           downloadable: state.downloadable,
           manual_note: '설정에서 음성 인식 모델을 받을 수 있습니다.',
         },
+        ...(state.extraSpeech ? [{ key: 'stt_cohere_full', label: 'Cohere Transcribe 2', required: false, installed: false, downloadable: true }] : []),
       ],
       errors: [],
     }),
   }));
 
   const downloadStatus = () => ({ key: 'stt_faster_whisper',
-    status: state.downloading ? (state.ready ? 'completed' : 'running') : 'idle',
-    active: state.downloading && !state.ready, message: '', progress_percent: state.downloading ? 42 : null });
+    status: state.downloading ? (state.ready ? 'completed' : 'running') : state.paused ? 'cancelled' : 'idle',
+    active: state.downloading && !state.ready, message: '', progress_percent: state.downloading || state.paused ? 42 : null,
+    can_resume: state.paused });
   await page.route('**/api/models/download-status?*', route => route.fulfill({ json: downloadStatus() }));
   await page.route('**/api/models/download', route => {
     assert.deepEqual(route.request().postDataJSON(), { key: 'stt_faster_whisper' });
     state.downloading = true;
+    state.paused = false;
+    state.starts += 1;
+    return route.fulfill({ json: downloadStatus() });
+  });
+  await page.route('**/api/models/download/stop', route => {
+    assert.deepEqual(route.request().postDataJSON(), { key: 'stt_faster_whisper' });
+    state.downloading = false;
+    state.paused = true;
+    state.stops += 1;
     return route.fulfill({ json: downloadStatus() });
   });
 
@@ -210,6 +228,53 @@ const installRoutes = async (page) => {
   }));
 
   return state;
+};
+
+const verifySpeechModelButtons = async browser => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  try {
+    const state = await installRoutes(page);
+    const capture = async name => {
+      if (!process.env.WRITER_READINESS_SCREENSHOTS) return;
+      await mkdir(process.env.WRITER_READINESS_SCREENSHOTS, { recursive: true });
+      await page.screenshot({ path: `${process.env.WRITER_READINESS_SCREENSHOTS}/${name}.png`, animations: 'disabled' });
+    };
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+    await waitForRowState(page, 'models-missing', 30000);
+    const receive = rowOf(page).getByRole('button', { name: 'Whisper 음성 인식 모델 받기', exact: true });
+    await receive.waitFor();
+    await capture('speech-model-missing');
+    await receive.click();
+    const progress = rowOf(page).getByRole('progressbar', { name: '음성 인식 모델 받기 진행률' });
+    await progress.waitFor();
+    assert.equal(state.starts, 1);
+    await capture('speech-model-downloading');
+    await rowOf(page).getByRole('button', { name: '음성 인식 모델 중지', exact: true }).click();
+    const resume = rowOf(page).getByRole('button', { name: '음성 인식 모델 이어받기', exact: true });
+    await resume.waitFor();
+    assert.equal(state.stops, 1);
+    await capture('speech-model-paused');
+    await resume.click();
+    await progress.waitFor();
+    assert.equal(state.starts, 2);
+    state.ready = true;
+    await waitForRowState(page, 'ready', 15000);
+    state.extraSpeech = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
+    await page.setInputFiles('#meeting-file-input', { name: '모의 회의.wav', mimeType: 'audio/wav', buffer: Buffer.from('fixture') });
+    const picker = page.getByRole('combobox', { name: '음성 인식 모델' });
+    await picker.locator('option[value="settings"]').waitFor({ state: 'attached' });
+    await picker.selectOption('settings');
+    const dialog = page.getByRole('dialog', { name: '설정', exact: true });
+    await dialog.waitFor();
+    await capture('speech-model-add-settings');
+    await dialog.getByRole('button', { name: '설정 닫기', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(await picker.inputValue(), 'faster-whisper-large-v3');
+    console.log('ok - mocked speech model receive, stop, resume, completion and add-model settings');
+  } finally {
+    await page.close();
+  }
 };
 
 // The web app has no 재시작: a failed settings load points at the connection program and offers 다시 확인 (SB-2).
@@ -333,17 +398,21 @@ const verifyGpuUnavailable = async (browser, { width = 1280, reducedMotion = fal
 // Only the diarization model is missing, and only because 참석자 구분까지 이어서 실행 is on: turning it off is the way.
 const verifyDiarizationSettingShortcut = async (browser) => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-  const settings = { duringAnalysis: true };
+  const settings = { duringAnalysis: true, diarizationInstalled: false, nanoInstalled: false };
+  const analysisRequests = [];
   try {
+    await isolateModelTestPage(page);
     await page.route('**/api/health', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) }));
     await page.route('**/api/models/status', route => route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
-        ready: !settings.duringAnalysis,
+        ready: !settings.duringAnalysis || settings.diarizationInstalled,
+        nano_stt_ready: settings.nanoInstalled && (!settings.duringAnalysis || settings.diarizationInstalled),
         models: [
           { key: 'stt_faster_whisper', label: 'Faster Whisper Large v3', required: true, installed: true, downloadable: true },
-          { key: 'diarization', label: 'pyannote', required: settings.duringAnalysis, installed: false, downloadable: false },
+          ...(settings.nanoInstalled ? [{ key: 'stt_cohere_nano', label: 'Transcribe 2 Nano', required: false, installed: true, downloadable: true }] : []),
+          { key: 'diarization', label: 'pyannote', required: settings.duringAnalysis, installed: settings.diarizationInstalled, downloadable: false },
         ],
         diarization_generate_during_analysis: settings.duringAnalysis,
         errors: [],
@@ -356,13 +425,79 @@ const verifyDiarizationSettingShortcut = async (browser) => {
       }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ diarization: { generate_during_analysis: settings.duringAnalysis } }) });
     });
-    await page.goto(APP_URL, { waitUntil: 'networkidle', timeout: PAGE_GOTO_TIMEOUT_MS });
+    await page.route('**/api/analyze/draft-statuses', route => route.fulfill({ json: { drafts: [] } }));
+    await page.route('**/api/analyze/resume-candidates', route => route.fulfill({ json: { candidates: [] } }));
+    await page.route('**/api/analyze/preflight', route => route.fulfill({ json: { ok: true } }));
+    await page.route('**/api/analyze', route => {
+      const body = route.request().postData();
+      analysisRequests.push(body);
+      const jobId = /name="job_id"\r\n\r\n([^\r]+)/.exec(body)?.[1];
+      assert(jobId);
+      const result = {
+        status: 'completed', outputs: { job_id: jobId, json: `/api/outputs/${jobId}/json`, audio: null },
+        segments: [{ start: '00:00:00', end: '00:00:01', text: '모의 참석자 구분 결과', speaker: 'SPEAKER_00' }],
+        diarization_skipped: false,
+      };
+      return route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify(result)}\n\n` });
+    });
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
 
-    await waitForRowState(page, 'diarization-model-missing');
+    await waitForRowState(page, 'diarization-model-missing', 30000);
     assert.deepEqual(await readRow(page), {
       state: 'diarization-model-missing', title: '참석자 구분 모델이 없습니다', message: null, buttons: ['문제해결'],
     });
     assert.equal(await page.getByText('다시 설치', { exact: false }).count(), 0, 'turning one setting off beats reinstalling');
+    if (process.env.WRITER_READINESS_SCREENSHOTS) {
+      await mkdir(process.env.WRITER_READINESS_SCREENSHOTS, { recursive: true });
+      await page.screenshot({ path: `${process.env.WRITER_READINESS_SCREENSHOTS}/web-diarization-missing.png`, animations: 'disabled' });
+    }
+    settings.diarizationInstalled = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
+    await waitForRowState(page, 'ready', 15000);
+    assert.equal(settings.duringAnalysis, true, 'the bundled model should keep automatic speaker separation enabled');
+    assert.equal(await rowOf(page).getByText('참석자 구분 모델이 없습니다', { exact: true }).count(), 0);
+    if (process.env.WRITER_READINESS_SCREENSHOTS) {
+      await page.screenshot({ path: `${process.env.WRITER_READINESS_SCREENSHOTS}/web-diarization-ready.png`, animations: 'disabled' });
+    }
+    assert.equal(await startButtonOf(page).count(), 0, 'analysis starts only after file selection');
+    await page.getByLabel('회의 제목', { exact: true }).fill('업무 계획 회의');
+    await page.getByLabel('회의 목적', { exact: true }).fill('다음 주 업무 일정 확인');
+    const wav = Buffer.alloc(44 + 16_000 * 2);
+    wav.write('RIFF'); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(16_000, 24); wav.writeUInt32LE(32_000, 28);
+    wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(wav.length - 44, 40);
+    const chooseFile = async (button, name) => {
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button.click()]);
+      await chooser.setFiles({ name, mimeType: 'audio/wav', buffer: wav });
+      await page.locator('.selected-file-card').getByText(name, { exact: true }).waitFor();
+    };
+    const fileButton = page.getByRole('button', { name: '필수: 영상 또는 음성 파일 선택' });
+    await chooseFile(fileButton, '업무 계획 회의.wav');
+    const speechPicker = page.getByRole('combobox', { name: '음성 인식 모델', exact: true });
+    await speechPicker.waitFor();
+    assert.equal(await speechPicker.inputValue(), 'faster-whisper-large-v3');
+    await startButtonOf(page).waitFor();
+    await page.waitForFunction(() => document.querySelector('.writer-start-button')?.getAttribute('aria-disabled') !== 'true');
+    assert.equal(settings.duringAnalysis, true, 'speaker separation stays enabled after file selection');
+    if (process.env.WRITER_READINESS_SCREENSHOTS) {
+      await page.screenshot({ path: `${process.env.WRITER_READINESS_SCREENSHOTS}/web-diarization-ready-file-selected.png`, animations: 'disabled' });
+    }
+    await chooseFile(page.getByRole('button', { name: '파일 바꾸기' }), '교체한 회의.wav');
+    await page.getByRole('button', { name: '교체한 회의.wav 제거', exact: true }).click();
+    await fileButton.waitFor();
+    assert.equal(await startButtonOf(page).count(), 0);
+    await chooseFile(fileButton, '업무 계획 회의.wav');
+    settings.nanoInstalled = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
+    await speechPicker.locator('option[value="cohere-transcribe-2.0-nano"]').waitFor({ state: 'attached' });
+    await speechPicker.selectOption('cohere-transcribe-2.0-nano');
+    assert.equal(await speechPicker.inputValue(), 'cohere-transcribe-2.0-nano');
+    await speechPicker.selectOption('faster-whisper-large-v3');
+    assert.equal(await speechPicker.inputValue(), 'faster-whisper-large-v3');
+    console.log('ok - file selection, replacement, removal and installed speech model selection');
+    settings.diarizationInstalled = false;
+    await page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
+    await waitForRowState(page, 'diarization-model-missing', 15000);
     await assertNoOldSurfaces(page);
     await rowOf(page).getByRole('button', { name: '문제해결', exact: true }).click();
     await page.getByRole('dialog', { name: '설정' }).waitFor({ state: 'visible', timeout: 10000 });
@@ -374,6 +509,20 @@ const verifyDiarizationSettingShortcut = async (browser) => {
     assert.equal(settings.duringAnalysis, false, 'the setting should be saved off');
     await page.keyboard.press('Escape');
     await waitForRowState(page, 'ready', 15000);
+    assert.equal(analysisRequests.length, 0, 'file and settings changes do not submit analysis');
+    settings.diarizationInstalled = true;
+    await page.getByRole('complementary').getByRole('button', { name: '설정', exact: true }).click();
+    await page.locator('#settings-analysis-diarization input').check();
+    for (let attempt = 0; attempt < 40 && !settings.duringAnalysis; attempt += 1) await page.waitForTimeout(100);
+    assert.equal(settings.duringAnalysis, true);
+    await page.keyboard.press('Escape');
+    await waitForRowState(page, 'ready', 15000);
+    const analyze = page.waitForResponse(response => new URL(response.url()).pathname === '/api/analyze');
+    await startButtonOf(page).click();
+    await analyze;
+    assert.equal(analysisRequests.length, 1);
+    assert.match(analysisRequests[0], /name="diarization_during_analysis"\r\n\r\ntrue/);
+    await page.getByText('모의 참석자 구분 결과', { exact: true }).waitFor();
     console.log('ok - a missing diarization model points at the one setting that unblocks analysis');
   } finally {
     await page.close();
@@ -1093,6 +1242,20 @@ const run = async () => {
     }
     if (process.env.WRITER_READINESS_SCENARIO === 'desktop') {
       await verifyDesktopStatusRow(browser);
+      return;
+    }
+    if (process.env.WRITER_READINESS_SCENARIO === 'final-diarization') {
+      await verifyDiarizationSettingShortcut(browser);
+      await verifyDesktopDiarizationFallback(browser);
+      await verifySpeechModelButtons(browser);
+      return;
+    }
+    if (process.env.WRITER_READINESS_SCENARIO === 'speech-buttons') {
+      await verifySpeechModelButtons(browser);
+      return;
+    }
+    if (process.env.WRITER_READINESS_SCENARIO === 'web-diarization') {
+      await verifyDiarizationSettingShortcut(browser);
       return;
     }
     if (process.env.WRITER_READINESS_SCENARIO === 'desktop-diarization' || process.argv.includes('--desktop-diarization')) {

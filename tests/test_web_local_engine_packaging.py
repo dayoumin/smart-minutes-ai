@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import subprocess
@@ -11,6 +12,34 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class WebLocalEnginePackagingTest(unittest.TestCase):
+    def test_bundled_diarization_stages_only_verified_release_files(self) -> None:
+        from scripts.bundle_web_diarization import stage_model
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source"
+            source.mkdir()
+            model = source / "config.yaml"
+            model.write_bytes(b"fixture")
+            (source / "private.txt").write_bytes(b"excluded")
+            release = {"files": {"config.yaml": hashlib.sha256(b"fixture").hexdigest()},
+                       "repository": "example/model", "revision": "fixture", "attribution": "fixture"}
+            destination = root / "bundle"
+            stage_model(source, destination, release)
+            self.assertEqual((destination / "config.yaml").read_bytes(), b"fixture")
+            self.assertEqual({file.name for file in destination.iterdir()}, {"config.yaml", "MODEL-SOURCE.txt"})
+            model.write_bytes(b"corrupt")
+            with self.assertRaisesRegex(ValueError, "hash mismatch"):
+                stage_model(source, root / "bad", release)
+            self.assertFalse((root / "bad").exists())
+
+    def test_pinned_diarization_covers_required_runtime_files(self) -> None:
+        release = json.loads((ROOT / "scripts" / "diarization_model_release.json").read_text(encoding="utf-8"))
+        layout = json.loads((ROOT / "scripts" / "portable_model_layout.json").read_text(encoding="utf-8"))
+        diarization = next(model for model in layout["models"] if model["key"] == "diarization")
+        self.assertEqual(release["folder"], diarization["portableDir"])
+        self.assertLessEqual(set(diarization["requiredMarkers"]), set(release["files"]))
+
     def test_sidecar_packager_keeps_desktop_defaults_and_accepts_web_entrypoint(self) -> None:
         script = (ROOT / "scripts" / "package_backend_sidecar.ps1").read_text(encoding="utf-8")
         self.assertIn('[string]$EntryPoint = "desktop_server.py"', script)
@@ -141,13 +170,14 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         self.assertLess(ffmpeg_version_validated, output_replacement)
         self.assertLess(ffmpeg_probe_disposed, output_replacement)
         self.assertLess(storage_derived, output_replacement)
+        self.assertLess(script.index('& $PythonCommand $DiarizationBundler $DiarizationDir'), output_replacement)
         self.assertIn('Storage requirement derivation failed.', script)
         self.assertIn('storageRequirements = $StorageRequirements', script)
 
     def test_web_poc_builder_embeds_storage_requirements_as_exact_integers(self) -> None:
         script = (ROOT / "scripts" / "build_web_local_engine_poc.ps1").read_text(encoding="utf-8")
         start = script.index('$storageRequirementsJson = ')
-        end = script.index('if (Test-Path -LiteralPath $ResolvedOutputDir)')
+        end = script.index('$DiarizationDir = ')
         snippet = script[start:end]
         harness = (
             '$ErrorActionPreference = "Stop"\n'

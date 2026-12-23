@@ -292,6 +292,7 @@ class WebLocalEngineRuntimeTest(unittest.TestCase):
             self.assertEqual(environment["LMO_API_AUTH_ENFORCEMENT"], "enabled")
             self.assertEqual(environment["LMO_WEB_ALLOWED_ORIGINS"], "https://minutes.example")
             self.assertEqual(environment["LMO_ENGINE_VERSION"], "1.2.3")
+            self.assertEqual(environment["LMO_BUNDLED_DIARIZATION_MODEL_DIR"], str(layout.defaults_dir / "models" / "speaker-diarization-community-1"))
             self.assertEqual(environment["LMO_LOCAL_OLLAMA_RUNTIME_DIR"], str(layout.runtime_dir / "ollama"))
             self.assertEqual(environment["LMO_LOCAL_OLLAMA_MODELS_DIR"], str(layout.models_dir / "ollama"))
             target_environment = {"LMO_DESKTOP_ACTION_TOKEN": "must-not-survive", "UNCHANGED": "yes"}

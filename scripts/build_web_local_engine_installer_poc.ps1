@@ -68,6 +68,9 @@ if (
 ) {
     throw "The frozen artifact is not the expected unsigned current-user PoC input."
 }
+if (-not $DiagnosticLogs -and $Manifest.bundledDiarization -ne $true) {
+    throw "The frozen artifact must include the verified speaker separation model."
+}
 $EngineVersion = [string]$Manifest.engineVersion
 if ($EngineVersion -notmatch '^[A-Za-z0-9._-]+$') {
     throw "The engine version cannot be passed safely to the installer compiler."

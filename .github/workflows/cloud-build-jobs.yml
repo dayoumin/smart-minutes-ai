@@ -127,6 +127,8 @@ jobs:
           "FFMPEG_PATH=$($ffmpeg[0].FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8NoBOM
           choco install nsis.install --version=3.11.0 --yes --no-progress
           if ($LASTEXITCODE -ne 0) { throw 'Could not install NSIS.' }
+      - name: Prepare verified speaker diarization model
+        run: ./scripts/prepare_portable_ci_models.ps1 -DiarizationOnly
       - name: Build and check the engine
         run: |
           $python = './backend/.venv-desktop/Scripts/python.exe'
@@ -137,6 +139,21 @@ jobs:
         run: |
           & './backend/.venv-desktop/Scripts/python.exe' -B ./scripts/verify_web_local_engine_media.py `
             releases/web-local-engine-poc/engine/ffmpeg.exe $env:FFMPEG_VERSION
+      - name: Verify bundled speaker diarization with synthetic speech
+        shell: powershell
+        run: |
+          $sample = Join-Path $env:RUNNER_TEMP 'engine-diarization.wav'
+          $voice = New-Object -ComObject SAPI.SpVoice
+          $stream = New-Object -ComObject SAPI.SpFileStream
+          $stream.Open($sample, 3, $false)
+          try {
+            $voice.AudioOutputStream = $stream
+            $null = $voice.Speak('This is the weekly release meeting. Please verify the transcript and save the report on Friday.')
+          } finally { $stream.Close() }
+          & './backend/.venv-desktop/Scripts/python.exe' -B ./scripts/verify_web_local_engine_diarization.py `
+            releases/web-local-engine-poc/defaults/models/speaker-diarization-community-1 $sample `
+            releases/web-local-engine-poc/engine/ffmpeg.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled speaker diarization smoke failed.' }
       - name: Build the unsigned Windows installer
         run: |
           $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
@@ -177,6 +194,7 @@ jobs:
             "- SHA-256: $hash"
             "- Bundled FFmpeg: $env:FFMPEG_VERSION (archive SHA-256: $env:FFMPEG_SHA256)"
             '- MP4 audio extraction and MP3/WAV conversion passed with the bundled executable.'
+            '- The exact bundled model identified segments in synthetic speech with offline inference.'
             '- Engine runtime check passed in an isolated profile.'
             '- Fresh installation and installed engine startup passed on the hosted runner.'
             $upgrade

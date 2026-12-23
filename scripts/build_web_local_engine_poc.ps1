@@ -117,6 +117,11 @@ foreach ($role in @("models", "analysisTemp", "results")) {
     }
 }
 
+$DiarizationDir = Join-Path $RepoRoot "models\speaker-diarization-community-1"
+$DiarizationBundler = Join-Path $PSScriptRoot "bundle_web_diarization.py"
+& $PythonCommand $DiarizationBundler $DiarizationDir
+if ($LASTEXITCODE -ne 0) { throw "Verified speaker separation model is required before replacing the engine payload." }
+
 if (Test-Path -LiteralPath $ResolvedOutputDir) {
     $resolvedExisting = (Resolve-Path -LiteralPath $ResolvedOutputDir).Path
     if (-not $resolvedExisting.Equals($ExpectedOutputRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -129,6 +134,9 @@ $EngineDir = Join-Path $ResolvedOutputDir "engine"
 $DefaultsDir = Join-Path $ResolvedOutputDir "defaults"
 New-Item -ItemType Directory -Path $EngineDir -Force | Out-Null
 New-Item -ItemType Directory -Path $DefaultsDir -Force | Out-Null
+
+& $PythonCommand $DiarizationBundler $DiarizationDir --destination (Join-Path $DefaultsDir "models\speaker-diarization-community-1")
+if ($LASTEXITCODE -ne 0) { throw "Bundled speaker separation model staging failed." }
 
 & (Join-Path $PSScriptRoot "package_backend_sidecar.ps1") `
     -Python $PythonCommand `
@@ -194,6 +202,7 @@ $manifest = [ordered]@{
     userDataRoot = "%LOCALAPPDATA%\Barorok\LocalEngine"
     preservedUserData = @("config", "models", "database", "results", "logs")
     excludedFromPayload = @("models", "database", "results", "temp", "logs", "security secrets")
+    bundledDiarization = $true
     storageRequirements = $StorageRequirements
     signed = $false
     distributionReady = $false

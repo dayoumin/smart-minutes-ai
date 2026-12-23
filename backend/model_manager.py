@@ -199,6 +199,9 @@ def resolve_diarization_model_path(base_dir: str, config: Optional[dict] = None)
     if isinstance(configured, str) and configured.strip():
         path = resolve_backend_path(base_dir, configured)
         paths.append(os.path.dirname(path) if os.path.basename(path).lower() == "config.yaml" else path)
+    bundled = os.environ.get("LMO_BUNDLED_DIARIZATION_MODEL_DIR")
+    if bundled and os.path.isabs(bundled):
+        paths.append(bundled)
     return next((path for path in paths if os.path.isdir(path) and path_has_model_payload(path, spec)), None)
 
 

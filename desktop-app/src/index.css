@@ -2896,6 +2896,47 @@
     @apply mt-1 text-sm text-muted-foreground;
   }
 
+  .pc-download-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .75rem;
+    align-items: center;
+  }
+
+  @media (min-width: 640px) {
+    .pc-download-row { grid-template-columns: 2.5rem minmax(0, 1fr); }
+    .pc-download-row > svg { align-self: start; margin-top: .75rem; }
+  }
+
+  .pc-download-content {
+    display: grid;
+    min-width: 0;
+    grid-template-rows: auto 2.5rem minmax(1.25rem, auto);
+    gap: .125rem;
+  }
+
+  .pc-download-controls {
+    display: grid;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: .5rem;
+  }
+
+  .pc-download-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: .5rem;
+  }
+
+  .pc-download-notice { overflow-wrap: anywhere; line-height: 1rem; }
+
+  @media (max-width: 479px) {
+    .pc-download-content { grid-template-rows: auto 5.5rem minmax(1.25rem, auto); }
+    .pc-download-controls { grid-template-columns: minmax(0, 1fr); grid-template-rows: 2.5rem 2.5rem; }
+  }
+
   .local-engine-pairing-form {
     @apply mt-5 flex flex-col gap-2;
   }
@@ -4044,6 +4085,7 @@
   /* Opens under its link, so the setup card keeps its size. */
   .writer-install-help {
     @apply fixed m-0 flex-col items-center gap-2 border bg-background px-4 py-3 text-center text-[13px] leading-5 text-foreground;
+    overflow-y: auto;
     border-color: var(--border-default);
     border-radius: var(--radius-card);
     box-shadow: var(--shadow-overlay);

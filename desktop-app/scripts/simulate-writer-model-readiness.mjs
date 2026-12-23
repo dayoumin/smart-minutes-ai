@@ -676,7 +676,7 @@ const verifyDesktopStatusRow = async (browser) => {
     await page.clock.runFor(11_000);
     await waitForRowState(page, 'models-missing');
     assert.deepEqual(await readRow(page), {
-      state: 'models-missing', title: '음성 인식 모델 받기', message: '처음 한 번만 받습니다.', buttons: ['모델 받기'],
+      state: 'models-missing', title: '음성 인식 모델 받기', message: '음성을 텍스트로 바꿉니다.', buttons: ['모델 받기'],
     });
     await assertDesktopSurfaces();
 
@@ -1106,7 +1106,7 @@ const run = async () => {
     // The direct speech-model action opens model preparation without an unusable analysis action.
     await waitForRowState(page, 'models-missing');
     assert.deepEqual(await readRow(page), {
-      state: 'models-missing', title: '음성 인식 모델 받기', message: '처음 한 번만 받습니다.', buttons: ['모델 받기'],
+      state: 'models-missing', title: '음성 인식 모델 받기', message: '음성을 텍스트로 바꿉니다.', buttons: ['모델 받기'],
     });
     const speechModelAction = rowOf(page).getByRole('button', { name: 'Whisper 음성 인식 모델 받기', exact: true });
     assert.equal(await speechModelAction.count(), 1);

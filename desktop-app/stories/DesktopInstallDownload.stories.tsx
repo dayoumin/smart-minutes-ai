@@ -44,13 +44,31 @@ export const Available: Story = {
 export const WithTrial: Story = {
     name: '심사 지원 시스템 함께 표시',
     args: { trialRequest: async () => new Response(null, { status: 403 }), loadRelease: async () => ({
-        status: 'available', reviewTrial: true,
+        status: 'available', reviewTrial: true, reviewTrialBytes: 234567890,
         release: {
             commit: 'a'.repeat(40), generatedAt: '2026-12-09T00:00:00Z',
             downloadUrl: 'data:application/zip;base64,UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==',
             bytes: 463106588, sha256: 'b'.repeat(64),
         },
     }) },
+};
+
+export const ZipDownloadRequested: Story = {
+    name: '회의록 ZIP 다운로드 중 · 중지',
+    args: { ...WithTrial.args, loadRelease: async () => ({ status: 'available', reviewTrial: true, reviewTrialBytes: 234567890,
+        release: { commit: 'a'.repeat(40), generatedAt: '2026-12-09T00:00:00Z', downloadUrl: '#', bytes: 4, sha256: 'b'.repeat(64) },
+    }), zipRequest: async () => new Response(new ReadableStream({
+        start(controller) { controller.enqueue(new Uint8Array([1, 2])); },
+    }), { headers: { 'content-type': 'application/octet-stream', 'content-length': '4', 'content-disposition': 'attachment; filename="fixture.zip"' } }) },
+    play: async ({ canvasElement }) => {
+        await userEvent.click(within(canvasElement).getByRole('button', { name: 'PC 버전 받기' }));
+        const dialog = within(await within(document.body).findByRole('dialog'));
+        const zip = await dialog.findByRole('button', { name: '회의록 데스크톱 앱 ZIP 다운로드' });
+        await userEvent.click(zip);
+        await expect(await dialog.findByText('50%')).toBeVisible();
+        await userEvent.click(dialog.getByRole('button', { name: '회의록 ZIP 다운로드 중지' }));
+        await expect(await dialog.findByText('다운로드를 중지했습니다.')).toBeVisible();
+    },
 };
 
 export const WrongPassword: Story = {
@@ -61,6 +79,26 @@ export const WrongPassword: Story = {
         await userEvent.click(await dialog.findByRole('button', { name: 'LMO 심사 지원 시스템 다운로드' }));
         await userEvent.type(dialog.getByLabelText('다운로드 비밀번호'), 'fixture{Enter}');
         await expect(await dialog.findByText('비밀번호가 맞지 않습니다.')).toBeVisible();
+    },
+};
+
+export const TrialDownloading: Story = {
+    name: '심사 지원 시스템 다운로드 중 · 중지',
+    args: { ...WithTrial.args, trialRequest: async () => new Response(new ReadableStream({
+        start(controller) { controller.enqueue(new Uint8Array([1, 2])); },
+    }), { headers: {
+        'content-type': 'application/octet-stream', 'content-length': '4',
+        'content-disposition': 'attachment; filename="LMO_Review_Test_x64.exe"',
+    } }) },
+    play: async ({ canvasElement }) => {
+        await userEvent.click(within(canvasElement).getByRole('button', { name: 'PC 버전 받기' }));
+        const dialog = within(await within(document.body).findByRole('dialog'));
+        await userEvent.click(await dialog.findByRole('button', { name: 'LMO 심사 지원 시스템 다운로드' }));
+        await userEvent.type(dialog.getByLabelText('다운로드 비밀번호'), 'fixture{Enter}');
+        await expect(await dialog.findByText('50%')).toBeVisible();
+        await expect(dialog.queryByLabelText('다운로드 비밀번호')).not.toBeInTheDocument();
+        await userEvent.click(dialog.getByRole('button', { name: '다운로드 중지' }));
+        await expect(await dialog.findByText('다운로드를 중지했습니다.')).toBeVisible();
     },
 };
 

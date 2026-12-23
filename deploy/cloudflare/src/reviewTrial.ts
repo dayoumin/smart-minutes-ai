@@ -22,7 +22,7 @@ export async function serveTrial(request: Request, env: Env): Promise<Response> 
         if (statusOnly) {
             const info = await env.RELEASES.head(key);
             if (!info || info.size !== grant.bytes || info.etag !== grant.etag) return unavailable();
-            return new Response(null, { status: 204, headers: privateHeaders });
+            return new Response(null, { status: 204, headers: { ...privateHeaders, 'X-Review-Trial-Bytes': String(info.size) } });
         }
         const password = new URLSearchParams(await request.text()).get('password') ?? '';
         const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(password)));

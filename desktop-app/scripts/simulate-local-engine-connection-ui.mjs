@@ -13,7 +13,9 @@ import { installAppDialogs } from './appDialogHarness.mjs';
 
 let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173/?view=minutes&localEngineConnection=1';
 const shouldStartServer = !process.env.APP_URL;
-const SCENARIO = process.env.LOCAL_ENGINE_UI_SCENARIO ?? process.argv[2];
+const SCENARIO = process.argv[2] ?? process.env.LOCAL_ENGINE_UI_SCENARIO;
+const scenarios = ['whisper-first-visit', 'automatic', 'permission-prompt', 'browser-blocked', 'writer-guidance', 'summary-readiness', 'missing-models', 'no-response', 'intro-dismissal', 'input-stage', 'connection-flow'];
+assert.ok(SCENARIO === undefined || scenarios.includes(SCENARIO), `Unknown local engine UI scenario: ${SCENARIO}`);
 const PAGE_GOTO_TIMEOUT_MS = 60_000;
 
 const waitForApp = async (url, timeoutMs = 30_000) => {
@@ -498,6 +500,7 @@ const verifyMissingModelsAfterPairing = async browser => {
     await action.waitFor();
     assert.equal(await rowState(page), 'models-missing');
     await upload.getByText('음성 인식 모델 받기', { exact: true }).waitFor();
+    await rail.getByText('음성을 텍스트로 바꿉니다.', { exact: true }).waitFor();
     assert.equal(await action.innerText(), '모델 받기');
     assert.match(await action.getAttribute('class'), /btn-primary/, 'the model is the next step');
     assert.ok(await action.evaluate(button => {
@@ -942,7 +945,11 @@ const verifyInstallConnectsAutomatically = async (browser, closePrompt, alreadyR
       window.__prompts += 1;
       return new Promise((resolvePrompt, reject) => {
         window.__closePrompt = () => reject(new TypeError('Failed to fetch'));
-        window.__allowPrompt = () => { window.__permission = 'granted'; resolvePrompt(originalFetch(input, init)); };
+        window.__allowPrompt = () => {
+          window.__permission = 'granted';
+          if (window.__probeReplyMs) setTimeout(() => resolvePrompt(originalFetch(input, init)), window.__probeReplyMs);
+          else resolvePrompt(originalFetch(input, init));
+        };
       });
     };
   });
@@ -1069,6 +1076,20 @@ const verifyInstallConnectsAutomatically = async (browser, closePrompt, alreadyR
         await sleep(2700);
         await page.evaluate(() => window.__closePrompt());
         await rail.getByText('연결을 허용해 주세요', { exact: true }).waitFor();
+        await page.setViewportSize({ width: 860, height: 390 });
+        await rail.getByRole('button', { name: '설치가 안 되나요?', exact: true }).click();
+        const installationHelp = rail.getByRole('dialog', { name: '설치 도움말' });
+        await installationHelp.getByText('파일은 브라우저 다운로드 목록에 있습니다.', { exact: true }).waitFor();
+        await installationHelp.evaluate(el => {
+          el.scrollTop = el.scrollHeight;
+          el.dispatchEvent(new Event('scroll'));
+        });
+        assert.equal(await installationHelp.isVisible(), true, 'scrolling inside the short-window help keeps it open');
+        const downloadsBeforeRetry = await page.evaluate(() => window.__downloads);
+        await installationHelp.getByRole('button', { name: '다시 받기', exact: true }).click();
+        await installationHelp.waitFor({ state: 'hidden' });
+        assert.equal(await page.evaluate(() => window.__downloads), downloadsBeforeRetry + 1, 'the closed-prompt help still requests the installer on an explicit retry');
+        await page.setViewportSize({ width: 1280, height: 900 });
         await allow.click();
         await page.waitForFunction(before => window.__prompts === before + 2, promptsBefore);
         await rail.getByText('허용을 기다리고 있습니다', { exact: true }).waitFor({ timeout: 15_000 });
@@ -1079,9 +1100,15 @@ const verifyInstallConnectsAutomatically = async (browser, closePrompt, alreadyR
       await sleep(500);
       assert.equal(await page.evaluate(() => window.__prompts), 1);
     }
-    if (closePrompt || alreadyRunning) await page.evaluate(() => window.__allowPrompt());
+    if (alreadyRunning && !closePrompt) {
+      await page.evaluate(() => { window.__probeReplyMs = 11_000; window.__allowPrompt(); });
+      await rail.getByText('연결을 확인하고 있습니다.', { exact: true }).waitFor();
+      await sleep(10_000);
+      assert.equal(await rail.getByRole('button', { name: '설치 파일 받기', exact: true }).count(), 0, 'the answered prompt cannot offer a download during a slow engine response');
+      assert.equal(await rail.getByText('허용을 기다리고 있습니다', { exact: true }).count(), 0);
+    } else if (closePrompt || alreadyRunning) await page.evaluate(() => window.__allowPrompt());
     await expectQuietReady(page);
-    assert.equal(await page.evaluate(() => window.__downloads), alreadyRunning || reloaded ? 0 : 1, 'a running engine is never downloaded again');
+    assert.equal(await page.evaluate(() => window.__downloads), alreadyRunning || reloaded ? 0 : closePrompt ? 2 : 1, 'only explicit installation requests download the file');
     assert.equal(await page.evaluate(() => localStorage.getItem('localEngineInstallRequest')), null, 'a connected engine ends the installation');
     if (!reloaded) assert.notEqual(await page.evaluate(() => document.activeElement?.tagName), 'BODY', 'connecting by itself keeps the keyboard position');
     console.log(`ok - first install: engine ${alreadyRunning ? 'already running' : 'installed after the download'}, prompt ${closePrompt ? 'closed, then allowed' : 'allowed'}`);

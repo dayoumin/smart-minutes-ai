@@ -88,10 +88,14 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
         if (!installHelpOpen) return;
         // The popup is placed once, so it must not stay behind when the page moves under it.
         const close = () => installHelp.current?.hidePopover();
-        window.addEventListener('scroll', close, true);
+        const closeOnPageScroll = (event: Event) => {
+            if (event.target instanceof Node && installHelp.current?.contains(event.target)) return;
+            close();
+        };
+        window.addEventListener('scroll', closeOnPageScroll, true);
         window.addEventListener('resize', close);
         return () => {
-            window.removeEventListener('scroll', close, true);
+            window.removeEventListener('scroll', closeOnPageScroll, true);
             window.removeEventListener('resize', close);
         };
     }, [installHelpOpen]);
@@ -186,8 +190,8 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
     // Every setup step is centered in the same place, so the card does not shift from one step to the next.
     const centered = offersInstall || offerDownload || Boolean(row.permissionDenied)
         || (row.stage === 'connection' && ['intro', 'checking', 'pairing', 'unsupported-platform'].includes(row.state));
-    // A closed prompt means the program already runs, so installing is not the question any more.
-    const offersInstallHelp = installRequested && !row.promptClosed;
+    // Permission can be requested even when the program is stopped. Keep access to the installer.
+    const offersInstallHelp = installRequested;
     // A popup removed while open sends no toggle event.
     if (installHelpOpen && !offersInstallHelp) setInstallHelpOpen(false);
     // The step to take comes first; 다시 받기 follows on its own line.
@@ -314,10 +318,14 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                             if (!node) return;
                             const rect = event.currentTarget.getBoundingClientRect();
                             node.style.left = `${Math.round(rect.left + rect.width / 2)}px`;
-                            // On a short window the popup opens above the link, so 다시 받기 is never cut off.
-                            const below = rect.bottom + 128 <= window.innerHeight;
+                            // The two recovery instructions may wrap. Give the popup the larger available
+                            // space on short windows, keeping its download action reachable through scrolling.
+                            const aboveSpace = Math.max(0, rect.top - 12);
+                            const belowSpace = Math.max(0, window.innerHeight - rect.bottom - 12);
+                            const below = belowSpace >= 180 || belowSpace >= aboveSpace;
                             node.style.top = below ? `${Math.round(rect.bottom + 4)}px` : 'auto';
                             node.style.bottom = below ? 'auto' : `${Math.round(window.innerHeight - rect.top + 4)}px`;
+                            node.style.maxHeight = `${below ? belowSpace : aboveSpace}px`;
                         }}>
                         설치가 안 되나요?
                     </Button>
@@ -326,7 +334,8 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
             {offersInstallHelp && (
                 <div ref={installHelp} id={installHelpId} popover="auto" role="dialog" aria-label="설치 도움말" className="writer-install-help"
                     onToggle={event => setInstallHelpOpen(event.currentTarget.matches(':popover-open'))}>
-                    <p>{row.permissionTried ? `설치했다면 시작 메뉴에서 ‘${LOCAL_ENGINE_NAME}’을 여세요.` : '파일은 브라우저 다운로드 목록에 있습니다.'}</p>
+                    <p>파일은 브라우저 다운로드 목록에 있습니다.</p>
+                    {row.permissionTried && <p>설치했다면 시작 메뉴에서 ‘{LOCAL_ENGINE_NAME}’을 여세요.</p>}
                     {installerNotice && <p className="text-xs text-muted-foreground">{installerNotice}</p>}
                     <Button variant="outline" onClick={() => {
                         installHelp.current?.hidePopover();

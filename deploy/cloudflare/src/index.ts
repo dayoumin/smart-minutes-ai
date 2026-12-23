@@ -20,8 +20,16 @@ export async function serveDesktopDownload(request: Request, env: DownloadEnv, p
     if (pathname === '/downloads/desktop-beta.json' || pathname === '/downloads/desktop-install-beta.json') {
         // This public, credential-free feed is also read by the packaged Tauri WebView.
         response.headers.set('Access-Control-Allow-Origin', '*');
+        if (pathname === '/downloads/desktop-install-beta.json') {
+            response.headers.set('Access-Control-Expose-Headers', 'X-Review-Trial, X-Review-Trial-Bytes');
+        }
     }
     const zip = /^\/downloads\/lmo_audio_(install|update)_([a-f0-9]{40})\.zip$/.exec(pathname);
+    if (kind === 'install' && zip?.[1] === 'install') {
+        // Public new-install ZIPs can be streamed by the browser without session credentials.
+        response.headers.set('Access-Control-Allow-Origin', '*');
+        response.headers.set('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length');
+    }
     if (zip && (request.method === 'GET' || request.method === 'HEAD')) {
         try {
             env.DESKTOP_DOWNLOADS?.writeDataPoint({
@@ -144,7 +152,11 @@ export default {
                 serveDesktopInstallDownload(request, env, desktopInstallPublication),
                 serveTrial(new Request(new URL('/downloads/review-test', request.url), { method: 'HEAD' }), env),
             ]);
-            if (response.ok && trial.status === 204) response.headers.set('X-Review-Trial', 'available');
+            if (response.ok && trial.status === 204) {
+                response.headers.set('X-Review-Trial', 'available');
+                const bytes = trial.headers.get('X-Review-Trial-Bytes');
+                if (bytes) response.headers.set('X-Review-Trial-Bytes', bytes);
+            }
             return response;
         }
         if (pathname === '/downloads/desktop-beta.json' || pathname.startsWith('/downloads/lmo_audio_update_')) {

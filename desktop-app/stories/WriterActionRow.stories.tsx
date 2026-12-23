@@ -62,7 +62,7 @@ export const Missing: Story = {
     play: async ({ args, canvasElement }) => {
         const canvas = within(canvasElement);
         await expect(canvas.getByText('음성 인식 모델 받기')).toBeVisible();
-        await expect(canvas.getByText('처음 한 번만 받습니다. 약 3.1GB')).toBeVisible();
+        await expect(canvas.getByText('음성을 텍스트로 바꿉니다. 약 3.1GB')).toBeVisible();
         await expect(canvas.queryByRole('button', { name: '분석 시작' })).not.toBeInTheDocument();
         const download = canvas.getByRole('button', { name: 'Whisper 음성 인식 모델 받기' });
         await expect(download).toHaveTextContent(/^모델 받기$/);
@@ -435,8 +435,11 @@ export const PermissionPromptClosed: Story = {
         const canvas = within(canvasElement);
         await expect(canvas.getByRole('status')).toHaveTextContent('연결을 허용해 주세요');
         await expect(canvas.getByRole('status')).not.toHaveTextContent('설치 파일을 실행');
-        await expect(canvas.getAllByRole('button')).toHaveLength(1);
+        await expect(canvas.getAllByRole('button')).toHaveLength(2);
         await expect(canvas.getByRole('button', { name: '연결하기' })).toHaveClass('btn-primary');
+        await userEvent.click(canvas.getByRole('button', { name: '설치가 안 되나요?' }));
+        await expect(canvas.getByText(/다운로드 목록/)).toBeVisible();
+        await expect(canvas.getByRole('button', { name: '다시 받기' })).toBeVisible();
     },
 };
 
@@ -456,7 +459,7 @@ export const PermissionStillUnanswered: Story = {
         await expect(canvas.getByRole('button', { name: '연결하기' })).toBeVisible();
         await userEvent.click(canvas.getByRole('button', { name: '설치가 안 되나요?' }));
         await expect(canvas.getByText('설치했다면 시작 메뉴에서 ‘LMO 회의록 연결’을 여세요.')).toBeVisible();
-        await expect(canvas.queryByText(/다운로드 목록/)).not.toBeInTheDocument();
+        await expect(canvas.getByText(/다운로드 목록/)).toBeVisible();
     },
 };
 

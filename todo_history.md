@@ -18,6 +18,14 @@
 - [2026-10-05 ~ 2026-10-20](todo_history-archive-2026-10-05-to-2026-10-20.md) · 엔진·저장 복구와 장시간 분석
 - [2026-05-07 ~ 2026-07-29](todo_history-archive-2026-05-07-to-2026-07-29.md) · 초기 모델 비교·포터블과 화면 구성
 
+## 2026-12-23
+
+- 두 PC 앱의 다운로드 행과 진행·중지 동작을 통일했다. 최초 조회·실패·준비·미공개에서도 팝업 크기를 유지하고 좁은 화면의 버튼을 오른쪽으로 맞췄다. 사용자 결정으로 회의록 ZIP도 `publicDesktopArchive`와 공통 `readDownloadFile`을 통해 실제 수신률과 개별 중지를 표시한다. `serveDesktopDownload`의 공개 설치 ZIP CORS 헤더를 추가하고 두 전송의 독립 취소·초점 보존을 확인했다. 공통 `DownloadStopButton`의 기본·호버 스타일을 맞추고 Worker의 심사판 용량 메타데이터로 다운로드 전에 두 파일 용량을 같은 위치에 표시한다. 64비트 표기를 제거했다. [팝업 회귀 검사](docs/frontend-simulation-testing.md#팝업-회귀-검사), 작성 화면 진입 검사, Worker 계약·Node 20건·타입 검사·독립 재검토 통과. 실제 설치 파일과 모델 다운로드는 하지 않았다.
+
+- PC 버전 받기의 비밀번호 입력과 다운로드 진행을 안정된 영역으로 바꿨다. 기존 `ReviewTrialDownload`의 가변 줄바꿈이 기본과 입력 화면의 팝업 높이를 바꾸는 원인이었다. 인증 후 입력을 없애고 `readTrialFile`의 실제 바이트 진행률과 중지로 전환한다. `simulate-review-trial.mjs`로 1280·600·390·360px 배치, 인증 오류·네트워크 오류·길이 불일치·중지·닫기·재시도와 모의 저장을 검사했다. 타입·Node 계약 19건과 독립 리뷰를 통과했다. [팝업 회귀 검사](docs/frontend-simulation-testing.md#팝업-회귀-검사). 운영 설치 파일 수신은 아직 확인하지 않았다.
+
+- 병합 뒤 발견한 네 가지 회귀와 후속 초점·스크롤 문제를 해결했다. `updateLocalEngineTransport`에서 권한 대기만 해제하고 기존 응답 차단 사유는 유지한다. `WriterActionRow`의 설치 도움말은 권한 창을 닫아도 파일 위치·다시 받기를 제공하며 내부 스크롤은 팝업을 닫지 않는다. 필수 첫 설치 검사는 명시 시나리오를 우선하고 오타를 차단한다. `writerStatusRow`의 모델 설명을 기존 요구인 `음성을 텍스트로 바꿉니다.`로 복원했다. [모의 시나리오 5종, 세부 흐름 10건](docs/frontend-simulation-testing.md#첫-연결-회귀-수정-후-재검증--2026-12-23), 타입·계약 검사 및 독립 리뷰 통과. 실제 모델·설치 파일은 받지 않았다. 데스크톱 피드 P1과 실설치 검증은 [이어할 작업](todo.md#2026-12-22--웹-첫-방문과-연결-프로그램-설치-확인-이어할-작업)에 유지한다.
+
 ## 2026-12-22
 
 - 첫 방문 준비 카드에서 막히던 상태를 고쳤다. Mac 등에는 받기 대신 안내만 표시한다(`canRunWindowsPrograms`). 받기 요청은 `firstInstallRequest`에 하루 저장해 새로고침 뒤에도 잇는다. 권한 미응답·거부, 설치 정보 실패, 꺼진 프로그램의 안내와 모델 받기 카드도 정리했다. `test-local-engine-browser-access.mjs`, `test:local-engine-first-install`, Storybook `writer`에서 확인하며 앞의 두 검사를 배포 검사에 넣었다. `vite.config.js`에서 빌드 산출물 감시를 빼 새 개발 서버가 1분 넘게 멈추던 문제도 고쳤다. [검증 기록](docs/frontend-simulation-testing.md#첫-방문의-연결-프로그램-준비--2026-12-22)

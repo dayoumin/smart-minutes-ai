@@ -45,7 +45,7 @@ export interface LocalEnginePairingState {
 }
 
 export interface LocalEngineConnectionCoordinatorCallbacks {
-    onTransport: (transport: LocalEngineTransportState, detail?: { blockedBy?: LocalEngineBlockedCause; promptClosed?: boolean }) => void;
+    onTransport: (transport: LocalEngineTransportState, detail?: { blockedBy?: LocalEngineBlockedCause | null; promptClosed?: boolean }) => void;
     /** Asked after a probe gets no response, to separate a browser block from a stopped engine. */
     browserAccessState?: () => Promise<LocalEngineBrowserAccessState>;
     /** See closedPortFailureLimitMs: separates a stopped engine from a closed prompt. */
@@ -230,10 +230,12 @@ export class LocalEngineConnectionCoordinator {
             // Only a check that may ask can wait longer: the browser holds it while its '기기에 있는 앱'
             // prompt is up, and the user may take a while to answer.
             const promptMayHold = userInitiated && await this.browserAccessState() === 'prompt';
-            if (promptMayHold && this.isLatestTransport(operationId)) this.callbacks.onTransport('checking', { blockedBy: 'permission-pending' });
+            if (userInitiated && this.isLatestTransport(operationId)) {
+                this.callbacks.onTransport('checking', { blockedBy: promptMayHold ? 'permission-pending' : null });
+            }
             const promptWait = promptMayHold ? this.limitAfterPromptAnswer(() => {
                 // Answered: stop asking for 허용 while the engine gets its usual time.
-                if (this.isLatestTransport(operationId)) this.callbacks.onTransport('checking');
+                if (this.isLatestTransport(operationId)) this.callbacks.onTransport('checking', { blockedBy: null });
             }) : null;
             if (promptWait) stopPromptWait = promptWait.stop;
             sentAt = Date.now();

@@ -21,6 +21,7 @@ await test('all frontend HTTP transports stay within explicit engine and public-
     ['localEngineClientCore.ts', 1], // The injected common transport.
     ['localEngineRelease.ts', 1], // Public same-origin release metadata; no engine/session credentials.
     ['desktopRelease.ts', 2], // Public update/install metadata; fixed origin, no credentials.
+    ['publicDesktopArchive.ts', 1], // Public verified install ZIP; no session credentials.
     ['reviewTrialDownload.ts', 1], // Same-origin trial password only, never engine credentials.
   ]);
   const found = new Map();
@@ -45,6 +46,14 @@ await test('all frontend HTTP transports stay within explicit engine and public-
             assert.ok(ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name));
             return [prop.name.text, prop.initializer.getText(tree)];
           })), expected);
+        }
+        if (name === 'publicDesktopArchive.ts') {
+          const [url, options] = node.arguments;
+          assert.equal(url.getText(tree), 'url');
+          assert.ok(ts.isObjectLiteralExpression(options));
+          const expected = { method: "'GET'", credentials: "'omit'", redirect: "'error'", cache: "'no-store'",
+            referrerPolicy: "'no-referrer'", signal: 'signal' };
+          assert.deepEqual(Object.fromEntries(options.properties.map(prop => [prop.name.getText(tree), ts.isShorthandPropertyAssignment(prop) ? prop.name.text : prop.initializer.getText(tree)])), expected);
         }
         if (name === 'localEngineRelease.ts' || name === 'desktopRelease.ts') {
           const [url, options] = node.arguments;

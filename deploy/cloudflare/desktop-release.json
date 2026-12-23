@@ -3,10 +3,10 @@
     "schemaVersion": 1,
     "type": "portable-update",
     "origin": "https://barorok.ecomarin.workers.dev",
-    "commit": "a243f48441e6c5c176cc5f0fba8d4c8c50b8fc50",
-    "generatedAt": "2026-12-20T22:38:35.4127653+00:00",
-    "downloadPath": "/downloads/lmo_audio_update_a243f48441e6c5c176cc5f0fba8d4c8c50b8fc50.zip",
-    "bytes": 484803732,
-    "sha256": "d1d2afba568887a30256a564070dfc7eb27c834649aedad79d190a2184fec439"
+    "commit": "9e09b68447c607c19563b5ca945d6c6344fffd05",
+    "generatedAt": "2026-12-15T13:11:42.888983+00:00",
+    "downloadPath": "/downloads/lmo_audio_update_9e09b68447c607c19563b5ca945d6c6344fffd05.zip",
+    "bytes": 486800388,
+    "sha256": "d50bf03e306c98a321050292f351d90def703c8796bea9988b2318b4c7ecc37d"
   }
 }

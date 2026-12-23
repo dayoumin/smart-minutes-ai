@@ -105,6 +105,8 @@ assert.equal(blocked.blockedBy, 'browser-permission');
 const responseBlocked = updateLocalEngineTransport(initial, 'unreachable', 10, 'response-blocked');
 assert.equal(responseBlocked.blockedBy, 'response-blocked');
 assert.equal(updateLocalEngineTransport(blocked, 'checking', 11).blockedBy, 'browser-permission', 'a background re-check keeps the known block');
+assert.equal(updateLocalEngineTransport(blocked, 'checking', 11, null).blockedBy, 'browser-permission', 'a manual check preserves a known denial until the request settles');
+assert.equal(updateLocalEngineTransport(responseBlocked, 'checking', 11, null).blockedBy, 'response-blocked', 'a manual check keeps the recovery action while a known response block is being checked');
 assert.equal(updateLocalEngineTransport(initial, 'checking', 11).blockedBy, undefined);
 assert.equal(updateLocalEngineTransport(blocked, 'reachable', 11).blockedBy, undefined);
 assert.equal(updateLocalEngineTransport(blocked, 'unreachable', 11).blockedBy, undefined, 'a later plain failure clears the block');
@@ -373,7 +375,7 @@ for (const userInitiated of [false, true]) {
     browserAccessState: async () => { asked += 1; return 'granted'; },
     reach: engineAnswers,
   });
-  assert.deepEqual(result.transports, [['checking', undefined], ['unreachable', { blockedBy: undefined }]],
+  assert.deepEqual(result.transports, [['checking', undefined], ...(userInitiated ? [['checking', { blockedBy: null }]] : []), ['unreachable', { blockedBy: undefined }]],
     'a silent engine is not reported as a browser block');
   assert.equal(result.reachCalls.length, 0);
   assert.equal(asked, userInitiated ? 1 : 0, 'only the user check asks the browser, once, before sending');
@@ -468,10 +470,14 @@ assert.deepEqual(result.transports, [['checking', undefined], ['unreachable', { 
   try {
     let access = 'prompt';
     const transports = [];
+    let snapshot = createInitialLocalEngineConnection('web-local-engine');
     const coordinator = new LocalEngineConnectionCoordinator(
       { probe: init => new Promise((_, reject) => init.signal.addEventListener('abort',
         () => reject(new DOMException('The operation was aborted.', 'AbortError')))) }, credentials,
-      { onTransport: (transport, detail) => transports.push([transport, detail?.blockedBy]),
+      { onTransport: (transport, detail) => {
+          transports.push([transport, detail?.blockedBy]);
+          snapshot = updateLocalEngineTransport(snapshot, transport, Date.now(), detail?.blockedBy, detail?.promptClosed);
+        },
         browserAccessState: async () => access, onProbe: () => {}, onAuthorization: () => {}, onPairingState: () => {} },
       parsers, undefined, browserCredentials,
     );
@@ -481,10 +487,12 @@ assert.deepEqual(result.transports, [['checking', undefined], ['unreachable', { 
     mock.timers.tick(60_000);
     await settle();
     assert.deepEqual(transports, [['checking', undefined], ['checking', 'permission-pending']], 'an unanswered prompt has no time limit and is explained');
+    assert.equal(snapshot.blockedBy, 'permission-pending');
     access = 'granted';
     mock.timers.tick(1000);
     await settle();
-    assert.deepEqual(transports.at(-1), ['checking', undefined], 'once answered, the card stops asking for 허용');
+    assert.deepEqual(transports.at(-1), ['checking', null], 'once answered, the card stops asking for 허용');
+    assert.equal(snapshot.blockedBy, undefined, 'the provider reducer clears the pending permission while the probe is still running');
     mock.timers.tick(15_000);
     await pending;
     assert.deepEqual(transports.at(-1), ['unreachable', undefined]);
@@ -518,7 +526,7 @@ assert.deepEqual(result.transports, [['checking', undefined], ['unreachable', { 
   assert.equal(probeInits.length, 1);
   releaseUserCheck();
   await assert.rejects(userCheck, error => error.code === 'unreachable');
-  assert.deepEqual(transports, [['checking', undefined], ['unreachable', { blockedBy: undefined }]], 'the user check is not overwritten');
+  assert.deepEqual(transports, [['checking', undefined], ['checking', { blockedBy: null }], ['unreachable', { blockedBy: undefined }]], 'the user check is not overwritten');
   await assert.rejects(coordinator.probe(), error => error.code === 'unreachable');
   assert.equal(probeInits.length, 2, 'background re-checks resume after the user check ends');
 }

@@ -84,20 +84,22 @@ export const updateLocalEngineTransport = (
     previous: LocalEngineConnectionSnapshot,
     transport: LocalEngineTransportState,
     checkedAt = Date.now(),
-    blockedBy?: LocalEngineBlockedCause,
+    blockedBy?: LocalEngineBlockedCause | null,
     promptClosed?: boolean,
 ): LocalEngineConnectionSnapshot => ({
         ...previous,
         transport,
         checkedAt,
         // A background re-check keeps the known block so its guidance does not flicker away.
-        // A check names a cause only when the browser may ask during it; otherwise the last one stays.
+        // A background check preserves the last cause. null clears only an undecided/answered prompt;
+        // known denied/response blocks keep their recovery action until the probe settles.
         blockedBy: transport === 'checking'
-            ? blockedBy ?? previous.blockedBy
-            : transport === 'unreachable' ? blockedBy : undefined,
+            ? blockedBy === null && (previous.blockedBy === 'permission-prompt' || previous.blockedBy === 'permission-pending')
+                ? undefined : blockedBy ?? previous.blockedBy
+            : transport === 'unreachable' ? blockedBy ?? undefined : undefined,
         // A background check cannot tell while the permission is undecided, so the last press decides.
         promptClosed: transport === 'checking' || (transport === 'unreachable' && blockedBy === 'permission-prompt')
-            ? promptClosed ?? previous.promptClosed : undefined,
+            ? blockedBy === null ? undefined : promptClosed ?? previous.promptClosed : undefined,
     });
 
 export const parseLocalEngineProbe = (value: unknown): LocalEngineProbePayload | null => {

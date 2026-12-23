@@ -1,27 +1,182 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AudioLines, Download, FileSearch, MonitorDown, ShieldCheck, X } from 'lucide-react';
+import { AudioLines, Download, FileSearch, MonitorDown, ShieldCheck, Square, X } from 'lucide-react';
 import type { RuntimeKind } from './runtimeEnvironment';
-import { Button, Input, StatusBanner, TooltipIconButton } from './components/common';
+import { Button, Input, ProgressBar, TooltipIconButton } from './components/common';
 import { fetchDesktopInstallRelease, type DesktopInstallLookup } from './desktopRelease';
 import { browserPlatform, canRunWindowsPrograms } from './devicePlatform';
 import { LocalProcessingNotice } from './LocalProcessingNotice';
 import { requestTrial } from './reviewTrialDownload';
+import { readDownloadFile, saveDownloadedFile } from './downloadFile';
+import { requestDesktopInstallArchive } from './publicDesktopArchive';
 
 type LoadRelease = typeof fetchDesktopInstallRelease;
 
 const downloadStyle = "min-w-28 gap-2";
 const iconStyle = "hidden shrink-0 rounded-xl bg-primary/10 p-2 text-primary sm:block";
 const downloadLabel = <><Download size={16} aria-hidden="true" />다운로드</>;
+const downloadSizeLabel = (bytes: number) => `${Math.ceil(bytes / 1_000_000)} MB`;
 
 type TrialRequest = typeof requestTrial;
+type ZipRequest = typeof requestDesktopInstallArchive;
+type TrialPhase = 'idle' | 'password' | 'verifying' | 'downloading';
+type TrialAvailability = 'checking' | 'available' | 'unavailable' | 'unknown';
+type DownloadProgress = { received: number; total: number | null };
 
-function ReviewTrialDownload({ disabled, request }: { disabled: boolean; request: TrialRequest }) {
+function ownsDownloadFocus(row: HTMLElement | null): boolean {
+    return document.activeElement === document.body || Boolean(row?.contains(document.activeElement));
+}
+
+function restoreDownloadFocus(row: React.RefObject<HTMLElement | null>, button: React.RefObject<HTMLButtonElement | null>) {
+    if (!ownsDownloadFocus(row.current)) return;
+    requestAnimationFrame(() => {
+        if (ownsDownloadFocus(row.current)) button.current?.focus({ preventScroll: true });
+    });
+}
+
+function DownloadProgressDisplay({ progress, label }: { progress: DownloadProgress; label: string }) {
+    const percent = progress.total === null ? null : Math.floor(progress.received * 100 / progress.total);
+    return <div className="min-w-0 space-y-1">
+        <div className="flex items-center justify-between gap-2 text-xs">
+            <span>{progress.received === 0 ? '다운로드 준비 중' : '다운로드 중'}</span>
+            {percent !== null && <span className="tabular-nums text-primary">{percent}%</span>}
+        </div>
+        <ProgressBar size="sm" label={label} value={percent ?? 0} indeterminate={percent === null} />
+    </div>;
+}
+
+function DownloadStopButton({ buttonRef, label, onClick }: {
+    buttonRef: React.RefObject<HTMLButtonElement | null>; label: string; onClick: () => void;
+}) {
+    return <Button ref={buttonRef} variant="outline" className={downloadStyle} onClick={onClick} aria-label={label}>
+        <Square size={16} aria-hidden="true" />중지
+    </Button>;
+}
+
+function DesktopZipDownload({ incompatible, lookup, request, retry }: {
+    incompatible: boolean; lookup: DesktopInstallLookup | null; request: ZipRequest; retry: () => void;
+}) {
     const pending = useRef<AbortController | null>(null);
-    const [busy, setBusy] = useState(false);
+    const row = useRef<HTMLElement>(null);
+    const trigger = useRef<HTMLButtonElement>(null);
+    const stopButton = useRef<HTMLButtonElement>(null);
+    const [progress, setProgress] = useState<DownloadProgress | null>(null);
+    const [notice, setNotice] = useState('');
     const [error, setError] = useState('');
+    const downloading = progress !== null;
+    useEffect(() => () => { pending.current?.abort(); pending.current = null; }, []);
+    useEffect(() => {
+        if (downloading && ownsDownloadFocus(row.current)) stopButton.current?.focus({ preventScroll: true });
+    }, [downloading]);
+
+    function finish(message: string, failed = false) {
+        setProgress(null);
+        setError(failed ? message : '');
+        setNotice(failed ? '' : message);
+        restoreDownloadFocus(row, trigger);
+    }
+
+    const stop = () => {
+        pending.current?.abort();
+        pending.current = null;
+        finish('다운로드를 중지했습니다.');
+    };
+
+    async function start() {
+        if (pending.current || incompatible || lookup?.status !== 'available') return;
+        const release = lookup.release;
+        const controller = new AbortController();
+        pending.current = controller;
+        setNotice('');
+        setError('');
+        setProgress({ received: 0, total: release.bytes });
+        const fail = (message: string) => {
+            if (pending.current === controller && !controller.signal.aborted) finish(message, true);
+        };
+        try {
+            const response = await request(release, controller.signal);
+            if (controller.signal.aborted) { await response.body?.cancel().catch(() => undefined); return; }
+            if (response.status !== 200 || response.headers.get('content-type') !== 'application/octet-stream'
+                || !response.headers.get('content-disposition')?.startsWith('attachment;')) {
+                await response.body?.cancel();
+                fail('지금은 다운로드할 수 없습니다.');
+                return;
+            }
+            const length = response.headers.get('content-length');
+            if (length !== null && Number(length) !== release.bytes) {
+                await response.body?.cancel();
+                fail('파일을 다시 받아 주세요.');
+                return;
+            }
+            const file = await readDownloadFile(response, release.bytes, controller.signal, received => {
+                if (pending.current === controller) setProgress({ received, total: release.bytes });
+            });
+            if (controller.signal.aborted) return;
+            if (!file) { fail('파일을 다시 받아 주세요.'); return; }
+            saveDownloadedFile(file, `LMO_PC_${release.commit.slice(0, 8)}.zip`);
+            finish('브라우저 다운로드 목록에서 파일을 확인하세요.');
+        } catch {
+            fail('연결을 확인하고 다시 시도해 주세요.');
+        } finally {
+            if (pending.current === controller) pending.current = null;
+        }
+    }
+
+    return <section ref={row} className="py-4">
+        <div className="pc-download-row">
+            <AudioLines size={40} className={iconStyle} aria-hidden="true" />
+            <div className="pc-download-content">
+                <h4 className="text-lg font-semibold">회의록 데스크톱 앱</h4>
+                <div className="pc-download-controls">
+                    {progress ? <DownloadProgressDisplay progress={progress} label="회의록 ZIP 다운로드 진행률" />
+                        : <div role="status" className="min-w-0 text-xs leading-4 text-muted-foreground">
+                            {incompatible ? <p className="text-[13px] leading-5">음성·영상으로 회의록을 작성합니다.</p>
+                                : lookup?.status === 'available' ? <p className="text-[13px] leading-5">ZIP을 모두 풀고 <strong>lmo_audio.exe</strong>를 실행하세요.</p>
+                                    : <p>{!lookup ? '다운로드 정보 확인 중' : lookup.status === 'unpublished'
+                                        ? '아직 다운로드가 공개되지 않았습니다' : '다운로드 정보를 확인하지 못했습니다.'}</p>}
+                            <p>ZIP{lookup?.status === 'available' && ` · ${downloadSizeLabel(lookup.release.bytes)}`}</p>
+                        </div>}
+                    <div className="pc-download-actions">
+                        {progress ? <DownloadStopButton buttonRef={stopButton} label="회의록 ZIP 다운로드 중지" onClick={stop} />
+                            : !incompatible && lookup && lookup.status !== 'available' ? <Button className={downloadStyle} onClick={retry}>다시 확인</Button>
+                            : <Button ref={trigger} disabled={incompatible || lookup?.status !== 'available'} className={downloadStyle}
+                                aria-label="회의록 데스크톱 앱 ZIP 다운로드" onClick={() => void start()}>{downloadLabel}</Button>}
+                    </div>
+                </div>
+                <div className="pc-download-notice text-xs">
+                    {error ? <span role="alert" className="text-destructive">{error}</span> : <span role="status" className="text-muted-foreground">{notice}</span>}
+                </div>
+            </div>
+        </div>
+    </section>;
+}
+
+function ReviewTrialDownload({ incompatible, availability, bytes, request }: { incompatible: boolean; availability: TrialAvailability; bytes?: number; request: TrialRequest }) {
+    const disabled = incompatible || availability !== 'available';
+    const pending = useRef<AbortController | null>(null);
+    const row = useRef<HTMLElement>(null);
+    const [phase, setPhase] = useState<TrialPhase>('idle');
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+    const [progress, setProgress] = useState<{ received: number; total: number | null }>({ received: 0, total: null });
     const input = useRef<HTMLInputElement>(null);
-    useEffect(() => () => pending.current?.abort(), []);
+    const trigger = useRef<HTMLButtonElement>(null);
+    const stopButton = useRef<HTMLButtonElement>(null);
+    useEffect(() => () => { pending.current?.abort(); pending.current = null; }, []);
+    useEffect(() => {
+        if (!ownsDownloadFocus(row.current)) return;
+        if (phase === 'password') input.current?.focus({ preventScroll: true });
+        if (phase === 'downloading') stopButton.current?.focus({ preventScroll: true });
+    }, [phase]);
+
+    const cancel = () => {
+        pending.current?.abort();
+        pending.current = null;
+        setError('');
+        setNotice(phase === 'downloading' ? '다운로드를 중지했습니다.' : '');
+        setPhase('idle');
+        restoreDownloadFocus(row, trigger);
+    };
 
     async function submit(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -30,87 +185,108 @@ function ReviewTrialDownload({ disabled, request }: { disabled: boolean; request
         pending.current = controller;
         const password = input.current.value;
         input.current.value = '';
-        setBusy(true);
+        setPhase('verifying');
         setError('');
+        setNotice('');
+        const fail = (message: string) => {
+            if (pending.current !== controller || controller.signal.aborted) return;
+            setError(message);
+            setPhase('password');
+        };
         try {
             const response = await request(password, controller.signal);
-            if (controller.signal.aborted) return;
+            if (controller.signal.aborted) { await response.body?.cancel().catch(() => undefined); return; }
             if (response.status === 403) {
-                setError('비밀번호가 맞지 않습니다.');
+                await response.body?.cancel();
+                fail('비밀번호가 맞지 않습니다.');
                 return;
             }
             if (response.status !== 200 || response.headers.get('content-type') !== 'application/octet-stream'
                 || !response.headers.get('content-disposition')?.startsWith('attachment;')) {
                 await response.body?.cancel();
-                setError('지금은 다운로드할 수 없습니다.');
+                fail('지금은 다운로드할 수 없습니다.');
                 return;
             }
-            const file = await response.blob();
-            if (controller.signal.aborted) return;
             const length = response.headers.get('content-length');
-            if (!file.size || (length !== null && file.size !== Number(length))) {
-                setError('파일을 다시 받아 주세요.');
+            const total = length === null ? null : Number(length);
+            if (total !== null && (!Number.isSafeInteger(total) || total <= 0)) {
+                await response.body?.cancel();
+                fail('파일을 다시 받아 주세요.');
                 return;
             }
-            const link = document.createElement('a');
-            link.href = URL.createObjectURL(file);
-            link.download = 'LMO_Review_Test_x64.exe';
-            setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
-            link.click();
-            setRequested(false);
-            requestAnimationFrame(() => trigger.current?.focus());
+            setProgress({ received: 0, total });
+            setPhase('downloading');
+            const file = await readDownloadFile(response, total, controller.signal, received => {
+                if (pending.current === controller) setProgress({ received, total });
+            });
+            if (controller.signal.aborted) return;
+            if (!file) { fail('파일을 다시 받아 주세요.'); return; }
+            saveDownloadedFile(file, 'LMO_Review_Test_x64.exe');
+            setPhase('idle');
+            setNotice('브라우저 다운로드 목록에서 파일을 확인하세요.');
+            restoreDownloadFocus(row, trigger);
         } catch {
-            if (!controller.signal.aborted) setError('연결을 확인하고 다시 시도해 주세요.');
+            fail('연결을 확인하고 다시 시도해 주세요.');
         } finally {
-            if (pending.current === controller) {
-                pending.current = null;
-                if (!controller.signal.aborted) {
-                    setBusy(false);
-                    input.current?.focus();
-                }
-            }
+            if (pending.current === controller) pending.current = null;
         }
     }
-    const [requested, setRequested] = useState(false);
-    const expanded = requested && !disabled;
-    const trigger = useRef<HTMLButtonElement>(null);
-    return <section className="border-t border-border pt-4">
-        <div className="flex min-h-36 flex-wrap items-center gap-3 min-[480px]:min-h-24">
+    const enteringPassword = !disabled && (phase === 'password' || phase === 'verifying');
+    const downloading = !disabled && phase === 'downloading';
+    return <section ref={row} className="border-t border-border pt-4">
+        <div className="pc-download-row">
             <FileSearch size={40} className={iconStyle} aria-hidden="true" />
-            <div className="flex-1 basis-60">
+            <div className="pc-download-content">
                 <h4 className="text-lg font-semibold">LMO 심사 지원 시스템</h4>
-                {!expanded && <p className="mt-1 text-xs text-muted-foreground">EXE · 64비트{!disabled && ' · 비밀번호 필요'}</p>}
-                {expanded && <form autoComplete="off" className="mt-1 flex flex-wrap items-center gap-2" onSubmit={submit}>
-                    <Input ref={input} readOnly={busy} aria-describedby={error ? 'review-error' : undefined}
-                        onChange={() => setError('')} autoFocus type="password" name="password" aria-label="다운로드 비밀번호" required maxLength={64}
-                        className="min-w-0 basis-44 flex-1"
+                {enteringPassword ? <form autoComplete="off" className="pc-download-controls" onSubmit={submit}>
+                    <Input ref={input} readOnly={phase === 'verifying'} aria-describedby={error ? 'review-error' : undefined}
+                        onChange={() => setError('')} type="password" name="password" aria-label="다운로드 비밀번호" required maxLength={64}
+                        className="min-w-0 w-full"
                         placeholder="다운로드 비밀번호" />
-                    <Button variant="outline" onClick={() => {
-                        pending.current?.abort();
-                        pending.current = null;
-                        setBusy(false);
-                        setError('');
-                        setRequested(false);
-                        requestAnimationFrame(() => trigger.current?.focus());
-                    }}>취소</Button>
-                    <Button type="submit" disabled={busy} className={downloadStyle}>{busy ? '받는 중…' : downloadLabel}</Button>
-                    <span id="review-error" role="alert" className="basis-full min-h-4 text-xs text-destructive">{error}</span>
-                </form>}
+                    <div className="pc-download-actions">
+                        <TooltipIconButton type="button" variant="ghost" aria-label="취소" tooltip="취소" icon={<X size={16} aria-hidden="true" />} onClick={cancel} />
+                        <Button type="submit" disabled={phase === 'verifying'} className={downloadStyle}>{phase === 'verifying' ? '확인 중…' : downloadLabel}</Button>
+                    </div>
+                </form> : <div className="pc-download-controls">
+                    {downloading ? <DownloadProgressDisplay progress={progress} label="LMO Review 다운로드 진행률" />
+                        : <div role="status" className="min-w-0 text-xs leading-4 text-muted-foreground">
+                            {incompatible ? <p className="text-[13px] leading-5">심사 자료를 검토합니다.</p>
+                                : availability === 'available' ? <p className="text-[13px] leading-5">받은 설치 파일을 실행하세요.</p>
+                                    : <p>{availability === 'checking' ? '다운로드 정보 확인 중'
+                                        : availability === 'unknown' ? '다운로드 정보 미확인' : '현재 다운로드 불가'}</p>}
+                            <p>EXE{availability === 'available' && bytes !== undefined ? ` · ${downloadSizeLabel(bytes)}` : ''}
+                                {!incompatible && availability === 'available' && ' · 비밀번호 필요'}</p>
+                        </div>}
+                    <div className="pc-download-actions">
+                        {downloading ? <DownloadStopButton buttonRef={stopButton} label="다운로드 중지" onClick={cancel} />
+                            : <Button disabled={disabled} ref={trigger} className={downloadStyle}
+                            aria-label="LMO 심사 지원 시스템 다운로드" onClick={() => { setNotice(''); setPhase('password'); }}>
+                            {downloadLabel}
+                        </Button>}
+                    </div>
+                </div>}
+                <div className="pc-download-notice text-xs">
+                    {error ? <span id="review-error" role="alert" className="text-destructive">{error}</span>
+                        : <span role="status" className="text-muted-foreground">{notice}</span>}
+                </div>
             </div>
-            {!expanded && <Button disabled={disabled} ref={trigger} className={downloadStyle}
-                aria-label="LMO 심사 지원 시스템 다운로드" onClick={() => setRequested(true)}>
-                {downloadLabel}
-            </Button>}
         </div>
     </section>;
 }
 
-function DesktopInstallGuide({ loadRelease, onClose, platform = browserPlatform(), trialRequest = requestTrial }: { trialRequest?: TrialRequest; loadRelease: LoadRelease; onClose: () => void; platform?: string }) {
+function DesktopInstallGuide({ loadRelease, onClose, platform = browserPlatform(), trialRequest = requestTrial, zipRequest = requestDesktopInstallArchive }: { trialRequest?: TrialRequest; zipRequest?: ZipRequest; loadRelease: LoadRelease; onClose: () => void; platform?: string }) {
     const dialogRef = useRef<HTMLDialogElement>(null);
     const titleRef = useRef<HTMLHeadingElement>(null);
     const [lookup, setLookup] = useState<DesktopInstallLookup | null>(null);
     const [attempt, setAttempt] = useState(0);
     const incompatible = !canRunWindowsPrograms(platform);
+    const trialAvailability: TrialAvailability = !lookup ? 'checking' : lookup.status === 'available'
+        ? lookup.reviewTrial ? 'available' : 'unavailable' : 'unknown';
+
+    const retryLookup = () => {
+        setLookup(null);
+        setAttempt(current => current + 1);
+    };
 
     useEffect(() => {
         const dialog = dialogRef.current;
@@ -144,41 +320,15 @@ function DesktopInstallGuide({ loadRelease, onClose, platform = browserPlatform(
                     icon={<X size={18} aria-hidden="true" />} allowEscapeThrough onClick={onClose} />
             </div>
             <div className="text-sm leading-6">
-                <section className="py-4">
-                    <div className="flex flex-wrap items-center gap-3">
-                        <AudioLines size={40} className={iconStyle} aria-hidden="true" />
-                        <div className="flex-1 basis-60">
-                            <h4 className="text-lg font-semibold">회의록 데스크톱 앱</h4>
-                            <p className="text-muted-foreground">{incompatible ? '회의를 녹음하고 회의록을 작성합니다.' : <>ZIP을 모두 풀고 <strong>lmo_audio.exe</strong>를 실행하세요.</>}</p>
-                            <p role="status" className="mt-1 text-xs text-muted-foreground">
-                                {!lookup ? '다운로드 정보를 확인하고 있습니다.'
-                                    : lookup.status === 'available' ? `ZIP · ${Math.ceil(lookup.release.bytes / 1_000_000)} MB` : ''}
-                            </p>
-                        </div>
-                        {lookup?.status === 'available' && (incompatible
-                            ? <Button disabled className={downloadStyle} aria-label="회의록 데스크톱 앱 ZIP 다운로드">
-                                {downloadLabel}
-                            </Button>
-                            : <a className={`btn btn-primary ${downloadStyle}`} href={lookup.release.downloadUrl}
-                                aria-label="회의록 데스크톱 앱 ZIP 다운로드" download target="_blank" rel="noopener noreferrer">
-                                {downloadLabel}
-                            </a>)}
-                    </div>
-                    {lookup && lookup.status !== 'available' && <StatusBanner tone="warning" heading={
-                        lookup.status === 'unpublished' ? '아직 다운로드가 공개되지 않았습니다' : '다운로드 정보를 확인하지 못했습니다'
-                    }>잠시 후 다시 확인해 주세요.</StatusBanner>}
-                    {lookup && lookup.status !== 'available' && <Button onClick={() => {
-                        setLookup(null);
-                        setAttempt(current => current + 1);
-                    }}>다시 확인</Button>}
-                </section>
-                {lookup?.status === 'available' && lookup.reviewTrial && <ReviewTrialDownload request={trialRequest} disabled={incompatible} />}
+                <DesktopZipDownload incompatible={incompatible} lookup={lookup} request={zipRequest} retry={retryLookup} />
+                <ReviewTrialDownload request={trialRequest} incompatible={incompatible} availability={trialAvailability}
+                    bytes={lookup?.status === 'available' ? lookup.reviewTrialBytes : undefined} />
             </div>
         </dialog>, document.body,
     );
 }
 
-export function DesktopDownloadButton({ compact = false, loadRelease = fetchDesktopInstallRelease, platform, trialRequest }: { trialRequest?: TrialRequest; compact?: boolean; loadRelease?: LoadRelease; platform?: string }) {
+export function DesktopDownloadButton({ compact = false, loadRelease = fetchDesktopInstallRelease, platform, trialRequest, zipRequest }: { trialRequest?: TrialRequest; zipRequest?: ZipRequest; compact?: boolean; loadRelease?: LoadRelease; platform?: string }) {
     const [open, setOpen] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
     return <>
@@ -187,7 +337,7 @@ export function DesktopDownloadButton({ compact = false, loadRelease = fetchDesk
             aria-haspopup="dialog" onClick={() => setOpen(true)}>
             <MonitorDown size={compact ? 18 : 15} aria-hidden="true" />{!compact && 'PC 버전 받기'}
         </button>
-        {open && <DesktopInstallGuide trialRequest={trialRequest} loadRelease={loadRelease} platform={platform} onClose={() => {
+        {open && <DesktopInstallGuide trialRequest={trialRequest} zipRequest={zipRequest} loadRelease={loadRelease} platform={platform} onClose={() => {
             setOpen(false);
             requestAnimationFrame(() => trigger.current?.focus());
         }} />}

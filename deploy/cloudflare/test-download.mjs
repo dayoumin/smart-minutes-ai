@@ -214,8 +214,14 @@ for (const [kind, publication, parse, path] of [
     };
     const head = await handler.fetch(new Request(zipUrl, { method: 'HEAD' }), metricEnv);
     assert.equal(head.status, 200);
+    if (kind === 'install') {
+        assert.equal(head.headers.get('Access-Control-Allow-Origin'), '*');
+        assert.equal(head.headers.get('Access-Control-Expose-Headers'), 'Content-Disposition, Content-Length');
+    }
     const partial = new Request(zipUrl, { headers: { Range: 'bytes=0-0' } });
-    assert.equal((await handler.fetch(partial, metricEnv)).status, 206);
+    const partialResponse = await handler.fetch(partial, metricEnv);
+    assert.equal(partialResponse.status, 206);
+    if (kind === 'install') assert.equal(partialResponse.headers.get('Access-Control-Allow-Origin'), '*');
     assert.equal((await handler.fetch(partial, { ...metricEnv, RELEASES: { head: async () => null } })).status, 503);
     assert.equal((await handler.fetch(new Request(`https://barorok.ecomarin.workers.dev${path}`), metricEnv)).status, 200);
     assert.deepEqual(points, [['HEAD', 200], ['GET', 206], ['GET', 503]].map(([method, status]) => ({
@@ -248,7 +254,27 @@ function trialPost(password, origin = new URL(trialUrl).origin) {
         headers: { origin, 'content-type': 'application/x-www-form-urlencoded', 'content-length': String(body.length) } });
 }
 assert.equal((await handler.fetch(new Request(trialUrl), trialEnv)).status, 404);
-assert.equal((await handler.fetch(new Request(trialUrl, {method:'HEAD'}), trialEnv)).status, 204);
+const trialHead = await handler.fetch(new Request(trialUrl, {method:'HEAD'}), trialEnv);
+assert.equal(trialHead.status, 204);
+assert.equal(trialHead.headers.get('X-Review-Trial-Bytes'), '4');
+if (desktopInstallPublication.release) {
+    const install = parseDesktopInstallRelease(desktopInstallPublication.release);
+    const installKey = new URL(install.downloadUrl).pathname.slice('/downloads/'.length);
+    const feed = await handler.fetch(new Request('https://barorok.ecomarin.workers.dev/downloads/desktop-install-beta.json'), {
+        RELEASES: {
+            head: async key => key === installKey ? { size: install.bytes, customMetadata: { sha256: install.sha256 } }
+                : trialEnv.RELEASES.head(key),
+            get: async key => {
+                assert.equal(key, 'private/review-test/grant.json', 'size lookup never reads the private EXE body');
+                return trialEnv.RELEASES.get(key);
+            },
+        },
+    });
+    assert.equal(feed.status, 200);
+    assert.equal(feed.headers.get('X-Review-Trial'), 'available');
+    assert.equal(feed.headers.get('X-Review-Trial-Bytes'), '4');
+    assert.match(feed.headers.get('Access-Control-Expose-Headers'), /X-Review-Trial-Bytes/);
+}
 assert.equal((await handler.fetch(trialPost(pass, 'https://example.org'), trialEnv)).status, 404);
 assert.equal((await handler.fetch(trialPost('wrong'), trialEnv)).status, 403);
 assert.equal((await handler.fetch(trialPost(pass), {RELEASES:{get:async()=>null}})).status, 404);
@@ -270,7 +296,9 @@ for (const [value, status] of [['abc1234', 200], ['x'.repeat(64), 200], ['short6
 }
 trialGrant.passwordHash = originalHash;
 trialGrant.etag = 'e'.repeat(32);
-assert.equal((await handler.fetch(new Request(trialUrl, {method:'HEAD'}), trialEnv)).status, 404);
+const unavailableTrial = await handler.fetch(new Request(trialUrl, {method:'HEAD'}), trialEnv);
+assert.equal(unavailableTrial.status, 404);
+assert.equal(unavailableTrial.headers.get('X-Review-Trial-Bytes'), null);
 assert.equal((await handler.fetch(trialPost(pass), trialEnv)).status, 404);
 trialGrant.etag = 'f'.repeat(32);
 trialGrant.bytes++;

@@ -200,15 +200,15 @@ const runEmptyHomeScene = async browser => {
       json: {
         schemaVersion: 1, type: 'portable-install', origin: desktopOrigin, commit: desktopCommit,
         generatedAt: '2026-12-09T00:00:00Z', downloadPath: `/downloads/${desktopFilename}`,
-        bytes: 463106588, sha256: 'b'.repeat(64),
+        bytes: Buffer.byteLength('test download'), sha256: 'b'.repeat(64),
       },
     });
   });
   await context.route(`${desktopOrigin}/downloads/${desktopFilename}`, route => {
     desktopArchiveRequests += 1;
     return route.fulfill({
-      headers: { 'content-disposition': `attachment; filename="${savedFilename}"` },
-      contentType: 'application/zip', body: 'test download',
+      headers: { 'content-disposition': `attachment; filename="${savedFilename}"`, 'access-control-allow-origin': '*', 'access-control-expose-headers': 'content-disposition, content-length' },
+      contentType: 'application/octet-stream', body: 'test download',
     });
   });
   await page.route('**/api/**', route => route.fulfill({ status: 404, json: {} }));
@@ -244,7 +244,7 @@ const runEmptyHomeScene = async browser => {
     assert.equal(desktopMetadataRequests, 0, 'opening the writer does not fetch desktop release metadata');
     await desktopDownload.click();
     const desktopGuide = page.getByRole('dialog', { name: 'PC 버전 받기' });
-    const zipLink = desktopGuide.getByRole('link', { name: '회의록 데스크톱 앱 ZIP 다운로드' });
+    const zipLink = desktopGuide.getByRole('button', { name: '회의록 데스크톱 앱 ZIP 다운로드' });
     await zipLink.waitFor();
     const guideClose = desktopGuide.getByRole('button', { name: 'PC 버전 안내 닫기', exact: true });
     assert.equal((await guideClose.innerText()).trim(), '');
@@ -253,6 +253,7 @@ const runEmptyHomeScene = async browser => {
     assert.equal(desktopArchiveRequests, 0, 'opening the guide does not download the archive');
     const [download] = await Promise.all([page.waitForEvent('download'), zipLink.click()]);
     assert.equal(download.suggestedFilename(), savedFilename);
+    await download.cancel();
     assert.equal(desktopArchiveRequests, 1);
     await page.keyboard.press('Escape');
     await desktopGuide.waitFor({ state: 'hidden' });

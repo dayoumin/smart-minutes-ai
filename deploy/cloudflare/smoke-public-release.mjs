@@ -147,8 +147,17 @@ async function checkBrowser() {
         const dialog = page.getByRole('dialog', { name: 'PC 버전 받기' });
         if (install) {
             const link = dialog.getByRole('link', { name: '회의록 데스크톱 앱 ZIP 다운로드', exact: true });
-            await link.waitFor();
-            assert.equal(await link.getAttribute('href'), origin + install.downloadPath);
+            const button = dialog.getByRole('button', { name: '회의록 데스크톱 앱 ZIP 다운로드', exact: true });
+            await link.or(button.and(page.locator(':enabled'))).waitFor();
+            if (await link.isVisible()) {
+                assert.equal(await link.getAttribute('href'), origin + install.downloadPath);
+            } else {
+                // The popup's streamed transfer must target the expected ZIP; the route above aborts the body.
+                const request = page.waitForRequest(origin + install.downloadPath);
+                await button.click();
+                assert.equal((await request).method(), 'GET');
+                await button.and(page.locator(':enabled')).waitFor();
+            }
             if (reviewAvailable) {
                 assert.equal(await dialog.getByText('시험용', { exact: true }).count(), 0);
                 await dialog.getByRole('button', { name: 'LMO 심사 지원 시스템 다운로드', exact: true }).click();

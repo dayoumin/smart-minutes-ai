@@ -6,6 +6,7 @@
 
 - 공개 가능한 시험용 설치 파일은 영문 대소문자·숫자·`_`·`-` 범위에서 7~64자의 공유 비밀번호를 쓴다. 짧은 공유 비밀번호는 기밀 자료 보호에 쓰지 않는다. 파일 교체 시 기존 `passwordHash`를 유지하고 새 파일의 `sha256`·`bytes`·`etag`를 갱신한다. 원문은 Git·로그·작업 기록에 남기지 않는다.
 - [서버 검증 코드](../deploy/cloudflare/src/reviewTrial.ts)는 비공개 `private/review-test/grant.json`의 `passwordHash`와 입력값의 SHA-256을 비교한다. 해시는 줄바꿈 없는 원문 기준 소문자 16진수 64자리다. `sha256`·`bytes`·`etag`는 승인된 `private/review-test/<sha256>.exe`와 대조한다.
+- 심사판 다운로드 전 파일 용량은 검증된 R2 객체의 `bytes`만 설치 정보 응답의 `X-Review-Trial-Bytes`로 전달한다. 설치 파일 본문이나 비밀번호 해시는 조회 응답으로 공개하지 않는다.
 - 403이면 비밀번호를 다시 확인한다. 404이면 요청 출처와 권한 파일, 대상 EXE의 일치 여부를 확인한다. 연결 오류나 HTML 응답은 요청 경로와 서비스 상태를 확인한다.
 - [팝업 모의 검사](frontend-simulation-testing.md#팝업-회귀-검사)는 실제 접근 권한을 변경하지 않는다. 운영 변경과 실제 파일 검증은 별도 승인 절차를 따른다.
 

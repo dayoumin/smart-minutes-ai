@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DESKTOP_RELEASE_ORIGIN, fetchDesktopRelease, fetchDesktopInstallRelease, isNewerDesktopRelease, parseDesktopRelease, parseDesktopInstallRelease, parseDesktopReleaseIdentity } from '../src/desktopRelease.ts';
 import { parseDesktopInstallRelease as parseWorkerDesktopInstallRelease } from '../../deploy/cloudflare/src/desktopInstallRelease.ts';
+import { requestDesktopInstallArchive } from '../src/publicDesktopArchive.ts';
 
 const current = { commit: 'a'.repeat(40), generatedAt: '2026-10-25T09:12:34.1234567+09:00' };
 const metadata = {
@@ -70,6 +71,19 @@ test('desktop metadata requests are anonymous, cancellable and fail quietly when
 
 const installMetadata = { ...metadata, type: 'portable-install', downloadPath: `/downloads/lmo_audio_install_${metadata.commit}.zip` };
 
+test('ZIP transfer requests only the verified public install URL without credentials', async t => {
+    const release = parseDesktopInstallRelease(installMetadata);
+    const controller = new AbortController();
+    const mock = t.mock.method(globalThis, 'fetch', async (url, init) => {
+        assert.equal(url, release.downloadUrl);
+        assert.deepEqual(init, { method: 'GET', credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal });
+        return new Response('fixture');
+    });
+    await requestDesktopInstallArchive(release, controller.signal);
+    await assert.rejects(requestDesktopInstallArchive({ ...release, downloadUrl: 'https://example.invalid/installer.zip' }, controller.signal));
+    assert.equal(mock.mock.callCount(), 1);
+});
+
 test('new-install and update ZIPs stay separate and the frontend matches the public Worker contract', () => {
     assert.equal(parseDesktopInstallRelease(metadata), null);
     assert.equal(parseDesktopRelease(installMetadata), null);
@@ -99,6 +113,12 @@ test('install lookup requests only anonymous metadata and separates unpublished 
         return Response.json(installMetadata);
     });
     assert.deepEqual(await fetchDesktopInstallRelease(), { status: 'available', release: parseDesktopInstallRelease(installMetadata) });
+    mock.mock.mockImplementation(async () => Response.json(installMetadata, { headers: { 'X-Review-Trial': 'available', 'X-Review-Trial-Bytes': '234567890' } }));
+    assert.deepEqual(await fetchDesktopInstallRelease(), { status: 'available', release: parseDesktopInstallRelease(installMetadata), reviewTrial: true, reviewTrialBytes: 234567890 });
+    for (const bytes of ['0', 'invalid', '3.5', '99999999999999999']) {
+        mock.mock.mockImplementation(async () => Response.json(installMetadata, { headers: { 'X-Review-Trial': 'available', 'X-Review-Trial-Bytes': bytes } }));
+        assert.deepEqual(await fetchDesktopInstallRelease(), { status: 'available', release: parseDesktopInstallRelease(installMetadata), reviewTrial: true });
+    }
     mock.mock.mockImplementation(async () => new Response('not published', { status: 404 }));
     assert.deepEqual(await fetchDesktopInstallRelease(), { status: 'unpublished' });
     for (const body of [Response.json(metadata), new Response('unavailable', { status: 503 }), new Response('<html>')]) {

@@ -1,5 +1,11 @@
 # Frontend Simulation Testing
 
+## 첫 연결 회귀 수정 후 재검증 — 2026-12-23
+
+- `test-local-engine-browser-access.mjs`에서 실제 상태 리듀서까지 연결하여 권한 응답 뒤 대기 원인 해제, 기존 응답 차단·거부 원인 유지와 연결 응답 제한 시간을 확인했다. `test-runtime-boundary.mjs`는 음성 인식 모델 설명을 `음성을 텍스트로 바꿉니다.`로 검증한다.
+- `simulate-local-engine-connection-ui.mjs permission-prompt`는 `LOCAL_ENGINE_UI_SCENARIO=automatic`이 설정되어도 명시 시나리오로 실행된다. 미결 권한, Windows 설치 전후, 이미 실행 중인 엔진, 권한 창 닫기·재시도, Mac 안내, 느린 응답(11초), 860×390 창에서 설치 도움말 내부 스크롤과 모의 다시 받기를 확인한다. 지정되지 않은 시나리오는 브라우저 시작 전에 실패한다.
+- 같은 격리 환경에서 `missing-models`(모의 받기·중지·실패·복구), `browser-blocked`(권한·확장 프로그램 차단 복구와 설정 닫기 초점), `no-response`(응답 지연과 자동 복구), `automatic`(이미 설치한 모델로 시작 준비)을 확인한다. 실제 모델·설치 파일 및 운영 서비스에는 접근하지 않는다.
+
 ## 첫 방문의 연결 프로그램 준비 — 2026-12-22
 
 - 검증된 설치 정보가 있는 미연결 브라우저에는 받기를 표시하고, 브라우저 권한 상태와 관계없이 버튼은 하나다. 배경 확인은 받기를 요청하지 않는다. 파일 받기는 모의 클릭으로만 확인했고 실제 파일 요청은 차단했다.
@@ -93,7 +99,7 @@ Windows에서 현재 소스를 Vite로 임시 빌드하고 Playwright Chromium�
 
 짧은 팝업은 `dialogLayout.mjs`의 `assertNoDialogScroll`로 내부 스크롤을 검사한다. 단계별 창 크기와 버튼 위치, Esc·닫기 후 초점 복귀도 비교한다. 길어지는 목록은 마지막 항목과 하단 버튼까지 접근할 수 있는지 확인한다.
 
-LMO Review 다운로드는 저장소 루트에서 `corepack pnpm --dir desktop-app exec node scripts/simulate-review-trial.mjs`로 모의 검사한다. 다운로드를 눌러 비밀번호 입력란을 펼쳤을 때와 403·404·HTML 응답·연결 실패 후에 팝업 크기와 위치가 유지되는지 확인한다. 오류가 나면 새 창 없이 다시 입력할 수 있어야 한다. 성공·취소도 실제 설치 파일을 받지 않고 검사한다. 운영 다운로드 검증 결과와 구분해 기록한다.
+PC 버전 받기는 저장소 루트에서 `corepack pnpm --dir desktop-app exec node scripts/simulate-review-trial.mjs`로 모의 검사한다. 1280px·600px·390px·360px 창에서 최초 조회·오류·재시도·ZIP 요청·비밀번호 입력·다운로드 진행 및 중지 상태의 팝업과 두 앱의 버튼 위치를 대조한다. 다운로드 전 두 앱의 파일 용량과 파일 형식 표시를 확인하고 중지 버튼의 기본·호버 스타일을 비교한다. 두 앱 모두 모의 스트림의 실제 바이트 50%와 중지, 정상 저장, 길이 불일치·연결/스트림 오류·재시도를 확인한다. 동시 다운로드 중 한 쪽만 중지하고 다른 쪽은 유지하며 ZIP 완료 때 심사 비밀번호 입력 초점도 유지한다. 심사 지원 시스템 인증 후 비밀번호가 사라지고 전체 크기 없는 진행 상태를 표시한다. 미공개·실패·심사 파일 미확인일 때 요청할 수 없고, 취소·중지·닫기 후 모의 저장이 발생하지 않아야 한다. 로컬 글꼴을 사용하고 외부 요청과 실제 파일 받기는 차단한다. 운영 다운로드 검증 결과와 구분해 기록한다. `test-desktop-release.mjs`, `test-api-auth-boundary.mjs`, `deploy/cloudflare/test-download.mjs`에서 ZIP의 별도 URL·인증 없는 GET·CORS와 심사판 용량 조회 계약도 검증한다.
 
 ## 회의록별 모델 상태와 재조회 — 2026-12-14
 

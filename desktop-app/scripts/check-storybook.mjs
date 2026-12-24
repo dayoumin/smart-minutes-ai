@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { LOCAL_ENGINE_NAME } from '../src/brand.ts';
+import { LOCAL_ENGINE_APP_NAME, LOCAL_ENGINE_DATA_FOLDER, LOCAL_ENGINE_MODELS_FOLDER } from '../src/localEngineRemoval.ts';
 import { createServer } from 'node:http';
 import { readFile, mkdir, stat, writeFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
@@ -46,7 +47,7 @@ try {
         'common-feedback--transient', 'common-feedback--failed-action', 'common-feedback--repeated-failure', 'common-feedback--saved-file',
         'common-icon-action--selection', 'meeting-archive--selection',
         'meeting-archive--meeting-management', 'meeting-archive--full-archive', 'meeting-archive--read-failure',
-        ...['ready', 'slow-selection', 'missing', 'downloading', 'paused', 'failed', 'runtime-missing', 'loading', 'normalization-off', 'paginated'].map(name => `settings-screen--${name}`)];
+        ...['ready', 'slow-selection', 'missing', 'downloading', 'paused', 'failed', 'runtime-missing', 'loading', 'normalization-off', 'paginated', 'engine-removal-guide'].map(name => `settings-screen--${name}`)];
     for (const id of required) assert.ok(index.entries[id], `registered story: ${id}`);
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
@@ -771,7 +772,7 @@ try {
         assert.ok(before.dialog.height <= Math.min(760, height - 32) + 1, 'dialog respects viewport height cap');
         assert.ok(Math.abs(before.dialog.y - Math.max(16, (height - 760) / 2)) <= 1, 'dialog top is independent of content height');
         if (height >= 720) {
-            const remaining = await page.locator('.settings-storage').evaluate(el => document.querySelector('.settings-dialog').getBoundingClientRect().bottom - el.getBoundingClientRect().bottom);
+            const remaining = await page.locator('.settings-engine-removal').evaluate(el => document.querySelector('.settings-dialog').getBoundingClientRect().bottom - el.getBoundingClientRect().bottom);
             // Body padding is 20px, or 16px in windows up to 760px tall; the dialog border adds 1px.
             const bottomPadding = height <= 760 ? 16 : 20;
             assert.ok(Math.abs(remaining - (bottomPadding + 1)) <= 3, 'dialog ends after the final group and its padding');
@@ -816,6 +817,60 @@ try {
         }
         layouts.push({ width, height, dialog: before.dialog, runningDialog: running.dialog });
         results.push({ story: 'content-height-and-download-anchors', width, height, passed: true });
+    }
+    for (const [width, height] of [[1360, 900], [860, 720], [860, 540], [560, 720]]) {
+        await page.setViewportSize({ width, height });
+        await visit('settings-screen--ready');
+        const guide = page.locator('.settings-engine-removal');
+        const summary = guide.locator('summary');
+        await summary.waitFor();
+        const folder = guide.getByText(LOCAL_ENGINE_DATA_FOLDER, { exact: true });
+        assert.equal(await folder.isVisible(), false, 'removal guidance starts closed');
+        await page.screenshot({ path: resolve(output, `engine-removal-closed-${width}x${height}.png`) });
+        const storageBefore = (await measure()).storage;
+        const [titleSize, cardTitleSize] = await Promise.all([guide.getByText('연결 프로그램 제거 방법', { exact: true }), page.getByText('다운로드 형식', { exact: true }).first()]
+            .map(target => target.evaluate(el => getComputedStyle(el).fontSize)));
+        assert.equal(titleSize, cardTitleSize, 'the guide uses the same text size as the settings above it');
+        await page.getByRole('checkbox', { name: '음성 파일 자동 저장', exact: true }).or(
+            page.getByRole('checkbox', { name: '재생용 음성 보관', exact: true })).last().focus();
+        await page.keyboard.press('Tab');
+        assert.equal(await summary.evaluate(el => el === document.activeElement), true, 'Tab reaches the guide after the storage switches');
+        await page.keyboard.press('Enter');
+        await folder.waitFor();
+        const text = (await guide.innerText()).replace(/\n+/g, '\n');
+        for (const expected of [`설치된 앱에서 ‘${LOCAL_ENGINE_APP_NAME}’ 제거`, `자료 폴더의 ${LOCAL_ENGINE_MODELS_FOLDER} 폴더만 삭제`, '지워짐\n프로그램', '남음\n모델, 분석 결과, 음성, 설정\n회의록(이 브라우저에 저장)', '분석 결과와 음성을 복구할 수 없습니다']) {
+            assert.ok(text.includes(expected), `removal guidance includes ${expected}`);
+        }
+        assert.equal(await guide.getByRole('button').count(), 0, 'the web page does not offer to uninstall or delete by itself');
+        // The browser fires the disclosure's toggle event after painting, so wait for its scroll.
+        await page.waitForFunction(() => {
+            const bounds = document.querySelector('.settings-content').getBoundingClientRect();
+            return document.querySelector('.settings-engine-removal').getBoundingClientRect().bottom <= bounds.bottom + 1;
+        });
+        const view = await guide.evaluate(el => {
+            const content = el.closest('.settings-content'), box = el.getBoundingClientRect(), bounds = content.getBoundingClientRect();
+            return { below: box.bottom - bounds.bottom, above: bounds.top - box.top, overflowX: content.scrollWidth - content.clientWidth };
+        });
+        assert.ok(view.below <= 1 && view.above <= 1, `opened guidance is scrolled into view, got ${JSON.stringify(view)}`);
+        assert.ok(view.overflowX <= 0, 'long folder path does not widen the dialog');
+        await page.screenshot({ path: resolve(output, `engine-removal-${width}x${height}.png`) });
+        await page.keyboard.press('Enter');
+        await folder.waitFor({ state: 'hidden' });
+        if (height >= 720 && width >= 860) assert.deepEqual((await measure()).storage, storageBefore, 'closing the guide restores the layout');
+        results.push({ story: 'engine-removal-guide', width, height, passed: true });
+    }
+    for (const [width, height] of [[1360, 900], [860, 720], [560, 720]]) {
+        await page.setViewportSize({ width, height });
+        await visit('settings-screen--stale-inventory');
+        const warning = page.locator('.settings-toast-slot');
+        await warning.waitFor();
+        await page.locator('.settings-engine-removal > summary').click();
+        await page.waitForFunction(() => document.querySelector('.settings-engine-removal').open
+            && document.querySelector('.settings-engine-removal > p').getBoundingClientRect().bottom
+                <= document.querySelector('.settings-toast-slot').getBoundingClientRect().top);
+        assert.equal(await warning.isVisible(), true, 'the connection warning stays while the guide is read above it');
+        await page.screenshot({ path: resolve(output, `engine-removal-warning-${width}x${height}.png`) });
+        results.push({ story: 'engine-removal-above-warning', width, height, passed: true });
     }
     await page.setViewportSize({ width: 860, height: 720 });
     await visit('settings-screen--paginated');

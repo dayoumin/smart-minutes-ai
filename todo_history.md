@@ -21,6 +21,7 @@
 
 ## 2026-12-24
 
+- 웹 설정에 `연결 프로그램 제거 방법`을 추가했다. 지워지는 것과 남는 것, 제거 방법, 자료 폴더, 모델만 지우는 방법과 복구 불가를 안내하며 제거 프로그램은 바꾸지 않았다. 디자인·사용자 관점의 독립 점검에서 나온 앱 이름 연결, 폴더 통째 삭제 유도, 회의록 보존 문구, 아이콘 색을 고쳤다. 엔진이 꺼졌을 때 연결 경고가 카드를 덮던 문제는 `index.css`의 `.settings-engine-removal` 여백으로 해결했다. `check-storybook`의 `engine-removal-guide`·`engine-removal-above-warning`과 `test_settings_removal_guide_matches_installer_names_and_data_folder`로 확인한다. 실제 엔진 제거는 실행하지 않았다. [화면 기준](docs/design.md#설정-화면-기준).
 - LMO 심사지원 PC앱의 고정된 저장 이름 `LMO_Review_Test_x64.exe`를 `grant.json`의 `version`으로 만드는 `LMO_Review_<version>_x64-setup.exe`로 바꿨다. Worker 응답 헤더와 화면 저장 이름이 같은 값을 쓴다. `version`이 없는 기존 권한 파일은 `LMO_Review_x64-setup.exe`로 계속 받는다. `test-download.mjs`, `test-desktop-release.mjs`, `simulate-review-trial.mjs` 통과. [운영 반영 대기](todo.md#lmo-심사지원-pc앱-다운로드-파일명).
 - 연결 프로그램 0.1.26과 새 저장 이름을 운영에 반영했다. GitHub Windows에서 신규 설치와 0.1.25 업데이트, 자료 보존을 확인한 설치 파일을 R2에서 그대로 재사용했다. 두 공개 주소에서 기존 웹·데스크톱 정보와 이전 링크 16개, 새 저장 이름을 검증했다. [배포 확인](docs/release-checklist.md).
 - 0.1.25 설치 중 `ENGINE_STOP_DEFERRED`를 일으킨 5초짜리 `StopInstalledEngine` 종료 확인을 보완했다. 도우미 시작과 엔진 상태 확인의 시간 한도를 분리하고, 종료 응답이 없어도 뮤텍스·포트가 모두 해제된 경우에만 교체를 허용한다. `test_upgrade_shutdown_requires_positive_stopped_probe`의 6개 NSIS 모의 경로를 포함해 107건 통과. [다음 Windows 후보 실측 조건](docs/release-checklist.md#설치-화면-전-python-기동-오류-조사--2026-10-28).

@@ -14,6 +14,8 @@ import { localEngineClient, toLocalEngineApiPath } from './localEngineClient';
 import { requestFiniteEngineJson } from './localEngineClientCore';
 import { readApiErrorMessage } from './apiError';
 import { LocalEngineConnectionHelp } from './LocalEngineConnectionHelp';
+import { LocalEngineRemovalGuide } from './LocalEngineRemovalGuide';
+import { canRunWindowsPrograms } from './devicePlatform';
 import { OllamaModelSearch } from './OllamaModelSearch';
 import { SettingsHint } from './SettingsHint';
 import { LOCAL_ENGINE_NAME, withJosa } from './brand';
@@ -3120,6 +3122,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                 </div>
                             </div>
                         </section>
+                        {!isTauriRuntime() && canRunWindowsPrograms() && <LocalEngineRemovalGuide />}
                         </>}
                         {isTauriRuntime() && (initialSection === 'troubleshooting' || isRestartingBackend || requiresModelRepair
                             || Boolean(modelStatusErrorMessage || settingsReadError) || (!isLoading && !settings)) && (

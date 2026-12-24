@@ -934,6 +934,65 @@
     @apply cursor-pointer text-sm text-foreground;
   }
 
+  .settings-engine-removal { flex-shrink: 0; scroll-margin-bottom: 16px; }
+  /* The connection warning floats over the dialog's bottom; keep the last card usable above it. */
+  .settings-dialog:has(.settings-toast-slot) .settings-engine-removal {
+    margin-bottom: 120px;
+    scroll-margin-bottom: 120px;
+  }
+
+  .settings-engine-removal > summary {
+    @apply flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-muted-foreground;
+    padding-inline: var(--settings-content-inset);
+  }
+
+  .settings-engine-removal > summary::-webkit-details-marker { display: none; }
+  .settings-engine-removal > summary:hover, .settings-engine-removal > summary:hover > .settings-row-title { color: var(--brand-primary); }
+
+  .settings-engine-removal > summary:focus-visible {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: -2px;
+    border-radius: var(--radius-card);
+  }
+
+  .settings-engine-removal[open] > summary > svg { transform: rotate(180deg); }
+
+  .settings-removal-outcome {
+    @apply grid grid-cols-2 border-y border-border/70 text-sm;
+  }
+
+  .settings-removal-outcome > div {
+    @apply grid content-start gap-1 py-3;
+    padding-inline: var(--settings-content-inset);
+  }
+
+  .settings-removal-outcome > div + div { @apply border-l border-border/70; }
+  .settings-removal-outcome dt { @apply flex items-center gap-2 font-semibold text-foreground; }
+  .settings-removal-outcome dt > svg { @apply shrink-0 text-muted-foreground; }
+  .settings-removal-outcome dd { padding-left: 26px; }
+
+  .settings-removal-places {
+    @apply grid gap-x-6 gap-y-2 pt-3 text-sm text-foreground;
+    grid-template-columns: max-content minmax(0, 1fr);
+    padding-inline: var(--settings-content-inset);
+  }
+
+  .settings-removal-places dt { @apply text-muted-foreground; }
+
+  /* One click selects the whole path for pasting into File Explorer. */
+  .settings-removal-places code {
+    @apply select-all;
+    font-family: inherit;
+    overflow-wrap: anywhere;
+  }
+
+  .settings-engine-removal > p {
+    @apply flex items-center gap-2 pb-4 pt-3 text-sm text-foreground;
+    padding-inline: var(--settings-content-inset);
+  }
+
+  .settings-engine-removal > p > svg { @apply shrink-0; color: var(--status-warning-fg); }
+
   .settings-switch {
     @apply relative h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full border border-border-strong transition-colors disabled:cursor-not-allowed disabled:opacity-45;
     background-color: var(--border-strong);

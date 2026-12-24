@@ -4,6 +4,10 @@
 
 - [ ] 실제 Chrome/Edge의 외부 프로그램 허용·거부·복구와 60/10분 유휴 제한에서 실제 프로세스·메모리 회수를 확인한다. 2026-12-24 사용자 승인으로 모의 시계 및 GitHub 실제 설치·URI 실행·업데이트 근거를 바탕으로 두 주소를 공개했다. 기존 소재·모델·설정의 보존, 두 실제 주소의 웹과 HEAD, 합성 기록 백업 복원은 통과했다. 사용자 PC에 새 엔진을 설치하는 다음 검증 때 두 주소의 첫 승인·재방문 및 실제 유휴 종료를 기록하면 완료한다. [배포 결과](docs/release-checklist.md)·[작업 일지](worklog.md#신규-pages-접속-주소와-기존-worker-공유).
 
+## CSS 중복 규칙
+
+- [ ] `corepack pnpm --dir desktop-app test:css-tokens`가 `index.css`의 `.writer-upload-main .writer-action-row-model-setup` 중복 선언으로 실패한다. 2026-12-24 `833dd52a`에도 있는 기존 문제다. 두 선언을 합치고 새 회의록의 모델 준비 화면이 그대로인지 확인한 뒤 검사가 통과하면 완료한다.
+
 ## LMO 심사지원 PC앱 다운로드 파일명
 
 - [ ] 버전별 저장 이름을 운영에 반영한다. 코드와 모의 검사는 마쳤고 배포와 `grant.json` 변경은 하지 않았다. 다음 웹 릴리스에 포함한 뒤 승인받아 `grant.json`에 설치 파일과 같은 `version`을 기록하고, HEAD 204와 실제로 받은 파일의 이름·크기·SHA-256을 확인하면 완료한다. [교체 기준](docs/operations.md#lmo-review-시험용-다운로드).

@@ -3,6 +3,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fireEvent, userEvent, waitFor, within } from 'storybook/test';
 import { Settings, type SettingsSection } from '../src/Settings';
 import { LOCAL_ENGINE_NAME } from '../src/brand';
+import { LOCAL_ENGINE_DATA_FOLDER } from '../src/localEngineRemoval';
 import { AppDialogProvider, Button } from '../src/components/common';
 
 function SettingsPreview({ initialSection }: { initialSection?: SettingsSection }) {
@@ -174,6 +175,16 @@ export const Loading: Story = {
         await userEvent.click(canvas.getByRole('button', { name: '요약 모델 선택' }));
         await expect(canvas.getByText('gemma4:e2b')).toBeVisible();
         await expect(canvas.getByRole('radio', { name: 'gemma4:e2b 요약 모델로 선택' })).toBeDisabled();
+    },
+};
+export const EngineRemovalGuide: Story = {
+    name: '연결 프로그램 제거 방법 · 펼침',
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        const folder = await canvas.findByText(LOCAL_ENGINE_DATA_FOLDER);
+        await expect(folder).not.toBeVisible();
+        await userEvent.click(canvas.getByText('연결 프로그램 제거 방법'));
+        await expect(folder).toBeVisible();
     },
 };
 export const Paginated: Story = { name: '모델 여러 개 · 목록 스크롤', parameters: { settingsScenario: 'many-models' } };

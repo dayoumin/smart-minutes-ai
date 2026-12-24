@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -503,6 +504,31 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         self.assertIn('${ElseIf} ${FileExists} "$SMPROGRAMS\\${LEGACY_START_MENU_DIR}\\로컬 엔진 시작.lnk"', restore)
         self.assertIn('Windows 시작 메뉴에서 ‘로컬 엔진 시작’을 실행해 주세요.', restore)
         self.assertIn('Windows 시작 메뉴에서 기존 연결 프로그램을 실행해 주세요.', restore)
+
+    def test_settings_removal_guide_matches_installer_names_and_data_folder(self) -> None:
+        guide = (ROOT / "desktop-app" / "src" / "localEngineRemoval.ts").read_text(encoding="utf-8")
+        installer = (ROOT / "installer" / "web-local-engine.nsi").read_text(encoding="utf-8")
+
+        def shown(name: str) -> str:
+            match = re.search(rf"export const {name} = (?:String[.]raw)?['`]([^'`]+)['`];", guide)
+            self.assertIsNotNone(match, name)
+            return match.group(1)
+
+        def defined(name: str) -> str:
+            match = re.search(rf'^!define {name} "([^"]+)"$', installer, re.MULTILINE)
+            self.assertIsNotNone(match, name)
+            return match.group(1)
+
+        self.assertEqual(shown("LOCAL_ENGINE_APP_NAME"), defined("PRODUCT_NAME"))
+        folder = shown("LOCAL_ENGINE_DATA_FOLDER")
+        for script in ("build_web_local_engine_poc.ps1", "build_web_local_engine_installer_poc.ps1"):
+            source = (ROOT / "scripts" / script).read_text(encoding="utf-8-sig")
+            self.assertIn(f'userDataRoot = "{folder}"', source)
+        runtime = (ROOT / "backend" / "web_local_engine_runtime.py").read_text(encoding="utf-8")
+        _, product, engine = folder.split("\\")
+        self.assertIn(f'PRODUCT_DIR_NAME = "{product}"', runtime)
+        self.assertIn(f'ENGINE_DIR_NAME = "{engine}"', runtime)
+        self.assertIn(f'models_dir=resolved_data_root / "{shown("LOCAL_ENGINE_MODELS_FOLDER")}"', runtime)
 
     def test_web_nsis_installer_uses_unbranded_name_and_keeps_upgrade_identity(self) -> None:
         installer = (ROOT / "installer" / "web-local-engine.nsi").read_text(encoding="utf-8")

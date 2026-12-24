@@ -45,31 +45,45 @@ class WebLocalEngineRuntimeTest(unittest.TestCase):
         with (
             patch("web_local_engine_server.WindowsNamedMutex") as mutex,
             patch("web_local_engine_server._run_engine", return_value=0) as run_engine,
+            patch("web_local_engine_server._STARTUP_LOG") as startup_log,
         ):
-            for argv in (
+            rejected = (
                 ["--web-start"],
                 ["--web-start", "lmo-meeting://stop"],
                 ["--web-start", WEB_START_URI + "?path=anything"],
+                ["--web-start", WEB_START_URI + "/?path=anything"],
+                ["--web-start", WEB_START_URI + "#private"],
+                ["--web-start", WEB_START_URI + "/#private"],
+                ["--web-start", WEB_START_URI + "//"],
+                ["--web-start", WEB_START_URI + "/other"],
+                ["--web-start", "lmo-meeting://user:private@start/"],
+                ["--web-start", "lmo-meeting://start:42/"],
+                ["--web-start", "lmo-meeting://START/"],
                 ["--web-start", WEB_START_URI, "--stop"],
                 ["--web-start", WEB_START_URI, "--download-model"],
                 ["--download-model", "--web-start", WEB_START_URI],
                 ["--origin", "https://other.example", "--web-start", WEB_START_URI],
-            ):
+            )
+            for argv in rejected:
                 with self.subTest(argv=argv):
                     self.assertEqual(main(argv), 2)
             mutex.assert_not_called()
             run_engine.assert_not_called()
+            self.assertEqual(startup_log.write.call_args_list, [call("web-start rejected: invalid launch arguments")] * len(rejected))
 
             guard = mutex.return_value
             guard.acquire.return_value = False
             self.assertEqual(main(["--web-start", WEB_START_URI]), 4)
+            self.assertEqual(main(["--web-start", WEB_START_URI + "/"]), 4)
             mutex.assert_called_with(INSTALLER_MUTEX_NAME)
             run_engine.assert_not_called()
+            self.assertEqual(startup_log.write.call_args_list[-2:], [call("web-start rejected: installer active")] * 2)
 
             guard.acquire.return_value = True
             self.assertEqual(main(["--web-start", WEB_START_URI]), 0)
-            run_engine.assert_called_once_with([], launch_guard=guard)
-            guard.release.assert_called_once()
+            self.assertEqual(main(["--web-start", WEB_START_URI + "/"]), 0)
+            self.assertEqual(run_engine.call_args_list, [call([], launch_guard=guard)] * 2)
+            self.assertEqual(guard.release.call_count, 2)
 
     def test_browser_approval_recovery_requires_explicit_yes_and_defaults_to_no(self):
         for answer in (6, 7, 0):

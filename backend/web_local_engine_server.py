@@ -257,10 +257,13 @@ def main(argv: list[str] | None = None) -> int:
     if "--web-start" in worker_args:
         # Protocol handlers are callable by arbitrary sites and applications.
         # Reject additional arguments before the generic CLI can interpret them.
-        if worker_args != ["--web-start", WEB_START_URI]:
+        # Windows may canonicalize a URL with no path to a single trailing slash.
+        if worker_args not in (["--web-start", WEB_START_URI], ["--web-start", WEB_START_URI + "/"]):
+            _STARTUP_LOG.write("web-start rejected: invalid launch arguments")
             return 2
         launch_guard = WindowsNamedMutex(INSTALLER_MUTEX_NAME)
         if not launch_guard.acquire():
+            _STARTUP_LOG.write("web-start rejected: installer active")
             return 4
         try:
             return _run_engine([], launch_guard=launch_guard)

@@ -151,6 +151,25 @@ function Assert-InstalledEngine {
     if ($PassThru) { return $engine }
 }
 
+function Write-ProtocolStartupEvidence {
+    param([string]$Stage, [Diagnostics.Process]$Process)
+    Write-Host "Web protocol startup evidence: $Stage"
+    if ($null -ne $Process) {
+        try {
+            $exit = if ($Process.HasExited) { "exit=$($Process.ExitCode)" } else { 'still running' }
+            Write-Host "Launched process PID=$($Process.Id), $exit"
+        } catch { Write-Warning 'The launched process status could not be read.' }
+    } else { Write-Host 'No process handle was returned by the launch.' }
+    foreach ($log in @((Join-Path $dataRoot 'logs/engine-startup.log'),
+        (Join-Path $dataRoot 'logs/engine.log'), (Join-Path $temp 'Barorok-engine-startup.log'))) {
+        if (Test-Path -LiteralPath $log -PathType Leaf) {
+            # This script runs only on a fresh GitHub-hosted profile with synthetic data.
+            Write-Host "Last 40 lines of $(Split-Path -Leaf $log):"
+            Get-Content -LiteralPath $log -Encoding UTF8 -Tail 40 | Write-Host
+        }
+    }
+}
+
 function Assert-WebProtocolLaunch {
     param([string]$ExpectedVersion)
     $engine = Assert-InstalledEngine $ExpectedVersion -PassThru
@@ -162,11 +181,56 @@ function Assert-WebProtocolLaunch {
     }
     $helper = Join-Path $install 'installer/barorok-installer-preflight.exe'
     Invoke-InstallerCheckProcess $helper @('--probe-stopped-engine') 30000 'Stopped engine before protocol launch'
-    Start-Process -FilePath 'lmo-meeting://start' -WindowStyle Hidden
-    $deadline = [DateTime]::UtcNow.AddSeconds(90)
-    while (!(Test-EngineListener)) {
-        if ([DateTime]::UtcNow -ge $deadline) { throw 'The registered web launch protocol did not start the engine.' }
-        Start-Sleep -Milliseconds 500
+    $shellLaunch = $null
+    try {
+        $shellLaunch = Start-Process -FilePath 'lmo-meeting://start' -WindowStyle Hidden -PassThru
+        $deadline = [DateTime]::UtcNow.AddSeconds(90)
+        while (!(Test-EngineListener)) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'The registered web launch protocol did not start the engine.' }
+            Start-Sleep -Milliseconds 500
+        }
+    } catch {
+        $shellFailure = $_
+        try {
+            $registered = Get-Item -LiteralPath (Join-Path $protocolKey 'shell/open/command')
+            Write-Host "HKCU protocol command: $($registered.GetValue(''))"
+            $effective = [Microsoft.Win32.Registry]::ClassesRoot.OpenSubKey('lmo-meeting\shell\open\command')
+            if ($effective) {
+                try { Write-Host "HKCR protocol command: $($effective.GetValue(''))" }
+                finally { $effective.Dispose() }
+            } else { Write-Host 'HKCR protocol command is not registered.' }
+            Write-ProtocolStartupEvidence 'Windows shell protocol' $shellLaunch
+
+            # A direct invocation isolates argument handling and engine startup from
+            # Windows shell dispatch. Even if it succeeds, the shell check still fails.
+            $engineName = [IO.Path]::GetFileNameWithoutExtension($engine)
+            if (!(Test-EngineListener) -and !(Get-Process -Name $engineName -ErrorAction SilentlyContinue)) {
+                Invoke-InstallerCheckProcess $helper @('--probe-stopped-engine') 30000 'Stopped engine before direct launch diagnostic'
+                $directLaunch = $null
+                try {
+                    $directLaunch = Start-Process -FilePath $engine -ArgumentList @('--web-start', 'lmo-meeting://start') -WindowStyle Hidden -PassThru
+                    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+                    while (!(Test-EngineListener) -and !$directLaunch.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+                        Start-Sleep -Milliseconds 500
+                    }
+                    $directReady = Test-EngineListener
+                    Write-Host "Direct protocol argument diagnostic listener ready: $directReady"
+                    Write-ProtocolStartupEvidence 'Direct engine invocation' $directLaunch
+                    if ($directReady) {
+                        Assert-InstalledEngine $ExpectedVersion
+                        Invoke-InstallerCheckProcess $engine @('--stop') 30000 'Stop direct launch diagnostic'
+                    }
+                } finally {
+                    if ($directLaunch) {
+                        if (!$directLaunch.WaitForExit(10000)) { $directLaunch.Kill($true); [void]$directLaunch.WaitForExit(5000) }
+                        $directLaunch.Dispose()
+                    }
+                }
+            } else { Write-Host 'Direct launch diagnostic skipped because an engine process or listener is still present.' }
+        } catch { Write-Warning "Protocol launch diagnostic failed: $($_.Exception.Message)" }
+        throw $shellFailure
+    } finally {
+        if ($shellLaunch) { $shellLaunch.Dispose() }
     }
     Assert-InstalledEngine $ExpectedVersion
     Write-Host 'Windows registered web launch protocol started the installed engine.'

@@ -146,7 +146,7 @@ function Assert-InstalledEngine {
     }
 
     $helper = Join-Path $install 'installer/barorok-installer-preflight.exe'
-    Invoke-InstallerCheckProcess $helper @('--probe-running-engine', '--manifest', ('"{0}"' -f $manifestPath)) 30000 'Engine startup probe'
+    Invoke-InstallerCheckProcess $helper @('--probe-running-engine', '--manifest', ('"{0}"' -f $manifestPath)) 120000 'Engine startup probe'
     if ($ExpectedVersion -ceq $EngineVersion) { Assert-InstalledBrowserOrigins }
     if ($PassThru) { return $engine }
 }
@@ -180,7 +180,7 @@ function Assert-WebProtocolLaunch {
         Start-Sleep -Milliseconds 500
     }
     $helper = Join-Path $install 'installer/barorok-installer-preflight.exe'
-    Invoke-InstallerCheckProcess $helper @('--probe-stopped-engine') 30000 'Stopped engine before protocol launch'
+    Invoke-InstallerCheckProcess $helper @('--probe-stopped-engine') 120000 'Stopped engine before protocol launch'
     $shellLaunch = $null
     try {
         $shellLaunch = Start-Process -FilePath 'lmo-meeting://start' -WindowStyle Hidden -PassThru
@@ -205,7 +205,7 @@ function Assert-WebProtocolLaunch {
             # Windows shell dispatch. Even if it succeeds, the shell check still fails.
             $engineName = [IO.Path]::GetFileNameWithoutExtension($engine)
             if (!(Test-EngineListener) -and !(Get-Process -Name $engineName -ErrorAction SilentlyContinue)) {
-                Invoke-InstallerCheckProcess $helper @('--probe-stopped-engine') 30000 'Stopped engine before direct launch diagnostic'
+                Invoke-InstallerCheckProcess $helper @('--probe-stopped-engine') 120000 'Stopped engine before direct launch diagnostic'
                 $directLaunch = $null
                 try {
                     $directLaunch = Start-Process -FilePath $engine -ArgumentList @('--web-start', 'lmo-meeting://start') -WindowStyle Hidden -PassThru
@@ -269,7 +269,7 @@ function Test-ConcurrentInstallation {
             $blocked -ccontains 'extract.begin' -or $blocked -ccontains 'installer.success') {
             throw 'Second installer did not stop before extraction.'
         }
-        if (!$first.WaitForExit(300000) -or $first.ExitCode -ne 0) { throw 'First installation failed.' }
+        if (!$first.WaitForExit(900000) -or $first.ExitCode -ne 0) { throw 'First installation failed.' }
         Write-Host "Concurrent installation passed ($Version): first exit 0, second exit 20."
         return $logs[0]
     } finally {
@@ -294,7 +294,7 @@ function Invoke-TestInstall {
             $exitCode = 0
             $newTraces = @(Test-ConcurrentInstallation $Path $Version $before)
         } else {
-            $exitCode = Invoke-InstallerCheckProcess $Path @('/S') 300000 $Operation -AllowDeferredStop:([bool]$RunningPreviousVersion)
+            $exitCode = Invoke-InstallerCheckProcess $Path @('/S') 900000 $Operation -AllowDeferredStop:([bool]$RunningPreviousVersion)
             $newTraces = @(Get-InstallerTraces | Where-Object { $_ -notin $before })
         }
         if ($AllowMissingTrace -and $newTraces.Count -eq 0) {
@@ -452,7 +452,7 @@ if ($VerifyUpgradeFrom) {
             Start-Sleep -Milliseconds 500
         }
         $previousHelper = Join-Path $install 'installer/barorok-installer-preflight.exe'
-        Invoke-InstallerCheckProcess $previousHelper @('--probe-stopped-engine') 30000 'Previous engine stopped probe'
+        Invoke-InstallerCheckProcess $previousHelper @('--probe-stopped-engine') 120000 'Previous engine stopped probe'
         Invoke-TestInstall $InstallerPath $EngineVersion 'Upgrade installation after explicit shutdown'
     }
     Assert-UpgradeSentinels $upgradeSentinels

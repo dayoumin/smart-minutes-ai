@@ -243,10 +243,12 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
             ROOT / "scripts" / "build_web_local_engine_installer_helper.ps1"
         ).read_text(encoding="utf-8")
         self.assertIn('Get-Command $Makensis', builder)
-        gate = builder.index('tests\\test_installer_stage_engine.py')
-        self.assertLess(builder.index('$env:LMO_MAKENSIS = $ResolvedMakensis'), gate)
-        self.assertLess(gate, builder.index('Remove-Item -LiteralPath $resolvedExisting'))
-        self.assertIn('if ($LASTEXITCODE -ne 0)', builder[gate:builder.index('Remove-Item -LiteralPath $resolvedExisting')])
+        replace_output = builder.index('Remove-Item -LiteralPath $resolvedExisting')
+        for name in ('test_installer_stage_engine.py', 'test_installer_process_observer.py'):
+            gate = builder.index('tests\\' + name)
+            self.assertLess(builder.index('$env:LMO_MAKENSIS = $ResolvedMakensis'), gate)
+            self.assertLess(gate, replace_output)
+            self.assertRegex(builder[gate:replace_output], r'^[^\n]+\n    if \(\$LASTEXITCODE -ne 0\) \{\n        throw ')
         self.assertIn('"/INPUTCHARSET" "UTF8"', builder)
         self.assertIn('before the home-PC build gate', builder)
         self.assertIn('build_web_local_engine_installer_helper.ps1', builder)
@@ -342,7 +344,7 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         self.assertIn('$PreflightExit == 20', installer)
         self.assertIn('$PreflightExit == 30', installer)
         preflight_run = installer.split('Function RunInstallerPreflight\n', 1)[1].split('FunctionEnd', 1)[0]
-        self.assertRegex(preflight_run, r'RunInstallerChild "preflight"[^\n]+ 60000 \$PreflightExit')
+        self.assertRegex(preflight_run, r'RunInstallerChild "preflight"[^\n]+ \$\{INSTALLER_HELPER_START_MS\} \$PreflightExit')
         self.assertLess(preflight_run.index('Delete "$PreflightDecision"'), preflight_run.index('RunInstallerChild'))
         self.assertIn('IfFileExists "$PreflightDecision" decision_ready', preflight_run)
         self.assertIn('$PreflightExit == "launch_failed"', installer)
@@ -383,7 +385,6 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         ):
             self.assertRegex(installer, rf'RunInstallerChild "{stage}"[^\n]+{command}')
         observer = (ROOT / "installer" / "process-observer.nsh").read_text(encoding="utf-8")
-        self.assertIn('ReadinessBudget 90000', observer)
         self.assertRegex(observer, r'RunInstallerChild "\$ReadinessStage"[^\n]+--probe-running-engine')
         self.assertNotIn('StrCpy $CleanupExit 0', installer)
         self.assertNotIn('$CleanupExit <> 0', installer)
@@ -393,7 +394,7 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         self.assertIn('.LocalEngine-rollback', installer)
         self.assertIn('${INSTALL_MARKER}', installer)
         self.assertIn('${TRANSACTION_MARKER}', installer)
-        self.assertIn('--probe-running-engine --manifest', observer)
+        self.assertIn('--probe-running-engine --wait-for-ready --manifest', observer)
         self.assertIn('--probe-stopped-engine', installer)
         self.assertIn('--cleanup-owned-tree', installer)
         self.assertIn('--validate-owned-tree', installer)
@@ -468,6 +469,57 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         rollback = installer.split('\nengine_rollback:\n', 1)[1].split('Call CleanupOwnedTree', 1)[0]
         self.assertIn('Call StopInstalledEngine', rollback)
         self.assertIn('Call AbortDeferredEngineStop', rollback)
+
+    def test_unattended_setup_never_waits_on_a_message(self) -> None:
+        installer = (ROOT / "installer" / "web-local-engine.nsi").read_text(encoding="utf-8")
+        boxes = [line.strip() for line in installer.splitlines() if line.strip().startswith("MessageBox ")]
+        questions = [box for box in boxes if not box.startswith("MessageBox MB_OK|")]
+        for box in boxes:
+            if box not in questions:
+                self.assertTrue(box.endswith(" /SD IDOK"), box)
+        # The only questions are skipped by a silent installation.
+        self.assertEqual(len(questions), 3)
+        first = installer.index(questions[0])
+        self.assertIn("    IfSilent preflight_ready\n", installer[installer.rindex("$PreflightExit == 10", 0, first):first])
+
+    def test_every_installer_helper_call_allows_for_a_slow_helper_start(self) -> None:
+        # The same 5 s limit was fixed for one caller at a time and came back
+        # in the next one, so check all helper calls together.
+        sources = {path.name: path.read_text(encoding="utf-8") for path in (ROOT / "installer").glob("*.ns?")}
+        joined = "\n".join(sources.values())
+        limits = {name: int(value) for name, value in re.findall(r"!define (\w+_MS) (\d+)", joined)}
+        helper_start = limits["INSTALLER_HELPER_START_MS"]
+        self.assertEqual(helper_start, 120000)
+        calls = [line.strip() for line in joined.splitlines()
+                 if "!insertmacro RunInstallerChild " in line and "barorok-installer-preflight.exe" in line]
+        found = {}
+        for call in calls:
+            stage, limit = re.search(r'RunInstallerChild "([^"]+)".*\' (\S+) \$\w+$', call).groups()
+            found[stage] = limit
+            if stage != "$ReadinessStage":
+                name = re.fullmatch(r"\$\{(\w+)\}", limit)
+                self.assertGreaterEqual(limits[name.group(1)] if name else int(limit), helper_start, call)
+        self.assertEqual(set(found), {
+            "preflight", "engine.stop.check", "engine.stop.recheck", "engine.stop.probe",
+            "program.cleanup", "program.validate", "stage.validate", "recovery.uninstall", "$ReadinessStage",
+        })
+        for stage in ("program.cleanup", "program.validate", "stage.validate", "recovery.uninstall"):
+            self.assertGreaterEqual(int(found[stage]), helper_start + 60000, stage)
+        # The release check must outwait the installer's own limits.
+        ci = (ROOT / "scripts/verify_web_local_engine_installer_ci.ps1").read_text(encoding="utf-8-sig")
+        probes = re.findall(r"'--probe-(?:running|stopped)-engine'.*?\) (\d+) '", ci)
+        self.assertEqual(probes, ["120000"] * 4)
+        self.assertEqual(re.findall(r"\$first\.WaitForExit\((\d+)\) -or|@\('/S'\) (\d+) \$Operation -Allow", ci),
+                         [("900000", ""), ("", "900000")])
+        # Readiness: one helper start plus the wait that the helper performs itself.
+        self.assertEqual(found["$ReadinessStage"], "$ReadinessBudget")
+        helper = (ROOT / "backend/web_local_engine_installer_preflight.py").read_text(encoding="utf-8")
+        wait_seconds = int(re.search(r"^ENGINE_READY_WAIT_SECONDS = (\d+)$", helper, re.M).group(1))
+        self.assertEqual(wait_seconds, 90)
+        self.assertEqual(limits["ENGINE_READY_TIMEOUT_MS"], helper_start + wait_seconds * 1000)
+        wait = sources["process-observer.nsh"].split("Function WaitForInstallerEngine\n", 1)[1].split("FunctionEnd", 1)[0]
+        self.assertEqual(re.findall(r"IntOp \$ReadinessBudget (\S+) - \$ReadinessBudget", wait), ["${ENGINE_READY_TIMEOUT_MS}"] * 2)
+        self.assertNotRegex(wait, r"StrCpy \$ReadinessBudget \d")
 
     def test_installer_registers_owned_on_demand_web_protocol(self) -> None:
         installer = (ROOT / "installer" / "web-local-engine.nsi").read_text(encoding="utf-8")

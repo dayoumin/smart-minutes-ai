@@ -36,6 +36,8 @@ ARTIFACT_MANIFEST_FORMAT = "barorok-web-local-engine-poc-v1"
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_RESULT_BYTES = 256 * 1024
 PROBE_MAX_BYTES = 64 * 1024
+# installer/process-observer.nsh adds the helper's own start time to this wait.
+ENGINE_READY_WAIT_SECONDS = 90
 NTFS_ALLOCATION_UNIT_BYTES = 4096
 INSTALLER_METADATA_RESERVE_BYTES = 16 * 1024 * 1024
 INSTALL_MARKER_NAME = ".barorok-install-owned"
@@ -438,6 +440,7 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     mode.add_argument("--validate-owned-tree")
     mode.add_argument("--cleanup-uninstall-tombstone")
     parser.add_argument("--wait-for-stop", action="store_true")
+    parser.add_argument("--wait-for-ready", action="store_true")
     parser.add_argument("--preserve-self-removal-files", action="store_true")
     parser.add_argument("--require-complete-tree", action="store_true")
     parser.add_argument("--require-transaction-marker", action="store_true")
@@ -569,13 +572,22 @@ def probe_running_engine(
     expected_engine_version: str,
     mutex_reader=None,
     product_probe=None,
+    wait_seconds: float = 0,
 ) -> bool:
     marker = mutex_reader or (lambda: _windows_named_mutex_exists(_mutex_name(paths.models.parent)))
     probe = product_probe or _probe_exact_running_engine
-    try:
-        return bool(marker()) and bool(probe(expected_engine_version))
-    except Exception:
-        return False
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            if marker() and probe(expected_engine_version):
+                return True
+        except Exception:
+            # One failed look at a starting engine is not an answer.
+            pass
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.5, remaining))
 
 
 def _probe_exact_running_engine(expected_engine_version: str) -> bool:
@@ -883,6 +895,8 @@ def main(argv: list[str] | None = None) -> int:
         args = _arguments(argv)
         if args.wait_for_stop and not args.probe_stopped_engine:
             raise ValueError("Only stopped probe mode can wait for an engine to stop")
+        if args.wait_for_ready and not args.probe_running_engine:
+            raise ValueError("Only running probe mode can wait for an engine to answer")
         if args.defer_own_engine_stop and any((
             args.probe_running_engine,
             args.probe_stopped_engine,
@@ -974,6 +988,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if probe_running_engine(
                 paths,
                 expected_engine_version=engine_version,
+                wait_seconds=ENGINE_READY_WAIT_SECONDS if args.wait_for_ready else 0,
             ) else 3
         if args.probe_stopped_engine:
             return 0 if probe_stopped_engine(paths, wait_seconds=5 if args.wait_for_stop else 0) else 3

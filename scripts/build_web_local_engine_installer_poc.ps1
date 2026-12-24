@@ -119,6 +119,11 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "Installer concurrency and recovery checks failed. Existing output was retained."
     }
+    # Slow helper start, engine readiness and rollback through the real branches.
+    & $PythonCommand -B (Join-Path $RepoRoot "tests\test_installer_process_observer.py") -v
+    if ($LASTEXITCODE -ne 0) {
+        throw "Installer engine readiness checks failed. Existing output was retained."
+    }
 } finally {
     $env:LMO_MAKENSIS = $PreviousMakensis
 }

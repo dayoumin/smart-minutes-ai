@@ -10,6 +10,15 @@ import zlib
 from PyInstaller.archive.readers import CArchiveReader
 
 MAX_BLOCK = 64 * 1024 * 1024
+INSTALLER_DIR = Path(__file__).resolve().parents[1] / "installer"
+
+
+def helper_options() -> set[str]:
+    """Options that the current installer source passes to its helper."""
+    calls = [line for path in INSTALLER_DIR.glob("*.ns?")
+             for line in path.read_text(encoding="utf-8").splitlines()
+             if "RunInstallerChild " in line and "barorok-installer-preflight.exe" in line]
+    return {option for line in calls for option in re.findall(r"--[a-z][a-z-]+", line)}
 
 
 def extract_helper(installer: Path, descriptor: Path, output: Path, engine_version: str) -> dict:
@@ -57,6 +66,11 @@ def extract_helper(installer: Path, descriptor: Path, output: Path, engine_versi
                 archive = CArchiveReader(str(output))
                 if not {"web_local_engine_installer_preflight", "base_library.zip"}.issubset(archive.toc):
                     raise ValueError("NSIS member is not the installer preflight helper")
+                program = archive.extract("web_local_engine_installer_preflight")
+                missing = sorted(option for option in helper_options() if option.encode() not in program)
+                if missing:
+                    raise ValueError("Reference installer helper is too old for this source, rebuild the "
+                                     f"normal installer first: {', '.join(missing)}")
             except Exception:
                 output.unlink()  # Only the file created above; never an existing file.
                 raise

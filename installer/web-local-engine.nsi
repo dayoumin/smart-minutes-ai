@@ -232,7 +232,7 @@ Function RunInstallerPreflight
     StrCpy $PreflightStopOption "--defer-own-engine-stop"
   ${EndIf}
   !insertmacro InstallerStartup "preflight.begin program=barorok-installer-preflight.exe"
-  !insertmacro RunInstallerChild "preflight" "$PLUGINSDIR\barorok-installer-preflight.exe" '--manifest "$PLUGINSDIR\poc-manifest.json" --result-json "$PreflightResult" --decision-ini "$PreflightDecision" --request-generation $RequestGeneration $PreflightStopOption' 60000 $PreflightExit
+  !insertmacro RunInstallerChild "preflight" "$PLUGINSDIR\barorok-installer-preflight.exe" '--manifest "$PLUGINSDIR\poc-manifest.json" --result-json "$PreflightResult" --decision-ini "$PreflightDecision" --request-generation $RequestGeneration $PreflightStopOption' ${INSTALLER_HELPER_START_MS} $PreflightExit
   StrCpy $PreflightAction "none"
   StrCpy $PreflightFreeSpaceGb ""
   StrCpy $PreflightFreeSpaceDrive ""
@@ -317,7 +317,7 @@ Function ValidateOwnedTree
   !insertmacro InstallerDiagnostic "validate.begin target=$CleanupTarget"
   !insertmacro InstallerStartup "program.validate.begin program=barorok-installer-preflight.exe"
   ClearErrors
-  !insertmacro RunInstallerChild "program.validate" "$PLUGINSDIR\barorok-installer-preflight.exe" '--validate-owned-tree "$CleanupTarget" --manifest "$CleanupManifest"' 120000 $CleanupExit
+  !insertmacro RunInstallerChild "program.validate" "$PLUGINSDIR\barorok-installer-preflight.exe" '--validate-owned-tree "$CleanupTarget" --manifest "$CleanupManifest"' 180000 $CleanupExit
   !insertmacro InstallerStartup "program.validate.end exit=$CleanupExit"
   !insertmacro InstallerDiagnostic "validate.end exit=$CleanupExit"
 FunctionEnd
@@ -326,7 +326,7 @@ Function ValidateCompleteStage
   !insertmacro InstallerDiagnostic "stage.validate.begin target=$CleanupTarget"
   !insertmacro InstallerStartup "stage.validate.begin program=barorok-installer-preflight.exe"
   ClearErrors
-  !insertmacro RunInstallerChild "stage.validate" "$PLUGINSDIR\barorok-installer-preflight.exe" '--validate-owned-tree "$CleanupTarget" --manifest "$CleanupManifest" --require-complete-tree --require-transaction-marker' 120000 $CleanupExit
+  !insertmacro RunInstallerChild "stage.validate" "$PLUGINSDIR\barorok-installer-preflight.exe" '--validate-owned-tree "$CleanupTarget" --manifest "$CleanupManifest" --require-complete-tree --require-transaction-marker' 180000 $CleanupExit
   !insertmacro InstallerStartup "stage.validate.end exit=$CleanupExit"
   !insertmacro InstallerDiagnostic "stage.validate.end exit=$CleanupExit"
 FunctionEnd
@@ -439,19 +439,19 @@ recovery_pending_without_rollback:
 
 recovery_unsafe_stage:
   !insertmacro InstallerDiagnosticError "RECOVERY_UNSAFE_STAGE" "임시 설치 폴더 소유권/검증 실패 exit=$CleanupExit"
-  MessageBox MB_OK|MB_ICONSTOP "이전 임시 설치 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다.$InstallerStartupHint"
+  MessageBox MB_OK|MB_ICONSTOP "이전 임시 설치 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다.$InstallerStartupHint" /SD IDOK
   Goto recovery_abort
 recovery_unsafe_current:
   !insertmacro InstallerDiagnosticError "RECOVERY_UNSAFE_CURRENT" "현재 프로그램 폴더 소유권/검증 실패 exit=$CleanupExit"
-  MessageBox MB_OK|MB_ICONSTOP "설치 위치에 이 설치 프로그램이 만들지 않은 파일이 있어 덮어쓰지 않았습니다.$InstallerStartupHint"
+  MessageBox MB_OK|MB_ICONSTOP "설치 위치에 이 설치 프로그램이 만들지 않은 파일이 있어 덮어쓰지 않았습니다.$InstallerStartupHint" /SD IDOK
   Goto recovery_abort
 recovery_unsafe_rollback:
   !insertmacro InstallerDiagnosticError "RECOVERY_UNSAFE_ROLLBACK" "복원 폴더 소유권/검증 실패 exit=$CleanupExit"
-  MessageBox MB_OK|MB_ICONSTOP "이전 복구 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다.$InstallerStartupHint"
+  MessageBox MB_OK|MB_ICONSTOP "이전 복구 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다.$InstallerStartupHint" /SD IDOK
   Goto recovery_abort
 recovery_failed:
   !insertmacro InstallerDiagnosticError "RECOVERY_FAILED" "설치 전 복구 실패 exit=$CleanupExit"
-  MessageBox MB_OK|MB_ICONSTOP "이전 설치의 복구 상태를 안전하게 확인하지 못했습니다. 설치 파일을 변경하지 않고 중단했습니다.$InstallerStartupHint"
+  MessageBox MB_OK|MB_ICONSTOP "이전 설치의 복구 상태를 안전하게 확인하지 못했습니다. 설치 파일을 변경하지 않고 중단했습니다.$InstallerStartupHint" /SD IDOK
 recovery_abort:
   SetErrorLevel 30
   !insertmacro InstallerDiagnosticAbort
@@ -537,29 +537,29 @@ Function .onInit
     !insertmacro InstallerDiagnosticError "PREFLIGHT_BLOCKED" "설치 전 점검 차단 exit=$PreflightExit action=$PreflightAction"
     SetErrorLevel 20
     ${If} $PreflightAction == "close_conflicting_app_and_retry"
-      MessageBox MB_OK|MB_ICONSTOP "다른 프로그램이 음성 분석 프로그램의 연결(포트 17863)을 쓰고 있습니다. ${BRAND_NAME} 데스크톱 앱 등 열린 프로그램을 닫거나 컴퓨터를 다시 시작한 뒤 다시 실행해 주세요.$InstallerStartupHint"
+      MessageBox MB_OK|MB_ICONSTOP "다른 프로그램이 음성 분석 프로그램의 연결(포트 17863)을 쓰고 있습니다. ${BRAND_NAME} 데스크톱 앱 등 열린 프로그램을 닫거나 컴퓨터를 다시 시작한 뒤 다시 실행해 주세요.$InstallerStartupHint" /SD IDOK
     ${ElseIf} $PreflightAction == "free_space_and_retry"
       ${If} $PreflightFreeSpaceDrive == ""
         StrCpy $PreflightFreeSpaceDrive "사용자 폴더가 있는"
       ${EndIf}
       ${If} $PreflightFreeSpaceGb != ""
-        MessageBox MB_OK|MB_ICONSTOP "설치와 복구에 필요한 저장 공간이 부족합니다. $PreflightFreeSpaceDrive 드라이브에서 약 $PreflightFreeSpaceGb GB를 비운 뒤 설치 파일을 다시 실행해 주세요.$InstallerStartupHint"
+        MessageBox MB_OK|MB_ICONSTOP "설치와 복구에 필요한 저장 공간이 부족합니다. $PreflightFreeSpaceDrive 드라이브에서 약 $PreflightFreeSpaceGb GB를 비운 뒤 설치 파일을 다시 실행해 주세요.$InstallerStartupHint" /SD IDOK
       ${Else}
-        MessageBox MB_OK|MB_ICONSTOP "설치와 복구에 필요한 저장 공간이 부족합니다. 공간을 확보한 뒤 설치 파일을 다시 실행해 주세요.$InstallerStartupHint"
+        MessageBox MB_OK|MB_ICONSTOP "설치와 복구에 필요한 저장 공간이 부족합니다. 공간을 확보한 뒤 설치 파일을 다시 실행해 주세요.$InstallerStartupHint" /SD IDOK
       ${EndIf}
     ${Else}
-      MessageBox MB_OK|MB_ICONSTOP "설치 폴더에 안전하게 쓰고 정리할 수 없습니다. 폴더 권한을 확인한 뒤 다시 실행해 주세요.$InstallerStartupHint"
+      MessageBox MB_OK|MB_ICONSTOP "설치 폴더에 안전하게 쓰고 정리할 수 없습니다. 폴더 권한을 확인한 뒤 다시 실행해 주세요.$InstallerStartupHint" /SD IDOK
     ${EndIf}
     !insertmacro InstallerDiagnosticAbort
   ${ElseIf} $PreflightExit == 30
     !insertmacro InstallerDiagnosticError "PREFLIGHT_RETRY" "설치 전 환경 확인 실패 exit=$PreflightExit action=$PreflightAction"
     SetErrorLevel 30
-    MessageBox MB_OK|MB_ICONSTOP "설치 환경을 확인하지 못했습니다. 잠시 후 다시 시도하고, 계속되면 관리자에게 문의해 주세요.$InstallerStartupHint"
+    MessageBox MB_OK|MB_ICONSTOP "설치 환경을 확인하지 못했습니다. 잠시 후 다시 시도하고, 계속되면 관리자에게 문의해 주세요.$InstallerStartupHint" /SD IDOK
     !insertmacro InstallerDiagnosticAbort
   ${ElseIf} $PreflightExit == "launch_failed"
     !insertmacro InstallerDiagnosticError "PREFLIGHT_LAUNCH_FAILED" "설치 점검 프로그램 실행 실패"
     SetErrorLevel 30
-    MessageBox MB_OK|MB_ICONSTOP "설치 점검 도구를 실행하지 못했습니다. 잠시 후 다시 시도해 주세요.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}"
+    MessageBox MB_OK|MB_ICONSTOP "설치 점검 도구를 실행하지 못했습니다. 잠시 후 다시 시도해 주세요.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}" /SD IDOK
     !insertmacro InstallerDiagnosticAbort
   ${ElseIf} $PreflightExit == "timeout"
     !insertmacro InstallerDiagnosticError "PREFLIGHT_TIMEOUT" "설치 전 점검 시간 초과"
@@ -577,14 +577,14 @@ Function .onInit
   ${Else}
     !insertmacro InstallerDiagnosticError "PREFLIGHT_RESULT_INVALID" "설치 점검 결과 확인 실패 exit=$PreflightExit action=$PreflightAction"
     SetErrorLevel 2
-    MessageBox MB_OK|MB_ICONSTOP "설치 전 점검 결과를 확인하지 못했습니다. 설치 파일을 다시 받아 실행해 주세요.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}"
+    MessageBox MB_OK|MB_ICONSTOP "설치 전 점검 결과를 확인하지 못했습니다. 설치 파일을 다시 받아 실행해 주세요.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}" /SD IDOK
     !insertmacro InstallerDiagnosticAbort
   ${EndIf}
 
 running_engine_missing:
   !insertmacro InstallerDiagnosticError "ENGINE_FILE_MISSING" "종료 대상 프로그램 파일을 찾을 수 없음"
   SetErrorLevel 30
-  MessageBox MB_OK|MB_ICONSTOP "실행 중인 음성 분석 프로그램의 설치 파일을 찾지 못했습니다. 프로그램을 정상 종료한 뒤 다시 실행해 주세요.$InstallerStartupHint"
+  MessageBox MB_OK|MB_ICONSTOP "실행 중인 음성 분석 프로그램의 설치 파일을 찾지 못했습니다. 프로그램을 정상 종료한 뒤 다시 실행해 주세요.$InstallerStartupHint" /SD IDOK
   !insertmacro InstallerDiagnosticAbort
 
 preflight_ready:
@@ -747,7 +747,7 @@ create_stage:
   Goto shortcuts
 
 rollback_cleanup_warning:
-  MessageBox MB_OK|MB_ICONEXCLAMATION "새 버전을 설치했지만 이전 버전 백업 파일을 정리하지 못했습니다. 다음 설치 때 다시 정리합니다."
+  MessageBox MB_OK|MB_ICONEXCLAMATION "새 버전을 설치했지만 이전 버전 백업 파일을 정리하지 못했습니다. 다음 설치 때 다시 정리합니다." /SD IDOK
   Goto shortcuts
 
 shortcuts:
@@ -819,7 +819,7 @@ engine_rollback:
   ${EndIf}
   !insertmacro InstallerStartup "rollback.files_complete"
   SetErrorLevel 30
-  MessageBox MB_OK|MB_ICONSTOP "설치를 마무리하지 못해 변경을 되돌렸습니다. 기존 데이터는 보존했습니다.$PreviousEngineHint$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}"
+  MessageBox MB_OK|MB_ICONSTOP "설치를 마무리하지 못해 변경을 되돌렸습니다. 기존 데이터는 보존했습니다.$PreviousEngineHint$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}" /SD IDOK
   !insertmacro InstallerDiagnosticAbort
 
 swap_failed:
@@ -885,23 +885,23 @@ install_failed_message:
 recovery_failed:
   !insertmacro InstallerDiagnosticError "INSTALL_ROLLBACK_FAILED" "설치 실패 후 복구/정리 실패 exit=$CleanupExit"
   SetErrorLevel 30
-  MessageBox MB_OK|MB_ICONSTOP "이전 설치의 복구 상태를 안전하게 확인하지 못했습니다. 설치 파일을 변경하지 않고 중단했습니다.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}"
+  MessageBox MB_OK|MB_ICONSTOP "이전 설치의 복구 상태를 안전하게 확인하지 못했습니다. 설치 파일을 변경하지 않고 중단했습니다.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}" /SD IDOK
   !insertmacro InstallerDiagnosticAbort
 
 unsafe_existing_install:
   !insertmacro InstallerDiagnosticError "INSTALL_UNSAFE_CURRENT" "프로그램 폴더 소유권/검증 실패 exit=$CleanupExit"
   SetErrorLevel 20
-  MessageBox MB_OK|MB_ICONSTOP "설치 위치에 이 설치 프로그램이 만들지 않은 파일이 있어 덮어쓰지 않았습니다.$InstallerStartupHint"
+  MessageBox MB_OK|MB_ICONSTOP "설치 위치에 이 설치 프로그램이 만들지 않은 파일이 있어 덮어쓰지 않았습니다.$InstallerStartupHint" /SD IDOK
   !insertmacro InstallerDiagnosticAbort
 unsafe_rollback:
   !insertmacro InstallerDiagnosticError "INSTALL_UNSAFE_ROLLBACK" "복원 폴더 소유권/검증 실패 exit=$CleanupExit"
   SetErrorLevel 20
-  MessageBox MB_OK|MB_ICONSTOP "이전 복구 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다.$InstallerStartupHint"
+  MessageBox MB_OK|MB_ICONSTOP "이전 복구 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다.$InstallerStartupHint" /SD IDOK
   !insertmacro InstallerDiagnosticAbort
 unsafe_stage:
   !insertmacro InstallerDiagnosticError "INSTALL_UNSAFE_STAGE" "임시 폴더 소유권/검증 실패 exit=$CleanupExit"
   SetErrorLevel 20
-  MessageBox MB_OK|MB_ICONSTOP "이전 임시 설치 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다.$InstallerStartupHint"
+  MessageBox MB_OK|MB_ICONSTOP "이전 임시 설치 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다.$InstallerStartupHint" /SD IDOK
   !insertmacro InstallerDiagnosticAbort
 
 install_done:
@@ -931,17 +931,19 @@ Function un.onGUIEnd
 FunctionEnd
 
 Function un.WaitForEngineStopped
+  ; Each helper waits up to 5 s itself. Starting one can take over 40 s, so
+  ; repeat only a few times. Six cover the 30 s a busy engine may need to close.
   StrCpy $0 0
 un_wait_retry:
   IntOp $0 $0 + 1
   ClearErrors
-  ExecWait '"$InstalledHelper" --probe-stopped-engine' $1
+  ExecWait '"$InstalledHelper" --probe-stopped-engine --wait-for-stop' $1
   IfErrors 0 +2
   StrCpy $1 "launch_failed"
   ${If} $1 == 0
     Return
   ${EndIf}
-  ${If} $0 >= 20
+  ${If} $0 >= 6
     SetErrorLevel 30
     MessageBox MB_OK|MB_ICONSTOP "음성 분석 프로그램 종료가 완료되지 않아 제거를 중단했습니다." /SD IDOK
     Abort

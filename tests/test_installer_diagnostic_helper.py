@@ -32,11 +32,24 @@ class InstallerDiagnosticHelperTest(unittest.TestCase):
             installer, descriptor, output, payload, metadata = self._fixture(Path(value))
             with patch.object(extraction, "CArchiveReader") as archive:
                 archive.return_value.toc = {"web_local_engine_installer_preflight": None, "base_library.zip": None}
+                archive.return_value.extract.return_value = " ".join(extraction.helper_options()).encode()
                 report = extraction.extract_helper(installer, descriptor, output, "fixture")
             self.assertEqual(output.read_bytes(), payload)
             self.assertEqual(report["helperSha256"], hashlib.sha256(payload).hexdigest())
             self.assertEqual(report["referenceInstallerSha256"], metadata["installer"]["sha256"])
             self.assertIs(report["helperRebuilt"], False)
+
+    def test_helper_without_an_option_the_installer_uses_is_rejected(self):
+        options = extraction.helper_options()
+        self.assertLessEqual({"--wait-for-ready", "--wait-for-stop", "--validate-owned-tree"}, options)
+        with tempfile.TemporaryDirectory(dir=ROOT / ".tmp") as value:
+            installer, descriptor, output, _, _ = self._fixture(Path(value))
+            with patch.object(extraction, "CArchiveReader") as archive:
+                archive.return_value.toc = {"web_local_engine_installer_preflight": None, "base_library.zip": None}
+                archive.return_value.extract.return_value = " ".join(options - {"--wait-for-ready"}).encode()
+                with self.assertRaisesRegex(ValueError, "too old for this source.*: --wait-for-ready$"):
+                    extraction.extract_helper(installer, descriptor, output, "fixture")
+            self.assertFalse(output.exists())
 
     def test_mismatched_identity_is_rejected_before_creating_output(self):
         for field, replacement in (("sha256", "0" * 64), ("bytes", 1), ("engineVersion", "different")):

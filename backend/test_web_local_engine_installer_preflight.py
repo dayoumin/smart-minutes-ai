@@ -396,6 +396,50 @@ class WebLocalEngineInstallerPreflightTest(unittest.TestCase):
             ))
         self.assertEqual([call.args for call in sleep.call_args_list], [(0.25,), (0.25,)])
 
+    def test_running_probe_waits_in_one_helper_until_the_exact_engine_answers(self) -> None:
+        paths = installer_preflight._layout_paths(Path("unused"))
+        markers = iter([False, True, True, True])
+        answers = iter([OSError("engine is still starting"), False, True])
+        seen = []
+
+        def probe(version):
+            seen.append(version)
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        with (
+            patch.object(installer_preflight.time, "monotonic", side_effect=[0, 0, 0.5, 1]),
+            patch.object(installer_preflight.time, "sleep") as sleep,
+        ):
+            self.assertTrue(probe_running_engine(
+                paths,
+                expected_engine_version="1.2.3",
+                mutex_reader=lambda: next(markers),
+                product_probe=probe,
+                wait_seconds=90,
+            ))
+        self.assertEqual(seen, ["1.2.3"] * 3)
+        self.assertEqual([call.args for call in sleep.call_args_list], [(0.5,)] * 3)
+
+    def test_running_probe_wait_ends_without_accepting_another_engine(self) -> None:
+        paths = installer_preflight._layout_paths(Path("unused"))
+        for mutex, answer in ((True, False), (False, True)):
+            with (
+                self.subTest(mutex=mutex, answer=answer),
+                patch.object(installer_preflight.time, "monotonic", side_effect=[0, 0, 89.75, 90]),
+                patch.object(installer_preflight.time, "sleep") as sleep,
+            ):
+                self.assertFalse(probe_running_engine(
+                    paths,
+                    expected_engine_version="1.2.3",
+                    mutex_reader=lambda: mutex,
+                    product_probe=lambda _version: answer,
+                    wait_seconds=90,
+                ))
+                self.assertEqual([call.args for call in sleep.call_args_list], [(0.5,), (0.25,)])
+
     def test_stopped_probe_wait_still_rejects_an_unknown_port(self) -> None:
         paths = installer_preflight._layout_paths(Path("unused"))
         with (
@@ -413,20 +457,29 @@ class WebLocalEngineInstallerPreflightTest(unittest.TestCase):
     def test_main_rejects_missing_or_mixed_mode_arguments_quietly(self) -> None:
         self.assertEqual(main([]), 2)
         self.assertEqual(main(["--wait-for-stop"]), 2)
+        self.assertEqual(main(["--wait-for-ready"]), 2)
+        self.assertEqual(main(["--probe-stopped-engine", "--wait-for-ready"]), 2)
         self.assertEqual(main(["--probe-running-engine"]), 2)
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             manifest = self._manifest(root)
             with patch.dict(os.environ, {"LOCALAPPDATA": str(root)}):
-                with patch(
-                    "web_local_engine_installer_preflight.probe_running_engine",
-                    return_value=True,
-                ):
-                    self.assertEqual(main([
-                        "--probe-running-engine",
-                        "--manifest",
-                        str(manifest),
-                    ]), 0)
+                for ready, exit_code in ((True, 0), (False, 3)):
+                    for option, wait_seconds in (([], 0), (["--wait-for-ready"], 90)):
+                        with (
+                            self.subTest(ready=ready, option=option),
+                            patch(
+                                "web_local_engine_installer_preflight.probe_running_engine",
+                                return_value=ready,
+                            ) as probe,
+                        ):
+                            self.assertEqual(main([
+                                "--probe-running-engine",
+                                *option,
+                                "--manifest",
+                                str(manifest),
+                            ]), exit_code)
+                            self.assertEqual(probe.call_args.kwargs["wait_seconds"], wait_seconds)
 
     def test_cleanup_removes_only_declared_owned_tree(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

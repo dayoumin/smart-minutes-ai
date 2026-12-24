@@ -1,6 +1,6 @@
 ---
 name: lmo-audio-release-build
-description: Build, package, and verify this repository's Windows portable desktop release. Use in this repository when the user asks to build, package, release, make an executable, prepare a general-user build, create a model-excluded update package, verify a portable build, or check whether ordinary users can run the app.
+description: Build, package, and verify this repository's Windows desktop, local engine, and web releases. Use when building public GitHub Actions candidates, packaging portable releases or updates, or checking the release flow.
 ---
 
 # LMO Audio Release Build
@@ -14,6 +14,15 @@ Use `업데이트 패키지` for an existing-install update and `신규 설치 �
 The core app/backend files largely overlap. The update package preserves existing settings, models, and records and includes update/verification scripts. The current slim new-install package supplies default settings and the diarization model; Whisper, the Ollama executable, and Ollama summary model data must be prepared separately. Do not imply that it is ready for fully offline analysis immediately after extraction.
 
 ## Build Scope
+
+For a public release in this Windows checkout, use the GitHub Actions handoff under `AGENTS.md`. The local portable workflow below applies only to in-scope local builds and allowed packaging environments.
+
+## Public GitHub Actions Handoff
+
+1. Dispatch the reviewed `main` commit with the target and engine version specified in [the release checklist](../../../docs/release-checklist.md#github-actions-후보-사전-검사와-전송-복구). Keep the candidate SHA and run attempt with the result.
+2. For `engine` and `both`, run the lightweight Windows Shell check before build dependencies, models, and packaging. Follow it with actual installation, upgrade, and data-preservation checks on the completed installer.
+3. If the transfer is interrupted, let the sender retry the affected part or R2 read-back using the verified file or existing object from the same run attempt. Check the outcome and hash before considering another dispatch. The repository is public, so keep installer and desktop archives out of GitHub Actions artifact storage. If the run ends before R2 verification succeeds, follow the checklist for a new candidate.
+4. Review build and transfer failures monthly. Use the project's checklist to record repeated symptoms, their confirmed cause, and evidence that the remedy works. Keep the release approval and downstream verification separate from this review.
 
 Treat an unqualified request such as "build", "release build", "portable build", or "make it runnable for normal users" as a user-ready portable desktop release.
 

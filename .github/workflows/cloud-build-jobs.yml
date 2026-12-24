@@ -121,6 +121,8 @@ jobs:
           "ENGINE_VERSION=$version" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8NoBOM
       - name: Prepare verified Windows Python
         run: ./scripts/prepare_ci_python.ps1
+      - name: Verify Windows Shell launch before packaging
+        run: ./scripts/verify_web_engine_shell_ci.ps1 -Python $env:LMO_BUILD_PYTHON
       - name: Install Python build dependencies
         run: ./scripts/ensure_backend_build_env.ps1 -Python $env:LMO_BUILD_PYTHON
       - name: Prepare FFmpeg and NSIS

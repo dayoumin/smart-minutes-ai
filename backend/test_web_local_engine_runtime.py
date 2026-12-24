@@ -40,7 +40,8 @@ from web_local_engine_runtime import (
 
 class WebLocalEngineRuntimeTest(unittest.TestCase):
     def test_web_protocol_accepts_only_fixed_start_and_respects_installer_lock(self):
-        from web_local_engine_server import INSTALLER_MUTEX_NAME, WEB_START_URI, main
+        from web_local_engine_launch import WEB_START_URI
+        from web_local_engine_server import INSTALLER_MUTEX_NAME, main
 
         with (
             patch("web_local_engine_server.WindowsNamedMutex") as mutex,
@@ -636,7 +637,8 @@ class WebLocalEngineRuntimeTest(unittest.TestCase):
             self.assertEqual(cleanup_order, ["server", "ollama", "event", "event", "mutex"])
 
     def test_protocol_start_arms_idle_timer_before_serving(self) -> None:
-        from web_local_engine_server import WEB_START_URI, main
+        from web_local_engine_launch import WEB_START_URI
+        from web_local_engine_server import main
 
         with tempfile.TemporaryDirectory() as temp_dir:
             layout = self._layout(Path(temp_dir))

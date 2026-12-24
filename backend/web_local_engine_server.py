@@ -31,6 +31,7 @@ try:
     )
     from local_engine_security import PRODUCT_ID
     from ollama_utils import stop_embedded_ollama_server
+    from web_local_engine_launch import WEB_START_OPTION, is_web_start_request
     from web_local_engine_runtime import (
         WindowsNamedEvent,
         WindowsNamedMutex,
@@ -62,7 +63,6 @@ except BaseException:
 LOCAL_ENGINE_PORT = 17863
 LOCAL_ENGINE_GRACEFUL_SHUTDOWN_SECONDS = 5
 LOCAL_ENGINE_IDLE_CHECK_SECONDS = 15
-WEB_START_URI = "lmo-meeting://start"
 INSTALLER_MUTEX_NAME = "Local\\BarorokLocalEngineInstaller"
 
 
@@ -254,11 +254,10 @@ def _accept_inactivity_stop(activity, has_background_work) -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     worker_args = list(sys.argv[1:] if argv is None else argv)
-    if "--web-start" in worker_args:
+    if WEB_START_OPTION in worker_args:
         # Protocol handlers are callable by arbitrary sites and applications.
         # Reject additional arguments before the generic CLI can interpret them.
-        # Windows may canonicalize a URL with no path to a single trailing slash.
-        if worker_args not in (["--web-start", WEB_START_URI], ["--web-start", WEB_START_URI + "/"]):
+        if not is_web_start_request(worker_args):
             _STARTUP_LOG.write("web-start rejected: invalid launch arguments")
             return 2
         launch_guard = WindowsNamedMutex(INSTALLER_MUTEX_NAME)

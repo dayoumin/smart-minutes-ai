@@ -178,3 +178,57 @@ test('invalid part length aborts and corrupted read-back cannot pass', async (t)
     await assert.rejects(uploadCandidate('web.zip', path, sender(bucketFixture({ corrupt: true }), identity)),
         /failed the full size and SHA-256 check/);
 });
+
+test('transient part and read-back failures reuse the same transfer and file', async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'handoff-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const path = join(dir, 'web.zip');
+    const content = 'verified web fixture';
+    await writeFile(path, content);
+    const send = sender(bucketFixture(), await token());
+    const requests = [];
+    const delays = [];
+    const result = await uploadCandidate('web.zip', path, async (route, options) => {
+        const method = options?.method ?? 'GET';
+        requests.push(method);
+        if (method === 'PUT' && requests.filter(value => value === method).length === 1) {
+            return new Response(null, { status: 524 });
+        }
+        if (method === 'GET' && requests.filter(value => value === method).length === 1) {
+            return new Response(new ReadableStream({ start(controller) { controller.error(new TypeError('read interrupted')); } }));
+        }
+        return send(route, options);
+    }, undefined, async ms => { delays.push(ms); });
+    assert.deepEqual(requests, ['POST', 'PUT', 'PUT', 'POST', 'GET', 'GET']);
+    assert.deepEqual(delays, [1000, 1000]);
+    assert.equal(result.sha256, createHash('sha256').update(content).digest('hex'));
+});
+
+test('a lost completion response checks the reserved object without replaying completion', async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'handoff-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const path = join(dir, 'web.zip');
+    const content = 'verified web fixture';
+    await writeFile(path, content);
+    const identity = await token();
+    for (const completed of [true, false]) {
+        const send = sender(bucketFixture(), identity);
+        const requests = [];
+        const transfer = uploadCandidate('web.zip', path, async (route, options) => {
+            const method = options?.method ?? 'GET';
+            requests.push(method);
+            if (route.endsWith('/complete')) {
+                if (completed) await (await send(route, options)).body.cancel();
+                throw new TypeError('completion timed out');
+            }
+            return send(route, options);
+        }, undefined, async () => {});
+        if (completed) {
+            assert.equal((await transfer).size, Buffer.byteLength(content));
+            assert.deepEqual(requests, ['POST', 'PUT', 'POST', 'GET']);
+        } else {
+            await assert.rejects(transfer, /Read back staged object failed with HTTP 404/);
+            assert.deepEqual(requests, ['POST', 'PUT', 'POST', 'GET', 'GET', 'GET', 'DELETE']);
+        }
+    }
+});

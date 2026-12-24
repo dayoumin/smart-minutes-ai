@@ -315,6 +315,8 @@ Wrangler `4.151.1`은 별도 의존성으로 고정했다. 설치는 저장소 �
 
 ### GitHub Actions에서 수동 빌드와 결과 확인
 
+Windows Shell은 모델과 패키징 전에 경량 검사로 확인한다. 전송 중 일시 오류는 러너의 검증본과 비공개 R2 세션으로 복구한다. 검증 범위, 재시도 한계, 월간 실패 검토는 [릴리스 체크리스트](release-checklist.md#github-actions-후보-사전-검사와-전송-복구)를 따른다.
+
 `main`에 [워크플로 파일](../.github/workflows/manual-cloud-build.yml)이 있으면 GitHub의 **Actions → Web and Windows engine build → Run workflow**에서 `web`, `engine`, `both` 중 필요한 대상을 선택한다. 웹만 바뀌었으면 `web`으로 실행한다. 실행 화면에서 소스 커밋, 단계별 시간과 검사 결과, 파일 크기와 SHA-256을 확인할 수 있다. 웹은 정렬한 파일별 SHA-256 목록의 해시를 표시한다. 빌드 파일은 GitHub 실행 환경에서만 사용하고 작업이 끝나면 폐기한다.
 
 웹 작업은 Cloudflare용 테스트 정적 자산을 만든다. Windows 작업은 격리 프로필에서 엔진 실행과 연결을 검사한 뒤 미서명 설치 EXE를 만들어 매니페스트와 대조한다. 운영 웹은 위의 Cloudflare 절차로 배포하고, 배포 검증을 통과한 Windows 파일은 비공개 R2에 올린다. `/downloads/` 주소는 웹 Worker가 제공한다. 실제 Windows 설치·업데이트·롤백과 사용자 자료 보존 검사는 [릴리스 체크리스트](release-checklist.md)를 따른다.

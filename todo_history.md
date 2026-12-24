@@ -21,6 +21,8 @@
 
 ## 2026-12-24
 
+- GitHub Actions 사전 검사와 전송 복구를 구현했다. Windows 프로토콜 인자와 설치·브라우저 계약을 패키징 전에 확인하고, 전송 중 일시 오류는 같은 파일과 R2 객체를 재사용해 부분 전송 또는 읽기 검증만 재시도한다. 두 독립 검토와 집중 검사 통과. 실제 호스팅 러너 검증은 대기 중이다. [검사와 재시도 범위](docs/release-checklist.md#github-actions-후보-사전-검사와-전송-복구).
+
 - 웹·엔진 0.1.25와 추가 Pages 주소를 운영에 공개했다. 실제 Windows 설치·URI 실행·업데이트·자료 보존, 두 주소의 HTML·다운로드 HEAD·합성 백업 복원, 미리보기 차단을 확인했다. [릴리스 검사 결과](docs/release-checklist.md). 실제 브라우저 권한창과 유휴 시간 실측은 후속 과제로 둔다.
 
 - PC앱 명칭·완료 표시. [검사](docs/frontend-simulation-testing.md).

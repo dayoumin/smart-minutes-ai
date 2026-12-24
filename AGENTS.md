@@ -64,6 +64,7 @@
 - 웹 Worker `barorok`의 기존 배포 경로는 `corepack pnpm --dir deploy/cloudflare run deploy`다. [웹·로컬 엔진 배포 문서](docs/web-local-engine-followup-plan.md)를 따른다. 웹 연결용 설치 엔진의 릴리스 태그에는 설치 파일의 `engineVersion`을 쓴다. 포터블 데스크톱은 `release-manifest.json`의 커밋으로 식별한다.
 - 포터블 제작·검증은 릴리스 체크리스트 7절과 [릴리스 빌드 스킬](.agents/skills/lmo-audio-release-build/SKILL.md)을 따른다. 패키징·업데이트·설치 엔진·웹 배포·저장 위치나 형식·웹/엔진 계약 버전 변경 전에는 체크리스트 6-1절의 데이터 안전 기준을 확인한다.
 - 별도 웹 빌드 지정 없이 “빌드”를 요청받으면 루트에서 `corepack pnpm build`를 실행한다. 공유나 다른 PC 실행 목적이면 깨끗한 포터블 빌드 후 `corepack pnpm package:handoff`로 신규 설치 패키지(ZIP)를 만든다. 기존 설치에 적용하는 것은 업데이트 패키지라고 부른다. 패키지별 모델 포함 범위는 체크리스트 7절을 따른다.
+- 설치형 엔진의 설치·업데이트 실패는 [엔진 설치 실패 제보 대응](docs/release-checklist.md#engine-install-failure) 순서로 설치 TXT부터 읽는다.
 - 포터블 런타임 문제는 실제 실행한 EXE와 `/api/health`의 백엔드 경로를 확인해 개발·sidecar·포터블 실행을 구분한다. `releases\lmo_audio`의 구조·백엔드 설정·관련 API·화면 순서로 범위를 좁힌다. 기존 설치는 `corepack pnpm verify:portable`로 읽기 전용 확인하며, 검사를 위해 기록·로그·설정을 지우지 않는다. 릴리스 PowerShell 수정 시 영향받는 unittest부터 실행한다.
 
 ## UI와 브라우저 검사

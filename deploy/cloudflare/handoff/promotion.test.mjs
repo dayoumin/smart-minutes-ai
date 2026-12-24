@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, rmdir } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
 import { requireUnchangedDesktopPublication } from './check-published-desktop.mjs';
 import { promote, unpackWeb } from './promote-worker.mjs';
 import { activateProductionCandidate, candidateWorkerSource, captureDesktopRollback, combineFreshWebEnginePublication,
     engineWebBaseline, parseEngineWorkerOption, parseFreshWebEngineOption, requireDesktopArchives, requireEngineDescriptorUpgrade,
-    requireProductionBaseline, requireStandaloneEngine, requireStandaloneWeb, verifyProductionDesktopFeeds } from './promote.mjs';
+    requireProductionBaseline, requireSlowPcUpgrade, requireStandaloneEngine, requireStandaloneWeb, verifyProductionDesktopFeeds } from './promote.mjs';
+import { requireLiveEngine } from './require-live-engine.mjs';
 import trialApp from './trial-desktop.mjs';
 import { desktopInstallFile, desktopInstallKind, desktopUpdateFile, desktopUpdateKind } from './contract.mjs';
 import { approvedWebArchiveKey, approvedWebVersionKey, combineDesktopPublication, combineEnginePublication,
@@ -99,6 +100,68 @@ test('production activation holds the lock when the candidate is not confirmed a
     assert.equal(JSON.parse(await readFile(lock.lockPath, 'utf8')).version, candidateVersion);
     await assert.rejects(activateProductionCandidate(cf, candidate, lock), /running or needs reconciliation/);
     assert.equal(deployments.length, 1);
+});
+
+test('an engine candidate needs the trace of a successful upgrade on a slow PC', () => {
+    const web = { worker: 'barorok', version: candidateVersion, previousWorkerVersion: previousVersion };
+    const engine = { ...web, installer: { key: 'Barorok-Local-Engine-Setup-0.1.27-beta-1.exe', size: 1, sha256: 'a'.repeat(64) } };
+    const unexpected = () => assert.fail('No trace may be judged');
+    assert.equal(requireSlowPcUpgrade(web, [], unexpected), null);
+    assert.throws(() => requireSlowPcUpgrade(web, ['--slow-pc-trace', 'trace.txt'], unexpected), /only to a candidate with an engine/);
+    for (const options of [[], ['--slow-pc-trace'], ['--slow-pc-trace', ''], ['trace.txt'], ['--slow-pc-trace', 'a.txt', 'b.txt']]) {
+        assert.throws(() => requireSlowPcUpgrade(engine, options, unexpected), /requires --slow-pc-trace/);
+    }
+    for (const broken of [{ ...web, engineSource: 'b'.repeat(40) }, { ...web, installer: {} }, { ...web, installer: { key: 'other.exe' } }]) {
+        assert.throws(() => requireSlowPcUpgrade(broken, ['--slow-pc-trace', 'trace.txt'], unexpected), /no valid engine installer name/);
+    }
+    const judged = [];
+    const judge = accepted => (path, version) => { judged.push([path, version]); return { accepted, report: 'step times' }; };
+    assert.equal(requireSlowPcUpgrade(engine, ['--slow-pc-trace', 'trace.txt'], judge(true)), 'step times');
+    assert.throws(() => requireSlowPcUpgrade(engine, ['--slow-pc-trace', 'trace.txt'], judge(false)), /does not prove an upgrade to 0\.1\.27-beta-1:\nstep times/);
+    assert.deepEqual(judged, Array(2).fill([resolve('trace.txt'), '0.1.27-beta-1']));
+});
+
+test('the direct deploy command cannot publish another engine', async () => {
+    const release = JSON.parse(await readFile(new URL('../release.json', import.meta.url), 'utf8'));
+    const answer = (body, status = 200) => async url => {
+        assert.equal(url, 'https://barorok.ecomarin.workers.dev/downloads/engine-beta.json');
+        return Response.json(body, { status });
+    };
+    // Other descriptor fields, such as retained old links, may still be edited.
+    await requireLiveEngine({ ...release, previousDownloadPaths: [] }, answer(release));
+    for (const change of [{ engineVersion: '9.9.9' }, { sha256: 'f'.repeat(64) }, { bytes: 1 }, { downloadPath: '/downloads/other.exe' }]) {
+        await assert.rejects(requireLiveEngine({ ...release, ...change }, answer(release)), /would change the public engine/);
+    }
+    await assert.rejects(requireLiveEngine(release, answer({})), /would change the public engine/);
+    await assert.rejects(requireLiveEngine(release, answer({}, 503)), /HTTP 503/);
+    const { scripts } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+    assert.ok(scripts.deploy.startsWith('node handoff/require-live-engine.mjs && '));
+});
+
+test('the slow PC trace is judged by the real step time check', { skip: process.platform !== 'win32' }, async (t) => {
+    const folder = await mkdtemp(join(tmpdir(), 'slow-pc-trace-'));
+    t.after(() => rm(folder, { recursive: true }));
+    const path = join(folder, 'LMO-engine-install-fixture.txt');
+    const engine = { installer: { key: 'Barorok-Local-Engine-Setup-0.1.27.exe' } };
+    const write = async (version, helperMs) => {
+        let elapsed = 0;
+        const lines = [];
+        const add = (entry, ms) => lines.push(`time local=10:00:00 elapsed_ms=${elapsed += ms} delta_ms=${ms}`, entry);
+        add(`installer.begin version=${version}`, 0);
+        for (const [pid, stage] of ['preflight', 'stage.validate', 'program.validate', 'engine.stop.check', 'engine.start.probe', 'program.cleanup'].entries()) {
+            add(`process.begin stage=${stage} pid=${pid} limit_ms=120000`, 10);
+            add(`process.end stage=${stage} pid=${pid} result=0 win32=0 tree=empty`, helperMs);
+        }
+        add('installer.success', 10);
+        await writeFile(path, `${lines.join('\r\n')}\r\n`);
+    };
+    const options = ['--slow-pc-trace', path];
+    await write('0.1.27', 41_000);
+    assert.match(requireSlowPcUpgrade(engine, options), /Every step finished within half of its limit/);
+    await write('0.1.27', 61_000);
+    assert.throws(() => requireSlowPcUpgrade(engine, options), /does not prove an upgrade to 0\.1\.27/);
+    await write('0.1.26', 41_000);
+    assert.throws(() => requireSlowPcUpgrade(engine, options), /does not prove an upgrade to 0\.1\.27/);
 });
 
 test('two activation attempts on one PC cannot both reach the Cloudflare API', async (t) => {

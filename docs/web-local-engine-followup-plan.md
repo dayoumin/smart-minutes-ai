@@ -307,7 +307,7 @@ pairing/session 최소 PoC를 먼저 통과한다.
 - 현재 약 443MB인 검사 설치 파일은 Wrangler 단일 업로드 한도(315MB)를 넘는다. 이번에는 별도 S3 키 없이 인증·만료·고정 key·크기 제한을 적용한 임시 Worker로 분할 업로드(multipart upload)하고 전체를 다시 읽어 해시를 확인한다. 확인 후 임시 Worker는 삭제한다. [공식 업로드 기준](https://developers.cloudflare.com/r2/objects/upload-objects/)
 - 계정 확인: `corepack pnpm --dir deploy/cloudflare whoami`.
 - 계정 로그인: `corepack pnpm --dir deploy/cloudflare login`. 사용자가 브라우저에서 계정 인증을 완료한다. 토큰을 채팅이나 소스에 붙여 넣지 않는다.
-- 로컬 배포 검사: `corepack pnpm --dir deploy/cloudflare check` (`wrangler deploy --dry-run`). 실제 배포: `corepack pnpm --dir deploy/cloudflare run deploy` (`deploy`는 pnpm 내장 명령과 구분해 반드시 `run`을 붙인다). 이 경로는 `pnpm release`가 생길 때까지의 임시 경로이며, `AGENTS.md` 「브랜치·배포 공통 규칙」 4·5에 따라 사용자 요청 때만 PC에서 실행한다(클라우드 세션은 명령과 대상 SHA만 안내).
+- 로컬 배포 검사: `corepack pnpm --dir deploy/cloudflare check` (`wrangler deploy --dry-run`). 실제 배포: `corepack pnpm --dir deploy/cloudflare run deploy` (`deploy`는 pnpm 내장 명령과 구분해 반드시 `run`을 붙인다). 공개 중인 엔진을 바꾸는 배포에는 쓸 수 없으며, 다르면 명령이 중단된다. 이 경로는 `pnpm release`가 생길 때까지의 임시 경로이며, `AGENTS.md` 「브랜치·배포 공통 규칙」 4·5에 따라 사용자 요청 때만 PC에서 실행한다(클라우드 세션은 명령과 대상 SHA만 안내).
 
 Wrangler `4.151.1`은 별도 의존성으로 고정했다. 설치는 저장소 루트에서 `corepack pnpm --dir deploy/cloudflare install --store-dir .cache/pnpm-cloudflare`로 한다. Windows 인증 저장소 모듈이 없으면 `.cache/cloudflare-auth/.wrangler/native/keyring` 폴더를 만든 뒤 `corepack pnpm --dir .cache/cloudflare-auth/.wrangler/native/keyring add @napi-rs/keyring@1.3.0 --store-dir .cache/pnpm-cloudflare`로 준비한다. 전역 설치나 인증 저장소 비활성화로 우회하지 않는다.
 
@@ -358,7 +358,7 @@ Windows Shell은 모델과 패키징 전에 경량 검사로 확인한다. 전�
 - `node deploy/cloudflare/handoff/promote.mjs inspect <run-id> <attempt>`는 GitHub 성공 이력과 R2 객체의 크기·SHA-256만 가져온다. `trial` 모드는 별도 `barorok-release-promotion-trial`의 트래픽 없는 새 버전과 준비 버킷 내의 시험 설치 사본을 만든다.
 - `node deploy/cloudflare/handoff/promote.mjs production-candidate <run-id> <attempt> <engine-version>`은 승인된 PC에서 실행한다. 웹 전용이면 엔진 버전 인자를 생략한다. 운영 모드에서는 [운영 후보 준비 Worker](../deploy/cloudflare/handoff/promotion-production.jsonc)를 별도로 설정하고 비공개 `barorok-release-control`의 승인 객체에 만료 규칙을 둔다. PC의 Wrangler OAuth는 계정 API 요청에만 쓴다. 짧게 유효한 승인 정보와 정적 자산 업로드 세션은 Cloudflare 내부 전송에 사용하고 GitHub에 넣지 않는다.
 - Windows 후보를 함께 준비할 때는 GitHub 빌드에서 기록한 설치 파일명과 `release.json`의 커밋된 버전·크기·해시를 일치시킨다. 현재 빌드는 미서명 테스트 파일이므로 `testRelease` 안내를 유지한다. Cloudflare 내부에서 설치 파일 전체 체크섬 검증을 거쳐 운영 비공개 R2의 새 키로 복사한다. 웹 ZIP은 Cloudflare Worker에서 풀어 Workers 정적 자산으로 등록하고, PC 명령은 소스에서 묶은 작은 Worker 모듈과 자산 세션을 사용해 새 version ID를 등록한다.
-- 새 version ID는 기존 운영 트래픽을 받지 않는다. `production-candidate`가 출력한 JSON을 검증한 후보의 기록으로 저장한다. 실제 설치·업데이트와 사용자 자료 보존 QA를 마치고 운영 전환 승인을 받으면 `node deploy/cloudflare/handoff/promote.mjs activate-production <후보-결과.json>`을 실행한다. 준비 당시 운영 버전과 달라졌으면 후보를 다시 준비하고 확인한다. 운영 전환은 한 번에 하나씩 실행한다. [Cloudflare 버전 생성과 트래픽 전환](https://developers.cloudflare.com/workers/versions-and-deployments/)
+- 새 version ID는 기존 운영 트래픽을 받지 않는다. `production-candidate`가 출력한 JSON을 검증한 후보의 기록으로 저장한다. 실제 설치·업데이트와 사용자 자료 보존 QA를 마치고 운영 전환 승인을 받으면 `node deploy/cloudflare/handoff/promote.mjs activate-production <후보-결과.json>`을 실행한다. 엔진 설치 파일이 포함된 후보는 [느린 PC의 설치 완료 확인](release-checklist.md#slow-helper-check)에서 얻은 설치 TXT를 `--slow-pc-trace <TXT>`로 함께 지정해야 한다. 준비 당시 운영 버전과 달라졌으면 후보를 다시 준비하고 확인한다. 운영 전환은 한 번에 하나씩 실행한다. [Cloudflare 버전 생성과 트래픽 전환](https://developers.cloudflare.com/workers/versions-and-deployments/)
 
 | 확인 항목 | 상태·마지막 확인 | 필요한 증거·종료 기준 |
 | --- | --- | --- |

@@ -123,9 +123,18 @@ jobs:
         run: ./scripts/prepare_ci_python.ps1
       - name: Verify Windows Shell launch before packaging
         run: ./scripts/verify_web_engine_shell_ci.ps1 -Python $env:LMO_BUILD_PYTHON
+      - name: Check the public upgrade baseline before building
+        if: ${{ inputs.handoff }}
+        run: ./scripts/engine_baseline_installer.ps1 -Descriptor deploy/cloudflare/release.json -EngineVersion $env:ENGINE_VERSION
+      - name: Prepare NSIS
+        run: |
+          choco install nsis.install --version=3.11.0 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Could not install NSIS.' }
+      - name: Check the installer with inert programs before building
+        run: ./scripts/check_engine_installer.ps1 -Python $env:LMO_BUILD_PYTHON -Makensis (Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe')
       - name: Install Python build dependencies
         run: ./scripts/ensure_backend_build_env.ps1 -Python $env:LMO_BUILD_PYTHON
-      - name: Prepare FFmpeg and NSIS
+      - name: Prepare FFmpeg
         run: |
           $version = $env:FFMPEG_VERSION
           $url = "https://github.com/GyanD/codexffmpeg/releases/download/$version/ffmpeg-$version-essentials_build.zip"
@@ -139,8 +148,6 @@ jobs:
           $ffmpeg = @(Get-ChildItem -LiteralPath $ffmpegDir -Filter ffmpeg.exe -Recurse -File)
           if ($ffmpeg.Count -ne 1) { throw 'Expected one FFmpeg executable.' }
           "FFMPEG_PATH=$($ffmpeg[0].FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8NoBOM
-          choco install nsis.install --version=3.11.0 --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { throw 'Could not install NSIS.' }
       - name: Prepare verified speaker diarization model
         run: ./scripts/prepare_portable_ci_models.ps1 -DiarizationOnly
       - name: Build and check the engine
@@ -197,7 +204,7 @@ jobs:
             throw 'The installer does not match the test release manifest.'
           }
           $upgrade = if ($env:HANDOFF -eq 'true') {
-            '- Upgrading from the verified public installer preserved synthetic user data and the connection shortcut.'
+            '- With a 45 s helper start delay, upgrading from the verified public installer preserved synthetic user data and the connection shortcut.'
           } else {
             '- The hosted runner performed the first-install check.'
           }

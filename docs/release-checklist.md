@@ -340,7 +340,7 @@ backend\.venv-desktop\Scripts\python.exe -B -X utf8 scripts\verify_web_local_eng
 1. **사용자 안내:** 기존 프로그램을 제거하지 않게 한다. 새로 설치할 때도 같은 확인을 거치므로 실패하면 되돌릴 엔진이 없다. 되돌림 안내가 나왔으면 시작 메뉴의 **음성 분석 시작**으로 이전 엔진을 쓰게 한다. 백신을 끄라고 안내하지 않는다.
 2. **받을 자료:** 실패창 문구, 창에 적힌 설치 TXT, 같은 시각의 `%LOCALAPPDATA%\Barorok\LocalEngine\logs\engine.log`와 `engine-startup.log`. 다시 설치하기 전에 받는다. `engine.log`에는 사용자 정보가 있을 수 있으므로 해당 시각 부분만 받는다.
 3. **실패 단계 찾기:** 마지막 `installer.aborted`의 `first_failure`를 아래 표에서 찾는다. `ROLLBACK_`으로 시작하는 코드는 그 뒤에 이어진 결과다.
-4. **느린 도구인지 확인:** 정상으로 끝난 `program.validate`의 `process.begin`→`process.end` 시간이 점검 도구의 기동 시간에 가깝다. 이 시간이 실패한 단계의 제한보다 길면 엔진이 아니라 제한이 원인이다.
+4. **느린 도구인지 확인:** 정상으로 끝난 `program.validate`의 `process.begin`→`process.end` 시간이 점검 도구의 기동 시간에 가깝다. 이 시간이 실패한 단계의 제한보다 길면 엔진이 아니라 제한이 원인이다. 0.1.27부터는 `process.begin`의 `limit_ms`에 그 단계의 제한이 함께 남는다.
 5. **엔진이 늦었는지 확인:** `engine.log`에 `Starting Barorok local engine`이 있으면 그 시각에 엔진이 서비스를 열기 시작한 것이다. `Installer cancelled startup before the engine began serving`이면 열기 전에 설치가 중단시킨 것이다. 종료 요청이 성공한 것만으로 엔진이 준비됐다고 보지 않는다.
 6. **수정 범위:** 한 단계의 제한만 고치지 않는다. 0.1.25에서 종료 확인만 고쳐 0.1.26의 시작·롤백 확인에서 재발했다. 같은 도구를 부르는 모든 경로를 `test_every_installer_helper_call_allows_for_a_slow_helper_start`로 함께 확인하고, 제보 상황을 `tests/test_installer_process_observer.py`에 추가해 수정 전 실패를 확인한다.
 
@@ -349,21 +349,34 @@ backend\.venv-desktop\Scripts\python.exe -B -X utf8 scripts\verify_web_local_eng
 | TXT의 마지막 단계 또는 최초 실패 | 확인할 경로 |
 | --- | --- |
 | `preflight.begin` 뒤 결과 없음, `preflight.decision.missing`, 또는 `PREFLIGHT_LAUNCH_FAILED`·`PREFLIGHT_RESULT_INVALID` | 설치 화면 전 `barorok-installer-preflight.exe`의 시작, 임시 압축 해제와 점검 결과 파일 생성 |
+| `SETUP_EXTRACT_FAILED` | 설치 점검 도구를 임시 폴더에 푸는 단계. 저장 공간과 백신의 차단 기록을 확인한다. 기존 설치는 아직 건드리지 않았다. |
 | `stage.copy.begin` 뒤 결과 없음, 또는 `STAGE_VALIDATION_FAILED` | 설치 파일 복사와 매니페스트 대조 |
 | `ENGINE_STOP_DEFERRED` 또는 `ENGINE_STOP_TIMEOUT` | 기존 엔진의 종료 확인. `engine.stop.check`·`engine.stop`·`engine.stop.recheck`의 결과를 읽고, 종료 명령 응답이 없어도 엔진 뮤텍스가 없고 전용 포트를 사용할 수 있음을 확인한 경우에만 교체한다. |
 | `ENGINE_LAUNCH_FAILED` 또는 `ENGINE_START_NOT_READY` | 엔진 프로세스 실행 요청이나 설치 후 응답 확인. `engine.start.probe`가 `result=timeout`이면 점검 도구가 제한 시간 안에 끝나지 못한 것, `result=3`이면 점검 도구는 실행됐지만 90초 동안 엔진이 응답하지 않은 것, `result=engine_exited`이면 확인 중 엔진이 꺼진 것이다. 0.1.26 이하의 반복된 `timeout`은 점검 도구가 5초 안에 켜지지 못한 것이다. 같은 시각의 `%LOCALAPPDATA%\Barorok\LocalEngine\logs\engine-startup.log`에서 Python 코드가 시작됐는지 대조한다. |
 | `ENGINE_PROCESS_EXITED` | 새 엔진이 응답 확인 중 스스로 종료. `engine.process.exit`의 종료 코드와 `engine-startup.log`를 대조한다. |
 | `INSTALL_FINALIZE_FAILED` | 엔진이 응답한 뒤 설치 완료 표시를 정리하는 단계 |
+| `INSTALL_ROLLBACK_FAILED` 또는 `RECOVERY_FAILED` | 실패한 뒤 이전 버전으로 되돌리는 단계. 이어지는 `program.state`가 실제 상태다. `installed`는 실행할 수 있는 프로그램이 제자리에 있음, `previous_not_restored`는 이전 버전이 보관 폴더에 남아 있음, `unfinished`는 둘 다 확인하지 못함이다. |
+| `rollback.unfinished.set_aside_failed` 또는 `rollback.unfinished.cleanup_failed` | 앞의 것은 실패한 새 버전을 옆으로 옮기지 못해 바로 정리한 경우다. 뒤의 것은 이전 버전을 복원한 뒤 새 버전 폴더의 정리만 끝나지 않은 경우이며 다음 설치에서 다시 정리한다. |
 
 NSIS가 시작되기 전에 차단되거나 Windows 임시 폴더에 쓸 수 없으면 TXT가 생성되지 않을 수 있다. Python 초기화 전 오류는 엔진의 시작 로그에 남지 않을 수 있다. 파일 이름과 SHA-256, 오류 발생 시각과 창 문구를 설치 TXT와 함께 대조한다.
 
 2026-12-24의 0.1.25 사용자 설치는 파일 준비와 검증이 끝났지만 기존 엔진의 종료 확인이 5초에 시간 초과되어 교체 전에 보류됐다. 수정 후보는 종료 점검 프로세스 기동까지 포함해 각 호출에 최대 120초를 허용한다. 종료를 수락한 뒤에는 확인 도구를 한 번 띄워 최대 5초간 상태를 확인한다. 다음 실제 Windows 후보는 기존 엔진이 꺼진 상태, 유휴 실행 중, 작업 중인 세 상태에서 실행한다. 느린 PC에서는 시간 초과가 줄어드는지 설치 TXT로 비교하고, 상태가 불명확하거나 작업 중인 경우 기존 설치와 자료 보존을 확인한다.
 
-<a name="slow-helper-check"></a>**느린 PC의 설치 완료 확인 · 2026-12-24, 0.1.27 이후 후보 대기.** 0.1.26 설치에서는 점검 도구가 켜지는 데 약 41초가 걸렸지만 엔진 시작·롤백 확인이 5초마다 도구를 끝내 `ENGINE_START_NOT_READY`가 됐다. 느린 도구, 응답 없는 엔진, 먼저 꺼진 엔진은 `tests/test_installer_process_observer.py`가 빌드마다 모의로 검사한다. 백신과 실제 디스크 속도는 재현하지 못하므로 후보마다 다음을 확인한다.
+<a name="slow-helper-check"></a>**느린 PC의 설치 완료 확인 · 엔진 공개의 필수 조건 · 2026-12-24, 0.1.27 이후 후보 대기.** 0.1.26 설치에서는 점검 도구가 켜지는 데 약 41초가 걸렸지만 엔진 시작·롤백 확인이 5초마다 도구를 끝내 `ENGINE_START_NOT_READY`가 됐다. 느린 도구, 응답 없는 엔진, 먼저 꺼진 엔진은 `tests/test_installer_process_observer.py`가 빌드마다 모의로 검사하고, GitHub의 업데이트 검사는 실제 설치 파일의 점검 도구를 45초 늦게 켠다. 백신과 실제 디스크 속도는 재현하지 못하므로 후보를 트래픽 0%로 등록한 뒤 후보마다 다음을 확인한다. **하나라도 확인하지 못하면 공개하지 않는다.**
 
-- [ ] 제보된 느린 PC(또는 `program.validate`의 `process.begin`→`process.end`가 20초를 넘는 PC)에서 기존 설치 위 업데이트가 `installer.success`로 끝난다.
-- [ ] 그 설치 TXT에서 `engine.start.probe`가 한 번만 실행되고 `result=timeout`이 없다. 점검 도구를 쓰는 단계의 최대 시간이 해당 제한의 절반을 넘으면 공개 전에 제한과 도구의 기동 방식을 다시 검토한다.
+- [ ] 제보된 느린 PC에서 기존 설치 위 업데이트가 `installer.success`로 끝난다. 다른 PC로 대신하려면 그 PC에 남은 설치 TXT 중 하나에서 `program.validate`가 20초를 넘어야 한다. 새 버전은 점검 도구를 한 번만 풀어 더 빨리 끝날 수 있으므로 이전 버전의 TXT로 판단해도 된다.
+- [ ] 그 설치 TXT가 시간 판정을 통과한다. 모든 단계가 스스로 끝나고 각 제한의 절반 이내여야 하며 `engine.start.probe`는 한 번만 실행돼야 한다. 통과하지 못하면 제한을 늘리기 전에 도구가 느린 이유를 확인한다.
 - [ ] 설정·모델·기록이 설치 전과 같다.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\installer_trace_timing.ps1 -TracePath <설치 TXT> -UpgradeVersion <후보 버전>
+```
+
+운영 전환 명령도 같은 판정을 실행한다. 설치 파일이 포함된 후보는 `activate-production <후보-결과.json> --slow-pc-trace <설치 TXT>`로만 전환되며, TXT의 버전이 다르거나 판정에 실패하면 Cloudflare를 바꾸기 전에 중단한다. 기존 `run deploy` 명령은 저장소의 엔진 정보가 공개 중인 엔진과 다르면 중단하므로 이 확인을 대신할 수 없다. 이 명령은 PC가 실제로 느렸는지와 자료 보존은 판단하지 못하므로 위 항목은 사람이 확인한다. 후보 등록, 느린 PC 설치, 운영 전환은 각각 사용자 승인을 받는다.
+
+후보가 불합격하거나 확인을 기다리는 동안 웹을 먼저 배포해야 하면, 새 엔진을 가리키는 `deploy/cloudflare/release.json` 커밋을 되돌린다. 그대로 두면 웹 단독 후보 준비와 다음 엔진 빌드의 이전 설치 파일 확인이 중단된다. 엔진 후보는 나중에 다시 준비한다.
+
+시간 판정은 점검 도구를 쓰지 않는 단계를 `scripts/installer_trace_timing.ps1`의 `$InstallerEngineStages`로 구분한다. 설치 단계를 추가할 때 엔진 자체를 실행하는 단계라면 여기에 넣는다.
 
 **다음 엔진 후보의 프로세스 확인.** NSIS가 내장 Python에 앞서 직접 시작한 점검 프로세스의 PID, 종료 코드, 대기 시간 초과 및 Win32 실행 오류를 TXT에 기록한다. 첫 사전점검은 점검 도구의 기동을 포함해 120초, 엔진 응답 확인은 도구 기동 120초와 응답 대기 90초를 합친 210초로 제한한다. 응답은 도구를 한 번 띄워 기다리고, 그동안 엔진이 꺼지면 바로 실패로 처리한다. 도구가 실행되지 못한 경우에만 90초 안에서 다시 띄운다. 시간 초과 시 설치가 만든 작업 개체(Job Object)의 프로세스만 정리한다. 자식이 남았는지 확인할 수 없으면 이후 프로그램 폴더 교체·복구를 중단하고 트랜잭션 표시를 보존한다. 회사 정책 때문에 작업 개체 할당이 실패하면 점검 도구를 재개하지 않고 `job_setup_failed`를 남긴다. 정상 기동한 엔진에는 설치 종료 후에도 실행을 계속할 수 있도록 관찰 핸들만 연다. `engine.process.exit`는 실제 엔진 종료이며, `engine.start.probe`의 종료는 응답 확인 도우미의 결과다. 격리된 시험 프로그램으로 실행 실패, 실제 종료 코드 259, 시간 초과와 하위 프로세스 정리를 확인한다. 새 후보의 실제 회사 PC 실행은 대기다.
 
@@ -1085,7 +1098,9 @@ portable 앱은 프로그램과 사용자 자료가 같은 `lmo_audio` 폴더 �
 - [ ] **화면·엔진 호환**: 화면은 즉시 바뀌고 엔진은 늦게 바뀐다. 호환 번호를 바꾸기 전에, 새 화면이 아직 업데이트하지 않은 엔진을 만났을 때 무엇을 보여 줄지(업데이트 안내) 먼저 정하고 시험한다. 한 번에 한쪽만 올려도 동작하도록 순서를 정한다.
 - [ ] **엔진 설치 프로그램 약속**: 실행 중인 엔진은 `--stop`으로 멈추고 멈춤을 확인한 뒤 교체한다. 설치 프로그램이 만든 파일 목록 밖은 지우지 않는다. 새 엔진이 시작되지 않으면 되돌린다. 제거해도 자료 폴더는 남긴다. 이 동작을 바꾸면 기존 설치본 위 실제 업데이트로 파일 해시와 자료 보존을 대조한다.
   - **매번 빌드할 때** `scripts/build_web_local_engine_installer_poc.ps1`이 기존 산출물을 교체하기 전에 같은 Python과 NSIS로 `tests/test_installer_stage_engine.py`와 `tests/test_installer_process_observer.py`를 실행한다. 이미 잠긴 상태에서 설치·제거 차단과 잠금 해제 후 재진입, 실행 파일 쓰기 재시도와 중단, 교체 전후 검증·폴더 이동 실패와 이전 설치 복구, 임시 파일 정리 실패 표시, 느린 점검 도구의 엔진 시작 확인과 롤백을 검사한다. 누락·실패 시 빌드를 중단한다. 실제 설치와 사용자 자료를 사용하지 않는다.
-  - **배포 후보 확인** 격리한 Windows 계정에서 신규 설치와 이전 공개본 업데이트를 확인한다. 첫 설치가 파일을 푸는 동안 같은 후보를 다시 실행한다. 두 번째 실행이 `INSTALL_ALREADY_RUNNING`과 종료 코드 20으로 압축 해제 전에 끝나고 첫 실행만 `installer.success`로 끝나야 한다. 종료 후 재실행, 기존 설정·모델·기록 보존, 이전 엔진 복구와 웹 연결도 확인한다. [느린 PC의 설치 완료 확인](#slow-helper-check)도 함께 기록하고, 확인하지 못했으면 미검증으로 남긴다. 버전·SHA-256, 각 설치 기록과 종료 코드, 자료 대조 결과를 남긴다. 새 설치 프로그램은 잠금 오류가 있는 구버전의 후속 실행까지 차단할 수 없으므로 동시에 실행하지 않는다.
+  - **GitHub에서 빌드하기 전에** `scripts/check_engine_installer.ps1`이 같은 두 검사와 실제 설치 스크립트의 컴파일, 시간 판정 규칙을 1분 안팎에 확인한다. 이전 공개 설치 파일을 받을 수 있는지도 `scripts/engine_baseline_installer.ps1`이 먼저 확인한다. 엔진 빌드를 마친 뒤에야 실패하던 문제를 앞에서 잡기 위한 순서다. `release-check`만 따로 실행해도 같은 검사를 한다.
+  - **빌드한 뒤에** `scripts/verify_web_local_engine_installer_ci.ps1`이 신규 설치와 업데이트의 모든 단계가 제한의 절반 이내인지 판정한다. 업데이트는 점검 도구가 45초 늦게 켜지는 상태로 실행한다.
+  - **배포 후보 확인** 격리한 Windows 계정에서 신규 설치와 이전 공개본 업데이트를 확인한다. 첫 설치가 파일을 푸는 동안 같은 후보를 다시 실행한다. 두 번째 실행이 `INSTALL_ALREADY_RUNNING`과 종료 코드 20으로 압축 해제 전에 끝나고 첫 실행만 `installer.success`로 끝나야 한다. 종료 후 재실행, 기존 설정·모델·기록 보존, 이전 엔진 복구와 웹 연결도 확인한다. [느린 PC의 설치 완료 확인](#slow-helper-check)을 통과하기 전에는 공개하지 않는다. 버전·SHA-256, 각 설치 기록과 종료 코드, 자료 대조 결과를 남긴다. 새 설치 프로그램은 잠금 오류가 있는 구버전의 후속 실행까지 차단할 수 없으므로 동시에 실행하지 않는다.
   - **실제 후보 재실행 확인 대기 · 2026-12-15.** NSIS 3.13 격리 검사는 통과했다. 실제 후보에서는 임시 설치 폴더에 설치 프로그램 소유가 아닌 항목이 남아 정리가 거부되면 기록과 오류 안내에 정리 실패가 표시되고, 재실행 뒤에도 해당 항목과 기존 자료가 보존되는지 대조한다. Chrome·Edge의 실제 연결 권한 요청은 다운로드 전 연결 확인에서 표시·허용·거부·닫기를 확인한다. 기존 공개본의 제거 프로그램과 새 설치 프로그램이 겹칠 때의 동작은 별도로 기록한다.
   - **2026-12-15 대기** 0.1.21의 설치 기록 두 건에서 2초 차이로 실행되어 각각 `PROGRAM_SWAP_FAILED`와 `STAGE_VALIDATION_FAILED`로 중단됐다. 격리 검사에서 잠금 오류를 재현하고 수정했다. 위 후보 검사 및 보고 PC에서 새 버전 단독 설치·연결에 성공한 기록이 확인되면 종료한다.
 

@@ -145,6 +145,32 @@ export async function requireProductionBaseline(cf, expected) {
     return activeVersion;
 }
 
+function judgeSlowPcTrace(path, version) {
+    const script = join(root, 'scripts', 'installer_trace_timing.ps1');
+    const result = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script,
+        '-TracePath', path, '-UpgradeVersion', version], { encoding: 'utf8', windowsHide: true, timeout: 60_000 });
+    return { accepted: result.status === 0, report: `${result.stdout ?? ''}${result.stderr ?? ''}`.trim() };
+}
+
+// 0.1.25 and 0.1.26 passed every check on a fast runner and failed on slow PCs,
+// so a new engine is published only with the trace of an upgrade on such a PC.
+export function requireSlowPcUpgrade(candidate, options, judge = judgeSlowPcTrace) {
+    if (!candidate?.installer && !candidate?.engineSource) {
+        if (options.length) throw new Error('The --slow-pc-trace option applies only to a candidate with an engine installer');
+        return null;
+    }
+    // In production the stored object key is the installer file name.
+    const name = candidate.installer?.key;
+    if (typeof name !== 'string' || !installerName.test(name)) throw new Error('The candidate receipt has no valid engine installer name');
+    if (options.length !== 2 || options[0] !== '--slow-pc-trace' || !options[1]) {
+        throw new Error('Publishing an engine requires --slow-pc-trace <LMO-engine-install-*.txt> from a successful upgrade on a slow PC');
+    }
+    const version = name.slice('Barorok-Local-Engine-Setup-'.length, -'.exe'.length);
+    const { accepted, report } = judge(resolve(options[1]), version);
+    if (!accepted) throw new Error(`The slow PC trace does not prove an upgrade to ${version}:\n${report}`);
+    return report;
+}
+
 export async function activateProductionCandidate(cf, candidate, { lockPath = activationLockPath } = {}) {
     const { worker, version, previousWorkerVersion } = candidate ?? {};
     if (worker !== production || typeof version !== 'string' || !workerVersionId.test(version) ||
@@ -498,8 +524,10 @@ export function parseFreshWebEngineOption(mode, releaseOption, pairedEngineVersi
 
 async function main() {
     if (process.argv[2] === 'activate-production') {
-        if (process.argv.length !== 4) throw new Error('Usage: node promote.mjs activate-production <candidate-receipt.json>');
+        if (process.argv.length < 4) throw new Error('Usage: node promote.mjs activate-production <candidate-receipt.json> [--slow-pc-trace <engine-install.txt>]');
         const candidate = JSON.parse((await readFile(resolve(process.argv[3]), 'utf8')).replace(/^\uFEFF/, ''));
+        const slowPcReport = requireSlowPcUpgrade(candidate, process.argv.slice(4));
+        if (slowPcReport) console.error(slowPcReport);
         if (candidate.workerArtifact) {
             const workerSource = candidate.workerSource ?? candidate.source;
             checkWebSource(workerSource);

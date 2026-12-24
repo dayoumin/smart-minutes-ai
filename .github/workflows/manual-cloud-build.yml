@@ -30,9 +30,9 @@ jobs:
 
   release-check:
     if: inputs.target == 'release-check'
-    name: Windows Shell and transfer recovery
+    name: Windows Shell, engine installer and transfer recovery
     runs-on: windows-2025
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -41,6 +41,17 @@ jobs:
         run: ./scripts/prepare_ci_python.ps1
       - name: Verify Windows Shell launch before packaging
         run: ./scripts/verify_web_engine_shell_ci.ps1 -Python $env:LMO_BUILD_PYTHON
+      - name: Check the public upgrade baseline
+        shell: pwsh
+        run: ./scripts/engine_baseline_installer.ps1 -Descriptor deploy/cloudflare/release.json -EngineVersion 0.0.0-ci
+      - name: Prepare NSIS
+        shell: pwsh
+        run: |
+          choco install nsis.install --version=3.11.0 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Could not install NSIS.' }
+      - name: Check the installer with inert programs
+        shell: pwsh
+        run: ./scripts/check_engine_installer.ps1 -Python $env:LMO_BUILD_PYTHON -Makensis (Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe')
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version: 22

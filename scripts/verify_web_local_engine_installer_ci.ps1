@@ -6,6 +6,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+. (Join-Path $PSScriptRoot 'installer_trace_timing.ps1')
+. (Join-Path $PSScriptRoot 'engine_baseline_installer.ps1')
 
 # NSIS uses the Windows profile's actual known folder. This test belongs only on
 # a disposable hosted runner, even when LOCALAPPDATA points somewhere else.
@@ -27,6 +29,12 @@ $staging = Join-Path $programs '.LocalEngine-stage'
 $rollback = Join-Path $programs '.LocalEngine-rollback'
 $temp = [IO.Path]::GetTempPath()
 $InstallerPath = (Resolve-Path -LiteralPath $InstallerPath).Path
+# A reported PC needed about 41 s to start the helper. Half of the shortest
+# helper limit is 60 s, so this delay must still pass the step time check.
+$slowHelperStartMs = 45000
+$helperOptionsKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\barorok-installer-preflight.exe'
+$script:helperDelayProgram = $null
+$script:helperDelayEnabled = $false
 
 function Test-EngineListener {
     return [bool](Get-NetTCPConnection -State Listen | Where-Object LocalPort -eq 17863)
@@ -240,6 +248,33 @@ function Get-InstallerTraces {
     Get-ChildItem -LiteralPath $temp -Filter 'LMO-engine-install-*.txt' -File | Select-Object -ExpandProperty FullName
 }
 
+function New-HelperDelayProgram {
+    $compiler = Join-Path $env:SystemRoot 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    $folder = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('helper-delay-' + [Guid]::NewGuid().ToString('N')))
+    $program = Join-Path $folder.FullName 'installer_helper_delay.exe'
+    & $compiler /nologo /target:winexe /platform:x64 "/out:$program" (Join-Path $PSScriptRoot 'installer_helper_delay.cs') | Out-Host
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $program -PathType Leaf)) { throw 'Could not compile the helper delay program.' }
+    return $program
+}
+
+# Windows starts the registered "Debugger" in place of every program with the
+# helper's file name. Only this disposable runner's registry is changed.
+function Enable-HelperStartDelay {
+    param([int]$DelayMs)
+    if (!$script:helperDelayProgram) { $script:helperDelayProgram = New-HelperDelayProgram }
+    if (Test-Path -LiteralPath $helperOptionsKey) { throw 'The helper already has Windows execution options.' }
+    [void](New-Item -Path $helperOptionsKey)
+    $script:helperDelayEnabled = $true
+    [void](New-ItemProperty -LiteralPath $helperOptionsKey -Name Debugger -PropertyType String -Value ('"{0}" {1}' -f $script:helperDelayProgram, $DelayMs))
+}
+
+function Disable-HelperStartDelay {
+    # Never remove a key that this script did not create.
+    if (!$script:helperDelayEnabled) { return }
+    Remove-Item -LiteralPath $helperOptionsKey -Recurse
+    $script:helperDelayEnabled = $false
+}
+
 function Test-ConcurrentInstallation {
     param([string]$Path, [string]$Version, [string[]]$Before)
     $first = Start-Process -FilePath $Path -ArgumentList '/S' -WindowStyle Hidden -PassThru
@@ -287,14 +322,18 @@ function Test-ConcurrentInstallation {
 }
 
 function Invoke-TestInstall {
-    param([string]$Path, [string]$Version, [string]$Operation, [switch]$AllowMissingTrace, [string]$RunningPreviousVersion, [switch]$Concurrent)
+    param([string]$Path, [string]$Version, [string]$Operation, [switch]$AllowMissingTrace, [string]$RunningPreviousVersion, [switch]$Concurrent, [int]$HelperDelayMs, [string[]]$RequiredStages = $InstallerRequiredStages)
     $before = @(Get-InstallerTraces)
     try {
         if ($Concurrent) {
             $exitCode = 0
             $newTraces = @(Test-ConcurrentInstallation $Path $Version $before)
         } else {
-            $exitCode = Invoke-InstallerCheckProcess $Path @('/S') 900000 $Operation -AllowDeferredStop:([bool]$RunningPreviousVersion)
+            # The delay covers the installer only, not the checks that follow it.
+            try {
+                if ($HelperDelayMs) { Enable-HelperStartDelay $HelperDelayMs }
+                $exitCode = Invoke-InstallerCheckProcess $Path @('/S') 900000 $Operation -AllowDeferredStop:([bool]$RunningPreviousVersion)
+            } finally { Disable-HelperStartDelay }
             $newTraces = @(Get-InstallerTraces | Where-Object { $_ -notin $before })
         }
         if ($AllowMissingTrace -and $newTraces.Count -eq 0) {
@@ -308,6 +347,8 @@ function Invoke-TestInstall {
                 $trace -ccontains 'stage.activated') {
                 throw 'The installer did not defer the upgrade before changing the previous installation.'
             }
+            # The previous engine may refuse to stop, but not because time ran out.
+            Assert-InstallerTimings $trace $Operation -RequiredStages @('preflight', 'stage.validate', 'engine.stop.check') -Deferred -MinimumHelperMs $HelperDelayMs
             Assert-InstalledEngine $RunningPreviousVersion
             return 31
         }
@@ -318,6 +359,10 @@ function Invoke-TestInstall {
         }
         if ($trace -cnotcontains 'preflight.end exit=0' -and $trace -cnotcontains 'preflight.end exit=10') {
             throw 'Native installer trace does not show an accepted preflight result.'
+        }
+        # Installers that are already public do not record their limits.
+        if ($Version -ceq $EngineVersion) {
+            Assert-InstallerTimings $trace $Operation -RequiredStages $RequiredStages -MinimumHelperMs $HelperDelayMs
         }
         if ($RunningPreviousVersion) {
             $validatedEntry = $trace | Where-Object { $_ -cmatch '^process\.end stage=stage\.validate pid=\d+ result=0 win32=0 tree=empty$' } | Select-Object -First 1
@@ -336,21 +381,14 @@ function Invoke-TestInstall {
 
 function Get-VerifiedBaselineInstaller {
     param([string]$DescriptorPath, [string]$Destination)
-    $release = Get-Content -LiteralPath $DescriptorPath -Raw | ConvertFrom-Json
-    if ($release.origin -cne 'https://barorok.ecomarin.workers.dev' -or
-        $release.engineVersion -cnotmatch '^[A-Za-z0-9][A-Za-z0-9.-]{0,63}$' -or
-        $release.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $release.bytes -le 0) {
-        throw 'The previous public engine descriptor is invalid.'
-    }
-    $name = "Barorok-Local-Engine-Setup-$($release.engineVersion).exe"
-    if ($release.downloadPath -cne "/downloads/$name") { throw 'Unexpected previous installer path.' }
-    $path = Join-Path $Destination $name
-    Invoke-WebRequest -Uri ($release.origin + $release.downloadPath) -MaximumRedirection 0 -TimeoutSec 300 -OutFile $path
-    if ((Get-Item -LiteralPath $path).Length -ne $release.bytes -or
-        (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $release.sha256) {
+    $baseline = Get-BaselineInstallerIdentity $DescriptorPath $EngineVersion
+    $path = Join-Path $Destination $baseline.Name
+    Invoke-WebRequest -Uri $baseline.Uri -MaximumRedirection 0 -TimeoutSec 300 -OutFile $path
+    if ((Get-Item -LiteralPath $path).Length -ne $baseline.Bytes -or
+        (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $baseline.Sha256) {
         throw 'The previous installer download does not match the committed SHA-256 and size.'
     }
-    return @{ Path = $path; Version = $release.engineVersion }
+    return @{ Path = $path; Version = $baseline.Version }
 }
 
 function New-UpgradeSentinels {
@@ -433,7 +471,6 @@ if ($VerifyUpgradeFrom) {
 
     $download = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('engine-upgrade-' + [Guid]::NewGuid()))
     $baseline = Get-VerifiedBaselineInstaller $VerifyUpgradeFrom $download.FullName
-    if ($baseline.Version -ceq $EngineVersion) { throw 'The upgrade check requires a different, public baseline version.' }
     Invoke-TestInstall $baseline.Path $baseline.Version 'Previous public installer' -AllowMissingTrace
     $upgradeSentinels = New-UpgradeSentinels $dataRoot
     $configPath = Join-Path $dataRoot 'config/config.json'
@@ -441,7 +478,13 @@ if ($VerifyUpgradeFrom) {
     $config['user_marker'] = [Guid]::NewGuid().ToString('N')
     [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 100))
     $upgradeSentinels[$configPath] = (Get-FileHash -LiteralPath $configPath -Algorithm SHA256).Hash
-    $upgradeExit = Invoke-TestInstall $InstallerPath $EngineVersion 'Upgrade installation with previous engine running' -RunningPreviousVersion $baseline.Version
+    # Upgrade as on a reported slow PC. The public baseline was installed at full
+    # speed first, because older installers can fail under this delay.
+    $slowUpgrade = @{
+        HelperDelayMs = $slowHelperStartMs
+        RequiredStages = $InstallerRequiredStages + $InstallerUpgradeStages
+    }
+    $upgradeExit = Invoke-TestInstall $InstallerPath $EngineVersion 'Upgrade installation with previous engine running and a slow helper' -RunningPreviousVersion $baseline.Version @slowUpgrade
     if ($upgradeExit -eq 31) {
         Assert-UpgradeSentinels $upgradeSentinels
         $previousEngine = Assert-InstalledEngine $baseline.Version -PassThru
@@ -453,10 +496,10 @@ if ($VerifyUpgradeFrom) {
         }
         $previousHelper = Join-Path $install 'installer/barorok-installer-preflight.exe'
         Invoke-InstallerCheckProcess $previousHelper @('--probe-stopped-engine') 120000 'Previous engine stopped probe'
-        Invoke-TestInstall $InstallerPath $EngineVersion 'Upgrade installation after explicit shutdown'
+        Invoke-TestInstall $InstallerPath $EngineVersion 'Upgrade installation after explicit shutdown with a slow helper' @slowUpgrade
     }
     Assert-UpgradeSentinels $upgradeSentinels
-    Write-Host "Windows upgrade $($baseline.Version) -> $EngineVersion preserved synthetic data and the connection shortcut."
+    Write-Host "Windows upgrade $($baseline.Version) -> $EngineVersion with a $slowHelperStartMs ms helper start preserved synthetic data and the connection shortcut."
 
     # A newer registration could be made by another application before our
     # cleanup runs. This is only a synthetic command in the disposable runner;

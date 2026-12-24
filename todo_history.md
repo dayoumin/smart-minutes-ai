@@ -22,6 +22,7 @@
 ## 2026-12-24
 
 - LMO 심사지원 PC앱의 고정된 저장 이름 `LMO_Review_Test_x64.exe`를 `grant.json`의 `version`으로 만드는 `LMO_Review_<version>_x64-setup.exe`로 바꿨다. Worker 응답 헤더와 화면 저장 이름이 같은 값을 쓴다. `version`이 없는 기존 권한 파일은 `LMO_Review_x64-setup.exe`로 계속 받는다. `test-download.mjs`, `test-desktop-release.mjs`, `simulate-review-trial.mjs` 통과. [운영 반영 대기](todo.md#lmo-심사지원-pc앱-다운로드-파일명).
+- 연결 프로그램 0.1.26과 새 저장 이름을 운영에 반영했다. GitHub Windows에서 신규 설치와 0.1.25 업데이트, 자료 보존을 확인한 설치 파일을 R2에서 그대로 재사용했다. 두 공개 주소에서 기존 웹·데스크톱 정보와 이전 링크 16개, 새 저장 이름을 검증했다. [배포 확인](docs/release-checklist.md).
 - 0.1.25 설치 중 `ENGINE_STOP_DEFERRED`를 일으킨 5초짜리 `StopInstalledEngine` 종료 확인을 보완했다. 도우미 시작과 엔진 상태 확인의 시간 한도를 분리하고, 종료 응답이 없어도 뮤텍스·포트가 모두 해제된 경우에만 교체를 허용한다. `test_upgrade_shutdown_requires_positive_stopped_probe`의 6개 NSIS 모의 경로를 포함해 107건 통과. [다음 Windows 후보 실측 조건](docs/release-checklist.md#설치-화면-전-python-기동-오류-조사--2026-10-28).
 - 웹 연결 프로그램의 브라우저 저장 이름을 `LMO-Audio-Connection-Setup-<engineVersion>.exe`로 지정했다. Worker의 엔진 다운로드 `Content-Disposition`에서만 바꿨고, 기존 피드·URL·R2 키와 데스크톱 업데이트 계약을 모의 응답으로 확인했다. 격리 Chromium에서 직접 링크와 Pages의 이전 링크 모두 같은 이름을 제안했다. [다음 배포 확인](todo.md) · [다운로드 계약](deploy/cloudflare/DESKTOP-UPDATES.md).
 - GitHub Actions 사전 검사와 전송 복구를 구현했다. Windows 프로토콜 인자와 설치·브라우저 계약을 패키징 전에 확인하고, 전송 중 일시 오류는 같은 파일과 R2 객체를 재사용해 부분 전송 또는 읽기 검증만 재시도한다. 두 독립 검토와 집중 검사 통과. 실제 호스팅 러너 검증은 대기 중이다. [검사와 재시도 범위](docs/release-checklist.md#github-actions-후보-사전-검사와-전송-복구).

@@ -380,8 +380,39 @@ class WebLocalEngineInstallerPreflightTest(unittest.TestCase):
             port_reader=lambda: PortInspection("available"),
         ))
 
+    def test_stopped_probe_waits_in_one_helper_until_both_port_and_mutex_clear(self) -> None:
+        paths = installer_preflight._layout_paths(Path("unused"))
+        ports = iter(["occupied", "available", "available"])
+        markers = iter([True, False])
+        with (
+            patch.object(installer_preflight.time, "monotonic", side_effect=[0, 0, 0.25]),
+            patch.object(installer_preflight.time, "sleep") as sleep,
+        ):
+            self.assertTrue(probe_stopped_engine(
+                paths,
+                mutex_reader=lambda: next(markers),
+                port_reader=lambda: PortInspection(next(ports)),
+                wait_seconds=5,
+            ))
+        self.assertEqual([call.args for call in sleep.call_args_list], [(0.25,), (0.25,)])
+
+    def test_stopped_probe_wait_still_rejects_an_unknown_port(self) -> None:
+        paths = installer_preflight._layout_paths(Path("unused"))
+        with (
+            patch.object(installer_preflight.time, "monotonic", side_effect=[0, 0, 5]),
+            patch.object(installer_preflight.time, "sleep") as sleep,
+        ):
+            self.assertFalse(probe_stopped_engine(
+                paths,
+                mutex_reader=lambda: False,
+                port_reader=lambda: PortInspection("unknown"),
+                wait_seconds=5,
+            ))
+        sleep.assert_called_once_with(0.25)
+
     def test_main_rejects_missing_or_mixed_mode_arguments_quietly(self) -> None:
         self.assertEqual(main([]), 2)
+        self.assertEqual(main(["--wait-for-stop"]), 2)
         self.assertEqual(main(["--probe-running-engine"]), 2)
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

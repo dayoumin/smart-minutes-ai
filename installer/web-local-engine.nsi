@@ -250,21 +250,32 @@ done:
   !insertmacro InstallerDiagnostic "preflight.end exit=$PreflightExit action=$PreflightAction"
 FunctionEnd
 
+; The frozen helpers must start on slower PCs before their probes can run.
+!define ENGINE_STOP_CHILD_TIMEOUT_MS 120000
+
 Function StopInstalledEngine
   StrCpy $EngineStopDeferred 0
-  !insertmacro RunInstallerChild "engine.stop.check" "$PLUGINSDIR\barorok-installer-preflight.exe" '--probe-stopped-engine' 5000 $0
+  !insertmacro RunInstallerChild "engine.stop.check" "$PLUGINSDIR\barorok-installer-preflight.exe" '--probe-stopped-engine' ${ENGINE_STOP_CHILD_TIMEOUT_MS} $0
   ${If} $0 == 0
     Return
   ${EndIf}
   IfFileExists "$EngineExe" 0 defer_stop
   !insertmacro InstallerDiagnostic "engine.stop.begin exe=$EngineExe"
   !insertmacro InstallerStartup "engine.stop.begin program=${ENGINE_EXE_NAME}"
-  !insertmacro RunInstallerChild "engine.stop" "$EngineExe" '--stop-if-idle' 30000 $0
+  !insertmacro RunInstallerChild "engine.stop" "$EngineExe" '--stop-if-idle' ${ENGINE_STOP_CHILD_TIMEOUT_MS} $0
   !insertmacro InstallerStartup "engine.stop.end exit=$0"
   !insertmacro InstallerDiagnostic "engine.stop.end exit=$0"
   ${If} $0 == 0
     StrCpy $PreviousStopped 1
     Call WaitForEngineStopped
+    Return
+  ${EndIf}
+  ; Without an acknowledgement the old engine may already have exited. Confirm
+  ; its idle port and absent mutex before changing any installed files.
+  !insertmacro RunInstallerChild "engine.stop.recheck" "$PLUGINSDIR\barorok-installer-preflight.exe" '--probe-stopped-engine --wait-for-stop' ${ENGINE_STOP_CHILD_TIMEOUT_MS} $0
+  ${If} $0 == 0
+    ; Leave PreviousStopped unchanged for cleanup with the old files in place.
+    ; The old engine may have been off before this installation started.
     Return
   ${EndIf}
 defer_stop:
@@ -280,25 +291,17 @@ Function AbortDeferredEngineStop
 FunctionEnd
 
 Function WaitForEngineStopped
-  StrCpy $0 0
-wait_retry:
-  IntOp $0 $0 + 1
-  ClearErrors
-  !insertmacro RunInstallerChild "engine.stop.probe" "$PLUGINSDIR\barorok-installer-preflight.exe" '--probe-stopped-engine' 5000 $1
-  !insertmacro InstallerDiagnostic "engine.stop.probe attempt=$0 exit=$1"
+  !insertmacro RunInstallerChild "engine.stop.probe" "$PLUGINSDIR\barorok-installer-preflight.exe" '--probe-stopped-engine --wait-for-stop' ${ENGINE_STOP_CHILD_TIMEOUT_MS} $1
+  !insertmacro InstallerDiagnostic "engine.stop.probe exit=$1"
   ${If} $1 == 0
     Return
   ${EndIf}
-  ${If} $0 >= 20
-    !insertmacro InstallerStartup "engine.stop.probe.failed program=barorok-installer-preflight.exe exit=$1"
-    !insertmacro InstallerDiagnosticError "ENGINE_STOP_TIMEOUT" "종료 확인 실패 probe-exit=$1 attempts=$0"
-    !insertmacro InstallerDiagnosticEngineReport "engine.stop.timeout" "$EngineExe"
-    SetErrorLevel 30
-    MessageBox MB_OK|MB_ICONSTOP "음성 분석 프로그램 종료가 완료되지 않았습니다. 잠시 후 다시 실행하고, 계속되면 컴퓨터를 다시 시작한 뒤 설치 파일을 다시 실행해 주세요.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}"
-    !insertmacro InstallerDiagnosticAbort
-  ${EndIf}
-  Sleep 250
-  Goto wait_retry
+  !insertmacro InstallerStartup "engine.stop.probe.failed program=barorok-installer-preflight.exe exit=$1"
+  !insertmacro InstallerDiagnosticError "ENGINE_STOP_TIMEOUT" "종료 확인 실패 probe-exit=$1"
+  !insertmacro InstallerDiagnosticEngineReport "engine.stop.timeout" "$EngineExe"
+  SetErrorLevel 30
+  MessageBox MB_OK|MB_ICONSTOP "음성 분석 프로그램 종료가 완료되지 않았습니다. 잠시 후 다시 실행하고, 계속되면 컴퓨터를 다시 시작한 뒤 설치 파일을 다시 실행해 주세요.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}" /SD IDOK
+  !insertmacro InstallerDiagnosticAbort
 FunctionEnd
 
 Function CleanupOwnedTree

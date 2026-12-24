@@ -40,6 +40,70 @@ OutFile "fixture.exe"
 
 @unittest.skipUnless(os.name == "nt" and COMPILER.is_file(), "Windows NSIS compiler required")
 class StageEngineTest(unittest.TestCase):
+    def test_upgrade_shutdown_requires_positive_stopped_probe(self):
+        stop = SOURCE[SOURCE.index('!define ENGINE_STOP_CHILD_TIMEOUT_MS'):SOURCE.index('Function AbortDeferredEngineStop')]
+        wait = SOURCE[SOURCE.index('Function WaitForEngineStopped'):SOURCE.index('Function CleanupOwnedTree')]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = compile_fixture(root, r'''
+!define ENGINE_EXE_NAME "fixture.exe"
+!define INSTALLER_DIAGNOSTIC_SUFFIX ""
+Var EngineStopDeferred
+Var EngineExe
+Var InstallerStartupHint
+Var PreviousStopped
+!macro InstallerStartup Text
+!macroend
+!macro InstallerDiagnostic Text
+!macroend
+!macro InstallerDiagnosticEngineReport Stage Exe
+!macroend
+!macro RunInstallerChild Stage Exe Arguments Timeout Result
+  FileOpen $7 "$EXEDIR\calls.txt" a
+  FileSeek $7 0 END
+  FileWrite $7 "${Stage}$\r$\n"
+  FileClose $7
+  ReadINIStr ${Result} "$EXEDIR\case.ini" "child" "${Stage}"
+!macroend
+''' + stop + wait + r'''
+Section
+  StrCpy $EngineExe "$EXEPATH"
+  StrCpy $PreviousStopped 0
+  Call StopInstalledEngine
+  FileOpen $7 "$EXEDIR\restart.txt" w
+  FileWrite $7 "$PreviousStopped"
+  FileClose $7
+  ${If} $EngineStopDeferred == 1
+    SetErrorLevel 31
+  ${Else}
+    SetErrorLevel 0
+  ${EndIf}
+SectionEnd
+''')
+            scenarios = (
+                ({"engine.stop.check": "0"}, 0, "0"),
+                ({"engine.stop.check": "timeout", "engine.stop": "1", "engine.stop.recheck": "0"}, 0, "0"),
+                ({"engine.stop.check": "timeout", "engine.stop": "1", "engine.stop.recheck": "timeout"}, 31, "0"),
+                ({"engine.stop.check": "3", "engine.stop": "4", "engine.stop.recheck": "3"}, 31, "0"),
+                ({"engine.stop.check": "3", "engine.stop": "0", "engine.stop.probe": "0"}, 0, "1"),
+                ({"engine.stop.check": "3", "engine.stop": "0", "engine.stop.probe": "3"}, 30, None),
+            )
+            for result_by_stage, exit_code, restart_after_rollback in scenarios:
+                with self.subTest(result_by_stage=result_by_stage):
+                    (root / "case.ini").write_text("[child]\n" + "\n".join(
+                        f"{stage}={result}" for stage, result in result_by_stage.items()
+                    ), encoding="ascii")
+                    trace = root / "calls.txt"
+                    restart = root / "restart.txt"
+                    restart.unlink(missing_ok=True)
+                    trace.write_text("", encoding="ascii")
+                    self.assertEqual(subprocess.run([binary], timeout=10).returncode, exit_code)
+                    self.assertEqual(trace.read_text(encoding="ascii").splitlines(), list(result_by_stage))
+                    if restart_after_rollback is None:
+                        self.assertFalse(restart.exists())
+                    else:
+                        self.assertEqual(restart.read_text(encoding="ascii"), restart_after_rollback)
+
     def test_unattended_removal_dismisses_notices_and_releases_lock(self):
         removal = SOURCE[SOURCE.index("Function un.onInit"):]
         notices = [line.strip() for line in removal.splitlines() if line.strip().startswith("MessageBox ")]

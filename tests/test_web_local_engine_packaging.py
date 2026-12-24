@@ -447,6 +447,19 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         self.assertNotIn("'--stop'", stop)
         self.assertLess(stop.index('--probe-stopped-engine'), stop.index('--stop-if-idle'))
         self.assertRegex(stop, r'\$0 == 0\n    StrCpy \$PreviousStopped 1\n    Call WaitForEngineStopped')
+        self.assertIn('!define ENGINE_STOP_CHILD_TIMEOUT_MS 120000', installer)
+        check, recheck = (next(line for line in stop.splitlines() if f'"{stage}"' in line)
+                          for stage in ('engine.stop.check', 'engine.stop.recheck'))
+        self.assertIn("'--probe-stopped-engine' ${ENGINE_STOP_CHILD_TIMEOUT_MS} $0", check)
+        self.assertIn("'--probe-stopped-engine --wait-for-stop' ${ENGINE_STOP_CHILD_TIMEOUT_MS} $0", recheck)
+        self.assertLess(stop.index(check), stop.index("'--stop-if-idle'"))
+        after_recheck = stop.split(recheck, 1)[1].split('defer_stop:', 1)[0]
+        self.assertRegex(after_recheck, r'\$0 == 0\n(?:    ;[^\n]+\n)*    Return\n  \$\{EndIf\}')
+        self.assertNotIn('StrCpy $PreviousStopped', after_recheck)
+        wait = installer.split('Function WaitForEngineStopped\n', 1)[1].split('FunctionEnd', 1)[0]
+        self.assertEqual(wait.count('RunInstallerChild'), 1)
+        self.assertIn("'--probe-stopped-engine --wait-for-stop' ${ENGINE_STOP_CHILD_TIMEOUT_MS}", wait)
+        self.assertIn('ENGINE_STOP_TIMEOUT', wait)
 
         swap = installer.split('create_stage:\n', 1)[1].split('Rename "$INSTDIR" "$RollbackDir"', 1)[0]
         self.assertLess(swap.index('Call ValidateCompleteStage'), swap.index('Call StopInstalledEngine'))

@@ -334,10 +334,13 @@ backend\.venv-desktop\Scripts\python.exe -B -X utf8 scripts\verify_web_local_eng
 | --- | --- |
 | `preflight.begin` 뒤 결과 없음, `preflight.decision.missing`, 또는 `PREFLIGHT_LAUNCH_FAILED`·`PREFLIGHT_RESULT_INVALID` | 설치 화면 전 `barorok-installer-preflight.exe`의 시작, 임시 압축 해제와 점검 결과 파일 생성 |
 | `stage.copy.begin` 뒤 결과 없음, 또는 `STAGE_VALIDATION_FAILED` | 설치 파일 복사와 매니페스트 대조 |
+| `ENGINE_STOP_DEFERRED` 또는 `ENGINE_STOP_TIMEOUT` | 기존 엔진의 종료 확인. `engine.stop.check`·`engine.stop`·`engine.stop.recheck`의 결과를 읽고, 종료 명령 응답이 없어도 엔진 뮤텍스가 없고 전용 포트를 사용할 수 있음을 확인한 경우에만 교체한다. |
 | `ENGINE_LAUNCH_FAILED` 또는 `ENGINE_START_NOT_READY` | 엔진 프로세스 실행 요청이나 설치 후 응답 확인. 같은 시각의 `%LOCALAPPDATA%\Barorok\LocalEngine\logs\engine-startup.log`에서 Python 코드가 시작됐는지 대조한다. |
 | `INSTALL_FINALIZE_FAILED` | 엔진이 응답한 뒤 설치 완료 표시를 정리하는 단계 |
 
 NSIS가 시작되기 전에 차단되거나 Windows 임시 폴더에 쓸 수 없으면 TXT가 생성되지 않을 수 있다. Python 초기화 전 오류는 엔진의 시작 로그에 남지 않을 수 있다. 파일 이름과 SHA-256, 오류 발생 시각과 창 문구를 설치 TXT와 함께 대조한다.
+
+2026-12-24의 0.1.25 사용자 설치는 파일 준비와 검증이 끝났지만 기존 엔진의 종료 확인이 5초에 시간 초과되어 교체 전에 보류됐다. 수정 후보는 종료 점검 프로세스 기동까지 포함해 각 호출에 최대 120초를 허용한다. 종료를 수락한 뒤에는 확인 도구를 한 번 띄워 최대 5초간 상태를 확인한다. 다음 실제 Windows 후보는 기존 엔진이 꺼진 상태, 유휴 실행 중, 작업 중인 세 상태에서 실행한다. 느린 PC에서는 시간 초과가 줄어드는지 설치 TXT로 비교하고, 상태가 불명확하거나 작업 중인 경우 기존 설치와 자료 보존을 확인한다.
 
 **다음 엔진 후보의 프로세스 확인.** NSIS가 내장 Python에 앞서 직접 시작한 점검 프로세스의 PID, 종료 코드, 대기 시간 초과 및 Win32 실행 오류를 TXT에 기록한다. 첫 사전점검은 60초, 엔진 응답 확인은 전체 90초와 개별 점검 5초로 제한한다. 시간 초과 시 설치가 만든 작업 개체(Job Object)의 프로세스만 정리한다. 자식이 남았는지 확인할 수 없으면 이후 프로그램 폴더 교체·복구를 중단하고 트랜잭션 표시를 보존한다. 회사 정책 때문에 작업 개체 할당이 실패하면 점검 도구를 재개하지 않고 `job_setup_failed`를 남긴다. 정상 기동한 엔진에는 설치 종료 후에도 실행을 계속할 수 있도록 관찰 핸들만 연다. `engine.process.exit`는 실제 엔진 종료이며, `engine.start.probe`의 종료는 응답 확인 도우미의 결과다. 격리된 시험 프로그램으로 실행 실패, 실제 종료 코드 259, 시간 초과와 하위 프로세스 정리를 확인한다. 새 후보의 실제 회사 PC 실행은 대기다.
 

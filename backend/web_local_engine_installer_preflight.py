@@ -437,6 +437,7 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     mode.add_argument("--cleanup-owned-tree")
     mode.add_argument("--validate-owned-tree")
     mode.add_argument("--cleanup-uninstall-tombstone")
+    parser.add_argument("--wait-for-stop", action="store_true")
     parser.add_argument("--preserve-self-removal-files", action="store_true")
     parser.add_argument("--require-complete-tree", action="store_true")
     parser.add_argument("--require-transaction-marker", action="store_true")
@@ -610,6 +611,7 @@ def probe_stopped_engine(
     *,
     mutex_reader=None,
     port_reader=None,
+    wait_seconds: float = 0,
 ) -> bool:
     marker = mutex_reader or (lambda: _windows_named_mutex_exists(_mutex_name(paths.models.parent)))
     inspect = port_reader or (lambda: inspect_fixed_port(
@@ -617,13 +619,16 @@ def probe_stopped_engine(
         expected_product_id=PRODUCT_ID,
         own_engine_marker=lambda: False,
     ))
+    deadline = time.monotonic() + wait_seconds
     try:
-        inspection = inspect()
-        return (
-            not bool(marker())
-            and isinstance(inspection, PortInspection)
-            and inspection.state == "available"
-        )
+        while True:
+            inspection = inspect()
+            if isinstance(inspection, PortInspection) and inspection.state == "available" and not marker():
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(0.25, remaining))
     except Exception:
         return False
 
@@ -876,6 +881,8 @@ def cleanup_uninstall_tombstone(
 def main(argv: list[str] | None = None) -> int:
     try:
         args = _arguments(argv)
+        if args.wait_for_stop and not args.probe_stopped_engine:
+            raise ValueError("Only stopped probe mode can wait for an engine to stop")
         if args.defer_own_engine_stop and any((
             args.probe_running_engine,
             args.probe_stopped_engine,
@@ -969,7 +976,7 @@ def main(argv: list[str] | None = None) -> int:
                 expected_engine_version=engine_version,
             ) else 3
         if args.probe_stopped_engine:
-            return 0 if probe_stopped_engine(paths) else 3
+            return 0 if probe_stopped_engine(paths, wait_seconds=5 if args.wait_for_stop else 0) else 3
         if args.cleanup_owned_tree:
             cleanup_owned_install_tree(
                 args.cleanup_owned_tree,

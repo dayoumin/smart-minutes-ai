@@ -912,8 +912,8 @@ Windows의 push 전 자동 검사는 각 체크아웃에서 `git config core.hoo
 | 일반 문서만 변경 | 타입·Node·Python 검사 모두 생략. 미커밋 코드를 검사하지 않으므로 그 코드의 정리도 요구하지 않는다. |
 | 일반 프론트 `desktop-app/src/`의 TS/TSX/JS/JSX/CSS, 프론트 ESLint·TypeScript 설정, 기본 Node 계약 검사 파일 | 프론트 타입 검사와 기본 Node 계약 3모듈. 아래 공통 계약 예외와 추가 검사 대상은 양쪽을 검사한다. |
 | `backend/analysis_errors.py`·`job_checkpoints.py`·`storage_preflight.py` 및 각 `test_*.py` | 직접 소유가 확인된 빠른 백엔드 5모듈(35검사). 다른 백엔드 파일은 아직 이 축소 대상이 아니다. |
-| 프론트/백엔드 혼합, 공통 계약·설정·네이티브·빌드·배포·미분류 코드 | 프론트·백엔드 그룹을 모두 실행한다. |
-| hook·AI 지침·`check_pre_push.ps1`·`run_release_checks.ps1`·`test_pre_push_hook.py` | 프론트·백엔드와 hook 자체 회귀를 실행한다. |
+| 프론트/백엔드 혼합, 공통 계약·설정·네이티브·빌드·배포·AI 지침·미분류 코드 | 프론트·백엔드 그룹을 모두 실행한다. |
+| hook·`check_pre_push.ps1`·`run_release_checks.ps1`·`test_pre_push_hook.py` | 프론트·백엔드와 hook 자체 회귀를 실행한다. |
 | 신규 원격 ref, 원격 기준 커밋이 로컬에 없음, 변경 범위 판정 실패·수동 빈 입력·실행 권한·심볼릭 링크 | 보수적으로 프론트·백엔드와 hook 자체 회귀를 실행한다. |
 
 코드 검사 경로는 미커밋·미추적 소스가 있으면 먼저 멈춘다. 여러 경로와 ref에서 필요한 그룹을 모두 모아 직렬 실행하며, 어느 검사든 실패하면 push를 막는다. 공통 계약 예외는 `src/`의 `api*`, `localEngine*`, `LocalEngine*`, `useLocalEngine*`, `runtimeEnvironment`, `Update*`·`update*`, `desktopRelease`, `meetingRepository`·`meetingGeneration`·`meetingDeletion`·`meetingKnowledge`, `brand`, `types`, `Settings`, `MeetingWriter`, `writerStatusRow` 파일이다. `configs/`·`src-tauri/`·package/lock·공개 자산 등 분류되지 않은 경로도 양쪽을 유지한다. 이 목록은 전체 테스트 의존성 자동 추적기가 아니며, 변경한 기능의 전용 검사·데이터 안전 검토는 별도로 수행한다.
@@ -935,7 +935,7 @@ Windows의 push 전 자동 검사는 각 체크아웃에서 `git config core.hoo
 
 일반 문서의 허용 범위는 루트 `README.md`·`todo.md`·`roadmap.md`·`PROJECT_SPEC.md`, `docs/` 아래 `.md`·`.txt`, 일반 폴더의 `README.md`다. `AGENTS.md`, `.agents`·`.claude` 아래 파일, `docs/index.html`·CSV·MDX 등은 이 허용 범위에 넣지 않는다. 실행 권한이나 심볼릭 링크가 있는 문서도 검사한다. 마지막 커밋만 보지 않고 Git이 알려 준 실제 원격 tip 이후의 모든 전송 커밋·병합 결과와 최종 파일 상태를 함께 살핀다. 앞선 코드 변경을 나중에 되돌렸어도 검사하며, 이름 변경은 이전·이후 경로를 함께 판정한다. 원격에 이미 있는 코드를 다시 담는 문서 병합은 생략할 수 있지만, 병합 결과가 원격 코드를 과거 상태로 되돌리면 검사한다. ref 삭제만 전송하면 실행할 코드가 없어 검사를 생략한다. 실행 권한·링크·범위 판정 실패는 문서 경로가 뒤에 나오더라도 보수적 검사 상태를 취소하지 않는다.
 
-전송 범위에 `AGENTS.md`가 있으면 함께 보내는 파일이 설명 문서뿐이어도 프론트·백엔드·훅 회귀 세 그룹을 실행한다. AI 지침 변경을 푸시할 때는 위험과 검증 결과를 공유하고 사용자 확인을 받는 [공통 규칙 2번](../AGENTS.md#브랜치배포-공통-규칙)을 적용한다.
+전송 범위에 `AGENTS.md`가 있으면 함께 보내는 파일이 설명 문서뿐이어도 프론트·백엔드 기본 검사를 실행한다. `.agents`·`.claude` 아래 파일도 같다. 이 파일들은 훅의 동작을 바꾸지 않으므로 이 변경만으로는 훅 자체 회귀와 추가 검사를 더하지 않는다. 함께 보내는 다른 변경과 범위 판정 실패에는 위 표를 그대로 적용한다. AI 지침 변경을 푸시할 때는 위험과 검증 결과를 공유하고 사용자 확인을 받는 [공통 규칙 2번](../AGENTS.md#브랜치배포-공통-규칙)을 적용한다.
 
 코드 검사 전에 로컬 설정 등 보존할 변경은 직접 커밋하지 말고 안전하게 임시 보관한다. 훅은 위 표에서 선택한 자동 검사에 기존 프로젝트 Python/Node를 쓰며, 같은 커밋의 검사 결과를 캐시하지 않는다. 필요한 전체 린트·패키징·브라우저·실모델 검사는 각각 해당 단계에서 수행한다.
 

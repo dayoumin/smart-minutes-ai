@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fireEvent, userEvent, waitFor, within } from 'storybook/test';
 import { Settings, type SettingsSection } from '../src/Settings';
+import { LOCAL_ENGINE_NAME } from '../src/brand';
 import { AppDialogProvider, Button } from '../src/components/common';
 
 function SettingsPreview({ initialSection }: { initialSection?: SettingsSection }) {
@@ -119,7 +120,7 @@ export const ModelSearchUnavailable: Story = {
 
 export const ModelSearchNeedsUpdate: Story = {
     name: '요약 모델 검색 · 연결 프로그램 업데이트 필요',
-    play: showModelSearch('unsupported-catalog', '모델 검색을 사용하려면 LMO 회의록 연결 프로그램을 업데이트해 주세요.'),
+    play: showModelSearch('unsupported-catalog', `모델 검색을 사용하려면 ${LOCAL_ENGINE_NAME} 프로그램을 업데이트해 주세요.`),
 };
 
 export const Missing: Story = { name: '처음 받기', parameters: { settingsScenario: 'missing' } };

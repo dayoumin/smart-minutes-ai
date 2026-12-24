@@ -18,7 +18,15 @@
 - [2026-10-05 ~ 2026-10-20](todo_history-archive-2026-10-05-to-2026-10-20.md) · 엔진·저장 복구와 장시간 분석
 - [2026-05-07 ~ 2026-07-29](todo_history-archive-2026-05-07-to-2026-07-29.md) · 초기 모델 비교·포터블과 화면 구성
 
+## 2026-12-24
+
+- PC앱 명칭·완료 표시. [검사](docs/frontend-simulation-testing.md).
+
+- NIFS 생명공학과 표식과 배포 UI 점검 기준을 반영했다. [디자인](docs/design.md)·[릴리스 체크리스트](docs/release-checklist.md).
+
 ## 2026-12-23
+
+- 웹 로컬 엔진 `0.1.24`에 참석자 구분 모델을 기본 포함했다. GitHub 실제 모델 검사·설치·업데이트·보존 검사와 100% 운영 전환을 완료했다. [배포 기록](docs/release-checklist.md).
 
 - 두 PC 앱의 다운로드 행과 진행·중지 동작을 통일했다. 최초 조회·실패·준비·미공개에서도 팝업 크기를 유지하고 좁은 화면의 버튼을 오른쪽으로 맞췄다. 사용자 결정으로 회의록 ZIP도 `publicDesktopArchive`와 공통 `readDownloadFile`을 통해 실제 수신률과 개별 중지를 표시한다. `serveDesktopDownload`의 공개 설치 ZIP CORS 헤더를 추가하고 두 전송의 독립 취소·초점 보존을 확인했다. 공통 `DownloadStopButton`의 기본·호버 스타일을 맞추고 Worker의 심사판 용량 메타데이터로 다운로드 전에 두 파일 용량을 같은 위치에 표시한다. 64비트 표기를 제거했다. [팝업 회귀 검사](docs/frontend-simulation-testing.md#팝업-회귀-검사), 작성 화면 진입 검사, Worker 계약·Node 20건·타입 검사·독립 재검토 통과. 실제 설치 파일과 모델 다운로드는 하지 않았다.
 

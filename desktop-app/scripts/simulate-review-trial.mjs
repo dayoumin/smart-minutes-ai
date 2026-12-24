@@ -19,11 +19,12 @@ const { output } = await build({
         import { createRoot } from 'react-dom/client';
         import { DesktopDownloadButton } from './src/DesktopInstallDownload';
         import './src/index.css';
-        const available = {status:'available',reviewTrial:true,reviewTrialBytes:4,release:{commit:'a'.repeat(40),bytes:4,downloadUrl:'/downloads/lmo_audio_install_fixture.zip'}};
+        const available = {status:'available',reviewTrial:true,reviewTrialBytes:4,release:{commit:'a'.repeat(40),sha256:'b'.repeat(64),bytes:4,downloadUrl:'/downloads/lmo_audio_install_fixture.zip'}};
         const loadRelease = signal => new Promise(resolve => {
           const mode = window.lookupModes.shift() ?? 'available';
           const finish = result => { if (!signal.aborted) resolve(result); };
           if (mode === 'delayed') window.finishLookup = () => finish(available);
+          else if (mode === 'large') finish({...available,reviewTrialBytes:235000000,release:{...available.release,sha256:'c'.repeat(64),bytes:518000000}});
           else if (mode === 'available-no-review') finish({...available,reviewTrial:false});
           else finish(mode === 'available' ? available : {status:mode});
         });
@@ -84,7 +85,8 @@ try {
   await context.addCookies([{ url: origin, name: 'fixture', value: 'must-not-send' }]);
   await page.goto(origin);
   assert.equal(await page.title(), 'LMO Review fixture');
-  await page.evaluate(() => {
+  const mountFixture = async () => {
+    await page.evaluate(() => {
     window.saves = [];
     window.zipRequests = 0;
     window.zipCancelled = 0;
@@ -117,23 +119,25 @@ try {
       });
       return new Response(body, { headers, status: response.status });
     };
-  });
-  for (const asset of output) {
-    if (asset.fileName.endsWith('.css')) await page.addStyleTag({ content: asset.source });
-    if (asset.type === 'chunk' && asset.isEntry) await page.addScriptTag({ type: 'module', content: asset.code });
-  }
+    });
+    for (const asset of output) {
+      if (asset.fileName.endsWith('.css')) await page.addStyleTag({ content: asset.source });
+      if (asset.type === 'chunk' && asset.isEntry) await page.addScriptTag({ type: 'module', content: asset.code });
+    }
+  };
+  await mountFixture();
   const button = name => page.getByRole('button', { name, exact: true });
-  const open = button('LMO 심사 지원 시스템 다운로드');
+  const open = page.getByRole('button', { name: /^LMO 심사지원 PC앱 (다운로드|다시 받기)$/ });
   const input = page.getByLabel('다운로드 비밀번호');
   const submit = button('다운로드');
   const dialog = page.getByRole('dialog');
-  const zipSection = dialog.locator('section').filter({ has: page.getByRole('heading', { name: '회의록 데스크톱 앱' }) });
-  const reviewSection = dialog.locator('section').filter({ has: page.getByRole('heading', { name: 'LMO 심사 지원 시스템' }) });
-  const zip = dialog.getByRole('button', { name: '회의록 데스크톱 앱 ZIP 다운로드', exact: true });
-  const zipProgress = dialog.getByRole('progressbar', { name: '회의록 ZIP 다운로드 진행률' });
-  const zipStop = dialog.getByRole('button', { name: '회의록 ZIP 다운로드 중지' });
-  const progress = page.getByRole('progressbar', { name: 'LMO Review 다운로드 진행률' });
-  const stop = button('다운로드 중지');
+  const zipSection = dialog.locator('section').filter({ has: page.getByRole('heading', { name: '회의록 PC앱', exact: true }) });
+  const reviewSection = dialog.locator('section').filter({ has: page.getByRole('heading', { name: 'LMO 심사지원 PC앱', exact: true }) });
+  const zip = dialog.getByRole('button', { name: /^회의록 PC앱 ZIP (다운로드|다시 받기)$/ });
+  const zipProgress = dialog.getByRole('progressbar', { name: '회의록 PC앱 ZIP 다운로드 진행률' });
+  const zipStop = dialog.getByRole('button', { name: '회의록 PC앱 ZIP 다운로드 중지' });
+  const progress = page.getByRole('progressbar', { name: 'LMO 심사지원 PC앱 다운로드 진행률' });
+  const stop = button('LMO 심사지원 PC앱 다운로드 중지');
   const setBody = mode => page.evaluate(mode => { window.trialBodyMode = mode; }, mode);
   const finishBody = () => page.evaluate(() => window.finishTrialBody());
   const screenshot = async name => {
@@ -151,29 +155,53 @@ try {
   await page.evaluate(() => window.finishLookup());
   await zip.and(page.locator(':enabled')).waitFor();
   await open.waitFor();
+  assert.equal(await dialog.getByText('다운로드 완료', { exact: true }).count(), 0);
   const size = await dialog.boundingBox();
   assert.deepEqual(size, loadingSize, 'loading both rows does not move or resize the dialog');
   await zipSection.getByText('ZIP · 1 MB', { exact: true }).waitFor();
-  await reviewSection.getByText('EXE · 1 MB · 비밀번호 필요', { exact: true }).waitFor();
+  await reviewSection.getByText('EXE · 1 MB', { exact: true }).waitFor();
+  await reviewSection.getByText('다운로드 비밀번호 필요', { exact: true }).waitFor();
   assert.equal(await dialog.getByText(/64비트/).count(), 0);
   assert.equal(await dialog.getByText('시험용', { exact: true }).count(), 0);
   assert.equal(await dialog.getByText(/웹 회의록은 자동으로/).count(), 0);
   assert.equal(await dialog.getAttribute('aria-describedby'), null);
   const initialButton = await open.boundingBox();
-  const initialHeading = await dialog.getByRole('heading', { name: 'LMO 심사 지원 시스템' }).boundingBox();
+  const initialHeading = await dialog.getByRole('heading', { name: 'LMO 심사지원 PC앱', exact: true }).boundingBox();
   const assertStable = async () => {
     assert.deepEqual(await dialog.boundingBox(), size, 'dialog dimensions and position remain stable');
-    assert.deepEqual(await dialog.getByRole('heading', { name: 'LMO 심사 지원 시스템' }).boundingBox(), initialHeading);
+    assert.deepEqual(await dialog.getByRole('heading', { name: 'LMO 심사지원 PC앱', exact: true }).boundingBox(), initialHeading);
     await assertNoDialogScroll(dialog);
   };
+  const assertHeadingLine = async section => {
+    const title = await section.locator('.pc-download-heading h4').boundingBox();
+    const metadata = await section.locator('.pc-download-heading > span').boundingBox();
+    assert.ok(title && metadata && metadata.x >= title.x + title.width
+      && metadata.y < title.y + title.height && metadata.y + metadata.height > title.y,
+    'app name and size share the first line');
+  };
+  const assertCompletionLine = async section => {
+    await assertHeadingLine(section);
+    const status = section.locator('.pc-download-status');
+    const [complete, guidance] = await status.locator(':scope > span').evaluateAll(elements => elements.map(element => {
+      const {x,y,width,height} = element.getBoundingClientRect();
+      return {x,y,width,height};
+    }));
+    assert.ok(complete && guidance && guidance.x >= complete.x + complete.width
+      && Math.abs(complete.y + complete.height / 2 - guidance.y - guidance.height / 2) <= 1,
+    'completion and next action share a vertically aligned line');
+  };
+  await assertHeadingLine(zipSection);
+  await assertHeadingLine(reviewSection);
   await screenshot('review-ready');
   await zip.click();
   await zipProgress.waitFor();
-  await page.waitForFunction(() => document.querySelector('[aria-label="회의록 ZIP 다운로드 진행률"]')?.getAttribute('aria-valuenow') === '50');
+  await page.waitForFunction(() => document.querySelector('[aria-label="회의록 PC앱 ZIP 다운로드 진행률"]')?.getAttribute('aria-valuenow') === '50');
   await assertStable();
   await screenshot('desktop-progress');
   await zipStop.click();
   await zip.waitFor();
+  assert.equal(await zipSection.getByText('다운로드 완료', { exact: true }).count(), 0);
+  await zipSection.getByText('다운로드를 중지했습니다.', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.zipCancelled), 1);
   assert.equal(await page.evaluate(() => window.saves.length), 0);
   await zip.click();
@@ -182,15 +210,21 @@ try {
   await input.fill('fixture');
   await page.evaluate(() => window.finishZipBody());
   await zip.waitFor();
+  await zipSection.getByText('다운로드 완료', { exact: true }).waitFor();
+  assert.equal(await zip.innerText(), '다시 받기');
+  assert.match(await zipSection.getByRole('status', { name: '회의록 PC앱 다운로드 상태' }).innerText(), /다운로드 완료\s*· 다운로드 목록을 확인하세요\./);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
   assert.equal(await input.evaluate(el => el === document.activeElement), true, 'ZIP completion keeps Review password focus');
   assert.equal(await input.inputValue(), 'fixture');
   await button('취소').click();
   assert.deepEqual(await page.evaluate(() => window.saves), [['LMO_PC_aaaaaaaa.zip','blob:']]);
+  await assertStable();
+  await screenshot('desktop-complete');
   await page.evaluate(() => { window.saves = []; });
   for (const [mode, text] of [['offline','연결을 확인하고 다시 시도해 주세요.'],['wrong-response','지금은 다운로드할 수 없습니다.'],['short','파일을 다시 받아 주세요.'],['failure','연결을 확인하고 다시 시도해 주세요.']]) {
     await page.evaluate(mode => { window.zipMode = mode; }, mode);
     await zip.click();
+    assert.equal(await zipSection.getByText('다운로드 완료', { exact: true }).count(), 0, 'a new ZIP attempt clears the previous completion');
     if (mode === 'short' || mode === 'failure') {
       await zipProgress.waitFor();
       await page.evaluate(() => window.finishZipBody());
@@ -213,6 +247,9 @@ try {
     if (mode === 'wrong') await input.press('Enter');
     else await submit.click();
     await reviewSection.getByText(message, { exact: true }).waitFor();
+    assert.equal(await input.getAttribute('aria-describedby'), 'review-error');
+    assert.equal(await page.locator('#review-error').getAttribute('aria-label'), null, 'the accessible error description retains its actual message');
+    assert.equal(await page.locator('#review-error').innerText(), message);
     assert.equal(await input.inputValue(), '');
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '다운로드 비밀번호');
     await assertStable();
@@ -221,7 +258,7 @@ try {
   assert.deepEqual(await page.evaluate(() => window.saves), []);
   await zip.click();
   await zipProgress.waitFor();
-  await page.waitForFunction(() => document.querySelector('[aria-label="회의록 ZIP 다운로드 진행률"]')?.getAttribute('aria-valuenow') === '50');
+  await page.waitForFunction(() => document.querySelector('[aria-label="회의록 PC앱 ZIP 다운로드 진행률"]')?.getAttribute('aria-valuenow') === '50');
   scenario = 'success';
   for (const mode of ['known', 'unknown']) {
     if (mode === 'unknown') {
@@ -256,16 +293,42 @@ try {
     }
     await finishBody();
     await open.waitFor();
+    await reviewSection.getByText('다운로드 완료', { exact: true }).waitFor();
+    await reviewSection.getByText('EXE · 1 MB', { exact: true }).waitFor();
+    assert.equal(await reviewSection.getByText(/비밀번호 필요/).count(), 0, 'installation guidance no longer suggests a password after the transfer');
+    assert.equal(await open.innerText(), '다시 받기');
     assert.deepEqual(await page.evaluate(() => window.saves), Array(mode === 'unknown' ? 2 : 1).fill(['LMO_Review_Test_x64.exe','blob:']));
     await assertStable();
   }
   await screenshot('review-complete');
+  // The two independent downloads may complete at different times in one dialog.
+  await zip.click();
+  await zipProgress.waitFor();
+  assert.equal(await reviewSection.getByText('다운로드 완료', { exact: true }).count(), 1);
+  await page.evaluate(() => window.finishZipBody());
+  await zipSection.getByText('다운로드 완료', { exact: true }).waitFor();
+  assert.equal(await dialog.getByText('다운로드 완료', { exact: true }).count(), 2);
+  await assertCompletionLine(zipSection);
+  await assertCompletionLine(reviewSection);
+  await assertStable();
+  await screenshot('both-complete');
+  await button('PC 버전 안내 닫기').click();
+  await button('PC 버전 받기').click();
+  await zip.waitFor();
+  await open.waitFor();
+  assert.equal(await dialog.getByText('다운로드 완료', { exact: true }).count(), 2, 'completion survives reopening the dialog within this page');
+  await assertStable();
+  await screenshot('both-complete-reopened');
+  await open.click();
+  await button('취소').click();
+  assert.equal(await reviewSection.getByText('다운로드 완료', { exact: true }).count(), 1, 'canceling password entry before a retry preserves the completed transfer');
   for (const mode of ['short', 'failure']) {
     await open.click();
     await setBody(mode);
     await input.fill('fixture');
     await submit.click();
     await progress.waitFor();
+    assert.equal(await reviewSection.getByText('다운로드 완료', { exact: true }).count(), 0, 'retry clears the old review completion');
     await finishBody();
     await input.waitFor();
     await reviewSection.getByText(mode === 'short' ? '파일을 다시 받아 주세요.' : '연결을 확인하고 다시 시도해 주세요.', { exact: true }).waitFor();
@@ -281,7 +344,7 @@ try {
   await open.waitFor();
   await reviewSection.getByText('다운로드를 중지했습니다.', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.cancelledBodies), 1);
-  assert.equal(await page.evaluate(() => window.saves.length), 2);
+  assert.equal(await page.evaluate(() => window.saves.length), 3);
   await assertStable();
   await screenshot('review-stopped');
   await open.click();
@@ -292,7 +355,7 @@ try {
   await button('PC 버전 안내 닫기').click();
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => window.cancelledBodies), 2, 'closing during a download cancels the body');
-  assert.equal(await page.evaluate(() => window.saves.length), 2);
+  assert.equal(await page.evaluate(() => window.saves.length), 3);
   await button('PC 버전 받기').click();
   await open.waitFor();
   scenario = 'pending';
@@ -318,9 +381,15 @@ try {
     const narrowButton = await open.boundingBox();
     const zipButton = await zip.boundingBox();
     assert.equal(zipButton.x + zipButton.width, narrowButton.x + narrowButton.width, 'download buttons share the right alignment');
+    if (width < 480) {
+      assert.ok(Math.abs(narrowButton.x + narrowButton.width / 2 - narrowSize.x - narrowSize.width / 2) <= 1, 'download buttons are centered in very narrow windows');
+      const title = await reviewSection.locator('h4').boundingBox();
+      const heading = await reviewSection.locator('.pc-download-heading').boundingBox();
+      assert.equal(title.x, heading.x, 'only buttons are centered; the text heading stays left aligned');
+    }
     await zip.click();
     await zipProgress.waitFor();
-    await page.waitForFunction(() => document.querySelector('[aria-label="회의록 ZIP 다운로드 진행률"]')?.getAttribute('aria-valuenow') === '50');
+    await page.waitForFunction(() => document.querySelector('[aria-label="회의록 PC앱 ZIP 다운로드 진행률"]')?.getAttribute('aria-valuenow') === '50');
     assert.deepEqual(await dialog.boundingBox(), narrowSize);
     await screenshot(`desktop-progress-${width}`);
     await open.click();
@@ -341,6 +410,37 @@ try {
     assert.deepEqual(await dialog.boundingBox(), narrowSize);
     await button('PC 버전 안내 닫기').click();
   }
+  // The completed copy must also fit at the narrowest supported size.
+  await button('PC 버전 받기').click();
+  await zip.and(page.locator(':enabled')).waitFor();
+  await open.waitFor();
+  const narrowCompleteSize = await dialog.boundingBox();
+  await zip.click();
+  await zipProgress.waitFor();
+  await page.evaluate(() => window.finishZipBody());
+  await zipSection.getByText('다운로드 완료', { exact: true }).waitFor();
+  await open.click();
+  await setBody('known');
+  await input.fill('fixture');
+  await submit.click();
+  await progress.waitFor();
+  await finishBody();
+  await reviewSection.getByText('다운로드 완료', { exact: true }).waitFor();
+  await assertCompletionLine(zipSection);
+  await assertCompletionLine(reviewSection);
+  assert.deepEqual(await dialog.boundingBox(), narrowCompleteSize);
+  await assertNoDialogScroll(dialog);
+  await screenshot('both-complete-360');
+  await button('PC 버전 안내 닫기').click();
+  await page.evaluate(() => { window.lookupModes = ['large']; });
+  await button('PC 버전 받기').click();
+  await zipSection.getByText('ZIP · 518 MB', { exact: true }).waitFor();
+  await reviewSection.getByText('EXE · 235 MB', { exact: true }).waitFor();
+  await assertHeadingLine(zipSection);
+  await assertHeadingLine(reviewSection);
+  await assertNoDialogScroll(dialog);
+  await screenshot('ready-large-files-360');
+  await button('PC 버전 안내 닫기').click();
   for (const mode of ['error', 'unpublished', 'available-no-review']) {
     await page.setViewportSize({ width: 1280, height: 760 });
     await page.evaluate(mode => { window.lookupModes = [mode, 'delayed']; }, mode);
@@ -365,10 +465,24 @@ try {
     }
     await button('PC 버전 안내 닫기').click();
   }
-  assert.equal(await page.evaluate(() => window.zipRequests), 10);
+  assert.equal(await page.evaluate(() => window.zipRequests), 12);
+  await page.evaluate(() => { window.lookupModes = ['available']; window.zipMode = 'known'; });
+  await button('PC 버전 받기').click();
+  await zip.and(page.locator(':enabled')).waitFor();
+  await zip.click();
+  await zipProgress.waitFor();
+  await page.evaluate(() => window.finishZipBody());
+  await zipSection.getByText('다운로드 완료', { exact: true }).waitFor();
+  await page.reload();
+  await mountFixture();
+  await button('PC 버전 받기').click();
+  await zipSection.getByText('다운로드 정보 확인 중', { exact: true }).waitFor();
+  await page.evaluate(() => window.finishLookup());
+  await zip.and(page.locator(':enabled')).waitFor();
+  assert.equal(await dialog.getByText('다운로드 완료', { exact: true }).count(), 0, 'refresh resets page-only completion');
   assert.equal(windows, 0);
   assert.equal(page.url(), origin);
-  console.log('Review trial passed: stable 1280/600/390/360px layout, inline errors, streamed and indeterminate progress, retry, stop, cancel, close, no popup');
+  console.log('PC app download passed: stable 1280/600/390/360px layout, both completion states, reopening/refresh, inline errors, streamed and indeterminate progress, retry, stop, cancel, close, no popup');
 } finally {
   await browser.close();
 }

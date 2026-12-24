@@ -6,6 +6,7 @@ import desktopInstallPublication from './desktop-install-release.json' with { ty
 import handler, { parseByteRange, serveDesktopDownload, serveDesktopInstallDownload } from './src/index.ts';
 import { parseDesktopRelease } from '../../desktop-app/src/desktopRelease.ts';
 import { parseDesktopInstallRelease } from './src/desktopInstallRelease.ts';
+import pagesProxy from './pages/public/_worker.js';
 
 const productionConfig = JSON.parse(readFileSync(new URL('./wrangler.jsonc', import.meta.url), 'utf8'));
 assert.equal(productionConfig.workers_dev, true, 'Keep the public workers.dev address available');
@@ -71,6 +72,17 @@ assert.equal(await head.text(), '');
 assert.equal(head.headers.get('content-length'), '32');
 assert.equal((await call(release.downloadPath, { headers: { 'If-None-Match': full.headers.get('etag') } })).status, 304);
 assert.equal((await (await call('/downloads/engine-beta.json')).json()).signed, false);
+const aliasOrigin = 'https://nifs-lmo.pages.dev';
+const aliasCall = (path, init, upstream = env) => pagesProxy.fetch(new Request(aliasOrigin + path, init), {
+    BAROROK: { fetch: request => handler.fetch(request, upstream) },
+});
+assert.equal(await (await aliasCall('/')).text(), 'app');
+assert.deepEqual(await (await aliasCall('/downloads/engine-beta.json')).json(), await (await call('/downloads/engine-beta.json')).json());
+const aliasPartial = await aliasCall(release.downloadPath, { headers: { Range: 'bytes=8-15' } });
+assert.equal(aliasPartial.status, 206);
+assert.equal(aliasPartial.headers.get('content-range'), 'bytes 8-15/32');
+assert.deepEqual(Buffer.from(await aliasPartial.arrayBuffer()), data.subarray(8, 16));
+assert.equal((await aliasCall(release.previousDownloadPath)).headers.get('location'), release.downloadPath);
 metadata.customMetadata.sha256 = 'b'.repeat(64);
 assert.equal((await call(release.downloadPath)).status, 503);
 
@@ -283,6 +295,14 @@ const trialResult = await handler.fetch(trialPost(pass), trialEnv);
 assert.equal(trialResult.status, 200);
 assert.equal(trialResult.headers.get('cache-control'), 'private, no-store');
 assert.equal(await trialResult.text(), 'test');
+const trialBody = new URLSearchParams({ password: pass }).toString();
+const aliasTrialPost = origin => aliasCall('/downloads/review-test', { method: 'POST', body: trialBody,
+    headers: { origin, 'content-type': 'application/x-www-form-urlencoded', 'content-length': String(trialBody.length) } }, trialEnv);
+assert.equal((await aliasTrialPost(new URL(trialUrl).origin)).status, 404);
+const aliasTrial = await aliasTrialPost(aliasOrigin);
+assert.equal(aliasTrial.status, 200);
+assert.equal(aliasTrial.headers.get('cache-control'), 'private, no-store');
+assert.equal(await aliasTrial.text(), 'test');
 const originalHash = trialGrant.passwordHash;
 for (const [value, status] of [['abc1234', 200], ['x'.repeat(64), 200], ['short6', 403], ['x'.repeat(65), 403], ['invalid!', 403]]) {
     trialGrant.passwordHash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))).toString('hex');

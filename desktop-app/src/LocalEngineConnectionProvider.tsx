@@ -24,6 +24,9 @@ import { LocalEngineConnectionContext } from './LocalEngineConnectionContext';
 import { getLocalEngineBrowserAccessState } from './localEngineBrowserAccess';
 import { forgetFirstInstallRequest } from './firstInstallRequest';
 import { fetchLocalEngineRelease, isNewerEngineVersion, type LocalEngineRelease } from './localEngineRelease';
+import { canRunWindowsPrograms } from './devicePlatform';
+import { useLocalEngineLaunch } from './useLocalEngineLaunch';
+import { BROWSER_PRESENCE_INTERVAL_MS, LocalEnginePresenceTracker, shouldResumeForBrowserInteraction, VISIBLE_ENGINE_IDLE_SECONDS } from './localEnginePresence';
 
 export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
     const environment = useMemo(() => getRuntimeEnvironment(), []);
@@ -31,6 +34,8 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
         createInitialLocalEngineConnection(environment.kind)
     ));
     const [latestRelease, setLatestRelease] = useState<LocalEngineRelease | null>(null);
+    const [presence] = useState(() => environment.kind === 'web-local-engine' ? new LocalEnginePresenceTracker() : null);
+    const requestPresenceRef = useRef<() => void>(() => undefined);
     const [installerLookupFailed, setInstallerLookupFailed] = useState(false);
     const retryInstallerLookupRef = useRef<() => void>(() => undefined);
     const [pairingState, setPairingState] = useState<LocalEnginePairingState>({
@@ -230,11 +235,159 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
         synchronizeExpiration();
         return () => window.clearInterval(interval);
     }, [coordinator, environment.kind, snapshot.authorization]);
-    const retryInstallerLookup = useCallback(() => retryInstallerLookupRef.current(), []);
     const rememberedBrowser = environment.kind === 'web-local-engine' && coordinator.shouldRestoreBrowser();
+    const canResumeRememberedBrowser = useCallback(() => coordinator.canResumeRememberedBrowser(), [coordinator]);
+    const { launchState, launchLocalEngine, resumeLocalEngine } = useLocalEngineLaunch(
+        environment.kind === 'web-local-engine' && canRunWindowsPrograms(), rememberedBrowser, snapshot, probeLocalEngine,
+        canResumeRememberedBrowser,
+    );
+    const resumeLocalEngineRef = useRef(resumeLocalEngine);
+    useEffect(() => { resumeLocalEngineRef.current = resumeLocalEngine; }, [resumeLocalEngine]);
+    useEffect(() => {
+        if (!presence) return;
+        let wasVisible = document.visibilityState === 'visible';
+        let wasLongIdle = false;
+        const recordInteraction = (event: Event) => {
+            if (!event.isTrusted || document.visibilityState !== 'visible') return;
+            const idle = presence.recordActivity();
+            wasLongIdle ||= idle >= VISIBLE_ENGINE_IDLE_SECONDS;
+            // Report interaction promptly after a quiet interval instead of waiting for a
+            // heartbeat near the one-hour shutdown boundary. Continuous input is coalesced.
+            if (idle >= BROWSER_PRESENCE_INTERVAL_MS / 1000) requestPresenceRef.current();
+            if (!shouldResumeForBrowserInteraction(event.type, event.target instanceof Element ? event.target : null)) return;
+            resumeLocalEngineRef.current(wasLongIdle);
+            wasLongIdle = false;
+        };
+        const onVisibilityChange = () => {
+            const visible = document.visibilityState === 'visible';
+            if (visible && !wasVisible) {
+                presence.recordActivity();
+                wasLongIdle = false;
+                resumeLocalEngineRef.current(true);
+            }
+            wasVisible = visible;
+        };
+        const onPageHide = () => { wasVisible = false; };
+        for (const event of ['pointermove', 'click', 'keydown', 'input', 'wheel']) {
+            document.addEventListener(event, recordInteraction, { passive: true });
+        }
+        document.addEventListener('visibilitychange', onVisibilityChange);
+        window.addEventListener('pagehide', onPageHide);
+        window.addEventListener('pageshow', onVisibilityChange);
+        return () => {
+            for (const event of ['pointermove', 'click', 'keydown', 'input', 'wheel']) {
+                document.removeEventListener(event, recordInteraction);
+            }
+            document.removeEventListener('visibilitychange', onVisibilityChange);
+            window.removeEventListener('pagehide', onPageHide);
+            window.removeEventListener('pageshow', onVisibilityChange);
+        };
+    }, [presence]);
+    useEffect(() => {
+        if (!presence || snapshot.transport !== 'reachable'
+            || snapshot.authorization !== 'authenticated') return;
+        const controller = new AbortController();
+        let sending = false;
+        let queued = false;
+        let unsupported = false;
+        let retryProbe: number | undefined;
+        let departed = false;
+        let lastReport: { visible: boolean; playing: boolean } | undefined;
+        // A hidden recording can still be playing, including while the browser buffers
+        // the next range. Keep the engine available for that user activity as well.
+        const hasActiveMedia = () => Array.from(document.querySelectorAll<HTMLMediaElement>('audio, video'))
+            .some(media => !media.paused && !media.ended);
+        const needsEngine = () => !departed && (document.visibilityState === 'visible' || hasActiveMedia());
+        const sendPresence = async () => {
+            if (unsupported || departed || controller.signal.aborted) return;
+            const visible = document.visibilityState === 'visible';
+            const playing = hasActiveMedia();
+            // A hidden, idle tab reports the transition once. Without continuing heartbeats,
+            // the engine can also expire a tab whose close or hide notification was lost.
+            if (!visible && !playing && lastReport?.visible === false && lastReport.playing === false) return;
+            if (sending) {
+                queued = true;
+                return;
+            }
+            const token = localEngineSessionCredentials.current()?.session_token;
+            if (!token) return;
+            sending = true;
+            lastReport = { visible, playing };
+            try {
+                const response = await localEngineClient.session('/api/session/presence', token, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(presence.report(visible, playing)),
+                    signal: controller.signal, timeoutMs: 5000, cache: 'no-store', keepalive: !visible,
+                });
+                // Older installed engines do not support idle shutdown. Their sessions remain usable.
+                if (response.status === 404 || response.status === 405) unsupported = true;
+                else if (response.status === 401 && !controller.signal.aborted) {
+                    await coordinator.renewSession().catch(() => undefined);
+                } else if (response.status === 503 && retryProbe === undefined) {
+                    // Admission has closed while the engine is exiting. Check again after shutdown.
+                    retryProbe = window.setTimeout(() => {
+                        retryProbe = undefined;
+                        if (!controller.signal.aborted && needsEngine()) void coordinator.probe().catch(() => undefined);
+                    }, 1500);
+                }
+            } catch {
+                // A previously authenticated tab may have been hidden until the engine stopped.
+                // Re-probe once to display the ordinary execution/reconnection path.
+                if (!controller.signal.aborted && needsEngine()) {
+                    void coordinator.probe().catch(() => undefined);
+                }
+            } finally {
+                sending = false;
+                if (queued) {
+                    queued = false;
+                    void sendPresence();
+                }
+            }
+        };
+        // Closing a page cannot wait for a previous request. The final report has a newer
+        // sequence so an in-flight heartbeat that arrives late cannot revive this tab's lease.
+        const onPageHide = () => {
+            departed = true;
+            if (unsupported) return;
+            const token = localEngineSessionCredentials.current()?.session_token;
+            if (!token) return;
+            void localEngineClient.session('/api/session/presence', token, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(presence.report(false, false)),
+                timeoutMs: 5000, cache: 'no-store', keepalive: true,
+            }).catch(() => undefined);
+        };
+        const onPageShow = () => {
+            departed = false;
+            void sendPresence();
+        };
+        const requestPresence = () => { void sendPresence(); };
+        requestPresenceRef.current = requestPresence;
+        void sendPresence();
+        const timer = window.setInterval(sendPresence, BROWSER_PRESENCE_INTERVAL_MS);
+        window.addEventListener('focus', sendPresence);
+        document.addEventListener('visibilitychange', sendPresence);
+        for (const event of ['play', 'pause', 'ended', 'emptied']) document.addEventListener(event, sendPresence, true);
+        window.addEventListener('pagehide', onPageHide);
+        window.addEventListener('pageshow', onPageShow);
+        return () => {
+            if (requestPresenceRef.current === requestPresence) requestPresenceRef.current = () => undefined;
+            controller.abort();
+            window.clearInterval(timer);
+            window.clearTimeout(retryProbe);
+            window.removeEventListener('focus', sendPresence);
+            document.removeEventListener('visibilitychange', sendPresence);
+            for (const event of ['play', 'pause', 'ended', 'emptied']) document.removeEventListener(event, sendPresence, true);
+            window.removeEventListener('pagehide', onPageHide);
+            window.removeEventListener('pageshow', onPageShow);
+        };
+    }, [coordinator, presence, snapshot.authorization, snapshot.engineVersion, snapshot.transport]);
+    const retryInstallerLookup = useCallback(() => retryInstallerLookupRef.current(), []);
     const value = useMemo(() => ({
         snapshot,
         rememberedBrowser,
+        launchState,
+        launchLocalEngine,
         latestRelease,
         installerLookupFailed,
         retryInstallerLookup,
@@ -262,6 +415,8 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
         revokeSession,
         snapshot,
         rememberedBrowser,
+        launchState,
+        launchLocalEngine,
         installerLookupFailed,
         retryInstallerLookup,
         latestRelease,

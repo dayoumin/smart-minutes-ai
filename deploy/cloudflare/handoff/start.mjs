@@ -8,12 +8,13 @@ const shaPattern = /^[0-9a-f]{40}$/;
 const versionPattern = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?$/;
 const transfers = {
     worker: 'Retain verified web Worker',
+    pages: 'Retain verified Pages proxy',
     web: 'Transfer and verify web assets in Cloudflare R2 staging',
     engine: 'Transfer and verify the installer in Cloudflare R2 staging',
     desktop: 'Transfer and verify the desktop ZIP in Cloudflare R2 staging',
     desktopUpdate: 'Transfer and verify the desktop update ZIP in Cloudflare R2 staging',
 };
-const buildTargets = { web: ['web', 'worker'], engine: ['engine'], both: ['web', 'engine'], desktop: ['web', 'desktop', 'desktopUpdate'] };
+const buildTargets = { web: ['web', 'worker', 'pages'], engine: ['engine'], both: ['web', 'engine'], desktop: ['web', 'desktop', 'desktopUpdate'] };
 const stagingRetentionMs = 7 * 24 * 60 * 60 * 1000;
 
 const run = (command, args) => execFileSync(command, args, {
@@ -53,10 +54,12 @@ export function startCandidate([target, source, version = '', ...extra], command
                 .map(step => step.name)));
         if (!buildTargets[target].every(part => successfulTransfers.has(transfers[part]))) return false;
         if (target !== 'web') return true;
-        const name = 'barorok-worker-' + item.attempt;
-        const { artifacts } = JSON.parse(command('gh', ['api',
-            `repos/${repo}/actions/runs/${item.databaseId}/artifacts?name=${name}`]));
-        return artifacts.length === 1 && artifacts[0].name === name && artifacts[0].expired === false;
+        for (const name of [`barorok-worker-${item.attempt}`, `nifs-lmo-pages-proxy-${item.attempt}`]) {
+            const { artifacts } = JSON.parse(command('gh', ['api',
+                `repos/${repo}/actions/runs/${item.databaseId}/artifacts?name=${name}`]));
+            if (artifacts.length !== 1 || artifacts[0].name !== name || artifacts[0].expired !== false) return false;
+        }
+        return true;
     }) ?? matching.find(item => item.status !== 'completed');
     if (existing) return { action: 'reuse', target, source, ...existing };
 

@@ -271,7 +271,7 @@ assert.equal(undecidedAfterCheck.permissionTried, true, 'the card can answer a p
 assert.equal(getLocalEngineConnectionView({
   snapshot: awaitingPermission, pairingPhase: 'idle', connectionStarted: true, installerAvailable: true, rememberedBrowser: true,
 }).permissionTried, true, 'a browser that connected before gets the same answer');
-assert.match(undecidedAfterCheck.message, /설치했다면 ‘LMO 회의록 연결’을 실행하고, 브라우저가 물으면 ‘허용’/);
+assert.ok(undecidedAfterCheck.message.includes(`설치했다면 ‘${LOCAL_ENGINE_NAME}’을 실행하고, 브라우저가 물으면 ‘허용’`));
 assert.equal(undecidedAfterCheck.primaryAction, 'download', 'a first-time user without the engine keeps the install path');
 assert.equal(undecidedAfterCheck.secondaryAction, 'probe');
 const heldBackground = getLocalEngineConnectionView({

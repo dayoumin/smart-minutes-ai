@@ -4,6 +4,7 @@ import type {
     LocalEnginePairingPhase,
 } from './localEngineConnectionCoordinator';
 import { isNewerEngineVersion, type LocalEngineRelease } from './localEngineRelease.ts';
+import type { LocalEngineLaunchState } from './useLocalEngineLaunch';
 
 export type LocalEngineConnectionScene =
     | 'intro'
@@ -22,6 +23,7 @@ export type LocalEngineConnectionScene =
 
 export type LocalEngineConnectionAction =
     | 'probe'
+    | 'launch'
     | 'download'
     | 'pair'
     | 'open-code'
@@ -56,6 +58,8 @@ export interface LocalEngineConnectionViewModel {
     promptClosed?: boolean;
     /** The user refused the permission; only the browser's site settings can undo that. */
     permissionDenied?: boolean;
+    /** An installed-but-stopped engine may be present even on a new browser. */
+    offerManualLaunch?: boolean;
 }
 
 export interface GetLocalEngineConnectionViewInput {
@@ -63,6 +67,8 @@ export interface GetLocalEngineConnectionViewInput {
     pairingPhase: LocalEnginePairingPhase;
     connectionStarted: boolean;
     rememberedBrowser?: boolean;
+    launchAvailable?: boolean;
+    launchState?: LocalEngineLaunchState;
     installerAvailable?: boolean;
     updateAvailable?: boolean;
     /** False on a device that cannot run the Windows connection program. */
@@ -82,6 +88,7 @@ export const ALLOW_PROMPT_HINT = '브라우저가 물으면 ‘허용’을 누�
 const RUN_ENGINE_TITLE = '연결 프로그램을 실행하세요';
 const RUN_ENGINE_MESSAGE = `시작 메뉴에서 ‘${LOCAL_ENGINE_NAME}’을 여세요.`;
 const NOT_RUNNING_HELP = `Windows 시작 메뉴에서 ${withJosa(LOCAL_ENGINE_NAME, '을/를')} 실행하세요. ${ALLOW_PROMPT_HINT} 회사 정책으로 막히면 관리자에게 문의하세요.`;
+const LAUNCH_FALLBACK_MESSAGE = `시작 메뉴에서 ‘${LOCAL_ENGINE_NAME}’(이전 버전: ‘LMO 회의록 연결’, ‘바로록 연결’)을 열 수도 있습니다.`;
 
 const view = (
     value: Omit<LocalEngineConnectionViewModel, 'help' | 'primaryDisabled' | 'secondaryAction' | 'secondaryLabel' | 'busy' | 'analysisReady'>
@@ -101,6 +108,8 @@ export const getLocalEngineConnectionView = ({
     pairingPhase,
     connectionStarted,
     rememberedBrowser = false,
+    launchAvailable = false,
+    launchState = 'idle',
     installerAvailable = false,
     updateAvailable = false,
     supportedPlatform = true,
@@ -194,6 +203,21 @@ export const getLocalEngineConnectionView = ({
     // so their brief 'checking' must not flash a spinner over the unreachable guidance.
     const heldBackgroundCheck = snapshot.transport === 'checking' && snapshot.blockedBy === 'permission-prompt';
 
+    if (launchAvailable && launchState === 'launching' && (snapshot.transport === 'checking' || snapshot.transport === 'unreachable')) {
+        const askingForAccess = snapshot.blockedBy === 'permission-pending';
+        return view({
+            scene: 'checking',
+            tone: 'neutral',
+            title: '연결 프로그램 실행 중',
+            message: askingForAccess ? ALLOW_PROMPT_HINT : '브라우저가 물으면 프로그램을 열어 주세요.',
+            ...(askingForAccess ? { promptExpected: true } : {}),
+            primaryAction: null,
+            primaryLabel: null,
+            primaryDisabled: true,
+            busy: true,
+        });
+    }
+
     if ((connectionStarted || snapshot.engineVersion) && snapshot.transport === 'checking' && !heldBackgroundCheck
         && pairingPhase !== 'starting' && pairingPhase !== 'completing') {
         return view({
@@ -218,6 +242,21 @@ export const getLocalEngineConnectionView = ({
             primaryAction: updateAvailable ? 'update' : 'probe',
             primaryLabel: updateAvailable ? '업데이트 안내' : '다시 확인',
             ...(updateAvailable ? { secondaryAction: 'probe' as const, secondaryLabel: '다시 확인' } : {}),
+        });
+    }
+
+    // A remembered browser only tells us that this browser connected before. Offer execution
+    // without assuming the install still exists, and leave the installer as an explicit choice.
+    if (launchAvailable && (snapshot.transport === 'unreachable' || heldBackgroundCheck)
+        && !snapshot.promptClosed && (rememberedBrowser || snapshot.engineVersion || launchState === 'unconfirmed')) {
+        return view({
+            scene: 'unreachable',
+            tone: 'info',
+            title: RUN_ENGINE_TITLE,
+            message: LAUNCH_FALLBACK_MESSAGE,
+            primaryAction: 'launch',
+            primaryLabel: '연결 프로그램 실행',
+            ...(installerAvailable ? { secondaryAction: 'download' as const, secondaryLabel: '다시 받기', offerFirstInstallHelp: true } : {}),
         });
     }
 
@@ -322,6 +361,7 @@ export const getLocalEngineConnectionView = ({
                     : null,
             primaryAction: 'download',
             primaryLabel: '연결 프로그램 받기',
+            ...(launchAvailable ? { offerManualLaunch: true } : {}),
             ...(needsPermission ? { secondaryAction: 'probe' as const, secondaryLabel: '연결하기' } : {}),
             ...(promptExpected ? { promptExpected: true } : {}),
             ...(needsPermission ? { needsPermission: true } : {}),
@@ -353,6 +393,7 @@ export const getLocalEngineConnectionView = ({
             message: '잠시 뒤 다시 시도하세요.',
             primaryAction: 'probe',
             primaryLabel: '다시 시도',
+            ...(launchAvailable ? { offerManualLaunch: true } : {}),
         });
     }
 
@@ -382,6 +423,7 @@ export const getLocalEngineConnectionView = ({
                 : installerAvailable ? '' : '설치했다면 연결 확인을 눌러 주세요.',
             primaryAction: 'probe',
             primaryLabel: '연결 확인',
+            ...(launchAvailable ? { offerManualLaunch: true } : {}),
             ...(!rememberedBrowser && installer),
         });
     }
@@ -399,6 +441,7 @@ export const getLocalEngineConnectionView = ({
                 promptClosed: true,
                 primaryAction: 'probe',
                 primaryLabel: '연결하기',
+                ...(launchAvailable ? { offerManualLaunch: true } : {}),
                 ...installer,
             });
         }

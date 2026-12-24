@@ -2867,7 +2867,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                 return;
             default:
                 // Only these replace the pressed button with a check; the code dialog keeps its own focus.
-                statusFocusRequestedRef.current = action.kind === 'probe' || action.kind === 'pair';
+                statusFocusRequestedRef.current = action.kind === 'probe' || action.kind === 'pair' || action.kind === 'launch';
                 void connectionControls.runAction(action.kind);
         }
     };

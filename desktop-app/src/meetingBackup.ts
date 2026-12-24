@@ -4,6 +4,7 @@ import { listMeetingDeletionIntents } from './meetingDeletionIntents';
 import { listPendingMeetingOutputCleanups } from './meetingDeletion';
 import { listPendingAnalysisDraftCleanups, listPendingCancelledAnalysisCleanups } from './analysisResumeDrafts';
 import { restoreMeetingGenerationStatus } from './meetingGeneration';
+import { BRAND_NAME } from './brand';
 
 const FORMAT = 'lmo-meeting-library';
 const VERSION = 1;
@@ -168,10 +169,10 @@ export const meetingBackupActions: MeetingBackupActions = {
         try {
             value = JSON.parse(await file.text(), (key, entry: unknown) => key === '__proto__' ? undefined : entry);
         } catch {
-            throw new MeetingBackupError('백업 파일을 읽지 못했습니다. LMO 회의록에서 내보낸 JSON 파일을 선택해 주세요.');
+            throw new MeetingBackupError(`백업 파일을 읽지 못했습니다. ${BRAND_NAME}에서 내보낸 JSON 파일을 선택해 주세요.`);
         }
         if (!object(value) || value.format !== FORMAT || value.version !== VERSION) {
-            throw new MeetingBackupError('이 버전에서 가져올 수 있는 LMO 회의록 백업 파일을 선택해 주세요.');
+            throw new MeetingBackupError(`이 버전에서 가져올 수 있는 ${BRAND_NAME} 백업 파일을 선택해 주세요.`);
         }
         const snapshot = readSnapshot(value);
         const meetings = snapshot.meetings.map((item): MeetingLibrarySnapshot['meetings'][number] => {

@@ -11,7 +11,7 @@ const webTransfer = 'Transfer and verify web assets in Cloudflare R2 staging';
 const desktopTransfer = 'Transfer and verify the desktop ZIP in Cloudflare R2 staging';
 const updateTransfer = 'Transfer and verify the desktop update ZIP in Cloudflare R2 staging';
 
-function fixture({ remote = source, dirty = '', target = 'desktop', deleted = false, steps = [], status = 'completed', conclusion = 'success',
+function fixture({ remote = source, dirty = '', target = 'desktop', deleted = false, pagesDeleted = false, steps = [], status = 'completed', conclusion = 'success',
     completedAt = new Date().toISOString() } = {}) {
     const calls = [];
     const run = { headSha: source, databaseId: 12, attempt: 2, displayTitle: 'Handoff ' + target, status, conclusion };
@@ -21,6 +21,9 @@ function fixture({ remote = source, dirty = '', target = 'desktop', deleted = fa
         if (args[0] === 'api' && args[1].endsWith('/heads/main')) return remote;
         if (args[0] === 'api' && args[1].endsWith('/artifacts?name=barorok-worker-2')) {
             return JSON.stringify({ artifacts: deleted ? [] : [{ name: 'barorok-worker-2', expired: false }] });
+        }
+        if (args[0] === 'api' && args[1].endsWith('/artifacts?name=nifs-lmo-pages-proxy-2')) {
+            return JSON.stringify({ artifacts: pagesDeleted ? [] : [{ name: 'nifs-lmo-pages-proxy-2', expired: false }] });
         }
         if (args[0] === 'api' && args[1].endsWith('/attempts/2/jobs')) {
             return JSON.stringify({ jobs: [{
@@ -43,10 +46,13 @@ test('web-only registration rejects partial combined and mixed handoffs', () => 
     }
 });
 
-test('web reuse requires the Worker from the same attempt', () => {
-    const missing = fixture({ target: 'web', deleted: true, steps: [webTransfer, 'Retain verified web Worker'] });
+test('web reuse requires both Worker and Pages proxy from the same attempt', () => {
+    const complete = [webTransfer, 'Retain verified web Worker', 'Retain verified Pages proxy'];
+    const missing = fixture({ target: 'web', deleted: true, steps: complete });
     assert.equal(startCandidate(['web', source], missing.command).action, 'dispatched');
-    for (const [steps, action] of [[[webTransfer], 'dispatched'], [[webTransfer, 'Retain verified web Worker'], 'reuse']]) {
+    const missingPages = fixture({ target: 'web', pagesDeleted: true, steps: complete });
+    assert.equal(startCandidate(['web', source], missingPages.command).action, 'dispatched');
+    for (const [steps, action] of [[[webTransfer], 'dispatched'], [[webTransfer, 'Retain verified web Worker'], 'dispatched'], [complete, 'reuse']]) {
         const { command } = fixture({ target: 'web', steps });
         assert.equal(startCandidate(['web', source], command).action, action);
     }

@@ -146,8 +146,10 @@ async function checkBrowser() {
         await page.getByRole('button', { name: 'PC 버전 받기', exact: true }).click();
         const dialog = page.getByRole('dialog', { name: 'PC 버전 받기' });
         if (install) {
-            const link = dialog.getByRole('link', { name: '회의록 데스크톱 앱 ZIP 다운로드', exact: true });
-            const button = dialog.getByRole('button', { name: '회의록 데스크톱 앱 ZIP 다운로드', exact: true });
+            // A rollback or engine-only handoff may still use the prior web assets.
+            const zipName = /^회의록 (?:PC앱|데스크톱 앱) ZIP 다운로드$/;
+            const link = dialog.getByRole('link', { name: zipName });
+            const button = dialog.getByRole('button', { name: zipName });
             await link.or(button.and(page.locator(':enabled'))).waitFor();
             if (await link.isVisible()) {
                 assert.equal(await link.getAttribute('href'), origin + install.downloadPath);
@@ -160,7 +162,7 @@ async function checkBrowser() {
             }
             if (reviewAvailable) {
                 assert.equal(await dialog.getByText('시험용', { exact: true }).count(), 0);
-                await dialog.getByRole('button', { name: 'LMO 심사 지원 시스템 다운로드', exact: true }).click();
+                await dialog.getByRole('button', { name: /^LMO (?:심사지원 PC앱|심사 지원 시스템) 다운로드$/ }).click();
                 await dialog.getByLabel('다운로드 비밀번호', { exact: true }).fill('fixture');
                 await dialog.locator('form button[type="submit"]').click();
                 await dialog.getByText('비밀번호가 맞지 않습니다.', { exact: true }).waitFor();

@@ -20,6 +20,8 @@ ENGINE_DIR_NAME = "LocalEngine"
 PAIRING_ARM_TTL_SECONDS = 2 * 60
 PAIRING_ARM_FORMAT = 1
 ENGINE_SETTINGS_FORMAT = 1
+PUBLIC_WEB_ORIGIN = "https://barorok.ecomarin.workers.dev"
+PUBLIC_WEB_ALIAS = "https://nifs-lmo.pages.dev"
 WINDOWS_MUTEX_ALREADY_EXISTS = 183
 WINDOWS_ERROR_FILE_NOT_FOUND = 2
 WINDOWS_EVENT_MODIFY_STATE = 0x0002
@@ -184,13 +186,21 @@ def validate_production_web_origin(origin: str) -> str:
     return normalized[0]
 
 
+def production_web_origins(origin: str) -> str:
+    """Keep the immutable installer origin and add only its known public alias."""
+    primary = validate_production_web_origin(origin)
+    if primary == PUBLIC_WEB_ORIGIN:
+        return f"{primary},{PUBLIC_WEB_ALIAS}"
+    return primary
+
+
 def build_web_local_engine_environment(
     layout: WebLocalEngineLayout,
     *,
     origin: str,
     engine_version: str,
 ) -> dict[str, str]:
-    normalized_origin = validate_production_web_origin(origin)
+    normalized_origin = production_web_origins(origin)
     normalized_version = engine_version.strip()
     if not normalized_version:
         raise ValueError("Engine version is required")

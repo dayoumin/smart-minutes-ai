@@ -44,6 +44,7 @@ try:
         make_pairing_code_presenter,
         pairing_helper_is_armed,
         pairing_mutex_name,
+        production_web_origins,
         prepare_web_local_engine_data,
         resolve_web_local_engine_layout,
         request_installer_stop,
@@ -60,6 +61,9 @@ except BaseException:
 
 LOCAL_ENGINE_PORT = 17863
 LOCAL_ENGINE_GRACEFUL_SHUTDOWN_SECONDS = 5
+LOCAL_ENGINE_IDLE_CHECK_SECONDS = 15
+WEB_START_URI = "lmo-meeting://start"
+INSTALLER_MUTEX_NAME = "Local\\BarorokLocalEngineInstaller"
 
 
 def _create_server(app) -> uvicorn.Server:
@@ -136,8 +140,8 @@ def _configure_browser_approvals(
 
     try:
         approvals.configure(
-            path, origin, approve_browser_connection,
-            recovery_prompt=recovery_prompt, recovery_guard=guard_recovery_write(),
+            path, production_web_origins(origin), approve_browser_connection,
+            recovery_prompt=recovery_prompt, recovery_guard=guard_recovery_write,
         )
         return True
     except BrowserApprovalDataError:
@@ -230,12 +234,46 @@ def _accept_installer_stop(layout, activity, has_background_work) -> bool:
     return False
 
 
+def _accept_inactivity_stop(activity, has_background_work) -> bool:
+    # Background work without an open HTTP request also restarts the idle
+    # countdown, so an analysis can finish safely after its browser is closed.
+    if has_background_work():
+        activity.record_activity()
+        return False
+    if not activity.pause_if_browser_idle():
+        return False
+    accepted = False
+    try:
+        # No new requests can enter while the background registries are checked.
+        accepted = not has_background_work()
+        return accepted
+    finally:
+        if not accepted:
+            activity.resume(genuine_activity=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     worker_args = list(sys.argv[1:] if argv is None else argv)
+    if "--web-start" in worker_args:
+        # Protocol handlers are callable by arbitrary sites and applications.
+        # Reject additional arguments before the generic CLI can interpret them.
+        if worker_args != ["--web-start", WEB_START_URI]:
+            return 2
+        launch_guard = WindowsNamedMutex(INSTALLER_MUTEX_NAME)
+        if not launch_guard.acquire():
+            return 4
+        try:
+            return _run_engine([], launch_guard=launch_guard)
+        finally:
+            launch_guard.release()
+    return _run_engine(worker_args)
+
+
+def _run_engine(worker_args: list[str], *, launch_guard: WindowsNamedMutex | None = None) -> int:
     if worker_args[:1] == ["--download-model"]:
         from model_download_worker import main as download_model
         return download_model(worker_args[1:])
-    args = _arguments(argv)
+    args = _arguments(worker_args)
     frozen = bool(getattr(sys, "frozen", False))
     if args.preflight_json:
         try:
@@ -311,10 +349,12 @@ def main(argv: list[str] | None = None) -> int:
     installer_stop_event = WindowsNamedEvent(installer_stop_event_name(layout, "Request"), manual_reset=False)
     stop_watcher: threading.Thread | None = None
     installer_stop_watcher: threading.Thread | None = None
+    idle_watcher: threading.Thread | None = None
     shutdown = threading.Event()
     startup_stop = threading.Event()
     startup_lock = threading.Lock()
     stop_serving: Callable[[], bool] | None = None
+    inactivity_stopping = False
 
     def wait_for_installer_stop() -> None:
         while installer_stop_event.wait() and not shutdown.is_set():
@@ -338,6 +378,9 @@ def main(argv: list[str] | None = None) -> int:
             target=wait_for_installer_stop, name="barorok-installer-stop", daemon=True,
         )
         installer_stop_watcher.start()
+        if launch_guard is not None:
+            # The installer can now negotiate an idle stop even during startup.
+            launch_guard.release()
         from main import (
             LOCAL_ENGINE_PAIRING, LOCAL_ENGINE_BROWSER_APPROVAL, UPDATE_REQUEST_ACTIVITY, app,
             has_background_update_activity,
@@ -380,15 +423,32 @@ def main(argv: list[str] | None = None) -> int:
         stop_watcher.start()
 
         def stop_idle_server() -> bool:
+            if inactivity_stopping:
+                # An installer arriving during an idle shutdown can proceed
+                # once the already-stopping server and its listener are gone.
+                return signal_windows_named_event(installer_stop_event_name(layout, "Accepted"))
             if not _accept_installer_stop(layout, UPDATE_REQUEST_ACTIVITY, has_background_update_activity):
                 return False
             server.should_exit = True
             return True
 
+        def stop_inactive_server() -> None:
+            nonlocal inactivity_stopping
+            while not shutdown.wait(LOCAL_ENGINE_IDLE_CHECK_SECONDS):
+                with startup_lock:
+                    if _accept_inactivity_stop(UPDATE_REQUEST_ACTIVITY, has_background_update_activity):
+                        inactivity_stopping = True
+                        logging.info("Local engine stopping after browser inactivity")
+                        server.should_exit = True
+                        return
+
         with startup_lock:
             if startup_stop.is_set():
                 return 0
             stop_serving = stop_idle_server
+            UPDATE_REQUEST_ACTIVITY.enable_browser_presence(start_idle_timer=launch_guard is not None)
+            idle_watcher = threading.Thread(target=stop_inactive_server, name="barorok-local-engine-idle", daemon=True)
+            idle_watcher.start()
         logging.info("Starting Barorok local engine on loopback port %s", LOCAL_ENGINE_PORT)
         server.run()
         logging.info("Local-engine server shutdown completed")
@@ -402,6 +462,8 @@ def main(argv: list[str] | None = None) -> int:
                 installer_stop_watcher.join(timeout=2)
             if stop_watcher is not None:
                 stop_watcher.join(timeout=2)
+            if idle_watcher is not None:
+                idle_watcher.join(timeout=2)
         finally:
             try:
                 stop_embedded_ollama_server()

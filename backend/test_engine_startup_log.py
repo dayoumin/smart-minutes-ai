@@ -199,6 +199,8 @@ class EngineStartupLogTest(unittest.TestCase):
                     patch("builtins.__import__", side_effect=import_backend),
                 ):
                     event.return_value.wait.return_value = False
+                    threading.Event.return_value.is_set.return_value = False
+                    threading.Event.return_value.wait.return_value = False
                     try:
                         server.main([])
                     except RuntimeError as error:
@@ -207,6 +209,7 @@ class EngineStartupLogTest(unittest.TestCase):
                     else:
                         raise AssertionError("startup failure must propagate")
                     assert stages == ["backend import", "server startup", "shutdown"], stages
+                    backend.UPDATE_REQUEST_ACTIVITY.enable_browser_presence.assert_called_once_with(start_idle_timer=False)
             finally:
                 server._STARTUP_LOG.finish(1)
             assert not faulthandler.is_enabled()

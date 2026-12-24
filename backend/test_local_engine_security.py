@@ -37,6 +37,7 @@ def build_test_app(
     *,
     enforcement_enabled=lambda: True,
     desktop_token=lambda: "desktop-secret",
+    origins=("https://web.example",),
 ) -> tuple[FastAPI, LocalEngineSessionStore]:
     app = FastAPI()
     sessions = LocalEngineSessionStore(ttl_seconds=60)
@@ -45,11 +46,11 @@ def build_test_app(
         enforcement_enabled=enforcement_enabled,
         desktop_token=desktop_token,
         session_store=sessions,
-        allowed_origins=("https://web.example",),
+        allowed_origins=origins,
     )
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["https://web.example"],
+        allow_origins=list(origins),
         allow_credentials=True,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-LMO-Desktop-Action-Token"],
@@ -334,6 +335,24 @@ class LocalEngineSecurityTest(unittest.TestCase):
             parse_exact_origins("https://web.example/path", include_development_defaults=False)
         with self.assertRaises(ValueError):
             parse_exact_origins("*", include_development_defaults=False)
+
+    def test_two_public_origins_accept_only_their_own_api_session(self) -> None:
+        primary = "https://barorok.ecomarin.workers.dev"
+        alias = "https://nifs-lmo.pages.dev"
+        app, sessions = build_test_app(origins=(primary, alias))
+        with TestClient(app) as client:
+            for origin, other in ((primary, alias), (alias, primary)):
+                token, _ = sessions.issue(origin=origin, capabilities={"analysis"})
+                headers = {"Origin": origin, "Authorization": f"Bearer {token}"}
+                response = client.get("/api/analyze/status", headers=headers)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers.get("access-control-allow-origin"), origin)
+                self.assertEqual(client.get("/api/analyze/status", headers={**headers, "Origin": other}).status_code, 401)
+                preview = client.get("/api/analyze/status", headers={**headers, "Origin": "https://preview.nifs-lmo.pages.dev"})
+                self.assertEqual(preview.status_code, 401)
+                self.assertNotIn("access-control-allow-origin", preview.headers)
+            preview_pair = client.post("/api/pair/start", headers={"Origin": "https://preview.nifs-lmo.pages.dev"})
+            self.assertEqual(preview_pair.status_code, 403)
 
     def test_production_profile_does_not_include_development_origins(self) -> None:
         with patch.dict(

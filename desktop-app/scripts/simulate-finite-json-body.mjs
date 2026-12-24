@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { BRAND_NAME } from '../src/brand.ts';
 import http from 'node:http';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
@@ -69,7 +70,7 @@ try {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     });
     await page.goto(origin + '/?view=minutes', { waitUntil: 'domcontentloaded' });
-    assert.equal(await page.title(), 'LMO 회의록');
+    assert.equal(await page.title(), BRAND_NAME);
     await page.getByRole('button', { name: '시작하기', exact: true }).click();
     const title = page.getByLabel('회의 제목', { exact: true });
     await title.fill(`body-deadline-${status}`);

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "LMO 회의록",
+  "productName": "NIFS 생명공학과",
   "version": "0.1.0",
   "identifier": "com.nifs.smart-minutes-ai",
   "build": {
@@ -13,7 +13,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "LMO 회의록",
+        "title": "NIFS 생명공학과",
         "width": 1360,
         "height": 860,
         "minWidth": 1100,

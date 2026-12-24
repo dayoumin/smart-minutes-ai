@@ -43,7 +43,7 @@ from analysis_jobs import (
     AnalysisCancelledError, AnalysisJobRegistry, AnalysisSourceActiveError, AnalysisSourceKey,
     SpeechExecutionGate, SpeechWorkerFinishingError,
 )
-from update_activity import UpdateActivityMiddleware, UpdateRequestActivity
+from update_activity import BrowserPresenceReport, UpdateActivityMiddleware, UpdateRequestActivity
 from resumable_download import download_pinned_file, partial_size
 from windows_process_job import start_owned_process
 from brand import BRAND_NAME, with_josa
@@ -986,6 +986,40 @@ async def revoke_local_engine_session(request: Request) -> dict:
     if not LOCAL_ENGINE_SESSION_STORE.revoke_if_valid(token, origin=origin):
         raise HTTPException(status_code=401, detail="local engine session expired")
     return {"revoked": True}
+
+
+@app.post("/api/session/presence", status_code=204)
+async def record_web_browser_presence(request: Request) -> Response:
+    if not UPDATE_REQUEST_ACTIVITY.browser_presence_enabled():
+        raise HTTPException(status_code=404, detail="browser presence unavailable")
+    origin = request.headers.get("origin", "")
+    token = bearer_token_from_headers(request.headers)
+    # The middleware also allows a desktop action token. Presence is only a
+    # lease for an authenticated web browser, never for that alternate token.
+    grant = LOCAL_ENGINE_SESSION_STORE.validate(token, origin=origin)
+    if grant is None:
+        raise HTTPException(status_code=401, detail="local engine session expired")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 1024:
+            raise HTTPException(status_code=413, detail="browser presence too large")
+        body.extend(chunk)
+    report = None
+    if body:
+        try:
+            report = BrowserPresenceReport.from_json(json.loads(body))
+        except (UnicodeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="invalid browser presence") from exc
+    # Browser IDs survive the renewal of a session token. Sessions without a
+    # browser approval ID remain isolated using their authenticated token digest.
+    owner = (grant.origin, grant.browser_id or hashlib.sha256(token.encode("utf-8")).hexdigest())
+    try:
+        accepted = UPDATE_REQUEST_ACTIVITY.record_browser_presence(owner, report)
+    except OverflowError as exc:
+        raise HTTPException(status_code=429, detail="too many browser presence reports") from exc
+    if not accepted:
+        raise HTTPException(status_code=503, detail="local engine is stopping")
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/health")

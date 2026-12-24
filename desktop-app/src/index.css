@@ -79,6 +79,7 @@
   --brand-primary-soft: var(--barorok-teal-soft);
   --brand-secondary: var(--color-neutral-700);
   --brand-secondary-hover: var(--color-neutral-800);
+  --brand-wordmark: #102857;
 
   /* Text */
   --text-default: var(--color-neutral-900);
@@ -178,6 +179,7 @@
   --brand-primary-soft: rgba(30, 64, 175, 0.22);
   --brand-secondary: var(--color-teal-400);
   --brand-secondary-hover: var(--color-teal-400);
+  --brand-wordmark: var(--color-blue-200);
 
   /* Text */
   --text-default: var(--color-neutral-50);
@@ -1172,6 +1174,11 @@
     color: var(--color-foreground);
   }
 
+  .sidebar-new-meeting-button,
+  .sidebar-new-meeting-button:hover {
+    color: var(--brand-wordmark);
+  }
+
   .sidebar-create-button:disabled {
     cursor: not-allowed;
     opacity: 0.5;
@@ -1465,8 +1472,14 @@
     outline: 2px solid var(--focus-ring-color);
     outline-offset: 2px;
   }
-  .sidebar-rail .sidebar-brand { margin:0 auto 0 0.5rem; padding:0;gap:0.5rem;width:auto; }
-  .sidebar-create-button-active { background:var(--brand-primary-soft);color:var(--brand-primary); }
+  .sidebar-rail .sidebar-brand { margin:0 auto 0 0.5rem; padding:0; width:auto; height:auto; min-height:2.25rem; }
+  .sidebar-create-button-active {
+    background: color-mix(in srgb, var(--brand-wordmark) 10%, var(--barorok-sidebar));
+    color: var(--brand-wordmark);
+  }
+  .sidebar-create-button-active:not(:disabled):hover {
+    background: color-mix(in srgb, var(--brand-wordmark) 15%, var(--barorok-sidebar));
+  }
   .sidebar-rail-analysis { color: var(--brand-primary); }
   .sidebar-rail-dot {
     position: absolute;
@@ -1505,18 +1518,32 @@
     outline-offset: 2px;
   }
 
-  .app-brand-mark {
-    @apply inline-flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] text-white;
-    background: var(--brand-primary);
-  }
-
   .app-brand-copy {
-    @apply flex min-w-0 flex-col;
+    @apply flex min-w-0 flex-col pl-3 leading-tight;
+    border-left: 2px solid var(--border-default);
   }
 
   .app-brand-copy strong {
-    @apply truncate text-[15px] font-bold text-foreground;
-    letter-spacing: -0.01em;
+    @apply text-xl font-bold tracking-tight;
+    color: var(--brand-wordmark);
+  }
+
+  .app-brand-copy > span {
+    @apply text-sm font-semibold text-foreground;
+  }
+
+  .sidebar-rail .app-brand-copy {
+    padding-left: .5rem;
+  }
+
+  .sidebar-rail .app-brand-copy strong {
+    font-size: 1rem;
+    line-height: 1.15;
+  }
+
+  .sidebar-rail .app-brand-copy > span {
+    font-size: .75rem;
+    line-height: 1.15;
   }
 
   .barorok-navigation {
@@ -2915,6 +2942,15 @@
     gap: .125rem;
   }
 
+  .pc-download-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 .5rem;
+  }
+
+  .pc-download-heading > span { white-space: nowrap; }
+
   .pc-download-controls {
     display: grid;
     min-width: 0;
@@ -2931,10 +2967,20 @@
   }
 
   .pc-download-notice { overflow-wrap: anywhere; line-height: 1rem; }
+  .pc-download-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 .25rem;
+  }
+  .pc-download-status > span { min-width: 0; }
 
   @media (max-width: 479px) {
     .pc-download-content { grid-template-rows: auto 5.5rem minmax(1.25rem, auto); }
     .pc-download-controls { grid-template-columns: minmax(0, 1fr); grid-template-rows: 2.5rem 2.5rem; }
+    .pc-download-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+    .pc-download-actions > :last-child { grid-column: 2; grid-row: 1; }
+    .pc-download-actions > :not(:last-child) { grid-column: 1; grid-row: 1; justify-self: end; }
   }
 
   .local-engine-pairing-form {

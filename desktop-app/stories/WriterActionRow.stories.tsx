@@ -8,6 +8,7 @@ import { createInitialLocalEngineConnection } from '../src/localEngineConnection
 import { getLocalEngineConnectionView, type LocalEngineConnectionViewModel } from '../src/localEngineConnectionView';
 import { selectWriterStatusRow, type WriterStatusAction } from '../src/writerStatusRow';
 import type { ModelDownloadStatus } from '../src/modelDownload';
+import { LOCAL_ENGINE_NAME } from '../src/brand';
 
 interface WriterActionPreviewProps {
     speechModelInstalled: boolean;
@@ -195,6 +196,58 @@ export const Reconnect: Story = {
         await expect(canvas.queryByRole('button', { name: '연결 프로그램 받기' })).not.toBeInTheDocument();
         await userEvent.click(canvas.getByRole('button', { name: '다시 확인' }));
         await expect(args.onAction).toHaveBeenCalledWith(expect.objectContaining({ kind: 'probe' }));
+    },
+};
+
+export const FirstVisitLaunch: Story = {
+    name: '첫 방문 · 설치 또는 기존 프로그램 실행',
+    args: {
+        ...Install.args,
+        connection: getLocalEngineConnectionView({
+            snapshot: offlineEngine, connectionStarted: false, pairingPhase: 'idle',
+            installerAvailable: true, launchAvailable: true,
+        }),
+    },
+    play: async ({ args, canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('button', { name: '연결 프로그램 받기' })).toHaveClass('btn-primary');
+        await userEvent.click(canvas.getByRole('button', { name: '이미 설치했다면 실행' }));
+        await expect(args.onAction).toHaveBeenCalledWith({ kind: 'launch', label: '이미 설치했다면 실행' });
+    },
+};
+
+export const EngineLaunching: Story = {
+    name: '재방문 · 연결 프로그램 실행 중',
+    args: {
+        ...Install.args,
+        connection: getLocalEngineConnectionView({
+            snapshot: offlineEngine, connectionStarted: false, pairingPhase: 'idle',
+            rememberedBrowser: true, installerAvailable: true, launchAvailable: true, launchState: 'launching',
+        }),
+    },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('status')).toHaveTextContent('연결 프로그램 실행 중');
+        await expect(canvas.queryByRole('button', { name: '연결 프로그램 받기' })).not.toBeInTheDocument();
+    },
+};
+
+export const EngineLaunchUnconfirmed: Story = {
+    name: '실행 미확인 · 다시 실행 또는 받기',
+    args: {
+        ...Install.args,
+        connection: getLocalEngineConnectionView({
+            snapshot: offlineEngine, connectionStarted: true, pairingPhase: 'idle',
+            rememberedBrowser: true, installerAvailable: true, launchAvailable: true, launchState: 'unconfirmed',
+        }),
+    },
+    play: async ({ args, canvasElement }) => {
+        const canvas = within(canvasElement);
+        const launch = canvas.getByRole('button', { name: '연결 프로그램 실행' });
+        await expect(launch).toHaveClass('btn-primary');
+        await expect(canvas.getByRole('button', { name: '다시 받기' })).not.toHaveClass('btn-primary');
+        await userEvent.click(launch);
+        await expect(args.onAction).toHaveBeenCalledWith(expect.objectContaining({ kind: 'launch' }));
     },
 };
 
@@ -458,7 +511,7 @@ export const PermissionStillUnanswered: Story = {
         await expect(canvas.getByRole('status')).toHaveTextContent('연결되지 않았습니다');
         await expect(canvas.getByRole('button', { name: '연결하기' })).toBeVisible();
         await userEvent.click(canvas.getByRole('button', { name: '설치가 안 되나요?' }));
-        await expect(canvas.getByText('설치했다면 시작 메뉴에서 ‘LMO 회의록 연결’을 여세요.')).toBeVisible();
+        await expect(canvas.getByText(`설치했다면 시작 메뉴에서 ‘${LOCAL_ENGINE_NAME}’을 여세요.`)).toBeVisible();
         await expect(canvas.getByText(/다운로드 목록/)).toBeVisible();
     },
 };

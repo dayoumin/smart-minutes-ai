@@ -1,0 +1,8 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "nifs-lmo",
+  "account_id": "57140ab2a81a65bf7507b8de95334a06",
+  "compatibility_date": "2026-10-18",
+  "pages_build_output_dir": "./public",
+  "services": [{ "binding": "BAROROK", "service": "barorok" }]
+}

@@ -2351,7 +2351,7 @@ export const Settings: React.FC<SettingsProps> = ({
             const base = apiBase || await getApiBase();
             const response = await fetchWithTimeout(`${base}/api/models/ollama/search?q=${encodeURIComponent(query)}`);
             if (!response.ok) {
-                showSearchFailure(response.status === 404 ? '모델 검색을 사용하려면 LMO 회의록 연결 프로그램을 업데이트해 주세요.' : undefined);
+                showSearchFailure(response.status === 404 ? `모델 검색을 사용하려면 ${LOCAL_ENGINE_NAME} 프로그램을 업데이트해 주세요.` : undefined);
                 return;
             }
             const result = await response.json() as { models: SummaryModelOption[]; has_more?: boolean };
@@ -2376,7 +2376,7 @@ export const Settings: React.FC<SettingsProps> = ({
             const response = await fetchWithTimeout(`${base}/api/models/ollama/model`, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }),
             });
-            if (response.status === 404) throw new Error('모델을 추가하려면 LMO 회의록 연결 프로그램을 업데이트해 주세요.');
+            if (response.status === 404) throw new Error(`모델을 추가하려면 ${LOCAL_ENGINE_NAME} 프로그램을 업데이트해 주세요.`);
             if (!response.ok) throw new Error(await readApiErrorMessage(response, '목록에 추가하지 못했습니다. 다시 시도해 주세요.'));
             const result = await response.json() as { summary: SettingsPayload['summary'] };
             if (!result.summary) throw new Error('추가 결과를 확인하지 못했습니다. 다시 시도해 주세요.');

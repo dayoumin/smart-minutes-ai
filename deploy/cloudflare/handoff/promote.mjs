@@ -76,7 +76,15 @@ export function requireStandaloneWeb(title, receipt) {
     }
 }
 
-async function candidates(cf, id, attempt, webOnly = false) {
+export function requireStandaloneEngine(title, receipt) {
+    const name = engineHandoffInstallerName(title);
+    if (!name || !title.startsWith('Handoff engine ') || !receipt.engine || receipt.web || receipt.desktop || receipt.desktopUpdate ||
+        name !== receipt.engine.name) {
+        throw new Error('Select an engine-only handoff');
+    }
+}
+
+async function candidates(cf, id, attempt, requiredTarget) {
     const run = await data(await fetch(`${github}/${id}/attempts/${attempt}`, {
         signal: AbortSignal.timeout(30_000), headers: { 'user-agent': 'barorok-release-handoff' },
     }), 'GitHub run');
@@ -113,7 +121,8 @@ async function candidates(cf, id, attempt, webOnly = false) {
     }
     if (!receipt.web && !receipt.engine && !receipt.desktop) throw new Error('No staged release files found');
     requireDesktopArchives(run, receipt);
-    if (webOnly) requireStandaloneWeb(run.display_title, receipt);
+    if (requiredTarget === 'web') requireStandaloneWeb(run.display_title, receipt);
+    if (requiredTarget === 'engine') requireStandaloneEngine(run.display_title, receipt);
     return receipt;
 }
 
@@ -289,6 +298,35 @@ function checkWebSource(source) {
     run('git', ['diff', '--quiet', source, '--', 'deploy/cloudflare', 'desktop-app/src/desktopRelease.ts']);
 }
 
+export function combineFreshWebEnginePublication(web, engine, command = run) {
+    if (web.desktop || web.desktopUpdate || web.activeVersion || web.reuseApprovedWeb) {
+        throw new Error('Select a new web-only handoff');
+    }
+    const receipt = combineEnginePublication(web, engine);
+    const { source, engineSource } = receipt;
+    const parents = command('git', ['rev-list', '--parents', '-n', '1', source]).trim();
+    const changes = command('git', ['diff', '--name-only', '--no-renames', '-z', engineSource, source, '--']);
+    if (parents !== `${source} ${engineSource}` || changes !== 'deploy/cloudflare/release.json\0') {
+        throw new Error('The web commit must be the engine commit plus only the verified release.json descriptor');
+    }
+    return { ...receipt, publishNewWeb: true };
+}
+
+export function candidateWorkerSource(receipt, isTrial, workerHandoff) {
+    const webOnly = !receipt.engine && !receipt.desktop && !receipt.desktopUpdate;
+    return workerHandoff?.source ?? (!isTrial && (webOnly || receipt.publishNewWeb) ? receipt.source : null);
+}
+
+export function requireEngineDescriptorUpgrade(previous, release) {
+    const previousPaths = [previous.downloadPath, previous.previousDownloadPath, ...previous.previousDownloadPaths];
+    const retainedPaths = [release.previousDownloadPath, ...release.previousDownloadPaths];
+    if (release.version !== release.engineVersion || release.origin !== previous.origin ||
+        release.origin !== DESKTOP_RELEASE_ORIGIN || release.downloadPath === previous.downloadPath ||
+        retainedPaths.includes(release.downloadPath) || previousPaths.some(path => !retainedPaths.includes(path))) {
+        throw new Error('The new engine descriptor must preserve the operating origin and previous download links');
+    }
+}
+
 async function prepare(cf, receipt, mode, id, engineVersion, attempt, workerHandoff = null) {
     const isTrial = mode === 'trial';
     const relay = isTrial ? 'barorok-release-promotion-trial' : 'barorok-release-promotion';
@@ -313,14 +351,17 @@ async function prepare(cf, receipt, mode, id, engineVersion, attempt, workerHand
             }
         }
     }
-    if (!isTrial && !receipt.engine) {
+    if (!isTrial && (!receipt.engine || receipt.publishNewWeb)) {
         const release = JSON.parse(await readFile(join(deploymentDir, 'release.json'), 'utf8'));
+        const previous = receipt.publishNewWeb ? JSON.parse(run('git', ['show', `${receipt.engineSource}:deploy/cloudflare/release.json`])) : release;
         const live = await data(await fetch('https://barorok.ecomarin.workers.dev/downloads/engine-beta.json', {
             signal: AbortSignal.timeout(20_000), redirect: 'error',
         }), 'Active engine descriptor');
-        if (!isDeepStrictEqual(live, release)) {
+        if (!isDeepStrictEqual(live, previous)) {
+            if (receipt.publishNewWeb) throw new Error('The engine build source descriptor differs from the operating installer');
             throw new Error('Web-only preparation would change the operating installer descriptor');
         }
+        if (receipt.publishNewWeb) requireEngineDescriptorUpgrade(previous, release);
     }
     if (isTrial && receipt.engineSource) throw new Error('The operating desktop baseline applies only to production candidates');
     if (!isTrial) await verifyProductionDesktopFeeds(receipt);
@@ -329,8 +370,7 @@ async function prepare(cf, receipt, mode, id, engineVersion, attempt, workerHand
         update: receipt.desktopUpdate ? desktopDescriptor(receipt.desktopUpdate, desktopUpdateKind) : { release: null },
     } : undefined;
     let bundle;
-    const webOnly = !isTrial && !receipt.engine && !receipt.desktop && !receipt.desktopUpdate;
-    const workerSource = workerHandoff?.source ?? (webOnly ? receipt.source : null);
+    const workerSource = candidateWorkerSource(receipt, isTrial, workerHandoff);
     if (workerSource) {
         checkWebSource(workerSource);
         if (workerHandoff) {
@@ -380,7 +420,7 @@ async function prepare(cf, receipt, mode, id, engineVersion, attempt, workerHand
         const manifest = await relayCall(isTrial ? 'manifest' : 'approved-web-manifest');
         const webIndexHash = manifest['/index.html']?.hash;
         if (!/^[a-f0-9]{32}$/.test(webIndexHash ?? '')) throw new Error('The web index hash is missing or malformed.');
-        if (receipt.engineSource) {
+        if (receipt.engineSource && !receipt.publishNewWeb) {
             const response = await fetch('https://barorok.ecomarin.workers.dev/', {
                 signal: AbortSignal.timeout(20_000), redirect: 'error', cache: 'no-store',
             });
@@ -448,6 +488,14 @@ export function parseEngineWorkerOption(mode, pairEngine, extra) {
     return { id: extra[1], attempt: extra[2] };
 }
 
+export function parseFreshWebEngineOption(mode, releaseOption, pairedEngineVersion) {
+    if (releaseOption !== '--with-engine-run') return false;
+    if (mode !== 'production-candidate' || !installerName.test(`Barorok-Local-Engine-Setup-${pairedEngineVersion}.exe`)) {
+        throw new Error('The --with-engine-run option requires a production candidate and valid engine version');
+    }
+    return true;
+}
+
 async function main() {
     if (process.argv[2] === 'activate-production') {
         if (process.argv.length !== 4) throw new Error('Usage: node promote.mjs activate-production <candidate-receipt.json>');
@@ -464,27 +512,30 @@ async function main() {
     const counter = /^[1-9]\d{0,19}$/;
     const pairDesktop = releaseOption === '--desktop-run';
     const pairEngine = releaseOption === '--engine-run';
-    const paired = pairDesktop || pairEngine;
+    const freshWebEngine = parseFreshWebEngineOption(mode, releaseOption, pairedEngineVersion);
+    const paired = pairDesktop || pairEngine || freshWebEngine;
     const workerOption = parseEngineWorkerOption(mode, pairEngine, extra);
     if (!['inspect', 'trial', 'production-candidate', 'web-candidate'].includes(mode) || !counter.test(id ?? '') || !counter.test(attempt) ||
         (mode === 'web-candidate' && process.argv.length > 5) ||
         (paired && (!counter.test(pairedRun ?? '') || !counter.test(pairedAttempt))) ||
-        (!paired && pairedRun !== undefined) || (!pairEngine && pairedEngineVersion !== undefined) ||
+        (!paired && pairedRun !== undefined) || (!pairEngine && !freshWebEngine && pairedEngineVersion !== undefined) ||
         (pairEngine && (mode === 'trial' || (!pairedEngineVersion && mode !== 'inspect')))) {
-        throw new Error('Usage: node promote.mjs web-candidate <run-id> [attempt] or <inspect|trial|production-candidate> <run-id> [attempt] [engine-version|--desktop-run <run-id> [attempt]|--engine-run <run-id> <attempt> <engine-version>]');
+        throw new Error('Usage: node promote.mjs web-candidate <run-id> [attempt] or <inspect|trial|production-candidate> <run-id> [attempt] [engine-version|--desktop-run <run-id> [attempt]|--engine-run <run-id> <attempt> <engine-version>|--with-engine-run <run-id> <attempt> <engine-version>]');
     }
     const cf = cloudflare();
-    const webReceipt = pairEngine ? await engineWebBaseline(cf, id, attempt) : await candidates(cf, id, attempt, mode === 'web-candidate');
+    const webReceipt = pairEngine ? await engineWebBaseline(cf, id, attempt) : await candidates(cf, id, attempt,
+        mode === 'web-candidate' || freshWebEngine ? 'web' : undefined);
     let receipt = webReceipt;
     if (paired) {
-        const other = await candidates(cf, pairedRun, pairedAttempt);
-        receipt = pairEngine ? combineEnginePublication(webReceipt, other) : combineDesktopPublication(webReceipt, other);
+        const other = await candidates(cf, pairedRun, pairedAttempt, freshWebEngine ? 'engine' : undefined);
+        if (freshWebEngine) receipt = combineFreshWebEnginePublication(webReceipt, other);
+        else receipt = pairEngine ? combineEnginePublication(webReceipt, other) : combineDesktopPublication(webReceipt, other);
     }
-    const workerHandoff = workerOption ? { ...workerOption, source: (await candidates(cf, workerOption.id, workerOption.attempt, true)).source } : null;
+    const workerHandoff = workerOption ? { ...workerOption, source: (await candidates(cf, workerOption.id, workerOption.attempt, 'web')).source } : null;
     const result = mode === 'inspect'
         ? { ...receipt, ...(receipt.desktop ? { desktopPublication: desktopDescriptor(receipt.desktop) } : {}),
             ...(receipt.desktopUpdate ? { desktopUpdatePublication: desktopDescriptor(receipt.desktopUpdate, desktopUpdateKind) } : {}) }
-        : await prepare(cf, receipt, mode, id, pairEngine ? pairedEngineVersion : pairDesktop ? '' : releaseOption, attempt, workerHandoff);
+        : await prepare(cf, receipt, mode, id, pairEngine || freshWebEngine ? pairedEngineVersion : pairDesktop ? '' : releaseOption, attempt, workerHandoff);
     console.log(JSON.stringify(result, null, 2));
 }
 

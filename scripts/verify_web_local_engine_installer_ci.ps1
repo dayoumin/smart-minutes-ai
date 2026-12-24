@@ -20,6 +20,8 @@ $programs = Join-Path $local 'Programs/Barorok'
 $install = Join-Path $programs 'LocalEngine'
 $dataRoot = Join-Path $local 'Barorok/LocalEngine'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BarorokLocalEngine'
+$protocolSubkey = 'Software\Classes\lmo-meeting'
+$protocolKey = 'HKCU:\' + $protocolSubkey
 $marker = Join-Path $install '.barorok-transaction-pending'
 $staging = Join-Path $programs '.LocalEngine-stage'
 $rollback = Join-Path $programs '.LocalEngine-rollback'
@@ -73,6 +75,38 @@ function Assert-ConnectionShortcut {
     }
 }
 
+function Assert-InstalledBrowserOrigins {
+    # Use a new, unissued browser credential in the disposable runner. Forgetting
+    # it exercises the approval coordinator without opening a native prompt.
+    $token = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+    $body = @{ browser_token = $token } | ConvertTo-Json -Compress
+    $pairingUrl = 'http://127.0.0.1:17863/api/pair/forget'
+    foreach ($origin in @('https://barorok.ecomarin.workers.dev', 'https://nifs-lmo.pages.dev', 'https://unrelated.example')) {
+        $allowed = $origin -cne 'https://unrelated.example'
+        $preflight = Invoke-WebRequest -Uri $pairingUrl -Method Options -Headers @{
+            Origin = $origin
+            'Access-Control-Request-Method' = 'POST'
+            'Access-Control-Request-Headers' = 'content-type'
+        } -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 10
+        $response = Invoke-WebRequest -Uri $pairingUrl -Method Post -Headers @{ Origin = $origin } `
+            -ContentType 'application/json' -Body $body -SkipHttpErrorCheck -NoProxy -MaximumRedirection 0 -TimeoutSec 10
+        $preflightOrigin = $preflight.Headers['Access-Control-Allow-Origin'] -join ', '
+        $responseOrigin = $response.Headers['Access-Control-Allow-Origin'] -join ', '
+        if ($allowed) {
+            if ($preflight.StatusCode -ne 200 -or $preflightOrigin -cne $origin -or
+                $response.StatusCode -ne 200 -or $responseOrigin -cne $origin -or
+                ($response.Content | ConvertFrom-Json).revoked -ne $true) {
+                throw "The installed engine did not accept the browser pairing origin [$origin]."
+            }
+        } elseif ($preflight.StatusCode -ne 400 -or $preflightOrigin -or
+            $response.StatusCode -ne 403 -or $responseOrigin -or
+            ($response.Content | ConvertFrom-Json).detail -cne 'pairing origin is not allowed') {
+            throw "The installed engine did not reject the unrelated browser origin [$origin]."
+        }
+    }
+    Write-Host 'Installed engine accepted both public browser origins and rejected an unrelated origin.'
+}
+
 function Assert-InstalledEngine {
     param([string]$ExpectedVersion, [switch]$PassThru)
     $manifestPath = Join-Path $install 'poc-manifest.json'
@@ -101,9 +135,41 @@ function Assert-InstalledEngine {
     $workingDirectory = if ($ExpectedVersion -ceq $EngineVersion) { $install } else { $null }
     Assert-ConnectionShortcut -Shortcut $shortcut -Engine $engine -WorkingDirectory $workingDirectory
 
+    if ($ExpectedVersion -ceq $EngineVersion) {
+        $protocol = Get-Item -LiteralPath $protocolKey
+        $command = (Get-Item -LiteralPath (Join-Path $protocolKey 'shell/open/command')).GetValue('')
+        if ($protocol.GetValue('LMOInstallerOwner') -cne 'BarorokLocalEngine' -or
+            $protocol.GetValueNames() -cnotcontains 'URL Protocol' -or
+            $command -cne ('"{0}" --web-start "%1"' -f $engine)) {
+            throw 'The installed web launch protocol does not match the candidate engine.'
+        }
+    }
+
     $helper = Join-Path $install 'installer/barorok-installer-preflight.exe'
     Invoke-InstallerCheckProcess $helper @('--probe-running-engine', '--manifest', ('"{0}"' -f $manifestPath)) 30000 'Engine startup probe'
+    if ($ExpectedVersion -ceq $EngineVersion) { Assert-InstalledBrowserOrigins }
     if ($PassThru) { return $engine }
+}
+
+function Assert-WebProtocolLaunch {
+    param([string]$ExpectedVersion)
+    $engine = Assert-InstalledEngine $ExpectedVersion -PassThru
+    Invoke-InstallerCheckProcess $engine @('--stop') 30000 'Stop before protocol launch'
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    while (Test-EngineListener) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'The engine did not stop before protocol launch.' }
+        Start-Sleep -Milliseconds 500
+    }
+    $helper = Join-Path $install 'installer/barorok-installer-preflight.exe'
+    Invoke-InstallerCheckProcess $helper @('--probe-stopped-engine') 30000 'Stopped engine before protocol launch'
+    Start-Process -FilePath 'lmo-meeting://start' -WindowStyle Hidden
+    $deadline = [DateTime]::UtcNow.AddSeconds(90)
+    while (!(Test-EngineListener)) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'The registered web launch protocol did not start the engine.' }
+        Start-Sleep -Milliseconds 500
+    }
+    Assert-InstalledEngine $ExpectedVersion
+    Write-Host 'Windows registered web launch protocol started the installed engine.'
 }
 
 function Get-InstallerTraces {
@@ -257,24 +323,43 @@ function Assert-UpgradeSentinels {
     }
 }
 
-$existing = @($install, $staging, $rollback, $dataRoot, $uninstallKey) | Where-Object { Test-Path -LiteralPath $_ }
+function Invoke-TestUninstall {
+    param([string]$Operation, [switch]$PreserveProtocol)
+    Invoke-InstallerCheckProcess (Join-Path $install 'Uninstall.exe') @('/S') 180000 $Operation
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    while ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $uninstallKey) -or
+        (!$PreserveProtocol -and (Test-Path -LiteralPath $protocolKey)) -or (Test-EngineListener) -or (Test-InstallerLock)) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw "$Operation did not fully remove the fixture." }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
+$existing = @($install, $staging, $rollback, $dataRoot, $uninstallKey, $protocolKey) | Where-Object { Test-Path -LiteralPath $_ }
 if ($existing -or (Test-EngineListener)) {
     throw 'The installer test requires a fresh profile with no existing engine or listener.'
 }
 Invoke-TestInstall $InstallerPath $EngineVersion 'Fresh installation' -Concurrent
+Assert-WebProtocolLaunch $EngineVersion
 Write-Host "Fresh Windows installation and installed engine startup passed ($EngineVersion)."
+
+# Simulate an interrupted registration in the disposable installed fixture:
+# the owner marker has been written, but the executable command and URL flag
+# are missing. Removing the product must clean up this owned partial registry.
+$freshSentinels = New-UpgradeSentinels $dataRoot
+$protocolCommandKey = Join-Path $protocolKey 'shell/open/command'
+$fixtureProtocol = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($protocolSubkey, $true)
+try {
+    $fixtureCommand = $fixtureProtocol.OpenSubKey('shell\open\command', $true)
+    try { $fixtureCommand.DeleteValue('', $true) } finally { $fixtureCommand.Dispose() }
+    $fixtureProtocol.DeleteValue('URL Protocol', $true)
+} finally { $fixtureProtocol.Dispose() }
+Invoke-TestUninstall 'Uninstall with partial owned web protocol'
+Assert-UpgradeSentinels $freshSentinels
+Write-Host 'Uninstall cleaned up a partial owned web protocol while preserving data.'
 
 if ($VerifyUpgradeFrom) {
     # This profile started empty. The product uninstaller clears only the first
     # test install; move its newly created data aside before installing the baseline.
-    $freshSentinels = New-UpgradeSentinels $dataRoot
-    Invoke-InstallerCheckProcess (Join-Path $install 'Uninstall.exe') @('/S') 180000 'Uninstall of fresh fixture'
-    $deadline = [DateTime]::UtcNow.AddSeconds(60)
-    while ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $uninstallKey) -or (Test-EngineListener) -or (Test-InstallerLock)) {
-        if ([DateTime]::UtcNow -ge $deadline) { throw 'The fresh fixture was not fully uninstalled.' }
-        Start-Sleep -Milliseconds 500
-    }
-    Assert-UpgradeSentinels $freshSentinels
     $dataItem = Get-Item -LiteralPath $dataRoot
     if ($dataItem.FullName -ine (Join-Path $local 'Barorok\LocalEngine') -or
         ($dataItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -308,4 +393,20 @@ if ($VerifyUpgradeFrom) {
     }
     Assert-UpgradeSentinels $upgradeSentinels
     Write-Host "Windows upgrade $($baseline.Version) -> $EngineVersion preserved synthetic data and the connection shortcut."
+
+    # A newer registration could be made by another application before our
+    # cleanup runs. This is only a synthetic command in the disposable runner;
+    # do not invoke it. The old owner marker alone must not permit deletion.
+    $foreignCommand = '"C:\fixture\foreign-handler.exe" "%1"'
+    $fixtureCommand = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey(($protocolSubkey + '\shell\open\command'), $true)
+    try { $fixtureCommand.SetValue('', $foreignCommand) } finally { $fixtureCommand.Dispose() }
+    Invoke-TestUninstall 'Uninstall with changed foreign web protocol command' -PreserveProtocol
+    $preservedProtocol = Get-Item -LiteralPath $protocolKey
+    if ((Get-Item -LiteralPath $protocolCommandKey).GetValue('') -cne $foreignCommand -or
+        $preservedProtocol.GetValue('LMOInstallerOwner') -cne 'BarorokLocalEngine' -or
+        $preservedProtocol.GetValueNames() -cnotcontains 'URL Protocol') {
+        throw 'Uninstall changed the foreign web protocol registration.'
+    }
+    Assert-UpgradeSentinels $upgradeSentinels
+    Write-Host 'Uninstall preserved the changed foreign protocol registration and synthetic data.'
 }

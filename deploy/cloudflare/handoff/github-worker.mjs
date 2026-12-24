@@ -21,32 +21,51 @@ export function requireCurrentMain(source, request = api) {
     }
 }
 
-export function githubWorker(source, id, attempt, request = api) {
+function githubModule(source, id, attempt, { artifact, main, label, maxBytes }, request) {
     requireCurrentMain(source, request);
     if (![id, attempt].every(value => /^[1-9]\d{0,19}$/.test(value))) throw new Error('Invalid handoff ID');
-    const name = 'barorok-worker-' + attempt;
+    const name = artifact + '-' + attempt;
     const list = JSON.parse(request(`/actions/runs/${id}/artifacts?name=${name}`));
     const [item] = list.artifacts;
     if (list.total_count !== 1 || list.artifacts.length !== 1 || item?.name !== name ||
         item.expired !== false || !Number.isSafeInteger(item.id) || item.id < 1 ||
         String(item.workflow_run?.id) !== id || item.workflow_run.head_sha !== source ||
         item.workflow_run.head_branch !== 'main' || !Number.isSafeInteger(item.size_in_bytes) ||
-        item.size_in_bytes <= 0 || item.size_in_bytes > limit + 32768) {
-        throw new Error('Missing or mismatched GitHub Worker artifact');
+        item.size_in_bytes <= 0 || item.size_in_bytes > maxBytes + 32768) {
+        throw new Error(`Missing or mismatched GitHub ${label} artifact`);
     }
     const bytes = request(`/actions/artifacts/${item.id}/zip`);
     if (bytes.length !== item.size_in_bytes || 'sha256:' + hash(bytes) !== item.digest) {
-        throw new Error('Worker archive integrity check failed');
+        throw new Error(`${label} archive integrity check failed`);
     }
     let count = 0;
-    const main = 'barorok-worker.js';
     const files = unzipSync(bytes, { filter(entry) {
-        if (++count !== 1 || entry.name !== main || entry.originalSize < 1 || entry.originalSize > limit) {
-            throw new Error('Unexpected Worker archive contents');
+        if (++count !== 1 || entry.name !== main || entry.originalSize < 1 || entry.originalSize > maxBytes) {
+            throw new Error(`Unexpected ${label} archive contents`);
         }
         return true;
     } });
     const contents = files[main];
-    if (!contents?.length || contents.length > limit) throw new Error('Invalid Worker size');
-    return { main, contents, workerSha256: hash(contents), workerArtifact: item.id };
+    if (!contents?.length || contents.length > maxBytes) throw new Error(`Invalid ${label} size`);
+    return { main, contents, sha256: hash(contents), artifactId: item.id };
+}
+
+export function githubWorker(source, id, attempt, request = api) {
+    const { main, contents, sha256, artifactId } = githubModule(source, id, attempt, {
+        artifact: 'barorok-worker', main: 'barorok-worker.js', label: 'Worker', maxBytes: limit,
+    }, request);
+    return { main, contents, workerSha256: sha256, workerArtifact: artifactId };
+}
+
+export function githubPagesProxy(source, id, attempt, request = api) {
+    if (![id, attempt].every(value => /^[1-9]\d{0,19}$/.test(value))) throw new Error('Invalid handoff ID');
+    const run = JSON.parse(request(`/actions/runs/${id}/attempts/${attempt}`));
+    if (run.conclusion !== 'success' || run.event !== 'workflow_dispatch' || run.head_branch !== 'main' ||
+        run.head_sha !== source || String(run.id) !== id || String(run.run_attempt) !== attempt ||
+        run.path?.split('@')[0] !== '.github/workflows/cloudflare-release-handoff.yml') {
+        throw new Error('Select a successful main-branch Cloudflare handoff attempt for the Pages proxy');
+    }
+    return githubModule(source, id, attempt, {
+        artifact: 'nifs-lmo-pages-proxy', main: '_worker.js', label: 'Pages proxy', maxBytes: 16 * 1024,
+    }, request);
 }

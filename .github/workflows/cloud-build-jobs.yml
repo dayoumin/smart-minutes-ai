@@ -74,6 +74,18 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+      - name: Verify and prepare the Pages proxy
+        if: inputs.handoff && inputs.target == 'web'
+        run: node --experimental-strip-types deploy/cloudflare/pages/prepare-proxy.mjs
+      - name: Retain verified Pages proxy
+        if: inputs.handoff && inputs.target == 'web'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: nifs-lmo-pages-proxy-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/_worker.js
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
       - name: Transfer and verify web assets in Cloudflare R2 staging
         if: ${{ inputs.handoff }}
         run: |

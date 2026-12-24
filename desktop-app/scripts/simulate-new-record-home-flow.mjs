@@ -244,7 +244,7 @@ const runEmptyHomeScene = async browser => {
     assert.equal(desktopMetadataRequests, 0, 'opening the writer does not fetch desktop release metadata');
     await desktopDownload.click();
     const desktopGuide = page.getByRole('dialog', { name: 'PC 버전 받기' });
-    const zipLink = desktopGuide.getByRole('button', { name: '회의록 데스크톱 앱 ZIP 다운로드' });
+    const zipLink = desktopGuide.getByRole('button', { name: '회의록 PC앱 ZIP 다운로드' });
     await zipLink.waitFor();
     const guideClose = desktopGuide.getByRole('button', { name: 'PC 버전 안내 닫기', exact: true });
     assert.equal((await guideClose.innerText()).trim(), '');

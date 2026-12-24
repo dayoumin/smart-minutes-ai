@@ -43,6 +43,10 @@ SetCompressor zlib
 !define TRANSACTION_MARKER ".barorok-transaction-pending"
 !define UNINSTALL_MARKER ".barorok-uninstall-pending"
 !define INSTALLER_MUTEX "Local\BarorokLocalEngineInstaller"
+!define WEB_PROTOCOL_SCHEME "lmo-meeting"
+!define WEB_PROTOCOL_KEY "Software\Classes\${WEB_PROTOCOL_SCHEME}"
+!define WEB_PROTOCOL_OWNER "BarorokLocalEngine"
+!define WEB_PROTOCOL_NAME "URL:음성 분석 연결"
 
 Name "${PRODUCT_NAME}"
 OutFile "${OUTPUT_FILE}"
@@ -111,6 +115,67 @@ Var CleanupManifest
     Delete "$SMPROGRAMS\${START_MENU_DIR}\$2"
   ${EndIf}
 !macroend
+
+Function RegisterWebProtocol
+  ; The handler belongs to this user. Never replace an unrelated registration
+  ; (including one supplied by the machine) with the same scheme name.
+  ReadRegStr $0 HKCU "${WEB_PROTOCOL_KEY}" "LMOInstallerOwner"
+  ${If} $0 == "${WEB_PROTOCOL_OWNER}"
+    ReadRegStr $1 HKCU "${WEB_PROTOCOL_KEY}\shell\open\command" ""
+    ${If} $1 != '"$EngineExe" --web-start "%1"'
+    ${AndIf} $1 != ""
+      Goto protocol_conflict
+    ${EndIf}
+  ${Else}
+    ClearErrors
+    EnumRegValue $0 HKCR "${WEB_PROTOCOL_SCHEME}" 0
+    IfErrors 0 protocol_conflict
+    ClearErrors
+    EnumRegKey $0 HKCR "${WEB_PROTOCOL_SCHEME}" 0
+    IfErrors 0 protocol_conflict
+  ${EndIf}
+  ClearErrors
+  WriteRegStr HKCU "${WEB_PROTOCOL_KEY}" "LMOInstallerOwner" "${WEB_PROTOCOL_OWNER}"
+  WriteRegStr HKCU "${WEB_PROTOCOL_KEY}" "" "${WEB_PROTOCOL_NAME}"
+  IfErrors protocol_registration_failed
+  WriteRegStr HKCU "${WEB_PROTOCOL_KEY}\shell\open\command" "" '"$EngineExe" --web-start "%1"'
+  IfErrors protocol_registration_failed
+  ; Publish the protocol flag only after its command was written successfully.
+  WriteRegStr HKCU "${WEB_PROTOCOL_KEY}" "URL Protocol" ""
+  IfErrors protocol_registration_failed
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  Return
+protocol_conflict:
+  DetailPrint "웹 연결 주소가 이미 다른 프로그램에 등록되어 있어 시작 메뉴에서 연결할 수 있습니다."
+  Return
+protocol_registration_failed:
+  DetailPrint "웹 연결 주소를 등록하지 못했습니다. 시작 메뉴에서 연결할 수 있습니다."
+FunctionEnd
+
+Function un.RemoveWebProtocol
+  ReadRegStr $0 HKCU "${WEB_PROTOCOL_KEY}" "LMOInstallerOwner"
+  ReadRegStr $1 HKCU "${WEB_PROTOCOL_KEY}\shell\open\command" ""
+  ${If} $0 == "${WEB_PROTOCOL_OWNER}"
+    ; An interrupted registration can leave our owner marker before its
+    ; command exists. A different nonempty command belongs to its new owner.
+    ${If} $1 != '"$EngineExe" --web-start "%1"'
+    ${AndIf} $1 != ""
+      Return
+    ${EndIf}
+    DeleteRegValue HKCU "${WEB_PROTOCOL_KEY}\shell\open\command" ""
+    DeleteRegKey /ifempty HKCU "${WEB_PROTOCOL_KEY}\shell\open\command"
+    DeleteRegKey /ifempty HKCU "${WEB_PROTOCOL_KEY}\shell\open"
+    DeleteRegKey /ifempty HKCU "${WEB_PROTOCOL_KEY}\shell"
+    DeleteRegValue HKCU "${WEB_PROTOCOL_KEY}" "URL Protocol"
+    DeleteRegValue HKCU "${WEB_PROTOCOL_KEY}" "LMOInstallerOwner"
+    ReadRegStr $0 HKCU "${WEB_PROTOCOL_KEY}" ""
+    ${If} $0 == "${WEB_PROTOCOL_NAME}"
+      DeleteRegValue HKCU "${WEB_PROTOCOL_KEY}" ""
+    ${EndIf}
+    DeleteRegKey /ifempty HKCU "${WEB_PROTOCOL_KEY}"
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  ${EndIf}
+FunctionEnd
 
 ; Capture ERROR_ALREADY_EXISTS inside the same System call. A separate
 ; GetLastError call observes errors from the plugin loader instead.
@@ -535,7 +600,14 @@ Function StartRestoredInstallerEngine
   ${Else}
     !insertmacro InstallerStartup "rollback.previous_engine_not_ready result=$ReadinessResult"
     !insertmacro InstallerDiagnosticError "ROLLBACK_PREVIOUS_ENGINE_NOT_READY" "이전 프로그램 파일 복원 후 엔진 응답을 확인하지 못했습니다"
-    StrCpy $PreviousEngineHint "$\r$\n이전 엔진이 다시 연결되지 않으면 시작 메뉴에서 ‘${BRAND_NAME} 연결’을 실행해 주세요."
+    ; Rollback preserves the old shortcut names, which may use another brand.
+    ${If} ${FileExists} "$SMPROGRAMS\${START_MENU_DIR}\음성 분석 시작.lnk"
+      StrCpy $PreviousEngineHint "$\r$\n이전 엔진이 다시 연결되지 않으면 Windows 시작 메뉴에서 ‘음성 분석 시작’을 실행해 주세요."
+    ${ElseIf} ${FileExists} "$SMPROGRAMS\${LEGACY_START_MENU_DIR}\로컬 엔진 시작.lnk"
+      StrCpy $PreviousEngineHint "$\r$\n이전 엔진이 다시 연결되지 않으면 Windows 시작 메뉴에서 ‘로컬 엔진 시작’을 실행해 주세요."
+    ${Else}
+      StrCpy $PreviousEngineHint "$\r$\n이전 엔진이 다시 연결되지 않으면 Windows 시작 메뉴에서 기존 연결 프로그램을 실행해 주세요."
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 
@@ -696,6 +768,7 @@ shortcuts:
   WriteRegStr HKCU "${PRODUCT_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${PRODUCT_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${PRODUCT_KEY}" "NoRepair" 1
+  Call RegisterWebProtocol
   Goto install_done
 
 finalize_failed:
@@ -933,6 +1006,7 @@ remove_program:
   IfErrors uninstall_cleanup_failed
   RMDir "$INSTDIR"
   IfErrors restore_uninstall_tombstone
+  Call un.RemoveWebProtocol
   DeleteRegKey HKCU "${PRODUCT_KEY}"
   RMDir "$LOCALAPPDATA\Programs\Barorok"
   MessageBox MB_OK|MB_ICONINFORMATION "프로그램을 제거했습니다. 모델과 회의 기록 등 사용자 데이터는 보존했습니다." /SD IDOK

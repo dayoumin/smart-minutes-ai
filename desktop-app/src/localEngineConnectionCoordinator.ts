@@ -379,6 +379,10 @@ export class LocalEngineConnectionCoordinator {
         return Boolean(this.browserCredentials.current()) && !this.credentials.current() && !this.authorizationIntentPending;
     }
 
+    canResumeRememberedBrowser(): boolean {
+        return Boolean(this.browserCredentials.current()) && !this.explicitlyDisconnected && !this.authorizationIntentPending;
+    }
+
     shouldReconnectBrowser(): boolean {
         return !this.explicitlyDisconnected && !this.credentials.current() && !this.authorizationIntentPending;
     }

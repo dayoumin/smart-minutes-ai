@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { LOCAL_ENGINE_NAME } from '../src/brand.ts';
 import { createServer } from 'node:http';
 import { readFile, mkdir, stat, writeFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
@@ -202,7 +203,7 @@ try {
         for (const [story, message] of [
             ['model-search-empty', '검색 결과가 없습니다.'],
             ['model-search-unavailable', '모델 검색을 불러오지 못했습니다.'],
-            ['model-search-needs-update', '모델 검색을 사용하려면 LMO 회의록 연결 프로그램을 업데이트해 주세요.'],
+            ['model-search-needs-update', `모델 검색을 사용하려면 ${LOCAL_ENGINE_NAME} 프로그램을 업데이트해 주세요.`],
         ]) {
             await visit(`settings-screen--${story}`);
             try {

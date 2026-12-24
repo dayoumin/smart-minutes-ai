@@ -7,7 +7,9 @@ import { test } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
 import { requireUnchangedDesktopPublication } from './check-published-desktop.mjs';
 import { promote, unpackWeb } from './promote-worker.mjs';
-import { activateProductionCandidate, captureDesktopRollback, engineWebBaseline, requireProductionBaseline, verifyProductionDesktopFeeds, requireDesktopArchives, parseEngineWorkerOption } from './promote.mjs';
+import { activateProductionCandidate, candidateWorkerSource, captureDesktopRollback, combineFreshWebEnginePublication,
+    engineWebBaseline, parseEngineWorkerOption, parseFreshWebEngineOption, requireDesktopArchives, requireEngineDescriptorUpgrade,
+    requireProductionBaseline, requireStandaloneEngine, requireStandaloneWeb, verifyProductionDesktopFeeds } from './promote.mjs';
 import trialApp from './trial-desktop.mjs';
 import { desktopInstallFile, desktopInstallKind, desktopUpdateFile, desktopUpdateKind } from './contract.mjs';
 import { approvedWebArchiveKey, approvedWebVersionKey, combineDesktopPublication, combineEnginePublication,
@@ -559,6 +561,91 @@ test('an engine-only candidate keeps the operating web and desktop identities se
     });
     assert.throws(() => combineEnginePublication(existing, { source: webSource, engine }), /engine-only/);
     assert.throws(() => combineEnginePublication(existing, { source: engineSource, engine, web: webRecord }), /engine-only/);
+});
+
+test('combined production uses a fresh web-only Worker with an engine-only build from the reviewed parent', () => {
+    const webSource = prefix.split('/')[0];
+    const engineSource = '4'.repeat(40);
+    const engine = { ...engineRecord, key: engineRecord.key.replace(webSource, engineSource) };
+    const webOnly = { source: webSource, web: webRecord };
+    const engineOnly = { source: engineSource, engine };
+    const version = '0.0.0-handoff-check';
+    requireStandaloneWeb('Handoff web', webOnly);
+    requireStandaloneEngine(`Handoff engine ${version}`, engineOnly);
+    assert.throws(() => requireStandaloneEngine(`Handoff both ${version}`, engineOnly), /engine-only/);
+    assert.throws(() => requireStandaloneEngine('Handoff engine invalid', { ...engineOnly, engine: { ...engine, name: undefined } }), /engine-only/);
+    assert.throws(() => requireStandaloneEngine(`Handoff engine ${version}`, { ...engineOnly, web: webRecord }), /engine-only/);
+    assert.throws(() => requireStandaloneWeb('Handoff both', webOnly), /web-only/);
+    assert.equal(parseFreshWebEngineOption('production-candidate', '--with-engine-run', version), true);
+    assert.equal(parseFreshWebEngineOption('production-candidate', '--engine-run', version), false);
+    assert.throws(() => parseFreshWebEngineOption('trial', '--with-engine-run', version), /production candidate/);
+    assert.throws(() => parseFreshWebEngineOption('production-candidate', '--with-engine-run', undefined), /valid engine version/);
+    assert.throws(() => parseEngineWorkerOption('production-candidate', false, ['--worker-run', '123', '1']), /production engine-only/);
+
+    const reviewed = (parents = `${webSource} ${engineSource}`, changes = 'deploy/cloudflare/release.json\0') => (name, args) => {
+        assert.equal(name, 'git');
+        if (args[0] === 'rev-list') {
+            assert.deepEqual(args, ['rev-list', '--parents', '-n', '1', webSource]);
+            return `${parents}\n`;
+        }
+        assert.deepEqual(args, ['diff', '--name-only', '--no-renames', '-z', engineSource, webSource, '--']);
+        return changes;
+    };
+    const combined = combineFreshWebEnginePublication(webOnly, engineOnly, reviewed());
+    assert.deepEqual(combined, { ...webOnly, engine, engineSource, publishNewWeb: true });
+    assert.equal(candidateWorkerSource(combined, false, null), webSource);
+    assert.equal(candidateWorkerSource(webOnly, false, null), webSource);
+    assert.equal(candidateWorkerSource(combineEnginePublication(webOnly, engineOnly), false, null), null);
+    assert.equal(candidateWorkerSource(combineEnginePublication(webOnly, engineOnly), false, { source: webSource }), webSource);
+    assert.equal(candidateWorkerSource(combined, true, null), null);
+    assert.throws(() => combineFreshWebEnginePublication(webOnly, engineOnly, reviewed(`${webSource} ${'5'.repeat(40)}`)), /only the verified release.json/);
+    assert.throws(() => combineFreshWebEnginePublication(webOnly, engineOnly, reviewed(undefined, 'deploy/cloudflare/release.json\0backend/main.py\0')), /only the verified release.json/);
+    assert.throws(() => combineFreshWebEnginePublication({ ...webOnly, activeVersion }, engineOnly, reviewed()), /new web-only/);
+});
+
+test('combined descriptor preserves the operating installer origin and historical download links', () => {
+    const previous = { origin: 'https://barorok.ecomarin.workers.dev', downloadPath: '/downloads/latest.exe',
+        previousDownloadPath: '/downloads/initial.exe', previousDownloadPaths: ['/downloads/old.exe'] };
+    const next = { ...previous, version: '1.2.3', engineVersion: '1.2.3', downloadPath: '/downloads/new.exe',
+        previousDownloadPaths: [...previous.previousDownloadPaths, previous.downloadPath] };
+    requireEngineDescriptorUpgrade(previous, next);
+    for (const changed of [{ origin: 'https://other.example' }, { version: '1.2.4' }, { downloadPath: previous.downloadPath },
+        { previousDownloadPaths: ['/downloads/old.exe'] }, { previousDownloadPaths: [...next.previousDownloadPaths, next.downloadPath] }]) {
+        assert.throws(() => requireEngineDescriptorUpgrade(previous, { ...next, ...changed }), /preserve the operating origin/);
+    }
+});
+
+test('the production relay retains a new web archive and installer from separate verified attempts', async (t) => {
+    const webSource = prefix.split('/')[0];
+    const engineSource = '4'.repeat(40);
+    const engine = { ...engineRecord, key: engineRecord.key.replace(`${webSource}/100/1/`, `${engineSource}/200/2/`) };
+    const output = privateArchiveStore();
+    const store = output.put;
+    output.put = async (key, value, options) => store(key, value instanceof ReadableStream
+        ? Buffer.from(await new Response(value).arrayBuffer()) : value, options);
+    const previous = globalThis.FixedLengthStream;
+    globalThis.FixedLengthStream = class { constructor() { return new TransformStream(); } };
+    t.after(() => { globalThis.FixedLengthStream = previous; });
+    const reads = [];
+    const environment = { ...env({ source: webSource, engineSource, web: webRecord, engine, publishNewWeb: true, keepWeb: true }),
+        TRIAL: 'false', OUTPUT: output, STAGING: { get: async key => {
+            reads.push(key);
+            const bytes = new Map([[webRecord.key, web], [engine.key, installer]]).get(key);
+            assert.ok(bytes);
+            const response = new Response(bytes);
+            return { size: bytes.length, customMetadata: { sha256: digest(bytes) }, body: response.body,
+                arrayBuffer: () => response.arrayBuffer() };
+        } } };
+    const manifest = await promote(request('approved-web-manifest'), environment);
+    assert.equal(manifest.status, 200);
+    assert.ok((await manifest.json())['/index.html']);
+    const published = await promote(request('installer'), environment);
+    assert.equal(published.status, 200);
+    assert.deepEqual(await published.json(), { key: engine.name, size: engine.size, sha256: engine.sha256 });
+    assert.deepEqual(await (await promote(request('web-version', secret, { version: newVersion }), environment)).json(), webRecord);
+    assert.deepEqual(reads, [webRecord.key, engine.key]);
+    assert.equal(digest(output.objects.get(engine.name).bytes), engine.sha256);
+    assert.equal(digest(output.objects.get(approvedWebArchiveKey(webRecord)).bytes), webRecord.sha256);
 });
 
 test('unnamed R2 engine objects use the installer version of the successful handoff', () => {

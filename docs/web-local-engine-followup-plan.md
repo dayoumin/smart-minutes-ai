@@ -333,6 +333,14 @@ Wrangler `4.151.1`은 별도 의존성으로 고정했다. 설치는 저장소 �
 3. 결과의 `workerSha256`과 GitHub 산출물을 대조한다. [버전 지정 검사](https://developers.cloudflare.com/workers/versions-and-deployments/version-overrides/) 전에 현재 배포에 후보가 포함돼야 한다. `node deploy/cloudflare/wrangler.mjs deployments list --name barorok --json`으로 이전 운영 버전 100%와 다른 배포 진행 여부를 확인한다. 후보 준비 승인 범위 안에서 `node deploy/cloudflare/wrangler.mjs versions deploy "<이전-ID>@100%" "<후보-ID>@0%" --name barorok`로 검사 요청만 후보에 보낸다. 운영 기준이 달라졌다면 중단한다.
 4. [후보 검사 및 전환 절차](../deploy/cloudflare/DESKTOP-UPDATES.md#github-actions에서-데스크톱-신규-설치-후보-만들기)를 따른다. [웹 후보 QA](release-checklist.md) 통과와 운영 전환 승인 후 같은 버전을 적용한다. 운영 HTML과 다운로드 유지 여부를 확인하고 UTC 날짜 기준 annotated 태그를 기록한다.
 
+### 웹·엔진과 Pages 주소 갱신
+
+연결 프로그램과 웹을 함께 갱신할 경우 먼저 검토한 main에서 `node deploy/cloudflare/handoff/start.mjs engine <전체-SHA> <새 엔진 버전>`을 실행한다. 성공한 실행의 `inspect` 결과에서 설치 파일 크기와 SHA-256을 확인하고 `deploy/cloudflare/release.json`만 갱신한 직접 자식 커밋을 푸시한다. 기존 엔진 경로는 모두 이전 다운로드 경로 목록으로 보존한다. 두 번째 커밋에서 `node deploy/cloudflare/handoff/start.mjs web <전체-SHA>`를 실행해 웹 자산, Worker, Pages 프록시를 GitHub에서 검증하고 보관한다.
+
+`node --experimental-strip-types deploy/cloudflare/handoff/promote.mjs production-candidate <웹-실행> <시도> --with-engine-run <엔진-실행> <시도> <버전>`으로 웹·엔진을 하나의 트래픽 없는 운영 후보에 준비한다. 엔진 커밋 이후 다운로드 메타데이터만 바뀌었는지, 기존 설치 정보와 양쪽 실행의 원본·파일 해시, 웹 실행의 Worker 모듈을 대조한다. 이 PC에서는 웹 ZIP·엔진 설치 파일을 받지 않는다.
+
+추가 Pages 주소 `nifs-lmo.pages.dev`는 `node --experimental-strip-types deploy/cloudflare/pages/publish.mjs prepare <웹-실행> <시도> <웹-SHA>`로 검토 대상의 Pages 프록시와 프로젝트 상태를 검증한다. 후보 QA와 운영 전환 승인을 거쳐 기존 Worker의 새 버전을 활성화한 뒤 `publish <Pages-후보-JSON> <활성-Worker-버전>`으로 정확한 Pages 프로젝트에 등록한다. 이어서 `verify <Pages-게시-JSON>`과 두 주소의 응답 및 사용자 경로를 확인한다. 이전 Worker 주소는 계속 제공하며 Pages의 미리보기 주소는 응답하지 않는다. Pages 프로젝트 이름은 유지하고, 등록 실패 시 기존 Worker 및 새 주소의 실제 활성 상태를 조회한 뒤 재시도 여부를 판단한다.
+
 ### GitHub Actions에서 Cloudflare로 배포 후보 전달
 
 [후보 빌드 절차](../deploy/cloudflare/DESKTOP-UPDATES.md#github-actions에서-데스크톱-신규-설치-후보-만들기)에 따라 검토한 `main` SHA와 대상 및 엔진 버전을 먼저 확정한다. 웹은 운영 설정으로 빌드한 정적 자산 ZIP을 전송한다. 연결용 엔진은 입력한 버전으로 빌드한 설치 EXE를 새 호스팅 Windows 프로필에서 실행하고, 설치 버전과 실행 중인 엔진을 확인한 뒤 전송한다. 현재 설치 빌드의 매니페스트는 `signed=false`, `distributionReady=false`다. **Web, Windows engine and desktop build**는 결과 요약을 남기는 수동 검사에 사용한다.

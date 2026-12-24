@@ -27,6 +27,8 @@ import { getLocalEngineConnectionView } from '../src/localEngineConnectionView.t
 import { selectWriterStatusRow, getWriterVisibleActions } from '../src/writerStatusRow.ts';
 import { BRAND_NAME, LOCAL_ENGINE_NAME, withJosa } from '../src/brand.ts';
 import { getMeetingStorageNotice } from '../src/meetingStorageNotice.ts';
+import { requestLocalEngineLaunch, shouldAttemptInitialEngineLaunch, shouldAttemptResumedEngineLaunch } from '../src/useLocalEngineLaunch.ts';
+import { LocalEnginePresenceTracker, shouldResumeForBrowserInteraction } from '../src/localEnginePresence.ts';
 
 assert.match(getMeetingStorageNotice(), /아직 확인되지/);
 assert.equal(getMeetingStorageNotice({}), getMeetingStorageNotice());
@@ -125,6 +127,89 @@ const rememberedOffline = {
   snapshot: { ...viewSnapshot, transport: 'unreachable' },
   rememberedBrowser: true, connectionStarted: false, pairingPhase: 'idle', installerAvailable: true,
 };
+// Only the fixed launch protocol is handed to Windows. The dispatch is synchronous, and
+// does not claim success when Windows supplies no response to the browser.
+{
+  const operations = [];
+  const anchor = {
+    click: () => operations.push('click'),
+    remove: () => operations.push('remove'),
+  };
+  const document = {
+    createElement: tag => { assert.equal(tag, 'a'); return anchor; },
+    body: { append: element => { assert.equal(element, anchor); operations.push('append'); } },
+  };
+  assert.equal(requestLocalEngineLaunch(document), undefined);
+  assert.equal(anchor.href, 'lmo-meeting://start');
+  assert.equal(anchor.hidden, true);
+  assert.deepEqual(operations, ['append', 'click', 'remove']);
+}
+assert.equal(shouldAttemptInitialEngineLaunch(rememberedOffline.snapshot), true);
+for (const snapshot of [
+  viewSnapshot,
+  { ...rememberedOffline.snapshot, transport: 'reachable' },
+  { ...rememberedOffline.snapshot, engineVersion: '0.1.24' },
+  { ...rememberedOffline.snapshot, blockedBy: 'browser-permission' },
+  { ...rememberedOffline.snapshot, blockedBy: 'permission-prompt' },
+]) assert.equal(shouldAttemptInitialEngineLaunch(snapshot), false);
+const stoppedKnownEngine = { ...rememberedOffline.snapshot, engineVersion: '0.1.24', authorization: 'expired' };
+assert.equal(shouldAttemptResumedEngineLaunch(stoppedKnownEngine), true);
+for (const snapshot of [
+  { ...stoppedKnownEngine, transport: 'reachable' },
+  { ...stoppedKnownEngine, authorization: 'revoked' },
+  { ...stoppedKnownEngine, updateRequired: true },
+  { ...stoppedKnownEngine, blockedBy: 'response-blocked' },
+  { ...stoppedKnownEngine, blockedBy: 'permission-prompt' },
+]) assert.equal(shouldAttemptResumedEngineLaunch(snapshot), false);
+
+{
+  let time = 0;
+  const firstTab = new LocalEnginePresenceTracker('first-tab', () => time);
+  const secondTab = new LocalEnginePresenceTracker('second-tab', () => time);
+  assert.deepEqual(firstTab.report(true, false), {
+    tab_id: 'first-tab', sequence: 1, visible: true, playing: false, idle_seconds: 0,
+  });
+  time = 59 * 60 * 1000;
+  assert.equal(firstTab.report(true, false).idle_seconds, 3540, 'a heartbeat must not reset the user-idle clock');
+  assert.equal(firstTab.recordActivity(), 3540);
+  assert.equal(firstTab.report(true, false).idle_seconds, 0);
+  const hidden = firstTab.report(false, false);
+  assert.deepEqual(hidden, { tab_id: 'first-tab', sequence: 4, visible: false, playing: false, idle_seconds: 0 });
+  assert.equal(secondTab.report(true, false).idle_seconds, 3540, 'interaction in another document cannot reset this tab');
+  time += 61 * 60 * 1000;
+  assert.equal(firstTab.report(false, true).idle_seconds, 3600, 'idle age is bounded even after long suspension');
+  assert.equal(firstTab.report(false, false).sequence, hidden.sequence + 2, 'page lifecycle changes share the same order');
+}
+
+{
+  const normalControl = { closest: selector => {
+    assert.equal(selector, '[data-no-engine-resume]');
+    return null;
+  } };
+  const explicitConnectionControl = { closest: selector => {
+    assert.equal(selector, '[data-no-engine-resume]');
+    return {};
+  } };
+  assert.equal(shouldResumeForBrowserInteraction('click', normalControl), true, 'ordinary buttons resume idle work');
+  assert.equal(shouldResumeForBrowserInteraction('keydown', normalControl), true);
+  assert.equal(shouldResumeForBrowserInteraction('click', explicitConnectionControl), false, 'download or connection button owns the action');
+  assert.equal(shouldResumeForBrowserInteraction('keydown', explicitConnectionControl), false);
+  assert.equal(shouldResumeForBrowserInteraction('wheel', explicitConnectionControl), false);
+  assert.equal(shouldResumeForBrowserInteraction('pointermove', normalControl), false, 'movement counts as presence but cannot launch a program');
+}
+const launchableReturning = getLocalEngineConnectionView({ ...rememberedOffline, launchAvailable: true, launchState: 'unconfirmed' });
+assert.equal(launchableReturning.primaryAction, 'launch');
+assert.equal(launchableReturning.primaryLabel, '연결 프로그램 실행');
+assert.equal(launchableReturning.secondaryAction, 'download');
+assert.match(launchableReturning.message, /바로록 연결/);
+assert.match(launchableReturning.message, /LMO 회의록 연결/);
+assert.equal(getLocalEngineConnectionView({ ...rememberedOffline, launchAvailable: true, launchState: 'launching' }).title, '연결 프로그램 실행 중');
+assert.equal(getLocalEngineConnectionView({ ...rememberedOffline, launchAvailable: true, snapshot: { ...rememberedOffline.snapshot, blockedBy: 'browser-permission' } }).scene, 'browser-blocked');
+const launchableFirstVisit = getLocalEngineConnectionView({ ...rememberedOffline, rememberedBrowser: false, launchAvailable: true });
+assert.equal(launchableFirstVisit.primaryAction, 'download');
+assert.equal(launchableFirstVisit.offerManualLaunch, true);
+assert.equal(getLocalEngineConnectionView({ ...rememberedOffline, rememberedBrowser: false, launchAvailable: true, launchState: 'unconfirmed' }).primaryAction, 'launch');
+assert.equal(getLocalEngineConnectionView({ ...rememberedOffline, launchAvailable: true, supportedPlatform: false }).scene, 'unsupported-platform');
 const reconnect = getLocalEngineConnectionView(rememberedOffline);
 assert.match(reconnect.message, /시작 메뉴/);
 assert.equal(reconnect.primaryAction, 'probe');
@@ -190,7 +275,7 @@ assert.equal(unreachableWithInstaller.scene, 'intro');
 assert.equal(unreachableWithInstaller.primaryAction, 'download');
 assert.equal(unreachableWithInstaller.secondaryAction, null);
 assert.equal(unreachableWithInstaller.tone, 'info');
-assert.match(unreachableWithInstaller.message, /설치했다면 ‘LMO 회의록 연결’을 실행/);
+assert.ok(unreachableWithInstaller.message.includes(`설치했다면 ‘${LOCAL_ENGINE_NAME}’을 실행`));
 assert.equal(unreachableWithInstaller.help, null);
 const pairingRequiredView = getLocalEngineConnectionView({
   snapshot: { ...viewSnapshot, transport: 'reachable', authorization: 'unpaired' },
@@ -283,6 +368,9 @@ const rowInput = overrides => ({
   canOpenAnalysisSettings: true,
   ...overrides,
 });
+const launchRecoveryRow = selectWriterStatusRow(rowInput({ connection: launchableReturning, canOpenTroubleshooting: true }));
+assert.deepEqual(getWriterVisibleActions(launchRecoveryRow).map(action => action.kind), ['launch', 'download']);
+assert.equal(selectWriterStatusRow(rowInput({ connection: launchableFirstVisit })).offerManualLaunch, true);
 const sttMissing = { key: 'stt_faster_whisper', label: 'faster-whisper', downloadable: true };
 for (const overrides of [
   { readinessState: 'error' },

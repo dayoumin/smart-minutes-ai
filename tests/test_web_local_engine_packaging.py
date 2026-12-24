@@ -455,6 +455,42 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         self.assertIn('Call StopInstalledEngine', rollback)
         self.assertIn('Call AbortDeferredEngineStop', rollback)
 
+    def test_installer_registers_owned_on_demand_web_protocol(self) -> None:
+        installer = (ROOT / "installer" / "web-local-engine.nsi").read_text(encoding="utf-8")
+        register = installer.split('Function RegisterWebProtocol\n', 1)[1].split('FunctionEnd', 1)[0]
+        unregister = installer.split('Function un.RemoveWebProtocol\n', 1)[1].split('FunctionEnd', 1)[0]
+        install_shortcuts = installer.split('\nshortcuts:\n', 1)[1].split('\nfinalize_failed:\n', 1)[0]
+        uninstall = installer.split('Section "Uninstall"', 1)[1]
+        self.assertIn('!define WEB_PROTOCOL_SCHEME "lmo-meeting"', installer)
+        self.assertIn('!define WEB_PROTOCOL_KEY "Software\\Classes\\${WEB_PROTOCOL_SCHEME}"', installer)
+        command = '"$EngineExe" --web-start "%1"'
+        self.assertIn(command, register)
+        self.assertIn(command, unregister)
+        self.assertIn('LMOInstallerOwner', register)
+        self.assertIn('LMOInstallerOwner', unregister)
+        self.assertIn('${If} $0 == "${WEB_PROTOCOL_OWNER}"', unregister)
+        self.assertIn('${AndIf} $1 != ""\n      Return', unregister)
+        self.assertIn('EnumRegValue $0 HKCR', register)
+        self.assertIn('EnumRegKey $0 HKCR', register)
+        self.assertNotIn('WriteRegStr HKLM', register)
+        self.assertNotIn('DeleteRegKey HKCU "${WEB_PROTOCOL_KEY}"', unregister)
+        self.assertLess(install_shortcuts.index('WriteRegDWORD HKCU "${PRODUCT_KEY}" "NoRepair"'), install_shortcuts.index('Call RegisterWebProtocol'))
+        self.assertLess(uninstall.index('RMDir "$INSTDIR"'), uninstall.index('Call un.RemoveWebProtocol'))
+        verifier = (ROOT / "scripts" / "verify_web_local_engine_installer_ci.ps1").read_text(encoding="utf-8")
+        self.assertIn("Start-Process -FilePath 'lmo-meeting://start'", verifier)
+        self.assertIn("Invoke-TestUninstall 'Uninstall with partial owned web protocol'", verifier)
+        self.assertIn("Invoke-TestUninstall 'Uninstall with changed foreign web protocol command' -PreserveProtocol", verifier)
+
+    def test_installer_rollback_hint_uses_existing_shortcut_names(self) -> None:
+        installer = (ROOT / "installer" / "web-local-engine.nsi").read_text(encoding="utf-8")
+        restore = installer.split('Function StartRestoredInstallerEngine\n', 1)[1].split('FunctionEnd', 1)[0]
+        self.assertNotIn('${BRAND_NAME}', restore)
+        self.assertIn('${If} ${FileExists} "$SMPROGRAMS\\${START_MENU_DIR}\\음성 분석 시작.lnk"', restore)
+        self.assertIn('Windows 시작 메뉴에서 ‘음성 분석 시작’을 실행해 주세요.', restore)
+        self.assertIn('${ElseIf} ${FileExists} "$SMPROGRAMS\\${LEGACY_START_MENU_DIR}\\로컬 엔진 시작.lnk"', restore)
+        self.assertIn('Windows 시작 메뉴에서 ‘로컬 엔진 시작’을 실행해 주세요.', restore)
+        self.assertIn('Windows 시작 메뉴에서 기존 연결 프로그램을 실행해 주세요.', restore)
+
     def test_web_nsis_installer_uses_unbranded_name_and_keeps_upgrade_identity(self) -> None:
         installer = (ROOT / "installer" / "web-local-engine.nsi").read_text(encoding="utf-8")
         self.assertIn('!define PRODUCT_NAME "음성 분석"', installer)
@@ -500,6 +536,8 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
                 '!define LEGACY_START_MENU_DIR "바로록 로컬 엔진"',
                 'Delete "$SMPROGRAMS\\${LEGACY_START_MENU_DIR}\\로컬 엔진 시작.lnk"',
                 'Delete "$SMPROGRAMS\\${LEGACY_START_MENU_DIR}\\로컬 엔진 종료.lnk"',
+                '${ElseIf} ${FileExists} "$SMPROGRAMS\\${LEGACY_START_MENU_DIR}\\로컬 엔진 시작.lnk"',
+                'StrCpy $PreviousEngineHint "$\\r$\\n이전 엔진이 다시 연결되지 않으면 Windows 시작 메뉴에서 ‘로컬 엔진 시작’을 실행해 주세요."',
             ],
         )
 

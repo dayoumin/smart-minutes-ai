@@ -10,9 +10,10 @@
 !endif
 !define /math LMO_COMMAND_BYTES ${NSIS_MAX_STRLEN} * 2
 
-; The one-file helper unpacks itself on every start, which took over 40 s on a
-; reported PC. No helper call may allow less, and calls that read or remove
-; the program folder add time for that work.
+; Starting the helper took over 40 s on a reported PC, when it still unpacked
+; itself on every start. Setup now unpacks it once, but a virus scan can still
+; delay each start. No helper call may allow less, and calls that read or
+; remove the program folder add time for that work.
 !define INSTALLER_HELPER_START_MS 120000
 ; Helper start plus ENGINE_READY_WAIT_SECONDS (90) in
 ; backend/web_local_engine_installer_preflight.py.
@@ -103,7 +104,7 @@ Function CreateInstallerChild
   System::Store L
 FunctionEnd
 
-; A one-file helper can create a second process. Enroll it before resume so
+; A child can create a second process. Enroll it before resume so
 ; a timeout never has to search for a process by name, PID, or port.
 Function WaitForInstallerChild
   System::Store S
@@ -129,7 +130,7 @@ Function WaitForInstallerChild
   System::Call 'kernel32::AssignProcessToJobObject(p r0, p $ChildProcess) i.r1 ?e'
   Pop $ChildError
   StrCmp $1 0 child_job_failed
-  !insertmacro InstallerStartup "process.begin stage=$ChildStage pid=$ChildPid"
+  !insertmacro InstallerStartup "process.begin stage=$ChildStage pid=$ChildPid limit_ms=$ChildTimeout"
   System::Call 'kernel32::ResumeThread(p $ChildThread) i.r1 ?e'
   Pop $ChildError
   StrCmp $1 -1 child_resume_failed

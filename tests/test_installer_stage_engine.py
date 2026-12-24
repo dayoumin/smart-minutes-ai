@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 import uuid
@@ -52,6 +53,9 @@ Var EngineStopDeferred
 Var EngineExe
 Var InstallerStartupHint
 Var PreviousStopped
+Var ProgramStateHint
+Function DescribeProgramState
+FunctionEnd
 !macro InstallerStartup Text
 !macroend
 !macro InstallerDiagnostic Text
@@ -189,6 +193,7 @@ SectionEnd
         start = SOURCE.index("  Call ValidateCompleteStage", SOURCE.index("WriteUninstaller"))
         swap = SOURCE[start:SOURCE.index("  StrCpy $StageActivated 1", start)]
         restore = SOURCE[SOURCE.index("\nswap_failed:"):SOURCE.index("\nrecovery_failed:", start)]
+        move = SOURCE[SOURCE.index("Var MoveAttemptsLeft\n"):SOURCE.index("Function SetAsideUnfinishedProgram\n")]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             binary = compile_fixture(root, r'''
@@ -210,6 +215,7 @@ Var CleanupManifest
 Var StageFailureMessage
 Var PreviousEngineHint
 Var InstallerStartupHint
+''' + move + r'''
 Function ValidateCompleteStage
   StrCpy $CleanupExit 0
   IfFileExists "$EXEDIR\invalid-$PreviousMoved" 0 +2
@@ -278,6 +284,186 @@ SectionEnd
                     self.assertEqual(errors[0], "STAGE_VALIDATION_FAILED" if case.startswith("invalid")
                                      else "PROGRAM_SWAP_FAILED")
                     self.assertEqual("STAGE_CLEANUP_FAILED" in errors, case == "blocked")
+
+    def test_previous_version_is_restored_before_a_slow_cleanup(self):
+        # On a slow PC the helper can time out while it removes the unfinished
+        # version. That used to leave the previous version unrestored.
+        hint = SOURCE[SOURCE.index("Function DescribeProgramState\n"):SOURCE.index("; The frozen helpers must start")]
+        restore = SOURCE[SOURCE.index("Var SetAsideFailed\n"):SOURCE.index("\nFunction .onInit\n")]
+        rollback = SOURCE[SOURCE.index("\nengine_rollback:"):SOURCE.index("\nswap_failed:")]
+        failed = SOURCE[SOURCE.index("\nrecovery_failed:", SOURCE.index('Section "Install"')):
+                        SOURCE.index("\nunsafe_existing_install:")]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = compile_fixture(root, r'''
+!define INSTALL_MARKER ".owned"
+!define TRANSACTION_MARKER ".pending"
+!define UNINSTALL_MARKER ".removing"
+!define ENGINE_EXE_NAME "engine.exe"
+!define INSTALLER_DIAGNOSTIC_SUFFIX ""
+!macro InstallerStartup Text
+  FileOpen $9 "$EXEDIR\trace.txt" a
+  FileSeek $9 0 END
+  FileWrite $9 "${Text}$\r$\n"
+  FileClose $9
+!macroend
+!macro InstallerDiagnostic Text
+!macroend
+!macro RunInstallerChild Stage Exe Arguments Timeout Result
+  StrCpy ${Result} 99
+!macroend
+Var StageDir
+Var RollbackDir
+Var PreviousMoved
+Var StageActivated
+Var EngineStopDeferred
+Var CleanupExit
+Var CleanupTarget
+Var CleanupManifest
+Var PreviousEngineHint
+Var InstallerStartupHint
+Var ProgramStateHint
+Var FolderCheckMessage
+Function ValidateOwnedTree
+  ReadINIStr $CleanupExit "$EXEDIR\case.ini" "helper" "validate"
+FunctionEnd
+Function StopInstalledEngine
+FunctionEnd
+Function AbortDeferredEngineStop
+  Quit
+FunctionEnd
+Function StartRestoredInstallerEngine
+  !insertmacro InstallerStartup "engine.restarted"
+FunctionEnd
+Function CleanupOwnedTree
+  !insertmacro InstallerStartup "cleanup"
+  ReadINIStr $CleanupExit "$EXEDIR\case.ini" "helper" "cleanup"
+  ${If} $CleanupExit == 0
+    RMDir /r "$CleanupTarget"
+  ${EndIf}
+FunctionEnd
+''' + hint + restore + r'''
+Function .onInit
+  StrCpy $INSTDIR "$EXEDIR\current"
+  StrCpy $StageDir "$EXEDIR\stage"
+  StrCpy $RollbackDir "$EXEDIR\previous"
+  StrCpy $EngineStopDeferred 0
+FunctionEnd
+Section
+  InitPluginsDir
+  IfFileExists "$EXEDIR\next-setup" 0 rollback
+  Call RecoverInterruptedTransaction
+  SetErrorLevel 0
+  Quit
+rollback:
+  StrCpy $StageActivated 1
+  StrCpy $PreviousMoved 1
+  Goto engine_rollback
+''' + rollback + failed + "\nSectionEnd\n")
+
+            def run(d, *, cleanup, validate="0", next_setup=False, hold=None):
+                (d / "case.ini").write_text(f"[helper]\ncleanup={cleanup}\nvalidate={validate}\n", encoding="ascii")
+                (d / "trace.txt").unlink(missing_ok=True)
+                (d / "errors.txt").unlink(missing_ok=True)
+                if next_setup:
+                    (d / "next-setup").touch()
+                # A file opened without delete sharing prevents a Windows folder move.
+                with (hold or d / "case.ini").open("rb"):
+                    code = subprocess.run([d / "fixture.exe"], timeout=20).returncode
+                errors = (d / "errors.txt").read_text().splitlines() if (d / "errors.txt").exists() else []
+                return code, (d / "trace.txt").read_text().splitlines(), errors
+
+            def prepare(name):
+                d = root / name
+                for folder, version in (("current", "new"), ("previous", "old")):
+                    (d / folder).mkdir(parents=True)
+                    (d / folder / ".owned").touch()
+                    (d / folder / "version").write_text(version)
+                (d / "current/.pending").touch()
+                (d / "fixture.exe").write_bytes(binary.read_bytes())
+                return d
+
+            def versions(d):
+                return {folder: (d / folder / "version").read_text()
+                        for folder in ("current", "stage", "previous") if (d / folder / "version").exists()}
+
+            for next_setup in (False, True):
+                for cleanup in ("0", "timeout"):
+                    with self.subTest(next_setup=next_setup, cleanup=cleanup):
+                        d = prepare(f"restored-{next_setup}-{cleanup}")
+                        self.assertEqual(versions(d), {"current": "new", "previous": "old"})
+                        code, trace, errors = run(d, cleanup=cleanup, next_setup=next_setup)
+                        slow = cleanup == "timeout"
+                        self.assertEqual(versions(d), {"current": "old", **({"stage": "new"} if slow else {})})
+                        self.assertFalse((d / "current/.pending").exists())
+                        restored = "recovery.previous_restored" if next_setup else "rollback.files_restored"
+                        self.assertLess(trace.index(restored), trace.index("cleanup"))
+                        self.assertEqual(trace.count("cleanup"), 1)
+                        self.assertNotIn("program.state previous_not_restored", trace)
+                        if next_setup:
+                            # Setup needs the emptied folder, and says that the program is intact.
+                            self.assertEqual(code, 30 if slow else 0)
+                            self.assertEqual(errors, ["RECOVERY_FAILED"] if slow else [])
+                            self.assertEqual("program.state installed" in trace, slow)
+                        else:
+                            self.assertEqual(code, 30)
+                            self.assertIn("engine.restarted", trace)
+                            self.assertEqual(errors, [])
+                        if slow:
+                            # The next setup clears what the slow PC could not remove.
+                            code, trace, errors = run(d, cleanup="0", next_setup=True)
+                            self.assertEqual((code, errors, versions(d)), (0, [], {"current": "old"}))
+
+            # The setup stopped after moving the previous version away, or could not
+            # move it back. Only the staged and the previous folders are left.
+            for name, staged_marker, cleanup, code, error in (
+                ("between-moves", True, "0", 0, []),
+                ("between-moves-slow", True, "timeout", 30, ["RECOVERY_FAILED"]),
+                ("between-moves-foreign-stage", False, "0", 30, ["RECOVERY_UNSAFE_STAGE"]),
+            ):
+                with self.subTest(case=name):
+                    d = prepare(name)
+                    (d / "current").rename(d / "stage")
+                    if not staged_marker:
+                        (d / "stage/.owned").unlink()
+                    self.assertEqual(versions(d), {"stage": "new", "previous": "old"})
+                    result, trace, errors = run(d, cleanup=cleanup, next_setup=True)
+                    self.assertEqual((result, errors), (code, error))
+                    self.assertEqual(versions(d), {"current": "old", **({} if code == 0 else {"stage": "new"})})
+                    self.assertEqual(trace.count("recovery.previous_restored"), 1)
+                    if staged_marker:
+                        self.assertLess(trace.index("recovery.previous_restored"), trace.index("cleanup"))
+                    else:
+                        self.assertNotIn("cleanup", trace)
+                    self.assertNotIn("program.state previous_not_restored", trace)
+
+            with self.subTest(case="briefly-held"):
+                # A folder that is released within the retries is moved, not deleted.
+                d = prepare("briefly-held")
+                handle = (d / "current/version").open("rb")
+                release = threading.Timer(1.5, handle.close)
+                release.start()
+                try:
+                    code, trace, errors = run(d, cleanup="timeout")
+                finally:
+                    release.join()
+                self.assertEqual((code, errors), (30, []))
+                self.assertEqual(versions(d), {"current": "old", "stage": "new"})
+                self.assertIn("rollback.unfinished.set_aside", trace)
+                self.assertNotIn("rollback.unfinished.set_aside_failed", trace)
+
+            for name, options in (("held", {"cleanup": "timeout"}), ("unchecked", {"cleanup": "0", "validate": "timeout"})):
+                with self.subTest(case=name):
+                    d = prepare(name)
+                    hold = d / "current/version" if name == "held" else None
+                    code, trace, errors = run(d, hold=hold, **options)
+                    # Nothing was restored, so the message must not say that nothing changed.
+                    self.assertEqual((code, errors), (30, ["INSTALL_ROLLBACK_FAILED"]))
+                    self.assertEqual(versions(d), {"current": "new", "previous": "old"})
+                    self.assertIn("program.state previous_not_restored", trace)
+                    self.assertNotIn("program.state installed", trace)
+                    code, trace, errors = run(d, cleanup="0", next_setup=True)
+                    self.assertEqual((code, errors, versions(d)), (0, [], {"current": "old"}))
 
     def test_write_retry_and_stop(self):
         stage = SOURCE.split("create_stage:\n", 1)[1].split("WriteUninstaller", 1)[0]

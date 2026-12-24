@@ -325,6 +325,16 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         )
 
         self.assertIn('--onefile', helper_builder)
+        # Setup starts its helper about ten times, so that copy must not unpack itself.
+        self.assertIn('Mode = "--onedir"; Dist = $SetupRoot', helper_builder)
+        self.assertIn('Mode = "--onefile"; Dist = $DistRoot', helper_builder)
+        self.assertIn('"/DHELPER_DIR=$HelperDir"', builder)
+        installer = (ROOT / "installer" / "web-local-engine.nsi").read_text(encoding="utf-8")
+        setup, program = installer.split('Section "Install"\n', 1)
+        self.assertEqual(setup.count('File /r "${HELPER_DIR}\\*.*"'), 1)
+        self.assertNotIn('"${HELPER_PATH}"', setup)
+        self.assertIn('SetOutPath "$StageDir\\installer"\n  File /oname=barorok-installer-preflight.exe "${HELPER_PATH}"', program)
+        self.assertNotIn('${HELPER_DIR}', program)
         self.assertIn('--noconsole', helper_builder)
         self.assertIn('web_local_engine_installer_preflight.py', helper_builder)
 
@@ -413,8 +423,23 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         )
         self.assertIn('Goto recovery_failed', installer[installer.index('readiness_failed:'):])
         self.assertIn('Delete "$INSTDIR\\${TRANSACTION_MARKER}"\n  IfErrors finalize_failed', installer)
+        # A failed rollback has already replaced files, so never claim otherwise.
+        self.assertNotIn('설치 파일을 변경하지 않고', installer)
+        for failure in ('RECOVERY_FAILED', 'INSTALL_ROLLBACK_FAILED', 'ENGINE_STOP_DEFERRED'):
+            report = installer.split(f'InstallerDiagnosticError "{failure}"', 1)[1].split('MessageBox ', 2)[:2]
+            self.assertIn('Call DescribeProgramState', report[0])
+            self.assertIn('$ProgramStateHint', report[1].split('\n', 1)[0])
         self.assertIn('Rename "$INSTDIR" "$RollbackDir"', installer)
-        self.assertIn('Rename "$RollbackDir" "$INSTDIR"', installer)
+        # A helper that was only partly extracted stops setup before any recovery.
+        extracted = installer.split('File /r "${HELPER_DIR}', 1)[1].split('!insertmacro InstallerStartup "extract.end"', 1)[0]
+        self.assertLess(extracted.index("${If} ${Errors}"), extracted.index('"SETUP_EXTRACT_FAILED"'))
+        self.assertLess(extracted.index('"SETUP_EXTRACT_FAILED"'), extracted.index("!insertmacro InstallerDiagnosticAbort"))
+        self.assertNotIn("RecoverInterruptedTransaction", extracted)
+        stop_failure = installer.split("Function WaitForEngineStopped\n", 1)[1].split("FunctionEnd", 1)[0]
+        self.assertLess(stop_failure.index("Call DescribeProgramState"), stop_failure.index("$ProgramStateHint"))
+        # Every path that brings the previous version back retries a brief lock.
+        self.assertEqual(installer.count('!insertmacro MoveProgramFolder "$RollbackDir" "$INSTDIR"'), 5)
+        self.assertNotIn('Rename "$RollbackDir" "$INSTDIR"', installer)
         first_stage_validation = installer.index(
             'Call ValidateCompleteStage',
             installer.index('WriteUninstaller'),

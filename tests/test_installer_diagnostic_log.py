@@ -321,12 +321,16 @@ SectionEnd
             (artifact / "poc-manifest.json").write_text("{}", encoding="utf-8")
             helper = folder / "helper.exe"
             helper.write_bytes(b"MZ inert helper, never executed")
+            setup_helper = folder / "setup-helper"
+            (setup_helper / "_internal").mkdir(parents=True)
+            (setup_helper / "barorok-installer-preflight.exe").write_bytes(b"MZ inert setup helper, never executed")
+            (setup_helper / "_internal/library.dll").write_bytes(b"fixture")
             report = folder / "report.exe"
             report.write_bytes(b"MZ inert report, never executed")
             for enabled in (False, True):
                 with self.subTest(enabled=enabled):
                     arguments = [str(COMPILER), "/V2", "/INPUTCHARSET", "UTF8",
-                                 f"/DARTIFACT_DIR={artifact}", f"/DHELPER_PATH={helper}",
+                                 f"/DARTIFACT_DIR={artifact}", f"/DHELPER_PATH={helper}", f"/DHELPER_DIR={setup_helper}",
                                  f"/DOUTPUT_FILE={folder / ('diagnostic.exe' if enabled else 'normal.exe')}",
                                  "/DENGINE_EXE_NAME=fixture.exe", "/DENGINE_VERSION=fixture",
                                  f"/DICON_PATH={ROOT / 'desktop-app/src-tauri/icons/icon.ico'}", "/DBRAND_NAME=LMO"]

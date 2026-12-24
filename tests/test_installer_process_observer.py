@@ -85,6 +85,8 @@ SectionEnd
             trace, = folder.glob("LMO-engine-install-*.txt")
             output = trace.read_text(encoding="ascii")
             self.assertEqual(result.returncode, 0, output)
+            self.assertRegex(output, r"process.begin stage=exit pid=\d+ limit_ms=5000\n")
+            self.assertRegex(output, r"process.begin stage=deadline pid=\d+ limit_ms=1500\n")
             self.assertRegex(output, r"stage=exit pid=\d+ result=259 win32=0 tree=empty")
             self.assertRegex(output, r"stage=missing pid=0 result=launch_failed win32=2 tree=none")
             self.assertRegex(output, r"stage=deadline pid=\d+ result=timeout win32=0 tree=empty")
@@ -241,6 +243,8 @@ class SlowHelperEngineStartTest(unittest.TestCase):
                    source.split("Function StartRestoredInstallerEngine\n", 1)[1].split("\nSection ", 1)[0])
         begin = source.index('  !insertmacro InstallerStartup "engine.start.begin')
         start = source[begin:source.index('  Delete "$INSTDIR\\${TRANSACTION_MARKER}"', begin)]
+        set_aside = source[source.index("Var SetAsideFailed\n"):
+                           source.index("Function RecoverInterruptedTransaction\n")]
         rollback = source[source.index("\nreadiness_failed:"):source.index("\nswap_failed:")]
         temp = tempfile.TemporaryDirectory(prefix="nsis-slow-")
         self.addCleanup(temp.cleanup)
@@ -322,6 +326,7 @@ SectionEnd
 !include "{ROOT / "installer/diagnostic-log.nsh"}"
 !include "{ROOT / "installer/process-observer.nsh"}"
 Var EngineExe
+Var StageDir
 Var RollbackDir
 Var CleanupTarget
 Var CleanupManifest
@@ -356,6 +361,7 @@ FunctionEnd
 Function ValidateOwnedTree
   StrCpy $CleanupExit 0
 FunctionEnd
+{set_aside}
 {restore}
 Section
   Call InitInstallerStartup
@@ -364,6 +370,7 @@ Section
   File /oname=barorok-installer-preflight.exe "{probe}"
   File /oname=poc-manifest.json "{folder}\new-manifest.json"
   StrCpy $INSTDIR "$EXEDIR\current"
+  StrCpy $StageDir "$EXEDIR\stage"
   StrCpy $RollbackDir "$EXEDIR\previous"
   StrCpy $EngineExe "$INSTDIR\engine\engine.exe"
   StrCpy $HadPreviousInstall 1
@@ -406,6 +413,8 @@ SectionEnd
         self.assertEqual(installed, "previous")
         self.assertNotIn("engine.start.ready", output)
         self.assertIn("rollback.files_restored", output)
+        self.assertLess(output.index("rollback.unfinished.set_aside"), output.index("rollback.files_restored"))
+        self.assertNotIn("set_aside_failed", output)
         # The restored engine is checked through the same slow helper.
         self.assertIn("rollback.previous_engine_ready", output)
         self.assertNotIn("ROLLBACK_PREVIOUS_ENGINE_NOT_READY", output)

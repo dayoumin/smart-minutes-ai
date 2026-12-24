@@ -11,6 +11,9 @@ SetCompressor zlib
 !ifndef HELPER_PATH
   !error "HELPER_PATH is required"
 !endif
+!ifndef HELPER_DIR
+  !error "HELPER_DIR is required"
+!endif
 !ifndef OUTPUT_FILE
   !error "OUTPUT_FILE is required"
 !endif
@@ -89,6 +92,8 @@ Var InstalledHelper
 Var CleanupTarget
 Var CleanupExit
 Var CleanupManifest
+Var ProgramStateHint
+Var FolderCheckMessage
 
 !define INSTALLER_STARTUP_TRACE
 !define INSTALLER_PREPARATION
@@ -250,6 +255,36 @@ done:
   !insertmacro InstallerDiagnostic "preflight.end exit=$PreflightExit action=$PreflightAction"
 FunctionEnd
 
+; Say what is on disk now. A failed rollback can leave the new version in
+; place, so "nothing was changed" is not always true.
+Function DescribeProgramState
+  ${If} ${FileExists} "$INSTDIR\${INSTALL_MARKER}"
+  ${AndIfNot} ${FileExists} "$INSTDIR\${TRANSACTION_MARKER}"
+  ${AndIfNot} ${FileExists} "$INSTDIR\${UNINSTALL_MARKER}"
+    StrCpy $ProgramStateHint "기존 프로그램 파일은 그대로 있습니다."
+    !insertmacro InstallerStartup "program.state installed"
+  ${ElseIf} ${FileExists} "$RollbackDir\${INSTALL_MARKER}"
+    StrCpy $ProgramStateHint "이전 버전을 아직 되돌리지 못했습니다. 이전 버전 파일은 따로 보관되어 있고, 설치 파일을 다시 실행하면 먼저 되돌립니다. 그 전에는 음성 분석 프로그램이 열리지 않을 수 있습니다."
+    !insertmacro InstallerStartup "program.state previous_not_restored"
+  ${Else}
+    StrCpy $ProgramStateHint "설치하다 만 파일이 남아 있을 수 있습니다. 설치 파일을 다시 실행하면 먼저 정리합니다."
+    !insertmacro InstallerStartup "program.state unfinished"
+  ${EndIf}
+  StrCpy $ProgramStateHint "$ProgramStateHint$\r$\n회의 기록과 설정은 보존했습니다."
+FunctionEnd
+
+; The helper refuses a folder with 2. Any other failure means that the check
+; itself did not finish, which says nothing about the files in the folder.
+!macro DescribeFolderCheck RefusedText
+  ${If} $CleanupExit == ""
+  ${OrIf} $CleanupExit == 0
+  ${OrIf} $CleanupExit == 2
+    StrCpy $FolderCheckMessage "${RefusedText}"
+  ${Else}
+    StrCpy $FolderCheckMessage "설치 폴더를 끝까지 확인하지 못해 설치를 중단했습니다. 잠시 후 설치 파일을 다시 실행하고, 계속되면 설치 기록과 함께 관리자에게 문의해 주세요."
+  ${EndIf}
+!macroend
+
 ; The frozen helpers must start on slower PCs before their probes can run.
 !define ENGINE_STOP_CHILD_TIMEOUT_MS 120000
 
@@ -285,8 +320,9 @@ FunctionEnd
 
 Function AbortDeferredEngineStop
   !insertmacro InstallerDiagnosticError "ENGINE_STOP_DEFERRED" "기존 엔진의 안전한 종료를 확인하지 못해 설치를 보류했습니다."
+  Call DescribeProgramState
   SetErrorLevel 31
-  MessageBox MB_OK|MB_ICONINFORMATION "진행 중인 분석이나 모델 받기를 마친 뒤 설치 파일을 다시 실행해 주세요. 이전 버전에서 설치가 계속 보류되면 시작 메뉴에서 ‘음성 분석 종료’를 선택한 뒤 다시 실행해 주세요.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}" /SD IDOK
+  MessageBox MB_OK|MB_ICONINFORMATION "진행 중인 분석이나 모델 받기를 마친 뒤 설치 파일을 다시 실행해 주세요. 이전 버전에서 설치가 계속 보류되면 시작 메뉴에서 ‘음성 분석 종료’를 선택한 뒤 다시 실행해 주세요.$\r$\n$\r$\n$ProgramStateHint$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}" /SD IDOK
   !insertmacro InstallerDiagnosticAbort
 FunctionEnd
 
@@ -299,8 +335,9 @@ Function WaitForEngineStopped
   !insertmacro InstallerStartup "engine.stop.probe.failed program=barorok-installer-preflight.exe exit=$1"
   !insertmacro InstallerDiagnosticError "ENGINE_STOP_TIMEOUT" "종료 확인 실패 probe-exit=$1"
   !insertmacro InstallerDiagnosticEngineReport "engine.stop.timeout" "$EngineExe"
+  Call DescribeProgramState
   SetErrorLevel 30
-  MessageBox MB_OK|MB_ICONSTOP "음성 분석 프로그램 종료가 완료되지 않았습니다. 잠시 후 다시 실행하고, 계속되면 컴퓨터를 다시 시작한 뒤 설치 파일을 다시 실행해 주세요.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}" /SD IDOK
+  MessageBox MB_OK|MB_ICONSTOP "음성 분석 프로그램 종료가 완료되지 않았습니다. 잠시 후 다시 실행하고, 계속되면 컴퓨터를 다시 시작한 뒤 설치 파일을 다시 실행해 주세요.$\r$\n$\r$\n$ProgramStateHint$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}" /SD IDOK
   !insertmacro InstallerDiagnosticAbort
 FunctionEnd
 
@@ -331,6 +368,63 @@ Function ValidateCompleteStage
   !insertmacro InstallerDiagnostic "stage.validate.end exit=$CleanupExit"
 FunctionEnd
 
+; Restore first and remove afterwards. Removal runs the helper and deletes
+; hundreds of megabytes, so a slow PC could time out there and never get the
+; previous version back. These renames need neither.
+Var SetAsideFailed
+Var MoveAttemptsLeft
+; A scan or an engine that has just stopped can hold a folder for a moment.
+; The error flag is set only when every attempt failed.
+!macro MoveProgramFolder From To
+  StrCpy $MoveAttemptsLeft 5
+  ${Do}
+    ClearErrors
+    Rename "${From}" "${To}"
+    ${IfNot} ${Errors}
+      ${ExitDo}
+    ${EndIf}
+    IntOp $MoveAttemptsLeft $MoveAttemptsLeft - 1
+    ${If} $MoveAttemptsLeft > 0
+      Sleep 1000
+    ${EndIf}
+  ${LoopUntil} $MoveAttemptsLeft == 0
+  ClearErrors
+  ${If} $MoveAttemptsLeft == 0
+    SetErrors
+  ${EndIf}
+!macroend
+
+Function SetAsideUnfinishedProgram
+  StrCpy $SetAsideFailed 0
+  !insertmacro MoveProgramFolder "$INSTDIR" "$StageDir"
+  ${IfNot} ${Errors}
+    !insertmacro InstallerStartup "rollback.unfinished.set_aside"
+    Return
+  ${EndIf}
+  ; The folder can be held open, for example by a scan. Remove the files instead.
+  !insertmacro InstallerStartup "rollback.unfinished.set_aside_failed"
+  StrCpy $CleanupTarget "$INSTDIR"
+  StrCpy $CleanupManifest "$INSTDIR\poc-manifest.json"
+  Call CleanupOwnedTree
+  ${If} $CleanupExit != 0
+    StrCpy $SetAsideFailed 1
+  ${EndIf}
+FunctionEnd
+
+Function RemoveSetAsideProgram
+  StrCpy $SetAsideFailed 0
+  ${IfNot} ${FileExists} "$StageDir\*.*"
+    Return
+  ${EndIf}
+  StrCpy $CleanupTarget "$StageDir"
+  StrCpy $CleanupManifest "$StageDir\poc-manifest.json"
+  Call CleanupOwnedTree
+  ${If} $CleanupExit != 0
+    StrCpy $SetAsideFailed 1
+    !insertmacro InstallerStartup "rollback.unfinished.cleanup_failed exit=$CleanupExit"
+  ${EndIf}
+FunctionEnd
+
 Function RecoverInterruptedTransaction
   !insertmacro InstallerStartup "recovery.begin"
   !insertmacro InstallerDiagnostic "recovery.begin"
@@ -349,6 +443,20 @@ recovery_check_stage:
   RMDir "$RollbackDir"
   RMDir "$INSTDIR"
   ClearErrors
+  ; A setup that stopped between its two moves left no program folder. Bring the
+  ; previous version back before the staged files, whose removal can be slow.
+  ${IfNot} ${FileExists} "$INSTDIR\*.*"
+  ${AndIf} ${FileExists} "$RollbackDir\${INSTALL_MARKER}"
+    StrCpy $CleanupTarget "$RollbackDir"
+    StrCpy $CleanupManifest "$RollbackDir\poc-manifest.json"
+    Call ValidateOwnedTree
+    ${If} $CleanupExit != 0
+      Goto recovery_unsafe_rollback
+    ${EndIf}
+    !insertmacro MoveProgramFolder "$RollbackDir" "$INSTDIR"
+    IfErrors recovery_failed
+    !insertmacro InstallerStartup "recovery.previous_restored"
+  ${EndIf}
   IfFileExists "$StageDir\*.*" 0 recovery_check_current
   IfFileExists "$StageDir\${INSTALL_MARKER}" 0 recovery_unsafe_stage
   StrCpy $CleanupTarget "$StageDir"
@@ -386,7 +494,7 @@ recovery_check_rollback:
   IfFileExists "$INSTDIR\*.*" recovery_current_and_rollback recovery_restore_only
 
 recovery_restore_only:
-  Rename "$RollbackDir" "$INSTDIR"
+  !insertmacro MoveProgramFolder "$RollbackDir" "$INSTDIR"
   IfErrors recovery_failed
   Goto recovery_done
 
@@ -398,20 +506,19 @@ recovery_restore_interrupted:
   ${If} $EngineStopDeferred == 1
     Call AbortDeferredEngineStop
   ${EndIf}
-  StrCpy $CleanupTarget "$INSTDIR"
-  StrCpy $CleanupManifest "$INSTDIR\poc-manifest.json"
-  Call CleanupOwnedTree
-  ${If} $CleanupExit != 0
+  ; The previous version was validated just above and has not been touched.
+  Call SetAsideUnfinishedProgram
+  ${If} $SetAsideFailed == 1
     Goto recovery_failed
   ${EndIf}
-  StrCpy $CleanupTarget "$RollbackDir"
-  StrCpy $CleanupManifest "$RollbackDir\poc-manifest.json"
-  Call ValidateOwnedTree
-  ${If} $CleanupExit != 0
-    Goto recovery_failed
-  ${EndIf}
-  Rename "$RollbackDir" "$INSTDIR"
+  !insertmacro MoveProgramFolder "$RollbackDir" "$INSTDIR"
   IfErrors recovery_failed
+  !insertmacro InstallerStartup "recovery.previous_restored"
+  ; The new files are staged in this folder next, so it must be empty.
+  Call RemoveSetAsideProgram
+  ${If} $SetAsideFailed == 1
+    Goto recovery_failed
+  ${EndIf}
   Goto recovery_done
 
 recovery_cleanup_committed_rollback:
@@ -439,19 +546,23 @@ recovery_pending_without_rollback:
 
 recovery_unsafe_stage:
   !insertmacro InstallerDiagnosticError "RECOVERY_UNSAFE_STAGE" "임시 설치 폴더 소유권/검증 실패 exit=$CleanupExit"
-  MessageBox MB_OK|MB_ICONSTOP "이전 임시 설치 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다.$InstallerStartupHint" /SD IDOK
+  !insertmacro DescribeFolderCheck "이전 임시 설치 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다."
+  MessageBox MB_OK|MB_ICONSTOP "$FolderCheckMessage$InstallerStartupHint" /SD IDOK
   Goto recovery_abort
 recovery_unsafe_current:
   !insertmacro InstallerDiagnosticError "RECOVERY_UNSAFE_CURRENT" "현재 프로그램 폴더 소유권/검증 실패 exit=$CleanupExit"
-  MessageBox MB_OK|MB_ICONSTOP "설치 위치에 이 설치 프로그램이 만들지 않은 파일이 있어 덮어쓰지 않았습니다.$InstallerStartupHint" /SD IDOK
+  !insertmacro DescribeFolderCheck "설치 위치에 이 설치 프로그램이 만들지 않은 파일이 있어 덮어쓰지 않았습니다."
+  MessageBox MB_OK|MB_ICONSTOP "$FolderCheckMessage$InstallerStartupHint" /SD IDOK
   Goto recovery_abort
 recovery_unsafe_rollback:
   !insertmacro InstallerDiagnosticError "RECOVERY_UNSAFE_ROLLBACK" "복원 폴더 소유권/검증 실패 exit=$CleanupExit"
-  MessageBox MB_OK|MB_ICONSTOP "이전 복구 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다.$InstallerStartupHint" /SD IDOK
+  !insertmacro DescribeFolderCheck "이전 복구 폴더의 소유권을 확인할 수 없어 설치를 중단했습니다."
+  MessageBox MB_OK|MB_ICONSTOP "$FolderCheckMessage$InstallerStartupHint" /SD IDOK
   Goto recovery_abort
 recovery_failed:
   !insertmacro InstallerDiagnosticError "RECOVERY_FAILED" "설치 전 복구 실패 exit=$CleanupExit"
-  MessageBox MB_OK|MB_ICONSTOP "이전 설치의 복구 상태를 안전하게 확인하지 못했습니다. 설치 파일을 변경하지 않고 중단했습니다.$InstallerStartupHint" /SD IDOK
+  Call DescribeProgramState
+  MessageBox MB_OK|MB_ICONSTOP "중단됐던 이전 설치를 정리하지 못해 새 설치를 시작하지 않았습니다.$\r$\n$\r$\n$ProgramStateHint$\r$\n계속되면 설치 기록과 함께 관리자에게 문의해 주세요.$InstallerStartupHint" /SD IDOK
 recovery_abort:
   SetErrorLevel 30
   !insertmacro InstallerDiagnosticAbort
@@ -495,8 +606,19 @@ Function .onInit
 
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
-  File /oname=barorok-installer-preflight.exe "${HELPER_PATH}"
+  ; Setup calls this helper about ten times. The one-file build unpacks itself
+  ; on every start, so unpack the folder build once here. The installed copy
+  ; stays one file because the uninstaller removes it by name.
+  ClearErrors
+  File /r "${HELPER_DIR}\*.*"
   File /oname=poc-manifest.json "${ARTIFACT_DIR}\poc-manifest.json"
+  ; A helper with a missing file would only fail much later, as a timeout.
+  ${If} ${Errors}
+    !insertmacro InstallerDiagnosticError "SETUP_EXTRACT_FAILED" "설치 점검 도구 압축 해제 실패"
+    SetErrorLevel 30
+    MessageBox MB_OK|MB_ICONSTOP "설치 준비 파일을 모두 풀지 못해 설치를 중단했습니다. 기존 프로그램과 회의 기록은 바꾸지 않았습니다. C 드라이브의 남은 공간을 확인한 뒤 설치 파일을 다시 실행해 주세요.$InstallerStartupHint" /SD IDOK
+    !insertmacro InstallerDiagnosticAbort
+  ${EndIf}
 !ifdef INSTALLER_DIAGNOSTICS
   File /oname=barorok-installer-diagnostic-report.exe "${DIAGNOSTIC_REPORT_PATH}"
 !endif
@@ -797,14 +919,6 @@ engine_rollback:
     Call AbortDeferredEngineStop
   ${EndIf}
   !insertmacro InstallerStartup "rollback.engine.stop.complete"
-  ${If} $StageActivated == 1
-    StrCpy $CleanupTarget "$INSTDIR"
-    StrCpy $CleanupManifest "$INSTDIR\poc-manifest.json"
-    Call CleanupOwnedTree
-    ${If} $CleanupExit != 0
-      Goto recovery_failed
-    ${EndIf}
-  ${EndIf}
   ${If} $PreviousMoved == 1
     StrCpy $CleanupTarget "$RollbackDir"
     StrCpy $CleanupManifest "$RollbackDir\poc-manifest.json"
@@ -812,11 +926,21 @@ engine_rollback:
     ${If} $CleanupExit != 0
       Goto recovery_failed
     ${EndIf}
-    Rename "$RollbackDir" "$INSTDIR"
+  ${EndIf}
+  ${If} $StageActivated == 1
+    Call SetAsideUnfinishedProgram
+    ${If} $SetAsideFailed == 1
+      Goto recovery_failed
+    ${EndIf}
+  ${EndIf}
+  ${If} $PreviousMoved == 1
+    !insertmacro MoveProgramFolder "$RollbackDir" "$INSTDIR"
     IfErrors recovery_failed
     !insertmacro InstallerStartup "rollback.files_restored"
     Call StartRestoredInstallerEngine
   ${EndIf}
+  ; The previous version is back. Files left here are removed by the next setup.
+  Call RemoveSetAsideProgram
   !insertmacro InstallerStartup "rollback.files_complete"
   SetErrorLevel 30
   MessageBox MB_OK|MB_ICONSTOP "설치를 마무리하지 못해 변경을 되돌렸습니다. 기존 데이터는 보존했습니다.$PreviousEngineHint$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}" /SD IDOK
@@ -836,8 +960,7 @@ restore_previous:
     ${If} $CleanupExit != 0
       Goto recovery_failed
     ${EndIf}
-    ClearErrors
-    Rename "$RollbackDir" "$INSTDIR"
+    !insertmacro MoveProgramFolder "$RollbackDir" "$INSTDIR"
     IfErrors recovery_failed
     !insertmacro InstallerStartup "rollback.files_restored"
     Call StartRestoredInstallerEngine
@@ -884,14 +1007,16 @@ install_failed_message:
 
 recovery_failed:
   !insertmacro InstallerDiagnosticError "INSTALL_ROLLBACK_FAILED" "설치 실패 후 복구/정리 실패 exit=$CleanupExit"
+  Call DescribeProgramState
   SetErrorLevel 30
-  MessageBox MB_OK|MB_ICONSTOP "이전 설치의 복구 상태를 안전하게 확인하지 못했습니다. 설치 파일을 변경하지 않고 중단했습니다.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}" /SD IDOK
+  MessageBox MB_OK|MB_ICONSTOP "설치를 마치지 못했습니다.$\r$\n$\r$\n$ProgramStateHint$\r$\n계속되면 설치 기록과 함께 관리자에게 문의해 주세요.$InstallerStartupHint${INSTALLER_DIAGNOSTIC_SUFFIX}" /SD IDOK
   !insertmacro InstallerDiagnosticAbort
 
 unsafe_existing_install:
   !insertmacro InstallerDiagnosticError "INSTALL_UNSAFE_CURRENT" "프로그램 폴더 소유권/검증 실패 exit=$CleanupExit"
+  !insertmacro DescribeFolderCheck "설치 위치에 이 설치 프로그램이 만들지 않은 파일이 있어 덮어쓰지 않았습니다."
   SetErrorLevel 20
-  MessageBox MB_OK|MB_ICONSTOP "설치 위치에 이 설치 프로그램이 만들지 않은 파일이 있어 덮어쓰지 않았습니다.$InstallerStartupHint" /SD IDOK
+  MessageBox MB_OK|MB_ICONSTOP "$FolderCheckMessage$InstallerStartupHint" /SD IDOK
   !insertmacro InstallerDiagnosticAbort
 unsafe_rollback:
   !insertmacro InstallerDiagnosticError "INSTALL_UNSAFE_ROLLBACK" "복원 폴더 소유권/검증 실패 exit=$CleanupExit"

@@ -78,7 +78,7 @@ try {
     if (scenario === 'pending') return;
     if (scenario === 'success') return route.fulfill({ body: 'fake', headers: {
       'content-type': 'application/octet-stream', 'content-length': '4',
-      'content-disposition': 'attachment; filename="LMO_Review_Test_x64.exe"',
+      'content-disposition': 'attachment; filename="LMO_Review_0.3.3_x64-setup.exe"',
     } });
     return route.fulfill({ status: scenario === 'wrong' ? 403 : scenario === 'html' ? 200 : 404, body: 'mock' });
   });
@@ -297,7 +297,7 @@ try {
     await reviewSection.getByText('EXE · 1 MB', { exact: true }).waitFor();
     assert.equal(await reviewSection.getByText(/비밀번호 필요/).count(), 0, 'installation guidance no longer suggests a password after the transfer');
     assert.equal(await open.innerText(), '다시 받기');
-    assert.deepEqual(await page.evaluate(() => window.saves), Array(mode === 'unknown' ? 2 : 1).fill(['LMO_Review_Test_x64.exe','blob:']));
+    assert.deepEqual(await page.evaluate(() => window.saves), Array(mode === 'unknown' ? 2 : 1).fill(['LMO_Review_0.3.3_x64-setup.exe','blob:']));
     await assertStable();
   }
   await screenshot('review-complete');

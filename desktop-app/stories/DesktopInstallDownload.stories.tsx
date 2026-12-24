@@ -89,7 +89,7 @@ export const TrialDownloading: Story = {
         start(controller) { controller.enqueue(new Uint8Array([1, 2])); },
     }), { headers: {
         'content-type': 'application/octet-stream', 'content-length': '4',
-        'content-disposition': 'attachment; filename="LMO_Review_Test_x64.exe"',
+        'content-disposition': 'attachment; filename="LMO_Review_0.3.3_x64-setup.exe"',
     } }) },
     play: async ({ canvasElement }) => {
         await userEvent.click(within(canvasElement).getByRole('button', { name: 'PC 버전 받기' }));

@@ -6,7 +6,7 @@ import { Button, Input, ProgressBar, TooltipIconButton } from './components/comm
 import { fetchDesktopInstallRelease, type DesktopInstallLookup } from './desktopRelease';
 import { browserPlatform, canRunWindowsPrograms } from './devicePlatform';
 import { LocalProcessingNotice } from './LocalProcessingNotice';
-import { requestTrial } from './reviewTrialDownload';
+import { requestTrial, reviewTrialFilename } from './reviewTrialDownload';
 import { readDownloadFile, saveDownloadedFile } from './downloadFile';
 import { requestDesktopInstallArchive } from './publicDesktopArchive';
 
@@ -255,7 +255,7 @@ function ReviewTrialDownload({ incompatible, availability, bytes, request }: { i
             });
             if (controller.signal.aborted) return;
             if (!file) { fail('파일을 다시 받아 주세요.'); return; }
-            saveDownloadedFile(file, 'LMO_Review_Test_x64.exe');
+            saveDownloadedFile(file, reviewTrialFilename(response.headers.get('content-disposition')));
             completedReview = { bytes };
             setCompletion(completedReview);
             setPhase('idle');

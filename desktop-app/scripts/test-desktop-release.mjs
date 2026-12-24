@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { DESKTOP_RELEASE_ORIGIN, fetchDesktopRelease, fetchDesktopInstallRelease, isNewerDesktopRelease, parseDesktopRelease, parseDesktopInstallRelease, parseDesktopReleaseIdentity } from '../src/desktopRelease.ts';
 import { parseDesktopInstallRelease as parseWorkerDesktopInstallRelease } from '../../deploy/cloudflare/src/desktopInstallRelease.ts';
 import { requestDesktopInstallArchive } from '../src/publicDesktopArchive.ts';
+import { reviewTrialFilename } from '../src/reviewTrialDownload.ts';
 
 const current = { commit: 'a'.repeat(40), generatedAt: '2026-10-25T09:12:34.1234567+09:00' };
 const metadata = {
@@ -99,6 +100,17 @@ test('new-install and update ZIPs stay separate and the frontend matches the pub
         const payload = { ...installMetadata, ...change };
         assert.equal(parseDesktopInstallRelease(payload), null);
         assert.deepEqual(parseDesktopInstallRelease(payload), parseWorkerDesktopInstallRelease(payload));
+    }
+});
+
+test('review installer is saved under the versioned name sent by the Worker', () => {
+    const header = name => `attachment; filename="${name}"`;
+    for (const version of ['0.3.3', '0.4.0', '1.0.0-rc.1']) {
+        assert.equal(reviewTrialFilename(header(`LMO_Review_${version}_x64-setup.exe`)), `LMO_Review_${version}_x64-setup.exe`);
+    }
+    for (const value of [null, '', 'attachment', header('LMO_Review_x64-setup.exe'), header('LMO_Review_Test_x64.exe'),
+        header('../LMO_Review_0.3.3_x64-setup.exe'), header('LMO_Review_0.3.3_x64-setup.exe.bat'), header('other.exe')]) {
+        assert.equal(reviewTrialFilename(value), 'LMO_Review_x64-setup.exe');
     }
 });
 

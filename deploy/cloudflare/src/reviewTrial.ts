@@ -1,6 +1,8 @@
 // Private R2 grant is published only after verifying the uploaded installer.
 const grantKey = 'private/review-test/grant.json';
 const privateHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
+// Grants published before `version` was added keep working under the unversioned name.
+const versionPattern = /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/;
 const unavailable = () => new Response('테스트 다운로드를 사용할 수 없습니다.', { status: 404, headers: privateHeaders });
 
 export async function serveTrial(request: Request, env: Env): Promise<Response> {
@@ -14,10 +16,13 @@ export async function serveTrial(request: Request, env: Env): Promise<Response> 
     try {
         const object = await env.RELEASES.get(grantKey);
         if (!object || object.size > 512) return unavailable();
-        const grant = await object.json<{ sha256: string; bytes: number; etag: string; passwordHash: string }>();
+        const grant = await object.json<{ sha256: string; bytes: number; etag: string; passwordHash: string; version?: string }>();
         if (![grant.sha256, grant.passwordHash].every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value))
             || !Number.isSafeInteger(grant.bytes) || grant.bytes <= 0) return unavailable();
         if (typeof grant.etag !== 'string' || !/^[a-f0-9]{32}$/.test(grant.etag)) return unavailable();
+        const { version } = grant;
+        if (version !== undefined && (typeof version !== 'string' || version.length > 32 || !versionPattern.test(version))) return unavailable();
+        const filename = version === undefined ? 'LMO_Review_x64-setup.exe' : `LMO_Review_${version}_x64-setup.exe`;
         const key = 'private/review-test/' + grant.sha256 + '.exe';
         if (statusOnly) {
             const info = await env.RELEASES.head(key);
@@ -42,7 +47,7 @@ export async function serveTrial(request: Request, env: Env): Promise<Response> 
         }
         return new Response(file.body, { headers: {
             ...privateHeaders, 'Content-Type': 'application/octet-stream', 'Content-Length': String(file.size),
-            'Content-Disposition': 'attachment; filename="LMO_Review_Test_x64.exe"',
+            'Content-Disposition': `attachment; filename="${filename}"`,
         } });
     } catch {
         return unavailable();

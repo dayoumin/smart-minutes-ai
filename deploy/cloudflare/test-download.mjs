@@ -300,7 +300,21 @@ assert.ok(reads.every(key => key.endsWith('grant.json')));
 const trialResult = await handler.fetch(trialPost(pass), trialEnv);
 assert.equal(trialResult.status, 200);
 assert.equal(trialResult.headers.get('cache-control'), 'private, no-store');
+assert.equal(trialResult.headers.get('content-disposition'), 'attachment; filename="LMO_Review_x64-setup.exe"', 'a grant without a version still downloads');
 assert.equal(await trialResult.text(), 'test');
+for (const version of ['0.3.3', '0.4.0', '1.0.0-rc.1']) {
+    trialGrant.version = version;
+    const named = await handler.fetch(trialPost(pass), trialEnv);
+    assert.equal(named.status, 200);
+    assert.equal(named.headers.get('content-disposition'), `attachment; filename="LMO_Review_${version}_x64-setup.exe"`);
+    assert.equal(await named.text(), 'test');
+}
+for (const version of ['', 'v0.3.3', '0.3', '0.3.3"; x="', '0.3.3\r\nX-Test: 1', '../0.3.3', '0.3.3-' + 'a'.repeat(40), 33, null]) {
+    trialGrant.version = version;
+    assert.equal((await handler.fetch(new Request(trialUrl, {method:'HEAD'}), trialEnv)).status, 404, `rejects grant version ${JSON.stringify(version)}`);
+    assert.equal((await handler.fetch(trialPost(pass), trialEnv)).status, 404);
+}
+delete trialGrant.version;
 const trialBody = new URLSearchParams({ password: pass }).toString();
 const aliasTrialPost = origin => aliasCall('/downloads/review-test', { method: 'POST', body: trialBody,
     headers: { origin, 'content-type': 'application/x-www-form-urlencoded', 'content-length': String(trialBody.length) } }, trialEnv);

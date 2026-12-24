@@ -25,14 +25,17 @@ assert.equal(parseByteRange('bytes=-8', 0), null);
 release.bytes = 32;
 release.sha256 = 'a'.repeat(64);
 const data = Buffer.alloc(32, 7);
+const engineDisposition = `attachment; filename="LMO-Audio-Connection-Setup-${release.engineVersion}.exe"`;
+const engineKey = release.downloadPath.slice('/downloads/'.length);
 let calls = 0;
 const metadata = { size: data.length, customMetadata: { sha256: release.sha256 } };
 const env = {
     ASSETS: { fetch: async () => new Response('app') },
     RELEASES: {
-        head: async () => { calls++; return metadata; },
-        get: async (_key, options) => {
+        head: async key => { calls++; if (key.endsWith('.exe')) assert.equal(key, engineKey); return metadata; },
+        get: async (key, options) => {
             calls++;
+            if (key.endsWith('.exe')) assert.equal(key, engineKey);
             const range = options?.range;
             return { ...metadata, body: new Response(range ? data.subarray(range.offset, range.offset + range.length) : data).body };
         },
@@ -56,11 +59,12 @@ assert.equal(calls, 0);
 const full = await call(release.downloadPath);
 assert.equal(full.status, 200);
 assert.equal(full.headers.get('content-length'), '32');
-assert.match(full.headers.get('content-disposition'), /attachment/);
+assert.equal(full.headers.get('content-disposition'), engineDisposition);
 assert.deepEqual(Buffer.from(await full.arrayBuffer()), data);
 const partial = await call(release.downloadPath, { headers: { Range: 'bytes=8-15' } });
 assert.equal(partial.status, 206);
 assert.equal(partial.headers.get('content-range'), 'bytes 8-15/32');
+assert.equal(partial.headers.get('content-disposition'), engineDisposition);
 assert.deepEqual(Buffer.from(await partial.arrayBuffer()), data.subarray(8, 16));
 const unsatisfiable = await call(release.downloadPath, { headers: { Range: 'bytes=32-' } });
 assert.equal(unsatisfiable.status, 416);
@@ -70,8 +74,9 @@ const head = await call(release.downloadPath, { method: 'HEAD', headers: { Range
 assert.equal(head.status, 200);
 assert.equal(await head.text(), '');
 assert.equal(head.headers.get('content-length'), '32');
+assert.equal(head.headers.get('content-disposition'), engineDisposition);
 assert.equal((await call(release.downloadPath, { headers: { 'If-None-Match': full.headers.get('etag') } })).status, 304);
-assert.equal((await (await call('/downloads/engine-beta.json')).json()).signed, false);
+assert.deepEqual(await (await call('/downloads/engine-beta.json')).json(), release);
 const aliasOrigin = 'https://nifs-lmo.pages.dev';
 const aliasCall = (path, init, upstream = env) => pagesProxy.fetch(new Request(aliasOrigin + path, init), {
     BAROROK: { fetch: request => handler.fetch(request, upstream) },
@@ -81,6 +86,7 @@ assert.deepEqual(await (await aliasCall('/downloads/engine-beta.json')).json(), 
 const aliasPartial = await aliasCall(release.downloadPath, { headers: { Range: 'bytes=8-15' } });
 assert.equal(aliasPartial.status, 206);
 assert.equal(aliasPartial.headers.get('content-range'), 'bytes 8-15/32');
+assert.equal(aliasPartial.headers.get('content-disposition'), engineDisposition);
 assert.deepEqual(Buffer.from(await aliasPartial.arrayBuffer()), data.subarray(8, 16));
 assert.equal((await aliasCall(release.previousDownloadPath)).headers.get('location'), release.downloadPath);
 metadata.customMetadata.sha256 = 'b'.repeat(64);

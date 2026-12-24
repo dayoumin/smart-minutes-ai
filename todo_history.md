@@ -21,6 +21,8 @@
 
 ## 2026-12-24
 
+- 0.1.25 설치 중 `ENGINE_STOP_DEFERRED`를 일으킨 5초짜리 `StopInstalledEngine` 종료 확인을 보완했다. 도우미 시작과 엔진 상태 확인의 시간 한도를 분리하고, 종료 응답이 없어도 뮤텍스·포트가 모두 해제된 경우에만 교체를 허용한다. `test_upgrade_shutdown_requires_positive_stopped_probe`의 6개 NSIS 모의 경로를 포함해 107건 통과. [다음 Windows 후보 실측 조건](docs/release-checklist.md#설치-화면-전-python-기동-오류-조사--2026-10-28).
+- 웹 연결 프로그램의 브라우저 저장 이름을 `LMO-Audio-Connection-Setup-<engineVersion>.exe`로 지정했다. Worker의 엔진 다운로드 `Content-Disposition`에서만 바꿨고, 기존 피드·URL·R2 키와 데스크톱 업데이트 계약을 모의 응답으로 확인했다. 격리 Chromium에서 직접 링크와 Pages의 이전 링크 모두 같은 이름을 제안했다. [다음 배포 확인](todo.md) · [다운로드 계약](deploy/cloudflare/DESKTOP-UPDATES.md).
 - GitHub Actions 사전 검사와 전송 복구를 구현했다. Windows 프로토콜 인자와 설치·브라우저 계약을 패키징 전에 확인하고, 전송 중 일시 오류는 같은 파일과 R2 객체를 재사용해 부분 전송 또는 읽기 검증만 재시도한다. 두 독립 검토와 집중 검사 통과. 실제 호스팅 러너 검증은 대기 중이다. [검사와 재시도 범위](docs/release-checklist.md#github-actions-후보-사전-검사와-전송-복구).
 
 - 웹·엔진 0.1.25와 추가 Pages 주소를 운영에 공개했다. 실제 Windows 설치·URI 실행·업데이트·자료 보존, 두 주소의 HTML·다운로드 HEAD·합성 백업 복원, 미리보기 차단을 확인했다. [릴리스 검사 결과](docs/release-checklist.md). 실제 브라우저 권한창과 유휴 시간 실측은 후속 과제로 둔다.

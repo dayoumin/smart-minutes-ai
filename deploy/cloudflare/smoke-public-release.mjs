@@ -52,13 +52,14 @@ async function readRange(release, from, to) {
     return bytes;
 }
 
-async function checkDownload(release, signature) {
+async function checkDownload(release, signature, expectedFilename) {
     if (release === null) return;
     const head = await request(release.downloadPath, { method: 'HEAD' });
     assert.equal(head.status, 200, release.downloadPath);
     assert.equal(Number(head.headers.get('content-length')), release.bytes);
     assert.equal(head.headers.get('etag'), `"sha256-${release.sha256}"`);
-    const filename = release.type === 'portable-install' ? `LMO_PC_${release.commit.slice(0, 8)}.zip` : release.downloadPath.split('/').at(-1);
+    const filename = expectedFilename ?? (release.type === 'portable-install'
+        ? `LMO_PC_${release.commit.slice(0, 8)}.zip` : release.downloadPath.split('/').at(-1));
     assert.equal(head.headers.get('content-disposition'), `attachment; filename="${filename}"`);
     const first = await readRange(release, 0, signature.length - 1);
     assert.deepEqual(first, signature, release.downloadPath);
@@ -186,7 +187,11 @@ await Promise.all([
     checkFeed('/downloads/desktop-install-beta.json', install),
     checkFeed('/downloads/desktop-beta.json', update),
 ]);
-await Promise.all([checkDownload(engine, Buffer.from('MZ')), checkDownload(install, zip), checkDownload(update, zip)]);
+await Promise.all([
+    checkDownload(engine, Buffer.from('MZ'), `LMO-Audio-Connection-Setup-${engine.engineVersion}.exe`),
+    checkDownload(install, zip),
+    checkDownload(update, zip),
+]);
 const diarization = install ? await checkBundledDiarization(install) : null;
 const web = await checkBrowser();
 console.log(JSON.stringify({

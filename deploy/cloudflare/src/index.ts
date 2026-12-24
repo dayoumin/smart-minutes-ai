@@ -180,6 +180,6 @@ export default {
                 headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
             });
         }
-        return serveArtifact(request, env, release);
+        return serveArtifact(request, env, release, `LMO-Audio-Connection-Setup-${release.engineVersion}.exe`);
     },
 } satisfies ExportedHandler<DownloadEnv>;

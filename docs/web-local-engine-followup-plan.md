@@ -339,7 +339,7 @@ Wrangler `4.151.1`은 별도 의존성으로 고정했다. 설치는 저장소 �
 
 `node --experimental-strip-types deploy/cloudflare/handoff/promote.mjs production-candidate <웹-실행> <시도> --with-engine-run <엔진-실행> <시도> <버전>`으로 웹·엔진을 하나의 트래픽 없는 운영 후보에 준비한다. 엔진 커밋 이후 다운로드 메타데이터만 바뀌었는지, 기존 설치 정보와 양쪽 실행의 원본·파일 해시, 웹 실행의 Worker 모듈을 대조한다. 이 PC에서는 웹 ZIP·엔진 설치 파일을 받지 않는다.
 
-추가 Pages 주소 `nifs-lmo.pages.dev`는 `node --experimental-strip-types deploy/cloudflare/pages/publish.mjs prepare <웹-실행> <시도> <웹-SHA>`로 검토 대상의 Pages 프록시와 프로젝트 상태를 검증한다. 후보 QA와 운영 전환 승인을 거쳐 기존 Worker의 새 버전을 활성화한 뒤 `publish <Pages-후보-JSON> <활성-Worker-버전>`으로 정확한 Pages 프로젝트에 등록한다. 이어서 `verify <Pages-게시-JSON>`과 두 주소의 응답 및 사용자 경로를 확인한다. 이전 Worker 주소는 계속 제공하며 Pages의 미리보기 주소는 응답하지 않는다. Pages 프로젝트 이름은 유지하고, 등록 실패 시 기존 Worker 및 새 주소의 실제 활성 상태를 조회한 뒤 재시도 여부를 판단한다.
+추가 Pages 주소 `nifs-lmo.pages.dev`는 `node --experimental-strip-types deploy/cloudflare/pages/publish.mjs prepare <웹-실행> <시도> <웹-SHA>`로 검토 대상의 Pages 프록시와 프로젝트 상태를 검증한다. Pages 프로젝트 운영 설정에 `BAROROK` 서비스 `barorok`·환경 `production`·호환 날짜가 등록됐는지 같이 확인한다. 후보 QA와 운영 전환 승인을 거쳐 기존 Worker의 새 버전을 활성화한 뒤 `publish <Pages-후보-JSON> <활성-Worker-버전>`으로 정확한 Pages 프로젝트에 등록한다. 이어서 `verify <Pages-게시-JSON>`과 두 주소의 응답 및 사용자 경로를 확인한다. 이전 Worker 주소는 계속 제공하며 Pages의 미리보기 주소는 응답하지 않는다. Pages 프로젝트 이름은 유지하고, 등록 실패 시 기존 Worker 및 새 주소의 실제 활성 상태를 조회한 뒤 재시도 여부를 판단한다.
 
 ### GitHub Actions에서 Cloudflare로 배포 후보 전달
 

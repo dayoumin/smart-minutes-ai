@@ -13,6 +13,7 @@ const route = '/pages/projects/nifs-lmo';
 const workerVersion = '11111111-1111-1111-1111-111111111111';
 const deploymentId = '22222222-2222-2222-2222-222222222222';
 const handoff = { source, id: '12', attempt: '2' };
+const productionConfig = { compatibility_date: '2026-10-18', services: { BAROROK: { service: 'barorok', environment: 'production' } } };
 
 test('accepts a PowerShell UTF-8 BOM in the JSON receipt', () => {
     const receipt = { projectId, ...handoff };
@@ -38,6 +39,7 @@ function github({ run = {}, item = {}, bytes = archive, main = source } = {}) {
 
 function cloudflare({ project = {}, deployment = {}, activeWorker = workerVersion, annotations = {} } = {}) {
     let active = null;
+    let projectOverrides = project;
     const posts = [];
     const result = value => Response.json({ success: true, result: value });
     const value = { id: deploymentId, project_id: projectId, project_name: 'nifs-lmo', environment: 'production',
@@ -45,7 +47,8 @@ function cloudflare({ project = {}, deployment = {}, activeWorker = workerVersio
         uses_functions: true, latest_stage: { status: 'success' }, ...deployment };
     const cf = async (path, options) => {
         if (path === route) return result({ id: projectId, name: 'nifs-lmo', subdomain: 'nifs-lmo.pages.dev',
-            production_branch: 'main', source: null, canonical_deployment: active ? { id: active } : null, ...project });
+            production_branch: 'main', source: null, canonical_deployment: active ? { id: active } : null,
+            deployment_configs: { production: productionConfig }, ...projectOverrides });
         if (path === '/workers/scripts/barorok/deployments?per_page=1') {
             return result({ deployments: [{ versions: [{ version_id: activeWorker, percentage: 100 }] }] });
         }
@@ -59,7 +62,7 @@ function cloudflare({ project = {}, deployment = {}, activeWorker = workerVersio
         active = deploymentId;
         return result(value);
     };
-    return { cf, posts, setActive: id => { active = id; } };
+    return { cf, posts, setActive: id => { active = id; }, setProject: value => { projectOverrides = value; } };
 }
 
 test('Pages publication checks a pinned project and sends only the approved GitHub module', async () => {
@@ -84,7 +87,7 @@ test('Pages publication checks a pinned project and sends only the approved GitH
     const nested = await new Response(bytes, { headers: { 'content-type': `multipart/form-data; boundary=${boundary}` } }).formData();
     assert.deepEqual([...nested.keys()], ['metadata', '_worker.js']);
     assert.deepEqual(JSON.parse(nested.get('metadata')), { main_module: '_worker.js', compatibility_date: '2026-10-18',
-        bindings: [{ name: 'BAROROK', type: 'service', service: 'barorok' }] });
+        bindings: [{ name: 'BAROROK', type: 'service', service: 'barorok', environment: 'production' }] });
     assert.equal(nested.get('_worker.js').type, 'application/javascript+module');
     assert.deepEqual(Buffer.from(await nested.get('_worker.js').arrayBuffer()), body);
     assert.deepEqual(await verifyPagesProxy(cf, published), published);
@@ -133,4 +136,27 @@ test('cannot confirm a failed or unactivated Pages deployment', async () => {
     const receipt = await preparePagesProxy(cf, handoff, github());
     const published = await publishPagesProxy(cf, receipt, workerVersion, github());
     await assert.rejects(verifyPagesProxy(cf, published), /not been confirmed active/);
+});
+
+test('requires the correct project production binding and compatibility before and after upload', async () => {
+    const invalid = [undefined, {}, { production: {} }, { production: { compatibility_date: '2026-10-18' } },
+        { production: { ...productionConfig, services: {} } },
+        { production: { ...productionConfig, compatibility_date: '2026-10-17' } },
+        { production: { ...productionConfig, services: { BAROROK: { service: 'other', environment: 'production' } } } },
+        { production: { ...productionConfig, services: { BAROROK: { service: 'barorok' } } } },
+        { production: { ...productionConfig, services: { BAROROK: { service: 'barorok', environment: 'preview' } } } },
+        { production: { ...productionConfig, services: { ...productionConfig.services, OTHER: { service: 'other', environment: 'production' } } } }];
+    const { cf, posts, setProject } = cloudflare();
+    const receipt = await preparePagesProxy(cf, handoff, github());
+    for (const config of invalid) {
+        setProject({ deployment_configs: config });
+        await assert.rejects(preparePagesProxy(cf, handoff, github()), /BAROROK service binding/);
+        await assert.rejects(publishPagesProxy(cf, receipt, workerVersion, github()), /BAROROK service binding/);
+    }
+    assert.equal(posts.length, 0);
+    setProject({});
+    const published = await publishPagesProxy(cf, receipt, workerVersion, github());
+    setProject({ deployment_configs: { production: { ...productionConfig, services: {} } } });
+    await assert.rejects(verifyPagesProxy(cf, published), /BAROROK service binding/);
+    assert.equal(posts.length, 1);
 });

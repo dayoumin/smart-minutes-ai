@@ -11,6 +11,8 @@ const projectId = '75f77c6f-2678-4f43-ab81-030478b0349d';
 const domain = `${projectName}.pages.dev`;
 const branch = 'main';
 const route = `/pages/projects/${projectName}`;
+const compatibilityDate = '2026-10-18';
+const serviceBinding = { service: 'barorok', environment: 'production' };
 
 async function result(response, name) {
     let data;
@@ -31,6 +33,14 @@ async function project(cf) {
         value.production_branch !== branch || value.source != null) {
         throw new Error('The Pages project, account or production branch differs from the approved target');
     }
+    // Pages uses the project deployment configuration for service bindings.
+    // A successful bundle upload alone does not establish that BAROROK is bound.
+    const production = value.deployment_configs?.production;
+    const services = production?.services;
+    if (production?.compatibility_date !== compatibilityDate || !services || Object.keys(services).length !== 1 ||
+        !isDeepStrictEqual(services.BAROROK, serviceBinding)) {
+        throw new Error('The Pages production compatibility date or BAROROK service binding differs from the approved configuration');
+    }
     const active = value.canonical_deployment?.id ?? null;
     if (active !== null && !workerVersionId.test(active)) throw new Error('Invalid Pages production baseline');
     return { active };
@@ -50,8 +60,8 @@ export async function createPagesUpload(artifact, source) {
     // Wrangler Pages serializes an inner Worker multipart into the _worker.bundle
     // part of the deployment request. No bundling or local source reads are needed.
     const inner = new FormData();
-    inner.set('metadata', JSON.stringify({ main_module: artifact.main, compatibility_date: '2026-10-18',
-        bindings: [{ name: 'BAROROK', type: 'service', service: 'barorok' }] }));
+    inner.set('metadata', JSON.stringify({ main_module: artifact.main, compatibility_date: compatibilityDate,
+        bindings: [{ name: 'BAROROK', type: 'service', ...serviceBinding }] }));
     inner.set(artifact.main, new File([artifact.contents], artifact.main, { type: 'application/javascript+module' }));
     const bundle = await new Response(inner).blob();
     const form = new FormData();

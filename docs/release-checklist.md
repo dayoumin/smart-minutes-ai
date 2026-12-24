@@ -4,7 +4,13 @@
 
 공개 후 다운로드 집계와 장애 확인은 [운영 체크리스트](operations.md)를 따른다.
 
-**추가 접속 주소 검증 대기 · 2026-12-24.** `nifs-lmo.pages.dev`는 기존 `barorok` Worker의 서비스 연결을 이용한다. 두 주소의 웹 자산과 설치·업데이트·심사판 다운로드 응답은 같은 Worker에서 제공한다. 다음 항목을 공개 전에 확인한다.
+**웹·로컬 엔진·추가 접속 주소 운영 전환 완료 · 2026-12-24 (UTC).** 엔진 [Actions 51487125413](https://github.com/dayoumin/smart-minutes-ai/actions/runs/51487125413) 시도 1, 소스 `69222f95`, `0.1.25-beta-20261224`, 505,373,292바이트, SHA-256 `5d194fc08567c21a0e307754fcf374ba54de8a87575b40f1773855731be15a25`. Windows 신규·중복 설치, URI 재실행, 두 주소 허용/타 주소 거부, 기존 0.1.24 업데이트와 자료 보존, 제거와 다른 앱의 URI 등록 보호, R2 전송을 검증했다. 첫 후보 51484527228의 실제 URI 실행 실패에 Windows 끝 슬래시 정규화 허용과 진단을 보강하여 통과했다.
+
+웹·Worker·Pages [Actions 51490254126](https://github.com/dayoumin/smart-minutes-ai/actions/runs/51490254126) 시도 1, 소스 `e9820e8a`. Worker SHA-256 `f2de69590f23fbeaaea1cfce0f9a0764f723aae61cd3932babf729782fef9461`, 웹 ZIP SHA-256 `4e79bad077d80424ee97346c37623b4b4cb10669e496b3e11db14d4f1d9a52f7`, Pages SHA-256 `1bf846159194ddd81686f79d31452e43fe38a48bf0fb6ba90525b4462fb08805`. 배포 `fbe47a60-9523-4d95-be73-efb86bda0d74`, Worker `1939e614-e632-4e55-9ece-48d6aaf69a15` 100%, 이전 `9886669b-ef75-4085-a741-baa8aab7b5ab` 복구 기준. Pages `nifs-lmo.pages.dev` 게시 `48acb516-fea3-408b-a153-f0ffaaf21356`. 최초 Pages 게시의 서비스 연결 누락으로 발생한 500은 해당 프로젝트의 운영 `BAROROK` 연결을 설정하고 같은 검증 모듈을 재사용해 복구했다. 게시 도구에 동일 설정 확인을 추가했다.
+
+후보와 두 운영 주소의 HTML `601e367c428864258e420a6313f78dcf`, 앱 명칭·PC앱 다운로드 행·오류 팝업, 기존 데스크톱 9e09b684의 다운로드 및 엔진 0.1.25의 HEAD·메타데이터를 확인했다. 모의 모델 없음·준비·합성 기록 보존, 기존 주소 백업을 새 실제 주소에 가져와 원본 보존, Pages 미리보기 404를 확인했다. 전체 UI 176건, 프론트 계약 67건, 백엔드 집중·API·패키징 검사, 13개 사용자 화면 그룹은 재검사 포함 통과했다. 모델이나 실제 설치 파일 본문은 이 PC에서 받지 않았다. 실제 Chrome/Edge의 외부 앱 승인창과 60/10분 메모리 회수 실측은 사용자 승인에 따라 모의 검사 근거로 공개하고 [남은 확인](../todo.md#2026-12-24--추가-pages-주소-공개)에서 관리한다. 로컬 태그 `v0.1.25-beta-20261224`, `prod-2026-12-24.1`.
+
+**추가 접속 주소 검증 기준.** `nifs-lmo.pages.dev`는 기존 `barorok` Worker의 서비스 연결을 이용한다. 두 주소의 웹 자산과 설치·업데이트·심사판 다운로드 응답은 같은 Worker에서 제공한다. 다음 항목을 공개 시 대조한다.
 
 - 정확한 Pages 이름을 기존 Worker와 같은 Cloudflare 계정에서 확보하고 소유권을 확인한다. 2026-12-24 공식 Pages 프로젝트 API에서 정확한 `nifs-lmo.pages.dev`와 운영 브랜치 `main`을 확인했다. 이 버전의 Wrangler에서 `pages project create`가 Workers 배포로 전환되어 잘못 생성된 별도 Worker는 삭제했다. 롤백 시에도 Pages 이름을 해제하지 않는다.
 - Pages 프록시([설정](../deploy/cloudflare/pages/wrangler.jsonc), [코드](../deploy/cloudflare/pages/public/_worker.js))는 미리보기와 다른 호스트를 차단한다. 수동 웹 handoff에서 함께 검증한 GitHub 프록시 모듈을 보관하고, [Pages 후보 경로](web-local-engine-followup-plan.md#웹엔진과-pages-주소-갱신)로 정확한 프로젝트·작업 SHA·합성 후보와 대조해 기존 Worker 운영 전환 후 공개한다. 이 PC에서 로컬 빌드나 로컬 자산을 업로드하지 않는다.

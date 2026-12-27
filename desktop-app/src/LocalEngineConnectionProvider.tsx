@@ -98,6 +98,7 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
     });
     const engineStoppedRef = useRef(false);
     useEffect(() => { engineStoppedRef.current = snapshot.transport === 'unreachable'; }, [snapshot.transport]);
+    const presenceProbeAtRef = useRef(-Infinity);
     const probeLocalEngine = useCallback((options?: { userInitiated?: boolean }) => (
         coordinator.probe(options)
     ), [coordinator]);
@@ -331,6 +332,7 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
                     signal: controller.signal, timeoutMs: 5000, cache: 'no-store', keepalive: !visible,
                 });
                 // Older installed engines do not support idle shutdown. Their sessions remain usable.
+                if (response.ok) presenceProbeAtRef.current = -Infinity;
                 if (response.status === 404 || response.status === 405) unsupported = true;
                 else if (response.status === 401 && !controller.signal.aborted) {
                     await coordinator.renewSession().catch(() => undefined);
@@ -343,8 +345,11 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
                 }
             } catch {
                 // A previously authenticated tab may have been hidden until the engine stopped.
-                // Re-probe once to display the ordinary execution/reconnection path.
-                if (!controller.signal.aborted && needsEngine()) {
+                // Re-probe once to display the ordinary execution/reconnection path. A successful probe
+                // reports presence again, so a report that keeps failing must not probe back to back.
+                if (!controller.signal.aborted && needsEngine()
+                    && performance.now() - presenceProbeAtRef.current >= BROWSER_PRESENCE_INTERVAL_MS) {
+                    presenceProbeAtRef.current = performance.now();
                     void coordinator.probe().catch(() => undefined);
                 }
             } finally {

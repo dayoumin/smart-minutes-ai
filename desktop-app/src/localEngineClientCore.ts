@@ -64,7 +64,8 @@ const awaitWithAbort = async <T>(promise: Promise<T>, signal: AbortSignal): Prom
 // Handshake responses are finite JSON. Read them inside the request's deadline;
 // returning after headers would leave the caller's response.json() unbounded.
 const bufferJsonResponse = async (response: Response, signal: AbortSignal): Promise<Response> => {
-    if (!response.body) return response;
+    // Browsers expose an empty body on a 204, but a Response with that status cannot be rebuilt with one.
+    if (!response.body || [204, 205, 304].includes(response.status)) return response;
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
     let length = 0;

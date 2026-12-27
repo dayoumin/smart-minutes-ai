@@ -1,42 +1,22 @@
-import { useEffect, useId, useState } from 'react';
+import { useId } from 'react';
 import { Check } from 'lucide-react';
+import { useTooltip } from './components/common';
 import { getSpeechChoice, speechChoices, type Choice, type SpeechModel } from './writerSpeechChoices';
 
+const measureModelHint = (element: HTMLElement) => {
+    const anchor = element.getBoundingClientRect();
+    const grid = element.closest('.writer-model-options')?.getBoundingClientRect() ?? anchor;
+    const below = grid.top < 48 || (anchor.top > grid.top + 8 && grid.bottom + 48 < window.innerHeight);
+    return below ? { top: grid.bottom - anchor.top } : { bottom: anchor.bottom - grid.top };
+};
+
+/** The full model name above or below the row of choices, one at a time. */
 function useModelHint() {
-    const [active, setActive] = useState<{ key: string; offset: number; below: boolean }>();
-    const show = (key: string, element: HTMLElement) => {
-        const anchor = element.getBoundingClientRect();
-        const grid = element.closest('.writer-model-options')?.getBoundingClientRect() ?? anchor;
-        const below = grid.top < 48 || (anchor.top > grid.top + 8 && grid.bottom + 48 < window.innerHeight);
-        const offset = below ? grid.bottom - anchor.top : anchor.bottom - grid.top;
-        setActive({ key, offset, below });
-    };
-    const hide = (key: string) => setActive(current => current?.key === key ? undefined : current);
-    useEffect(() => {
-        if (!active) return;
-        const dismiss = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') setActive(undefined);
-        };
-        const close = () => setActive(undefined);
-        window.addEventListener('keydown', dismiss);
-        window.addEventListener('resize', close);
-        window.addEventListener('scroll', close, true);
-        return () => {
-            window.removeEventListener('keydown', dismiss);
-            window.removeEventListener('resize', close);
-            window.removeEventListener('scroll', close, true);
-        };
-    }, [active]);
+    const { anchor, measured, triggerEvents } = useTooltip({ measure: measureModelHint, allowEscapeThrough: true });
     return {
-        events: (key: string) => ({
-            onMouseEnter: (event: React.MouseEvent<HTMLElement>) => show(key, event.currentTarget),
-            onMouseLeave: () => hide(key),
-            onFocus: (event: React.FocusEvent<HTMLElement>) => show(key, event.currentTarget),
-            onBlur: () => hide(key),
-        }),
-        bubble: (choice: Choice<string>) => active?.key === choice.id &&
-            <span role="tooltip" className="action-tooltip writer-model-hint"
-                style={active.below ? { top: active.offset } : { bottom: active.offset }}>{choice.fullName}</span>,
+        events: (key: string) => ({ ...triggerEvents, 'data-model-hint': key }),
+        bubble: (choice: Choice<string>) => anchor?.dataset.modelHint === choice.id &&
+            <span role="tooltip" className="action-tooltip writer-model-hint" style={measured}>{choice.fullName}</span>,
     };
 }
 

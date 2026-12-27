@@ -8,6 +8,8 @@ export type { IconButtonProps } from './IconButton';
 
 /** 아이콘 조작: hover·키보드 초점 설명, Escape 닫기, 표시 이름 필수 */
 export { TooltipIconButton } from './TooltipIconButton';
+/** 툴팁을 열고 닫는 규칙 하나: 마우스는 떠나면 닫고 키보드 초점은 유지 (TooltipIconButton, SettingsHint, WriterSpeechModelPicker). React만 필요해 다른 프로젝트에도 옮길 수 있다. */
+export { useTooltip } from './useTooltip';
 // 목록 선택 모드의 삭제·취소 아이콘 버튼
 export { SelectionActions } from './SelectionActions';
 export type { TooltipIconButtonProps } from './TooltipIconButton';

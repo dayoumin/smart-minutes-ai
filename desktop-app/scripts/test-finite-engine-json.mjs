@@ -78,3 +78,9 @@ test('stream requests still return headers without buffering their bodies', asyn
   assert.equal(response.headers.get('Content-Type'), 'text/event-stream');
   await response.body.cancel();
 });
+
+test('an empty 204 answer to a tab report is a success, although browsers expose a body on it', async () => {
+  const client = finiteClient(async () => Object.defineProperty(new Response(null, { status: 204 }), 'body', { value: new Response('').body }));
+  const response = await client.session('/api/session/presence', 'test-session', { method: 'POST' });
+  assert.equal(response.status, 204);
+});

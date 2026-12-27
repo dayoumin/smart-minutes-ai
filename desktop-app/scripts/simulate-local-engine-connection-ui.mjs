@@ -568,6 +568,14 @@ const verifyMissingModelsAfterPairing = async browser => {
     const stop = rail.getByRole('button', { name: '음성 인식 모델 중지', exact: true });
     assert.equal(await stop.locator('svg.lucide-square').count(), 1);
     assert.equal(await stop.evaluate(button => getComputedStyle(button).borderWidth), '0px');
+    // The stop button took the focus from the button that was clicked. That must not hold its explanation open.
+    const stopHint = page.getByRole('tooltip', { name: '받기 중지', exact: true });
+    assert.equal(await stopHint.count(), 0, 'taking over the focus does not open an explanation');
+    await stop.hover();
+    await stopHint.waitFor();
+    await page.mouse.move(0, 0);
+    await stopHint.waitFor({ state: 'hidden', timeout: 2000 });
+    assert.equal(await stop.evaluate(button => button === document.activeElement), true, 'leaving with the mouse keeps the focus');
     await stop.click();
     await rail.getByText('중지 중', { exact: true }).waitFor();
     assert.equal(await rail.getByText('중지 요청을 확인하지 못했어요. 다시 시도해 주세요.', { exact: true }).count(), 0);
@@ -1497,6 +1505,14 @@ const verifyLaunchRecovery = async browser => {
     await slow.page.clock.fastForward(11_000);
     await expectQuietReady(slow.page, 20000);
     assert.equal(slow.launches(), launched, 'waiting for a slow engine does not open the program again');
+    // The program may be gone from this PC: the same row also leads to the installer.
+    await slow.page.evaluate(() => { window.__running = false; });
+    await slow.page.clock.fastForward(61 * 60_000);
+    await slow.rail.getByRole('button', { name: '연결 프로그램 실행', exact: true }).waitFor();
+    await slow.rail.getByRole('button', { name: '다시 받기', exact: true }).click();
+    const guide = slow.page.getByRole('dialog', { name: '연결 프로그램 설치', exact: true });
+    await guide.getByRole('button', { name: '설치 안내 닫기', exact: true }).click();
+    await guide.waitFor({ state: 'hidden' });
   } finally { await slow.context.close(); }
   console.log('ok - an open question keeps the launch waiting, a received installer comes first, and a slow engine connects by itself');
 };
@@ -1968,6 +1984,8 @@ const run = async () => {
   let nativeDecision = 'pending';
   let rememberedBrowserToken;
   let authRecoveryMode = 'off';
+  let probeRequests = 0;
+  let presenceBlocked = false;
   let renewalRequests = 0;
   let recoveryApiRequests = 0;
 
@@ -2033,6 +2051,7 @@ const run = async () => {
     page.setDefaultTimeout(15000);
 
     await page.route('**/api/probe', route => {
+      probeRequests += 1;
       if (probeMode === 'unreachable') {
         return sleep(150).then(() => route.abort('connectionrefused'));
       }
@@ -2107,6 +2126,9 @@ const run = async () => {
       },
       body: JSON.stringify({ detail: 'local engine authorization required' }),
     });
+    await page.route('**/api/session/presence', route => presenceBlocked ? route.abort('failed') : route.fulfill({
+      status: 204, headers: { 'Access-Control-Allow-Origin': new URL(APP_URL).origin },
+    }));
     await page.route('**/api/session/renew', route => {
       renewalRequests += 1;
       if (authRecoveryMode === 'expired') return authRejection(route);
@@ -2201,6 +2223,24 @@ const run = async () => {
     await rail.getByRole('button', { name: '문제해결', exact: true }).click();
 
     await expectQuietReady(page);
+    assert.equal(await rowState(page), 'ready');
+    // The engine answers the tab's report with an empty 204. Reading that as a lost connection restarts the check forever.
+    const settledProbes = probeRequests;
+    const startSwitches = await page.evaluate(() => new Promise(resolve => {
+      const state = () => document.querySelector('.writer-start-button')?.getAttribute('aria-disabled') ?? 'enabled';
+      let last = state();
+      let switches = 0;
+      const observer = new MutationObserver(() => { const now = state(); if (now !== last) switches += 1; last = now; });
+      observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+      setTimeout(() => { observer.disconnect(); resolve(switches); }, 700);
+    }));
+    assert.equal(startSwitches, 0, '분석 시작 stays available; a press while it is briefly off is ignored without a word');
+    assert.equal(probeRequests, settledProbes, 'an accepted report does not check the connection again');
+    presenceBlocked = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await sleep(1200);
+    assert.equal(probeRequests, settledProbes + 1, 'a report that keeps failing checks the connection once, not in a loop');
+    presenceBlocked = false;
     assert.equal(await rowState(page), 'ready');
     assert.equal(await page.getByText('분석 준비 완료', { exact: true }).count(), 0, 'the old ready sentence is gone');
     assert.equal(await rail.locator('.writer-hint-action').count(), 0, 'nothing to fix, so no buttons besides 분석 시작');

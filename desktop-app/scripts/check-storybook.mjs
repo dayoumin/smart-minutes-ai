@@ -8,8 +8,7 @@ import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertPlainModelSearchStatus } from './modelSearchUi.mjs';
 
-// Use this project's browser cache before importing Playwright.
-process.env.PLAYWRIGHT_BROWSERS_PATH ??= fileURLToPath(new URL('../../.cache/ms-playwright', import.meta.url));
+await import('./playwrightBrowsers.mjs'); // This project's browser cache; keep it before Playwright.
 const { chromium } = await import('playwright');
 const root = fileURLToPath(new URL('../storybook-static', import.meta.url));
 const output = process.env.QA_OUTPUT_DIR ?? fileURLToPath(new URL('../../.tmp/storybook-check', import.meta.url));
@@ -64,6 +63,49 @@ try {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
+    // Every explanation follows useTooltip: the mouse takes away what it opened, keyboard focus holds it.
+    const assertTooltipRule = async (trigger, hint, { pinsOnClick = false } = {}) => {
+        const leave = () => page.mouse.move(0, 0);
+        const reset = async () => {
+            await leave();
+            await page.evaluate(() => document.activeElement?.blur());
+            await hint.waitFor({ state: 'hidden' });
+        };
+        await reset();
+        await trigger.hover();
+        await hint.waitFor();
+        await leave();
+        await hint.waitFor({ state: 'hidden', timeout: 2000 });
+        await page.keyboard.press('Shift');
+        await trigger.focus();
+        await hint.waitFor();
+        await trigger.hover();
+        await leave();
+        await page.waitForTimeout(250);
+        assert.equal(await hint.isVisible(), true, 'keyboard focus holds the explanation while the mouse passes');
+        await page.keyboard.press('Escape');
+        await hint.waitFor({ state: 'hidden' });
+        await trigger.hover();
+        await hint.waitFor();
+        await leave();
+        await hint.waitFor({ state: 'hidden', timeout: 2000 });
+        await reset();
+        // Focus that moves on before the screen is drawn again leaves nothing open.
+        await page.keyboard.press('Shift');
+        await trigger.evaluate(element => { element.focus(); element.blur(); });
+        await page.waitForTimeout(250);
+        assert.equal(await hint.count(), 0, 'focus that only passes through leaves no explanation behind');
+        if (pinsOnClick) {
+            await reset();
+            await trigger.click();
+            await leave();
+            await page.waitForTimeout(250);
+            assert.equal(await hint.isVisible(), true, 'a click keeps the help open for reading');
+            await page.mouse.click(2, 2);
+            await hint.waitFor({ state: 'hidden' });
+        }
+        await reset();
+    };
     const visit = async id => {
         await page.goto(`${origin}/iframe.html?id=${id}&viewMode=story`, { waitUntil: 'domcontentloaded', timeout: 60000 });
         // A fixed dialog (or a portal) can leave the story root with zero height.
@@ -186,6 +228,38 @@ try {
         await page.keyboard.press('Escape');
         assert.equal(await page.locator('body').getAttribute('data-escape-reached'), 'true', 'a hovered tooltip does not trap Escape on a focused close action');
         await page.getByRole('tooltip').first().waitFor({ state: 'hidden' });
+        // A clicked button keeps the focus, yet its explanation follows the mouse; one reached by keyboard stays explained.
+        const copy = page.getByRole('button', { name: '대화록 복사', exact: true });
+        const copyHint = page.getByRole('tooltip', { name: '대화록 복사', exact: true });
+        await copy.click();
+        await page.mouse.move(0, 0);
+        await copy.hover();
+        await copyHint.waitFor();
+        await page.mouse.move(0, 0);
+        await copyHint.waitFor({ state: 'hidden', timeout: 2000 });
+        assert.equal(await copy.evaluate(el => el === document.activeElement), true, 'leaving with the mouse keeps the focus');
+        const hoverAndLeave = async reason => {
+            await copy.hover();
+            await copyHint.waitFor();
+            await page.mouse.move(0, 0);
+            await copyHint.waitFor({ state: 'hidden', timeout: 2000 }).catch(() => assert.fail(`the explanation stays open ${reason}`));
+        };
+        // A key pressed while the clicked button has the focus does not mean that it was reached by keyboard.
+        for (const key of ['Escape', 'Shift', 'ArrowDown']) {
+            await page.keyboard.press(key);
+            await hoverAndLeave(`after a click and ${key}`);
+        }
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Tab');
+        await copyHint.waitFor();
+        await copy.hover();
+        await page.mouse.move(0, 0);
+        await page.waitForTimeout(250);
+        assert.equal(await copyHint.isVisible(), true, 'a button reached by keyboard stays explained');
+        await copy.click();
+        await page.mouse.move(0, 0);
+        await hoverAndLeave('after Tab and a click');
+        await assertTooltipRule(copy, copyHint);
 
         }
         if (includes('settings') || iconActionsOnly) {
@@ -231,6 +305,8 @@ try {
             const readingStart = dialogName === '처리·보관 방식' ? dialog.getByRole('region', {name: '처리 방식 안내 내용'}) : dialog.getByRole('heading', {name: dialogName, exact: true});
             await readingStart.and(page.locator(':focus')).waitFor();
             assert.equal(await page.getByRole('tooltip').count(), 0, 'opening help puts focus on the contents without showing a tooltip');
+            // Icons explain themselves to someone moving by keyboard, not after a mouse click.
+            await page.keyboard.press('Tab');
             await close.focus();
             await page.getByRole('tooltip', { name: '닫기', exact: true }).waitFor();
             await page.keyboard.press('Escape');
@@ -429,6 +505,7 @@ try {
             await checkHint(fullName);
             await current.focus();
             await checkHint(fullName);
+            await assertTooltipRule(current, hint);
             results.push({ story: 'writer-speech-model--' + id, passed: true });
         }
         for (const [id, label] of [['whisper-only', 'Whisper'], ['nano-only', 'Nano'], ['both-installed', 'Nano'], ['with-transcribe', 'Nano']]) {
@@ -590,6 +667,7 @@ try {
     const removeSpeech = page.getByRole('button', { name: 'Whisper large-v3 삭제', exact: true });
     const speechConfirm = page.getByRole('group', { name: 'Whisper large-v3 삭제 확인' });
     const cancelSpeech = speechConfirm.getByRole('button', { name: '취소', exact: true });
+    await page.keyboard.press('Tab');
     await removeSpeech.focus();
     await page.getByRole('tooltip', { name: '모델 삭제' }).waitFor();
     for (const key of ['Escape', 'Enter']) {
@@ -664,6 +742,7 @@ try {
                 'storage help points to its own icon ' + JSON.stringify({ bubble, trigger }));
             await page.keyboard.press('Escape');
             await tip.waitFor({ state: 'hidden' });
+            await assertTooltipRule(hint, tip, { pinsOnClick: true });
             assert.equal(await page.getByText('음량을 보정하지 않고 분석합니다.', { exact: true }).count(), 0);
         }
         if (name === 'missing') await assertModelActionIcon(page.getByRole('button', { name: '음성 인식 모델 받기', exact: true }), 'download');
@@ -671,7 +750,7 @@ try {
         if (name === 'paused') await assertModelActionIcon(page.getByRole('button', { name: '음성 인식 모델 이어받기', exact: true }), 'play');
         if (name === 'failed') await page.getByText(/받지 못했습니다/).first().waitFor();
         if (name === 'runtime-missing') {
-            await page.getByRole('button', { name: 'AI 모델 사용 준비', exact: true }).waitFor();
+            await page.getByRole('button', { name: '요약 프로그램 받기', exact: true }).waitFor();
             await openSummary();
             const choices = page.getByRole('radio');
             assert.equal(await choices.count(), 2, 'saved choices remain visible for unknown inventory');

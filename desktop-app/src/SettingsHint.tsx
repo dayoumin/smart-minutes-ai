@@ -1,52 +1,27 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import React, { useId } from 'react';
 import { createPortal } from 'react-dom';
 import { Info } from 'lucide-react';
+import { useTooltip } from './components/common';
+
+const measure = (target: HTMLElement) => {
+    const rect = target.getBoundingClientRect();
+    return { left: rect.left + rect.width / 2, top: rect.top, bottom: rect.bottom, width: window.innerWidth, height: window.innerHeight };
+};
+// Reading on by keyboard may scroll the settings; the explanation follows while its control is in view.
+const keepOnScroll = (target: HTMLElement) => {
+    const bounds = target.closest('.settings-content')?.getBoundingClientRect();
+    const rect = target.getBoundingClientRect();
+    return document.activeElement === target && !!bounds && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+};
 
 /** Optional explanation without moving the settings layout or toggling its label. */
 export const SettingsHint: React.FC<{ label: string; text: string; keepInDialog?: boolean }> = ({ label, text, keepInDialog }) => {
     const id = useId();
-    const [anchor, setAnchor] = useState<{ left: number; top: number; bottom: number; width: number; height: number } | null>(null);
-    const triggerRef = useRef<HTMLElement | null>(null);
-    const show = useCallback((target: HTMLElement) => {
-        triggerRef.current = target;
-        const rect = target.getBoundingClientRect();
-        setAnchor({ left: rect.left + rect.width / 2, top: rect.top, bottom: rect.bottom, width: window.innerWidth, height: window.innerHeight });
-    }, []);
-    useEffect(() => {
-        if (!anchor) return;
-        const hide = () => setAnchor(null);
-        const scroll = () => {
-            const target = triggerRef.current;
-            const bounds = target?.closest('.settings-content')?.getBoundingClientRect();
-            const rect = target?.getBoundingClientRect();
-            if (target && document.activeElement === target && rect && bounds && rect.top >= bounds.top && rect.bottom <= bounds.bottom) show(target);
-            else hide();
-        };
-        const escape = (event: KeyboardEvent) => {
-            if (event.key !== 'Escape') return;
-            event.preventDefault();
-            event.stopPropagation();
-            hide();
-        };
-        const resize = () => { if (window.innerWidth !== anchor.width || window.innerHeight !== anchor.height) hide(); };
-        window.addEventListener('keydown', escape, true);
-        window.addEventListener('scroll', scroll, true);
-        window.addEventListener('resize', resize);
-        return () => {
-            window.removeEventListener('keydown', escape, true);
-            window.removeEventListener('scroll', scroll, true);
-            window.removeEventListener('resize', resize);
-        };
-    }, [anchor, show]);
+    const { anchor: trigger, measured: anchor, triggerEvents } = useTooltip({ measure, keepOnScroll, pinOnClick: true });
     return <>
         <span role="img" tabIndex={0} className="settings-hint-trigger" aria-label={label + ' 도움말'}
             aria-describedby={anchor ? id : undefined}
-            onMouseEnter={event => show(event.currentTarget)} onMouseLeave={event => { if (document.activeElement !== event.currentTarget) setAnchor(null); }}
-            onFocus={event => show(event.currentTarget)} onBlur={event => { if (!event.currentTarget.matches(':hover')) setAnchor(null); }}
-            onClick={event => { event.preventDefault(); show(event.currentTarget); }}
-            onKeyDown={event => {
-                if (event.key === 'Escape' && anchor) { event.preventDefault(); event.stopPropagation(); setAnchor(null); }
-            }}>
+            {...triggerEvents}>
             <Info size={14} aria-hidden="true" />
         </span>
         {anchor && createPortal(<span id={id} role="tooltip" className="settings-hint-tooltip"
@@ -54,7 +29,7 @@ export const SettingsHint: React.FC<{ label: string; text: string; keepInDialog?
             ref={node => {
                 if (!node) return;
                 const space = node.offsetHeight + 16;
-                const dialog = keepInDialog ? triggerRef.current?.closest('.settings-dialog')?.getBoundingClientRect() : undefined;
+                const dialog = keepInDialog ? trigger?.closest('.settings-dialog')?.getBoundingClientRect() : undefined;
                 const below = anchor.top < space || (anchor.top - (dialog?.top ?? 0) < space &&
                     (dialog?.bottom ?? anchor.height) - anchor.bottom >= space);
                 node.dataset.below = String(below);

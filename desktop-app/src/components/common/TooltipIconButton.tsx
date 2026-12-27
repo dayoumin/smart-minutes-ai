@@ -1,6 +1,7 @@
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { IconButton, type IconButtonProps } from './IconButton';
+import { useTooltip } from './useTooltip';
 
 export interface TooltipIconButtonProps extends IconButtonProps {
     'aria-label': string;
@@ -15,24 +16,14 @@ export const TooltipIconButton = React.forwardRef<HTMLButtonElement, TooltipIcon
     tooltip, tooltipSide = 'bottom', allowEscapeThrough = false, onClick, 'aria-describedby': describedBy, ...props
 }, ref) => {
     const id = useId();
-    const trigger = useRef<HTMLSpanElement>(null);
     const bubble = useRef<HTMLSpanElement>(null);
-    const hideTimer = useRef<number | null>(null);
-    const [open, setOpen] = useState(false);
+    const { anchor: trigger, close, triggerEvents, bubbleEvents } = useTooltip({ hideDelay: 150, allowEscapeThrough });
     const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
-    const cancelHide = () => { if (hideTimer.current !== null) window.clearTimeout(hideTimer.current); hideTimer.current = null; };
-    const close = () => { cancelHide(); setOpen(false); setPosition(null); };
-    const show = () => { cancelHide(); setOpen(true); };
-    const leave = () => {
-        if (trigger.current?.contains(document.activeElement)) return;
-        cancelHide();
-        hideTimer.current = window.setTimeout(close, 150);
-    };
-    useEffect(() => () => { if (hideTimer.current !== null) window.clearTimeout(hideTimer.current); }, []);
 
     useLayoutEffect(() => {
-        if (!open || !trigger.current || !bubble.current) return;
-        const anchor = trigger.current.getBoundingClientRect();
+        if (!trigger || !bubble.current) return;
+        const reset = () => setPosition(null);
+        const anchor = trigger.getBoundingClientRect();
         const width = bubble.current.offsetWidth;
         const height = bubble.current.offsetHeight;
         const below = anchor.bottom + 8;
@@ -40,45 +31,22 @@ export const TooltipIconButton = React.forwardRef<HTMLButtonElement, TooltipIcon
         const placeAbove = (tooltipSide === 'top' && above >= 8) || below + height > window.innerHeight - 8;
         if (tooltipSide === 'left' && anchor.left >= width + 16) {
             setPosition({ left: anchor.left - width - 8, top: Math.max(8, Math.min(anchor.top + (anchor.height - height) / 2, window.innerHeight - height - 8)) });
-            return;
+            return reset;
         }
         setPosition({
             left: Math.max(8, Math.min(anchor.right - width, window.innerWidth - width - 8)),
             top: Math.max(8, placeAbove ? above : below),
         });
-    }, [open, tooltip, tooltipSide]);
-    useEffect(() => {
-        if (!open) return;
-        const hide = () => { setOpen(false); setPosition(null); };
-        const escape = (event: KeyboardEvent) => {
-            if (event.key !== 'Escape') return;
-            const focusedActionAllowsEscape = event.target instanceof Element && event.target.closest('[data-tooltip-allow-escape]');
-            if (!allowEscapeThrough && !focusedActionAllowsEscape) {
-                event.preventDefault();
-                event.stopPropagation();
-            }
-            hide();
-        };
-        window.addEventListener('scroll', hide, true);
-        window.addEventListener('resize', hide);
-        window.addEventListener('keydown', escape, true);
-        return () => {
-            window.removeEventListener('scroll', hide, true);
-            window.removeEventListener('resize', hide);
-            window.removeEventListener('keydown', escape, true);
-        };
-    }, [open, allowEscapeThrough]);
+        return reset;
+    }, [trigger, tooltip, tooltipSide]);
 
-    return <span ref={trigger} className="action-tooltip-trigger"
-        onMouseEnter={show} onMouseLeave={leave}
-        onFocus={show} onBlur={close}>
+    return <span className="action-tooltip-trigger" {...triggerEvents}>
         <IconButton {...props} ref={ref}
             data-tooltip-allow-escape={allowEscapeThrough || undefined}
-            aria-describedby={[describedBy, open ? id : ''].filter(Boolean).join(' ') || undefined}
+            aria-describedby={[describedBy, trigger ? id : ''].filter(Boolean).join(' ') || undefined}
             onClick={event => { close(); onClick?.(event); }} />
-        {open && createPortal(<span ref={bubble} id={id} role="tooltip" className="action-tooltip"
-            onMouseEnter={show} onMouseLeave={leave}
-            style={position ?? { visibility: 'hidden' }}>{tooltip}</span>, trigger.current?.closest('dialog[open]') ?? document.body)}
+        {trigger && createPortal(<span ref={bubble} id={id} role="tooltip" className="action-tooltip" {...bubbleEvents}
+            style={position ?? { visibility: 'hidden' }}>{tooltip}</span>, trigger.closest('dialog[open]') ?? document.body)}
     </span>;
 });
 TooltipIconButton.displayName = 'TooltipIconButton';

@@ -73,6 +73,7 @@ Windows에서 현재 소스를 Vite로 임시 빌드하고 Playwright Chromium�
 - `corepack pnpm --dir desktop-app run storybook:verify`로 실제 설정의 음성 모델 삭제·취소, 받기·중지·이어받기 아이콘과 준비 완료 체크, 공통 저장 알림의 Tab·Escape·Enter를 확인한다. 모델 조작은 32px 영역에 16px 아이콘과 접근성 이름을 유지하며 받기 테두리가 없는지도 검사한다. 자동 닫기와 다른 화면으로 이동하는 경우는 앱 시뮬레이션에서 확인한다.
 - 전용 Vite 주소를 `APP_URL`로 지정하고 `desktop-app`에서 `node scripts/simulate-meeting-detail-flow.mjs`를 실행한다. 폴더 쓰기 실패·지연·재제출, 한글 조합 Enter, 이름 저장 후 동기화 본문 지연과 재편집, 저장 알림의 초점 복귀를 확인한다. 기본 실행에는 두 회의록의 이름 저장을 겹쳐 실행하고 모의 데스크톱에서 7초가 지난 뒤 Tab으로 `폴더 열기`에 도달해 Enter·Escape를 검증하는 경우도 포함된다. `review-regressions` 인자로 이 경우만 실행할 수 있다. `key-terms-sync`와 `model-setup` 인자는 각각 별도로 실행한다.
 - `simulate-new-record-home-flow.mjs`는 높은 창 배치와 긴 파일명 제거·도움말·대비를, `simulate-folder-recovery.mjs`는 1100px에서 메뉴를 열고 새로고침 전후 복구를 확인한다. `simulate-finite-request-recovery.mjs`는 본문을 읽지 않고 버린 500 응답과 읽기 시작한 뒤 제한 시간에 취소한 응답을 구분한다.
+- 개발 서버를 브라우저로 직접 열면 실제 웹과 같은 첫 방문·연결 안내를 표시한다. 설치 파일 정보는 `deploy/cloudflare/release.json`을 쓴다. 인증 없이 응답하는 개발 백엔드가 켜져 있으면 연결 단계를 건너뛴다. 연결 안내가 없는 개발 화면은 `?localEngineConnection=0`으로 연다. Playwright 검사는 기존처럼 주소에 `=1`이 있을 때만 연결 안내를 표시한다.
 - `simulate-local-engine-connection-ui.mjs`는 웹 연결 모드(`/?view=minutes&localEngineConnection=1`)에서 연결 전 설정 열기와 연결 후 요약 요청 1회를 구분한다. 음성 재생과 사이드바 검사는 재방문·모의 세션·인증 헤더를, 보관함 복원 검사는 모델 상태 미확인부터 재확인 후 실행까지 확인한다.
 
 ### 팝업 경로별 스크립트

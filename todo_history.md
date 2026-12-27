@@ -18,6 +18,10 @@
 - [2026-10-05 ~ 2026-10-20](todo_history-archive-2026-10-05-to-2026-10-20.md) · 엔진·저장 복구와 장시간 분석
 - [2026-05-07 ~ 2026-07-29](todo_history-archive-2026-05-07-to-2026-07-29.md) · 초기 모델 비교·포터블과 화면 구성
 
+## 2026-12-23
+
+- 개발 서버의 기본 화면을 실제 웹의 연결 안내와 같게 바꿨다(`MeetingWriter`의 `DEVELOPMENT_WEB_PREVIEW`). 연결 프로그램이 꺼져 있으면 설치 안내를, 개발 백엔드가 켜져 있으면 바로 분석 화면을 표시하는 것을 앱 내부 브라우저에서 확인했다. [사용 방법](docs/frontend-simulation-testing.md)
+
 ## 2026-12-22
 
 - 첫 방문 준비 카드에서 막히던 상태를 고쳤다. Mac 등에는 받기 대신 안내만 표시한다(`canRunWindowsPrograms`). 받기 요청은 `firstInstallRequest`에 하루 저장해 새로고침 뒤에도 잇는다. 권한 미응답·거부, 설치 정보 실패, 꺼진 프로그램의 안내와 모델 받기 카드도 정리했다. `test-local-engine-browser-access.mjs`, `test:local-engine-first-install`, Storybook `writer`에서 확인하며 앞의 두 검사를 배포 검사에 넣었다. `vite.config.js`에서 빌드 산출물 감시를 빼 새 개발 서버가 1분 넘게 멈추던 문제도 고쳤다. [검증 기록](docs/frontend-simulation-testing.md#첫-방문의-연결-프로그램-준비--2026-12-22)

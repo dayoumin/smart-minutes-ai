@@ -16,6 +16,12 @@ const shouldStartServer = !process.env.APP_URL;
 const SCENARIO = process.env.LOCAL_ENGINE_UI_SCENARIO ?? process.argv[2];
 const PAGE_GOTO_TIMEOUT_MS = 60_000;
 
+// The development server offers the published installer; a scenario that needs one sets its own answer.
+const withoutInstaller = async page => {
+  await page.route('**/downloads/engine-beta.json', route => route.fulfill({ status: 404, body: '' }));
+  return page;
+};
+
 const waitForApp = async (url, timeoutMs = 30_000) => {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -159,7 +165,7 @@ const verifyDefaultWriterGuidance = async browser => {
   const url = new URL(APP_URL);
   url.searchParams.delete('localEngineConnection');
   for (const scenario of ['anonymous', 'authorization', 'outage-recovery']) {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
     const token = 'writer-guidance-test-token';
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -314,7 +320,7 @@ const verifyDefaultWriterGuidance = async browser => {
 };
 
 const verifySummaryReadinessAfterPairing = async browser => {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
   page.setDefaultTimeout(15000);
   // The first-visit notice is covered by the main flow; this scenario starts from a returning browser.
   await page.addInitScript(() => window.localStorage.setItem('localProcessingIntroSeen', '1'));
@@ -428,7 +434,7 @@ const verifySummaryReadinessAfterPairing = async browser => {
 
 // A confirmed missing Whisper model offers its setup action in the upload area on a fresh visit.
 const verifyMissingModelsAfterPairing = async browser => {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
   page.setDefaultTimeout(15000);
   const sessionToken = 'missing-models-ui-test-session-token';
   const insufficientSpace = '저장 공간이 부족합니다. 모델을 받으려면 약 3.0GB가 필요하고, 현재 여유 공간은 약 1.0GB입니다.';
@@ -602,7 +608,7 @@ const waitUntil = async (condition, message, timeoutMs = 10_000) => {
 // Connected, then the engine stops answering the readiness check (design.md 동작 줄 v2 응답 없음):
 // 45s of checking offers recovery while automatic readiness checks continue.
 const verifyReadinessNoResponse = async browser => {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
   page.setDefaultTimeout(15000);
   await page.addInitScript(() => {
     window.localStorage.setItem('localProcessingIntroSeen', '1');
@@ -728,7 +734,7 @@ const verifyReadinessNoResponse = async browser => {
 };
 
 const verifyBrowserBlockedConnection = async browser => {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
   page.setDefaultTimeout(15000);
   await page.addInitScript(() => {
     window.localStorage.setItem('localProcessingIntroSeen', '1');
@@ -797,7 +803,7 @@ const verifyBrowserBlockedConnection = async browser => {
 // page may reach 127.0.0.1. The prompt itself is stood in for by a permissions/fetch stub.
 const PUBLIC_TEST_ORIGIN = 'https://barorok.test';
 const verifyPermissionPromptWaitsForUser = async browser => {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
   page.setDefaultTimeout(15000);
   await page.route(`${PUBLIC_TEST_ORIGIN}/**`, async route => {
     const requested = new URL(route.request().url());
@@ -903,7 +909,7 @@ const verifyPermissionPromptWaitsForUser = async browser => {
 // even when no engine runs (measured on Chrome 159). Once allowed, the page connects by itself; until then
 // only a press may ask again, because repeated prompts would get the site blocked.
 const verifyInstallConnectsAutomatically = async (browser, closePrompt, alreadyRunning = false) => {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
   page.setDefaultTimeout(20000);
   const version = '0.1.22-beta-20261215';
   const downloadPath = `/downloads/Barorok-Local-Engine-Setup-${version}.exe`;
@@ -1093,7 +1099,7 @@ const verifyInstallConnectsAutomatically = async (browser, closePrompt, alreadyR
 
 // The connection program is a Windows build: elsewhere the page says so and offers nothing to download.
 const verifyOtherDevice = async browser => {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
   await page.addInitScript(() => {
     localStorage.setItem('localProcessingIntroSeen', '1');
     Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
@@ -1115,7 +1121,7 @@ const verifyOtherDevice = async browser => {
 };
 
 const verifyAutomaticEngineConnection = async browser => {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
   page.setDefaultTimeout(15000);
   let starts = 0;
   let restores = 0;
@@ -1197,7 +1203,7 @@ const verifyAutomaticEngineConnection = async browser => {
 // required fields, file length, another analysis, the same file running, and the resume states.
 const verifyInputStage = async browser => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  const page = await context.newPage();
+  const page = await withoutInstaller(await context.newPage());
   const appDialogs = await installAppDialogs(page);
   page.setDefaultTimeout(15000);
   const fixtureDir = await mkdtemp(join(tmpdir(), 'lmo-input-stage-'));
@@ -1522,7 +1528,7 @@ const verifyInputStage = async browser => {
 const verifyIntroDismissals = async browser => {
   // Escape and a click on the dim area close the first-visit notice like 시작하기 does, and count as read.
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
-  const page = await context.newPage();
+  const page = await withoutInstaller(await context.newPage());
   page.setDefaultTimeout(15000);
   await page.route('**/api/**', route => route.abort('connectionrefused'));
   const intro = page.getByRole('dialog', { name: '회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다' });
@@ -1671,7 +1677,7 @@ const run = async () => {
       await verifyInputStage(browser);
       return;
     }
-    page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
     page.setDefaultTimeout(15000);
 
     await page.route('**/api/probe', route => {

@@ -19,11 +19,29 @@ const brandNameHtml = () => ({
   },
 })
 
+// The deployed Worker answers this from the same file, so the development page offers the same installer.
+const engineRelease = () => ({
+  name: 'engine-release',
+  apply: 'serve',
+  configureServer(server) {
+    server.middlewares.use('/downloads', (request, response, next) => {
+      const release = JSON.parse(readFileSync(new URL('../deploy/cloudflare/release.json', import.meta.url), 'utf8'))
+      if (request.url === '/engine-beta.json') {
+        response.setHeader('Content-Type', 'application/json')
+        response.end(JSON.stringify({ ...release, origin: `http://${request.headers.host}` }))
+      } else if (`/downloads${request.url}` === release.downloadPath) {
+        response.writeHead(302, { Location: release.origin + release.downloadPath }).end()
+      } else next()
+    })
+  },
+})
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
     react(),
     brandNameHtml(),
+    engineRelease(),
   ],
   server: {
     // Build output is not page source. Watching its 25,000 files stalls a new server for a minute on a hard disk,

@@ -21,9 +21,16 @@ import {
     parseLocalEngineSessionCredential,
 } from './localEngineSession';
 import { LocalEngineConnectionContext } from './LocalEngineConnectionContext';
-import { getLocalEngineBrowserAccessState } from './localEngineBrowserAccess';
+import { getLocalEngineBrowserAccessState, pageNeedsLoopbackPermission } from './localEngineBrowserAccess';
 import { forgetFirstInstallRequest } from './firstInstallRequest';
 import { fetchLocalEngineRelease, isNewerEngineVersion, type LocalEngineRelease } from './localEngineRelease';
+
+// The Claude app's browser reports every permission as denied, though a page from this PC is never blocked.
+// The development page then shows the website's first visit instead of a block that does not exist.
+const readBrowserAccess = async () => {
+    const access = await getLocalEngineBrowserAccessState();
+    return import.meta.env.DEV && access === 'denied' && !pageNeedsLoopbackPermission() && !window.navigator.webdriver ? 'prompt' : access;
+};
 
 export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
     const environment = useMemo(() => getRuntimeEnvironment(), []);
@@ -62,7 +69,7 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
                         detail?.promptClosed,
                     ));
                 },
-                browserAccessState: () => getLocalEngineBrowserAccessState(),
+                browserAccessState: readBrowserAccess,
                 onProbe: probe => {
                     forgetFirstInstallRequest();
                     setSnapshot(previous => applyLocalEngineProbe(previous, probe));

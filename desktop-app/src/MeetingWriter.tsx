@@ -117,6 +117,12 @@ const LOCAL_ENGINE_CONNECTION_UI_ENABLED = import.meta.env.VITE_LOCAL_ENGINE_CON
     || (import.meta.env.DEV
         && typeof window !== 'undefined'
         && new URLSearchParams(window.location.search).get('localEngineConnection') === '1');
+// The development server shows people the page the website shows. Playwright checks (webdriver) name the mode they
+// need, and `?localEngineConnection=0` opens the plain development page.
+const DEVELOPMENT_WEB_PREVIEW = import.meta.env.DEV
+    && typeof window !== 'undefined'
+    && !window.navigator.webdriver
+    && !new URLSearchParams(window.location.search).has('localEngineConnection');
 const getNowMs = (): number => Date.now();
 // datetime-local expects local wall-clock time; toISOString() would be UTC (9 hours early in KST).
 const toLocalDateTimeInputValue = (value: Date = new Date()): string => {
@@ -569,11 +575,13 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const { updateInstalling, reportSetup } = useUpdateControls();
     const { snapshot: localEngineConnection, beginTransportCheck, reportTransport, probeLocalEngine } = useLocalEngineConnection();
     const [webConnectionRecoveryStarted, setWebConnectionRecoveryStarted] = useState(false);
+    // Ends once a development API answers without a connection, so it needs no setup.
+    const [developmentPreview, setDevelopmentPreview] = useState(DEVELOPMENT_WEB_PREVIEW);
     const [webConnectionCheckPending, setWebConnectionCheckPending] = useState(false);
     const [connectionCheckRequired, setConnectionCheckRequired] = useState(false);
     // The web build explains local processing once per browser before the user installs the engine.
     const [showLocalProcessingIntro, setShowLocalProcessingIntro] = useState(() => (
-        LOCAL_ENGINE_CONNECTION_UI_ENABLED
+        (LOCAL_ENGINE_CONNECTION_UI_ENABLED || DEVELOPMENT_WEB_PREVIEW)
         && getRuntimeEnvironment().kind === 'web-local-engine'
         && !hasSeenLocalProcessingIntro()
     ));
@@ -662,7 +670,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         () => getReportTemplateById(selectedReportTemplateId),
         [selectedReportTemplateId],
     );
-    const localEngineConnectionRequired = (LOCAL_ENGINE_CONNECTION_UI_ENABLED || webConnectionRecoveryStarted)
+    const localEngineConnectionRequired = (LOCAL_ENGINE_CONNECTION_UI_ENABLED || developmentPreview || webConnectionRecoveryStarted)
         && localEngineConnection.runtime === 'web-local-engine';
     // A background re-check (window focus, a draft update) marks the drafts as syncing for a moment. The status
     // row keeps the last settled answer through it instead of flashing 이어하기 불가; the engine still checks the
@@ -1162,8 +1170,21 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         const check = await refreshReadiness();
         if (check.state === 'ready' || check.state === 'missing-models') {
             setWebConnectionRecoveryStarted(false);
+            setDevelopmentPreview(false);
         }
     };
+    const developmentEngineAnswered = developmentPreview && Boolean(localEngineConnection.engineVersion)
+        && localEngineConnection.authorization !== 'authenticated';
+    useEffect(() => {
+        if (!developmentEngineAnswered) return;
+        let cancelled = false;
+        // The installed engine refuses this without a connection. Its answer alone decides: the first model
+        // status can take a minute, and the usual readiness loop waits for that.
+        void requestWithinPreparationTimeout('/api/settings').then(response => {
+            if (!cancelled && response.ok) setDevelopmentPreview(false);
+        }).catch(() => { /* The connection step keeps showing what the next check finds. */ });
+        return () => { cancelled = true; };
+    }, [developmentEngineAnswered]);
 
     // The status row beside 분석 시작 names the first blocked step and its fix. Its connection step (and these
     // controls' state) is the web connection build's; the desktop app and the development UI start at readiness.

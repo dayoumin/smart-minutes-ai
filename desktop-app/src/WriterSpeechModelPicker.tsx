@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import { Check } from 'lucide-react';
-import { speechChoices, type Choice, type SpeechModel } from './writerSpeechChoices';
+import { getSpeechChoice, speechChoices, type Choice, type SpeechModel } from './writerSpeechChoices';
 
 function useModelHint() {
     const [active, setActive] = useState<{ key: string; offset: number; below: boolean }>();
@@ -82,9 +82,13 @@ export function WriterSpeechModelPicker({
 }: WriterSpeechModelPickerProps) {
     const hint = useModelHint();
     const statusDescriptionId = useId();
-    const [nano, whisper, full] = speechChoices;
-    const selected = value === nano.id ? nano : value === full.id ? full : whisper;
-    const choices = speechChoices.filter(item => item === nano ? nanoInstalled : item === full ? fullInstalled : whisperInstalled);
+    const installed: Record<SpeechModel, boolean | undefined> = {
+        'cohere-transcribe-2.0-nano': nanoInstalled,
+        'faster-whisper-large-v3': whisperInstalled,
+        'cohere-transcribe-2.0': fullInstalled,
+    };
+    const selected = getSpeechChoice(value);
+    const choices = speechChoices.filter(item => installed[item.id]);
     const selectedInstalled = choices.includes(selected);
     const showSelectedCheck = selectedInstalled && modelStatusConfirmed;
     // The writer's download row owns initial setup. A draft still needs its original model.

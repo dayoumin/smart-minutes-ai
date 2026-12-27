@@ -80,6 +80,7 @@
 ## 오디오 성능과 분석 멈춤
 
 - 전처리·음성 인식(STT)·참석자 구분(diarization)·긴 파일 성능을 바꾸기 전에 [오디오 성능 개선 기록](docs/audio-performance-improvement-log.md)을 읽고, 시행착오와 비교 결과를 같은 문서에 남긴다.
+- 음성 인식 모델을 추가·교체·삭제할 때는 [음성 인식 모델 변경](docs/speech-model-change.md)을 따른다.
 - 반복 전처리 비교에는 `scripts/run_audio_performance_eval.py`를 우선 사용한다. 표본이 바뀌면 [테스트 표본 목록](docs/audio-testset-manifest.csv)을 먼저 갱신한다. 비교군에 `off`를 포함한다. 평가마다 별도 출력 폴더를 쓰고, `--clean`은 [전용 실행 폴더](docs/audio-performance-improvement-log.md#eval-clean) 전체를 폐기해도 될 때만 사용한다. STT 품질·참석자 구분·처리 시간·실패 위험을 함께 비교하며 단일 표본으로 기본값을 정하지 않는다. 잡음 제거와 무음 잘라내기는 조용한 발화 손실을 확인하는 후반 실험으로 다룬다.
 - 분석이 멈춘 것처럼 보이면 백엔드 로그와 진행 이벤트(SSE)를 먼저 확인해 STT 처리·이벤트 전달·화면 상태 중 어디에서 멈췄는지 좁힌다. 긴 파일 문제는 짧은 클립으로 먼저 재현하고, 백엔드 CPU·임시 청크·청크 번호 변화로 실제 진행 여부를 확인한다.
 

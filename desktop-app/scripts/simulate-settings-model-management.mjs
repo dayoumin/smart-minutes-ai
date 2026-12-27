@@ -795,6 +795,8 @@ const openSummaryPicker = async panel => {
   const trigger = panel.locator('[aria-controls="settings-summary-options"]');
   if (await trigger.getAttribute('aria-expanded') === 'true') return;
   const speech = panel.page().locator('.settings-speech-model-picker[aria-controls="settings-speech-model-options"]');
+  // Without an installed model the speech list opens by itself once models load, over the summary row.
+  await speech.waitFor({ timeout: 5000 }).catch(() => undefined);
   if (await speech.count() && await speech.getAttribute('aria-expanded') === 'true') await speech.click();
   await trigger.click();
 };

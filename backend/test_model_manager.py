@@ -10,6 +10,15 @@ import model_manager
 
 
 class DiarizationModelPathTest(unittest.TestCase):
+    def test_speech_models_on_screen_match_the_engine(self):
+        # The screen keeps names, descriptions and sizes in one list; the engine owns the downloads.
+        import main
+        source = (Path(__file__).resolve().parents[1] / "desktop-app/src/writerSpeechChoices.ts").read_text(encoding="utf-8")
+        shown = dict(re.findall(r"engineKey: '([^']+)'.*?size: '([^']+)'", source))
+        engine = {spec.key: f"{main.MODEL_DOWNLOAD_EXPECTED_BYTES[spec.key] / 1e9:.1f} GB"
+                  for spec in model_manager.MODEL_SPECS if spec.key.startswith("stt_")}
+        self.assertEqual(shown, engine)
+
     def test_portable_speech_requirements_match_runtime(self):
         layout_path = Path(__file__).resolve().parents[1] / "scripts" / "portable_model_layout.json"
         layout = json.loads(layout_path.read_text(encoding="utf-8"))

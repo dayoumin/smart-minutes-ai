@@ -25,14 +25,9 @@ import {
     notifyAnalysisSettingsUpdated, notifyModelAvailabilityUpdated, readModelStatus, requestModelStatus,
     type ModelStatus, type ModelsPayload, type OllamaRuntimeDownloadStatus, type SummaryModelOption,
 } from './localEngineModelStatus';
-import { getDefaultSpeechModel, saveSpeechModelPreference, speechChoices, useSpeechModelPreference, type SpeechModel } from './writerSpeechChoices';
+import { getDefaultSpeechModel, saveSpeechModelPreference, speechChoices, findSpeechChoice, useSpeechModelPreference } from './writerSpeechChoices';
 
 const SETTINGS_FETCH_TIMEOUT_MS = 20_000;
-const analysisSpeechModelIds = new Map<string, SpeechModel>([
-    ['stt_faster_whisper', 'faster-whisper-large-v3'],
-    ['stt_cohere_nano', 'cohere-transcribe-2.0-nano'],
-    ['stt_cohere_full', 'cohere-transcribe-2.0'],
-]);
 // A stopped engine is retried quietly, backing off so an idle Settings dialog does not keep the network busy.
 const SETTINGS_RETRY_BASE_MS = 5000;
 const SETTINGS_RETRY_MAX_MS = 30_000;
@@ -222,11 +217,9 @@ function modelDownloadIcon(busy: boolean, active: boolean, resumable?: boolean) 
 
 const getUserModelLabel = (model: ModelStatus): string => {
     if (model.key === 'stt_faster_whisper') return '음성 인식 모델';
-    if (model.key === 'stt_cohere_full') return 'Cohere Transcribe 2';
-    if (model.key === 'stt_cohere_nano') return 'Transcribe 2 Nano';
     if (model.key === 'diarization') return '참석자 구분 모델';
     if (model.key === 'llm') return '회의 요약';
-    return model.label;
+    return findSpeechChoice(model.key)?.fullName ?? model.label;
 };
 
 const formatModelDownloadBytes = (bytes?: number): string => {
@@ -620,9 +613,7 @@ export const Settings: React.FC<SettingsProps> = ({
     }, []);
 
     const analysisModels = useMemo(
-        () => (models?.models || []).filter(
-            model => analysisSpeechModelIds.has(model.key),
-        ),
+        () => speechChoices.flatMap(choice => models?.models?.find(model => model.key === choice.engineKey) ?? []),
         [models],
     );
     const summaryModelStatus = useMemo(
@@ -836,7 +827,7 @@ export const Settings: React.FC<SettingsProps> = ({
 
     const updateModelDownloadStatus = useCallback((status: ModelDownloadStatus) => {
         if (!status.active) releaseModelAction(`speech:stop:${status.key}`);
-        if ((status.key === 'stt_faster_whisper' || status.key === 'stt_cohere_nano' || status.key === 'stt_cohere_full') && status.status === 'completed') {
+        if (findSpeechChoice(status.key) && status.status === 'completed') {
             const focused = document.activeElement;
             if (focused instanceof HTMLButtonElement && focused.dataset.modelDownloadAction === status.key) {
                 focused.closest<HTMLElement>('#settings-analysis-models')?.focus({ preventScroll: true });
@@ -2172,8 +2163,8 @@ export const Settings: React.FC<SettingsProps> = ({
     const modelStatusWarning = modelStatusCanAutoRetry && !isLoading
         ? `${modelStatusErrorMessage} 자동으로 다시 확인합니다. ${getEngineRecoveryStep()}` : '';
     const speechInventoryUnconfirmed = modelStatusCanAutoRetry || isCheckingModels;
-    const installedSpeechModels = analysisModels.filter(model => model.installed).map(model => analysisSpeechModelIds.get(model.key));
-    const installedSpeechChoices = speechChoices.filter(choice => installedSpeechModels.includes(choice.id));
+    const installedSpeechChoices = speechChoices.filter(choice => analysisModels.some(model => model.installed && model.key === choice.engineKey));
+    const installedSpeechModels: string[] = installedSpeechChoices.map(choice => choice.id);
     const defaultSpeechModel = getDefaultSpeechModel({
         nanoInstalled: installedSpeechModels.includes('cohere-transcribe-2.0-nano'),
         whisperInstalled: installedSpeechModels.includes('faster-whisper-large-v3'),
@@ -2182,7 +2173,7 @@ export const Settings: React.FC<SettingsProps> = ({
     });
     const defaultSpeechChoice = installedSpeechChoices.find(choice => choice.id === defaultSpeechModel);
     const readySpeechModel = !speechInventoryUnconfirmed && defaultSpeechChoice
-        ? analysisModels.find(model => model.installed && analysisSpeechModelIds.get(model.key) === defaultSpeechChoice.id)
+        ? analysisModels.find(model => model.installed && model.key === defaultSpeechChoice.engineKey)
         : undefined;
     const [removeKey, setRemoveKey] = useState('');
     const removeSpeechTrigger = useRef<HTMLButtonElement | null>(null);
@@ -2216,7 +2207,7 @@ export const Settings: React.FC<SettingsProps> = ({
         };
     }, [showSpeechModelPicker]);
     const removeSpeechModel = async (key: string) => {
-        if (removing || key !== removeKey || !defaultSpeechChoice || analysisSpeechModelIds.get(key) === defaultSpeechChoice.id) return;
+        if (removing || key !== removeKey || !defaultSpeechChoice || key === defaultSpeechChoice.engineKey) return;
         speechModelPickerRef.current?.focus();
         const finish = beginSettingsUpdateActivity();
         setRemoving(true);
@@ -2224,7 +2215,7 @@ export const Settings: React.FC<SettingsProps> = ({
             const response = await fetchWithTimeout(`${apiBase || await getApiBase()}/api/models/speech`, {
                 method: 'DELETE',
                 headers: { 'Content-Type': 'application/json', ...await getDesktopActionHeaders() },
-                body: JSON.stringify({ key, keep: analysisModels.find(item => analysisSpeechModelIds.get(item.key) === defaultSpeechChoice.id)?.key }),
+                body: JSON.stringify({ key, keep: defaultSpeechChoice.engineKey }),
             });
             if (!response.ok) throw new Error(await readApiErrorMessage(response, '모델을 삭제하지 못했습니다.'));
             await loadModelsStatus();
@@ -2781,8 +2772,13 @@ export const Settings: React.FC<SettingsProps> = ({
                                                 const modelDownloadActive = Boolean(modelDownloadStatus?.active);
                                                 const showProgress = modelDownloadActive || (!model.installed && modelDownloadStatus?.status === 'cancelled');
                                                 if (speechInventoryUnconfirmed && !modelDownloadActive) return null;
-                                                const choice = speechChoices.find(item => item.id === analysisSpeechModelIds.get(model.key));
+                                                const choice = findSpeechChoice(model.key);
                                                 const name = choice?.fullName ?? getUserModelLabel(model);
+                                                const noteId = `settings-speech-model-note-${model.key}`;
+                                                const summary = <span className="settings-speech-model-summary">
+                                                    <span>{name}</span>
+                                                    {choice && <span id={noteId} className="settings-speech-model-note">{!showProgress && `${choice.size} · `}{choice.description}</span>}
+                                                </span>;
                                                 const manualNote = model.manual_note || '관리자가 준비한 모델 파일을 실행 폴더의 models 폴더에 넣어 주세요.';
                                                 const downloadNote = getModelDownloadStatusMessage(modelDownloadStatus) || (!model.downloadable ? manualNote : '');
                                                 return (
@@ -2791,12 +2787,12 @@ export const Settings: React.FC<SettingsProps> = ({
                                                             <div className="settings-analysis-model-name">
                                                                 {choice && model.installed && !modelDownloadActive ? (
                                                                     <button type="button" className="settings-speech-model-option" disabled={removing}
+                                                                        aria-label={name} aria-describedby={noteId}
                                                                         aria-pressed={defaultSpeechChoice?.id === choice.id} onClick={() => selectDefaultSpeechModel(choice.id)}>
                                                                         <Check size={16} aria-hidden="true" className={defaultSpeechChoice?.id === choice.id ? 'text-primary' : 'invisible'} />
-                                                                        <span>{name}</span>
+                                                                        {summary}
                                                                     </button>
-                                                                ) : <div className="text-sm text-foreground">{name}</div>}
-                                                                {model.key === 'stt_cohere_full' && !model.installed && !modelDownloadActive && <div className="text-xs text-muted-foreground">약 4.3 GB</div>}
+                                                                ) : <div className="text-sm text-foreground">{summary}</div>}
                                                             </div>
                                                             {model.installed && !modelDownloadActive
                                                                 ? model.removable && choice && defaultSpeechChoice && choice.id !== defaultSpeechChoice.id && (

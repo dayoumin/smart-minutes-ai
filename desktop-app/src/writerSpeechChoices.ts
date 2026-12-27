@@ -4,11 +4,29 @@ import type { AnalysisResumeDraft } from './analysisResumeDrafts';
 export type SpeechModel = NonNullable<AnalysisResumeDraft['sttModel']>;
 export type Choice<T extends string> = { id: T; label: string; fullName: string };
 
+type SpeechChoice = Choice<SpeechModel> & {
+    /** Model key in the engine's status and download APIs. */
+    engineKey: string;
+    description: string;
+    size: string;
+};
+
+/**
+ * The one place for the name, description, size and order of every speech model on screen.
+ * Descriptions follow the comparisons in docs/audio-performance-improvement-log.md.
+ * Adding, replacing or removing a model: follow docs/speech-model-change.md.
+ */
 export const speechChoices = [
-    { id: 'cohere-transcribe-2.0-nano', label: 'Nano', fullName: 'Transcribe 2 Nano' },
-    { id: 'faster-whisper-large-v3', label: 'Whisper', fullName: 'Whisper large-v3' },
-    { id: 'cohere-transcribe-2.0', label: 'Transcribe 2', fullName: 'Cohere Transcribe 2' },
-] as const satisfies readonly Choice<SpeechModel>[];
+    { id: 'cohere-transcribe-2.0-nano', engineKey: 'stt_cohere_nano', label: 'Nano', fullName: 'Transcribe 2 Nano', description: '가장 빠름', size: '0.9 GB' },
+    { id: 'faster-whisper-large-v3', engineKey: 'stt_faster_whisper', label: 'Whisper', fullName: 'Whisper large-v3', description: '회의에 가장 정확', size: '3.1 GB' },
+    { id: 'cohere-transcribe-2.0', engineKey: 'stt_cohere_full', label: 'Transcribe 2', fullName: 'Cohere Transcribe 2', description: 'Nano보다 정확, 느림', size: '4.3 GB' },
+] as const satisfies readonly SpeechChoice[];
+
+export type SpeechModelKey = typeof speechChoices[number]['engineKey'];
+const whisperChoice = speechChoices.find(choice => choice.id === 'faster-whisper-large-v3')!;
+/** An id this version does not know is shown as Whisper. */
+export const getSpeechChoice = (id: string) => speechChoices.find(choice => choice.id === id) ?? whisperChoice;
+export const findSpeechChoice = (engineKey: string) => speechChoices.find(choice => choice.engineKey === engineKey);
 
 const speechModelStorageKey = 'smart-minutes-default-speech-model';
 const speechModelChangeEvent = `${speechModelStorageKey}:changed`;

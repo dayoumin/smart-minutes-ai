@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { LOCAL_ENGINE_NAME } from '../src/brand.ts';
+import { speechChoices } from '../src/writerSpeechChoices.ts';
 import { LOCAL_ENGINE_APP_NAME, LOCAL_ENGINE_DATA_FOLDER, LOCAL_ENGINE_MODELS_FOLDER } from '../src/localEngineRemoval.ts';
 import { createServer } from 'node:http';
 import { readFile, mkdir, stat, writeFile } from 'node:fs/promises';
@@ -602,7 +603,13 @@ try {
     }
     const beforeHover = await preferredWhisper.boundingBox();
     await preferredWhisper.hover();
-    assert.equal(await preferredWhisper.innerText(), 'Whisper large-v3');
+    // Every model shows its size and one short description, on two lines, in the shared order.
+    const speechRows = await page.locator('#settings-speech-model-options li').evaluateAll(rows => rows.map(row => ({
+        text: row.innerText.split('\n').map(line => line.trim()).filter(Boolean).join(' '),
+        height: row.getBoundingClientRect().height,
+    })));
+    assert.deepEqual(speechRows.map(row => row.text), speechChoices.map(choice => `${choice.fullName} ${choice.size} · ${choice.description}`));
+    assert.equal(new Set(speechRows.map(row => Math.round(row.height))).size, 1, 'model rows have one height');
     assert.deepEqual(await preferredWhisper.boundingBox(), beforeHover, 'hover keeps model rows stable');
     await preferredWhisper.click();
     await speechPicker.locator('#settings-speech-model-ready[aria-label="음성 인식 모델 있음"]').waitFor();

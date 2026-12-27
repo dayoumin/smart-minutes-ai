@@ -13,7 +13,7 @@ import { createPortal } from 'react-dom';
 import { AlertCircle, CheckCircle2, CircleHelp, FileAudio, FolderOpen, Loader2, Pause, RefreshCw, Settings, ShieldCheck, Square, Trash2, UploadCloud, X } from 'lucide-react';
 import { ReplaceMeetingFileButton } from './ReplaceMeetingFileButton';
 import { WriterSpeechModelPicker } from './WriterSpeechModelPicker';
-import { getDefaultSpeechModel, speechChoices, useSpeechModelPreference } from './writerSpeechChoices';
+import { getDefaultSpeechModel, getSpeechChoice, speechChoices, useSpeechModelPreference } from './writerSpeechChoices';
 import {
     ANALYSIS_RESUME_DRAFTS_UPDATED_EVENT,
     AnalysisResumeDraft,
@@ -1255,8 +1255,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         },
     });
     const speechModelSetup = writerStatusRow.actions.some(action => action.kind === 'speech-model');
-    const selectedModelKey = isFull ? 'stt_cohere_full'
-        : selectedSttModel === 'cohere-transcribe-2.0-nano' ? 'stt_cohere_nano' : 'stt_faster_whisper';
+    const selectedModelKey = getSpeechChoice(selectedSttModel).engineKey;
     const speechDownload = useWriterSpeechModelDownload(
         speechModelSetup, notifyModelAvailabilityUpdated, selectedModelKey,
     );

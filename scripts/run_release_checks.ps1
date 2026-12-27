@@ -57,7 +57,14 @@ $FrontendSimulationScripts = @(
     "test:settings-backend-restart",
     "test:settings-model-management",
     "test:topic-generation-ui",
-    "test:local-engine-first-install"
+    "test:local-engine-first-install",
+    "test:local-engine-connection-ui",
+    "test:local-engine-launch",
+    "test:new-record-home-flow",
+    "test:meeting-archive-flow",
+    "test:sidebar-collapse",
+    "test:update-guide",
+    "test:screen-buttons"
 )
 
 function Invoke-External([string]$FilePath, [string[]]$ArgumentList) {
@@ -220,6 +227,12 @@ else {
 }
 
 if (($Tier -in @("release", "portable")) -and (-not $SkipSimulations)) {
+    # A value left from a focused run would test another server or only part of a flow.
+    foreach ($name in @(
+            "APP_URL", "ARCHIVE_FLOW_SCENARIO", "LOCAL_ENGINE_UI_SCENARIO", "MEETING_DETAIL_CAPTURE_ONLY",
+            "NEW_RECORD_HOME_SCENARIO", "SETTINGS_MODEL_SCENARIO", "WRITER_READINESS_SCENARIO")) {
+        Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+    }
     foreach ($scriptName in $FrontendSimulationScripts) {
         Invoke-Step "frontend simulation $scriptName" {
             Invoke-External "corepack" @("pnpm", "--dir", "desktop-app", "run", $scriptName)

@@ -1028,7 +1028,7 @@ corepack pnpm check:portable
 
 - 각 명령은 검사 하나가 실패해도 나머지 검사를 이어서 실행한다. 실패가 있으면 마지막에 실패 목록을 출력하고 exit 1로 끝난다. 로그의 `FAIL` 줄과 마지막 목록을 함께 본다.
 - `check:quick`: 여러 영역을 함께 빠르게 확인할 때 실행한다. 프론트 타입체크·린트, 백엔드 unittest, 배포 스크립트 계약 테스트를 묶어서 실행한다. 일상적인 수정에는 변경 경로의 집중 검사를 사용하고, 전송 범위에 해당하는 공통 검사는 실제 푸시 훅에서 실행한다.
-- `check:release`: 배포 후보에서 실행한다. `check:quick` 범위에 백엔드 API·업데이트 작업 상태·요약 생성 한도 unittest, hook 자체 회귀, Windows Python 보안 검사, 업데이트 패키지 테스트, 위 Node 계약 5모듈과 사용자 흐름 시뮬레이션을 추가한다. push의 모든 검사 그룹을 포함하며 `-SkipFrontend`·`-SkipBackend`·`-SkipSimulations`로 일부를 생략한 결과는 부분 검증으로 기록한다.
+- `check:release`: 배포 후보에서 실행한다. `check:quick` 범위에 백엔드 API·업데이트 작업 상태·요약 생성 한도 unittest, hook 자체 회귀, Windows Python 보안 검사, 업데이트 패키지 테스트, 위 Node 계약 5모듈과 사용자 흐름 시뮬레이션을 추가한다. 시뮬레이션 목록은 `scripts/run_release_checks.ps1`의 `$FrontendSimulationScripts`에서 정한다. push의 모든 검사 그룹을 포함하며 `-SkipFrontend`·`-SkipBackend`·`-SkipSimulations`로 일부를 생략한 결과는 부분 검증으로 기록한다.
 - `check:portable`: 이미 `releases\lmo_audio`를 만든 뒤 실행한다. `check:release` 범위에 portable 폴더의 읽기 전용 무결성 검사(`-ExistingInstallation`)를 추가한다. 앱 실행 smoke는 빌드 중 깨끗한 중간 빌드 폴더에서 이미 실행하며, 사용자 기록이 있을 수 있는 deploy 폴더에서는 다시 실행하지 않는다.
 - 실제 모델을 사용하는 STT smoke는 기본 자동 게이트에서 제외한다. 필요할 때 `scripts\run_release_checks.ps1 -Tier release -IncludeModelSmoke`로 별도 실행한다.
 - `check:release`·`check:portable`은 Node 22.6 이상이 필요하다(2026-10-20). `test:generation-flow`·`test:topic-generation-ui`가 `node --experimental-strip-types`로 TypeScript를 바로 불러오기 때문이고, 더 낮은 Node에서는 `bad option: --experimental-strip-types`로 실패한다. 빌드 PC에서 먼저 `node --version`을 확인한다.

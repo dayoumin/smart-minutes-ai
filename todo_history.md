@@ -21,6 +21,7 @@
 
 ## 2026-12-27
 
+- 배포 전 필수 검사에 빠졌던 화면의 클릭 시뮬레이션 6개와 닫기·취소·스위치를 누르는 `test:screen-buttons`를 넣었다. [검사 범위](docs/frontend-simulation-testing.md#배포-전-필수-버튼-검사--2026-12-27)
 - 설정의 음성 인식 모델에 용량과 짧은 설명을 넣고, 화면의 이름·설명·용량·순서를 `writerSpeechChoices.ts`에 모았다. `test_speech_models_on_screen_match_the_engine`이 엔진의 모델 키·용량과 대조한다. 모델을 바꿀 때의 절차는 [음성 인식 모델 변경](docs/speech-model-change.md)에 정리했다. [판단 근거](worklog.md#음성-인식-모델-설명)
 - 첫 방문 팝업을 없애고 새 회의록·왼쪽 메뉴·회의록 검색을 고쳤다. 날짜 표시, 날짜 검색, 여러 개 폴더 이동, 폴더 `더 보기`·`접기`를 넣었다. 빈칸 안내와 업데이트 아이콘 때문에 `분석 시작`이 밀리던 문제와 CSS 중복 규칙도 해결했다. [검사 범위](docs/frontend-simulation-testing.md#첫-화면왼쪽-메뉴회의록-검색-개선--2026-12-27)
 - 설치 관련 변경은 푸시 전에 GitHub와 같은 설치 모의 검사를 실행한다(`scripts/check_pre_push.ps1`의 `Get-PrePushCheckPlan`). 릴리스 검사에도 추가하고 GitHub 엔진 빌드 안의 중복 실행은 뺐다. 훅 테스트 25개, 설치 검사 41개, 포장·릴리스 계약 58개가 통과했다. [배포 순서](docs/release-checklist.md#release-order)와 미확정 원인 기록 기준을 추가했다.

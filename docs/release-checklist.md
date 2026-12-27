@@ -41,6 +41,13 @@
 
 ## 최근 배포 기록
 
+<a name="web-20261227"></a>**웹 운영 전환 완료 · 2026-12-27 (UTC).** 첫 화면·왼쪽 메뉴·회의록 검색·음성 모델 설명 개선. [Actions 52108905407](https://github.com/dayoumin/smart-minutes-ai/actions/runs/52108905407) 시도 1, 소스 `b6d642e`, 로컬 태그 `prod-2026-12-27.1`. 배포 `c62e5004-5935-423d-94fd-80f52ed40a75`, Worker `1c01a9c6-7350-40fd-9f1b-715b4728e511` 100%, 복구 기준 `9e901b4e-3440-4d2f-b08a-ce0607b997c9`. HTML 해시 `d9138c2205e19f6df50a695aff94975b`, Worker SHA-256 `0a612fc6e0f48e39389224bf17cee99cd2f83a1e84d48e88b4c6a68c5794f909`, 웹 ZIP SHA-256 `2923e0c7f5314f30bfa3281ecf39605fa240bc95083d6a903e3f6d5b65d5ece0`. 엔진 0.1.26과 데스크톱 `9e09b684`는 그대로다.
+
+- 두 운영 주소의 HTML·JS·CSS가 후보와 같다. 엔진 설치 파일은 HEAD로 크기만 확인했고 받지 않았다.
+- 별도 Chromium에서 이전 화면에 만든 합성 회의록 7건이 후보에서 그대로 열리고, 이전 화면으로 돌아가도 남는다. 두 주소의 첫 화면, PC 버전 받기, 설정도 열었다.
+- 백엔드 264건·502건, 설치 모의 검사, 화면 시뮬레이션 20개, Storybook 184건, Worker 계약 53건과 GitHub [사전 점검 52108908700](https://github.com/dayoumin/smart-minutes-ai/actions/runs/52108908700)을 통과했다.
+- **실제 Chrome·Edge 확인은 하지 않고 공개했다.** 외부 프로그램 `열기` 창과 `허용` 창은 공개 직후 확인하기로 사용자가 승인했다. [남은 확인](../todo.md)의 「실행 버튼과 권한 창의 실제 브라우저 확인」에서 관리한다.
+
 **연결 프로그램 0.1.26 운영 전환 완료 · 2026-12-24 (UTC).** 엔진 [Actions 51512252494](https://github.com/dayoumin/smart-minutes-ai/actions/runs/51512252494) 시도 1, 소스 `425555ff`, `0.1.26-beta-20261224`, 505,374,470바이트, SHA-256 `fc5a99801a9346f80706ecf28630e45d6164b81e5ff79ebb35a35ce4f02482a7`. GitHub Windows에서 실제 신규 설치, 0.1.25가 실행 중인 상태의 업데이트, 연결 바로가기·합성 자료 보존과 R2 전체 해시 검증을 통과했다.
 
 웹 [Actions 51516004832](https://github.com/dayoumin/smart-minutes-ai/actions/runs/51516004832) 시도 1, 소스 `833dd52`. 배포 `ddc0a49a-0019-4284-b10a-19e4635d95fe`, Worker `9e901b4e-3440-4d2f-b08a-ce0607b997c9` 100%, 복구 기준 `1939e614-e632-4e55-9ece-48d6aaf69a15`. 기존 HTML 해시 `601e367c428864258e420a6313f78dcf`와 데스크톱 설치·업데이트 `9e09b684`를 유지했다. 두 운영 주소에서 HEAD로 `LMO-Audio-Connection-Setup-0.1.26-beta-20261224.exe`와 이전 링크 16개의 307을 확인했다. 이 PC에서는 설치 파일과 모델을 받지 않았다. 로컬 태그 `prod-2026-12-24.2`, `v0.1.26-beta-20261224`. 오류 발생 PC의 종료 확인 실측과 별도 Python 오류창의 출처는 [설치 오류 조사](#설치-화면-전-python-기동-오류-조사--2026-10-28)에 남겨둔다.
@@ -982,7 +989,7 @@ Windows의 push 전 자동 검사는 각 체크아웃에서 `git config core.hoo
 
 코드 검사 경로는 미커밋·미추적 소스가 있으면 먼저 멈춘다. 여러 경로와 ref에서 필요한 그룹을 모두 모아 직렬 실행하며, 어느 검사든 실패하면 push를 막는다. 공통 계약 예외는 `src/`의 `api*`, `localEngine*`, `LocalEngine*`, `useLocalEngine*`, `runtimeEnvironment`, `Update*`·`update*`, `desktopRelease`, `meetingRepository`·`meetingGeneration`·`meetingDeletion`·`meetingKnowledge`, `brand`, `types`, `Settings`, `MeetingWriter`, `writerStatusRow` 파일이다. `configs/`·`src-tauri/`·package/lock·공개 자산 등 분류되지 않은 경로도 양쪽을 유지한다. 이 목록은 전체 테스트 의존성 자동 추적기가 아니며, 변경한 기능의 전용 검사·데이터 안전 검토는 별도로 수행한다.
 
-프론트 Node 그룹은 `scripts/test-api-auth-boundary.mjs`·`test-desktop-release.mjs`·`test-update-activity.mjs`·`test-local-engine-browser-access.mjs`, 백엔드 그룹은 `backend.test_analysis_errors`·`test_brand`·`test_job_checkpoints`·`test_storage_preflight`·`test_update_activity`다. 일반 프론트 소스와 위 독립 백엔드의 소유를 확인한 범위만 축소하며, API·저장·브랜드·네이티브 경계와 미확인 파일은 기존 양쪽 검사를 유지한다.
+프론트 Node 그룹은 `scripts/test-api-auth-boundary.mjs`·`test-desktop-release.mjs`·`test-update-activity.mjs`·`test-local-engine-browser-access.mjs`·`test-finite-engine-json.mjs`, 백엔드 그룹은 `backend.test_analysis_errors`·`test_brand`·`test_job_checkpoints`·`test_storage_preflight`·`test_update_activity`다. 일반 프론트 소스와 위 독립 백엔드의 소유를 확인한 범위만 축소하며, API·저장·브랜드·네이티브 경계와 미확인 파일은 기존 양쪽 검사를 유지한다.
 
 다음 범위는 양쪽 기본 검사에 해당 회귀 검사(regression test)를 더한다. [검사 선택 함수](../scripts/check_pre_push.ps1)의 `Get-PrePushCheckPlan`에서 실제 전송 경로 전체를 대조해 같은 검사는 한 번만 실행한다. 검사 자체를 바꾸면 해당 범위를 포함한다. 훅 자체 회귀를 실행하는 경우에는 아래 범위를 모두 포함한다.
 
@@ -1028,7 +1035,7 @@ corepack pnpm check:portable
 
 - 각 명령은 검사 하나가 실패해도 나머지 검사를 이어서 실행한다. 실패가 있으면 마지막에 실패 목록을 출력하고 exit 1로 끝난다. 로그의 `FAIL` 줄과 마지막 목록을 함께 본다.
 - `check:quick`: 여러 영역을 함께 빠르게 확인할 때 실행한다. 프론트 타입체크·린트, 백엔드 unittest, 배포 스크립트 계약 테스트를 묶어서 실행한다. 일상적인 수정에는 변경 경로의 집중 검사를 사용하고, 전송 범위에 해당하는 공통 검사는 실제 푸시 훅에서 실행한다.
-- `check:release`: 배포 후보에서 실행한다. `check:quick` 범위에 백엔드 API·업데이트 작업 상태·요약 생성 한도 unittest, hook 자체 회귀, Windows Python 보안 검사, 업데이트 패키지 테스트, 위 Node 계약 5모듈과 사용자 흐름 시뮬레이션을 추가한다. 시뮬레이션 목록은 `scripts/run_release_checks.ps1`의 `$FrontendSimulationScripts`에서 정한다. push의 모든 검사 그룹을 포함하며 `-SkipFrontend`·`-SkipBackend`·`-SkipSimulations`로 일부를 생략한 결과는 부분 검증으로 기록한다.
+- `check:release`: 배포 후보에서 실행한다. `check:quick` 범위에 백엔드 API·업데이트 작업 상태·요약 생성 한도 unittest, hook 자체 회귀, Windows Python 보안 검사, 업데이트 패키지 테스트, 위 Node 계약 5모듈과 사용자 흐름 시뮬레이션을 추가한다. 시뮬레이션 목록은 `scripts/run_release_checks.ps1`의 `$FrontendSimulationScripts`에서 정한다. 시뮬레이션까지 실행하면 마지막에 [화면에 나왔지만 눌리지 않은 버튼](frontend-simulation-testing.md#화면에-나온-버튼과-눌린-버튼-비교--2026-12-27)이 있는지 확인한다. push의 모든 검사 그룹을 포함하며 `-SkipFrontend`·`-SkipBackend`·`-SkipSimulations`로 일부를 생략한 결과는 부분 검증으로 기록한다.
 - `check:portable`: 이미 `releases\lmo_audio`를 만든 뒤 실행한다. `check:release` 범위에 portable 폴더의 읽기 전용 무결성 검사(`-ExistingInstallation`)를 추가한다. 앱 실행 smoke는 빌드 중 깨끗한 중간 빌드 폴더에서 이미 실행하며, 사용자 기록이 있을 수 있는 deploy 폴더에서는 다시 실행하지 않는다.
 - 실제 모델을 사용하는 STT smoke는 기본 자동 게이트에서 제외한다. 필요할 때 `scripts\run_release_checks.ps1 -Tier release -IncludeModelSmoke`로 별도 실행한다.
 - `check:release`·`check:portable`은 Node 22.6 이상이 필요하다(2026-10-20). `test:generation-flow`·`test:topic-generation-ui`가 `node --experimental-strip-types`로 TypeScript를 바로 불러오기 때문이고, 더 낮은 Node에서는 `bad option: --experimental-strip-types`로 실패한다. 빌드 PC에서 먼저 `node --version`을 확인한다.

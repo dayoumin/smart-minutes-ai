@@ -209,6 +209,11 @@ const runSearch = async browser => {
     await archive.locator('.meeting-archive-item').getByRole('button').click();
     await page.getByRole('heading', { name: '셋째 회의', exact: true }).waitFor();
     assert.equal(await archive.count(), 0, 'a result opens its meeting and closes the search');
+    await putMeetings(page, Array.from({ length: 54 }, (_, index) => meeting(`many-${index}`, `많은 회의 ${index}`)));
+    await press(sidebar, '회의록 검색');
+    await page.waitForFunction(() => document.querySelectorAll('.meeting-archive-item').length === 50);
+    await press(archive, '검색 결과 더 보기');
+    await page.waitForFunction(() => document.querySelectorAll('.meeting-archive-item').length === 55);
     assert.deepEqual(seen.errors, []);
     console.log('ok - search selects, cancels, deletes only the chosen meetings and opens a result');
   } finally { await context.close(); }
@@ -217,8 +222,31 @@ const runSearch = async browser => {
 const runSettings = async browser => {
   const { context, page, seen, sidebar, press } = await open(browser);
   try {
+    let releaseModels;
+    const modelsHeld = new Promise(resolve => { releaseModels = resolve; });
+    await page.route('**/api/models/status', async route => { await modelsHeld; await route.fallback(); });
     await press(sidebar, '설정');
     const dialog = page.getByRole('dialog', { name: '설정' });
+    // The speech models and the state of the summary program arrive late; nothing may move when they do.
+    const speechModel = dialog.getByRole('button', { name: '음성 인식 모델 선택', exact: true });
+    const places = async () => [
+      (await dialog.getByRole('button', { name: '요약 모델 선택', exact: true }).boundingBox()).y,
+      (await dialog.getByRole('heading', { name: '저장', exact: true }).boundingBox()).y,
+    ];
+    await speechModel.waitFor();
+    assert.equal(await speechModel.isDisabled(), true, 'the list cannot be opened before it is known');
+    const placesWhileLoading = await places();
+    releaseModels();
+    await dialog.locator('[aria-label="음성 인식 모델 선택"]:enabled').waitFor();
+    await dialog.getByRole('button', { name: '요약 프로그램 받기', exact: true }).waitFor();
+    assert.deepEqual(await places(), placesWhileLoading, 'nothing moves when the models arrive and the summary program is missing');
+    for (const expanded of ['true', 'false']) {
+      await press(dialog, '음성 인식 모델 선택');
+      assert.equal(await speechModel.getAttribute('aria-expanded'), expanded, 'the button opens and closes the list of speech models');
+    }
+    await press(dialog, '음성 인식 모델 선택');
+    await press(dialog, 'Whisper large-v3');
+    assert.equal(await speechModel.getAttribute('aria-expanded'), 'false', 'choosing a model closes the list');
     const patched = async (section, key, value) => {
       const deadline = Date.now() + 10000;
       while (!seen.patches.some(patch => patch[section]?.[key] === value)) {
@@ -246,6 +274,26 @@ const runSettings = async browser => {
   } finally { await context.close(); }
 };
 
+const runSettingsNotice = async browser => {
+  const { context, page, seen, sidebar, press } = await open(browser);
+  try {
+    let broken = true;
+    await page.route('**/api/settings', route => broken ? route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }) : route.fallback());
+    await press(sidebar, '설정');
+    const notice = page.locator('.settings-toast-slot');
+    await press(notice, '연결 경고 닫기');
+    await notice.waitFor({ state: 'detached' });
+    await press(page.getByRole('dialog', { name: '설정' }), '설정 닫기');
+    await press(sidebar, '설정');
+    await notice.waitFor();
+    broken = false;
+    await press(notice, '다시 확인');
+    await notice.waitFor({ state: 'detached' });
+    assert.deepEqual(seen.errors, []);
+    console.log('ok - an unread setting can be read again or its notice closed');
+  } finally { await context.close(); }
+};
+
 const runDraft = async browser => {
   const { context, page, seen, press } = await open(browser, { drafts: [draft] });
   try {
@@ -261,10 +309,275 @@ const runDraft = async browser => {
   } finally { await context.close(); }
 };
 
+const savedMeeting = (page, id) => page.evaluate(async value => (await import('/src/meetingRepository.ts')).getMeetingById(value), id);
+
+// One second of silence that a browser can really play.
+const silence = Buffer.alloc(44 + 16000);
+silence.write('RIFF', 0); silence.writeUInt32LE(36 + 16000, 4); silence.write('WAVEfmt ', 8); silence.writeUInt32LE(16, 16);
+silence.writeUInt16LE(1, 20); silence.writeUInt16LE(1, 22); silence.writeUInt32LE(8000, 24); silence.writeUInt32LE(16000, 28);
+silence.writeUInt16LE(2, 32); silence.writeUInt16LE(16, 34); silence.write('data', 36); silence.writeUInt32LE(16000, 40);
+
+const runMeeting = async browser => {
+  const { context, page, seen, sidebar, press } = await open(browser);
+  try {
+    let audioSaves = 0;
+    await page.route('**/api/outputs/*/audio', route => route.fulfill({ status: 200, contentType: 'audio/wav', headers: { 'accept-ranges': 'bytes' }, body: silence }));
+    await page.route('**/api/outputs/*/audio/save-copy', route => { audioSaves += 1; return route.fulfill(json({ saved_path: 'C:\\Downloads\\meeting.wav' })); });
+    await page.route('**/api/outputs/*/sync-record', route => route.fulfill(json({ ok: true })));
+    const original = [{ start: '00:00:00', end: '00:00:05', speaker: 'SPEAKER_00', text: '원본 첫 문장입니다.' }];
+    await putMeetings(page, [meeting('detail', '버튼 확인 회의', {
+      jobId: 'detail-job', summary: '저장된 전체 요약입니다.', diarizationApplied: true, transcript: original[0].text,
+      segments: original, displaySegments: original, editedDisplaySegments: [{ ...original[0], text: '직접 고친 문장입니다.' }],
+    }), meeting('unwritten', '요약 없는 회의', { segments: original, displaySegments: original, transcript: original[0].text }),
+    meeting('topics', '주제 네 개 회의', {
+      segments: original, displaySegments: original, transcript: original[0].text, summary: '주제를 나눈 회의입니다.', decisions: [original[0].text],
+      topicSections: ['예산', '일정', '장비', '인력'].map(topic => ({ topic, summary: `${topic} 이야기입니다.` })), generationStatus: { summary: 'completed', topicSections: 'completed' },
+    })]);
+    await press(sidebar, '버튼 확인 회의');
+    const transcript = page.locator('#meeting-detail-panel-script');
+    await transcript.getByText('직접 고친 문장입니다.').waitFor();
+    // Kept inside the page: the real clipboard belongs to the person using this PC.
+    await page.evaluate(() => { navigator.clipboard.writeText = async text => { window.__copied = text; }; });
+    await press(page, '대화록 복사');
+    await page.waitForFunction(() => window.__copied?.includes('직접 고친 문장입니다.'));
+
+    await press(transcript, '현재 회의에서 검색');
+    await page.locator('#meeting-detail-search').waitFor();
+    await press(page, '검색 닫기');
+    await page.locator('#meeting-detail-search').waitFor({ state: 'detached' });
+
+    await press(page, '음성 파일을 다운로드 폴더에 저장');
+    await press(page, '저장 알림 닫기');
+    await page.getByRole('button', { name: '저장 알림 닫기', exact: true }).waitFor({ state: 'detached' });
+    assert.equal(audioSaves, 1, 'one press saves the recording once');
+
+    await press(page, '참석자 이름 변경');
+    const names = page.locator('.speaker-label-panel');
+    await names.getByRole('textbox').first().fill('지울 이름');
+    await names.getByRole('button', { name: /이름 입력 지우기$/ }).click();
+    assert.equal(await names.getByRole('textbox').first().inputValue(), '');
+    await names.getByRole('textbox').first().fill('김담당');
+    await names.getByRole('button', { name: /참석자 이름 저장$/ }).click();
+    await page.waitForFunction(async () => (await (await import('/src/meetingRepository.ts')).getMeetingById('detail')).speakerLabels?.SPEAKER_00 === '김담당');
+    // Saving closes the name fields; 취소 closes them and keeps what was saved.
+    await names.waitFor({ state: 'detached' });
+    await press(page, '참석자 이름 변경');
+    await names.getByRole('textbox').first().fill('이담당');
+    await transcript.getByRole('button', { name: '참석자 이름 저장', exact: true }).click();
+    await page.waitForFunction(async () => (await (await import('/src/meetingRepository.ts')).getMeetingById('detail')).speakerLabels?.SPEAKER_00 === '이담당');
+
+    // 원본 복원 asks first; 취소 keeps the corrected text.
+    await names.waitFor({ state: 'detached' });
+    await press(page, '참석자 이름 변경');
+    await names.getByRole('textbox').first().fill('버릴 이름');
+    await press(transcript, '취소');
+    await names.waitFor({ state: 'detached' });
+    assert.equal((await savedMeeting(page, 'detail')).speakerLabels.SPEAKER_00, '이담당');
+    await press(transcript, '원본 복원');
+    await cancelDialog(page, '원본 대화록으로 되돌릴까요?');
+    assert.equal((await savedMeeting(page, 'detail')).editedDisplaySegments.length, 1);
+    await press(transcript, '원본 복원');
+    await press(page, '원본으로 되돌리기');
+    await transcript.getByText('원본 첫 문장입니다.').waitFor();
+    assert.equal((await savedMeeting(page, 'detail')).editedDisplaySegments.length, 0);
+    await press(page, '성공 알림 닫기');
+    await page.getByRole('button', { name: '성공 알림 닫기', exact: true }).waitFor({ state: 'detached' });
+
+    await page.getByRole('tab', { name: '기록 정리' }).click();
+    await press(page, '전체 요약 편집');
+    const editor = page.getByRole('dialog', { name: '전체 요약 편집' });
+    await editor.getByRole('textbox').first().fill('사람이 고친 전체 요약입니다.');
+    await press(editor, '취소');
+    await press(editor, '계속 편집');
+    await press(editor, '저장');
+    await editor.waitFor({ state: 'detached' });
+    assert.equal((await savedMeeting(page, 'detail')).summary, '사람이 고친 전체 요약입니다.');
+    await press(page, '전체 요약 편집');
+    await editor.getByRole('textbox').first().fill('버릴 내용입니다.');
+    for (const name of ['결정사항 추가', '할 일 추가']) {
+      const boxes = await editor.getByRole('textbox').count();
+      await press(editor, name);
+      assert.ok(await editor.getByRole('textbox').count() > boxes, `${name} opens a new line`);
+    }
+    await press(editor, '취소');
+    await press(editor, '변경 버리기');
+    await editor.waitFor({ state: 'detached' });
+    assert.equal((await savedMeeting(page, 'detail')).summary, '사람이 고친 전체 요약입니다.');
+    await press(page, '요약 이력');
+    const history = page.getByRole('dialog', { name: '요약 이력' });
+    await history.getByText('저장된 전체 요약입니다.').click();
+    await press(page, '현재로 돌아가기');
+    await press(page, '요약 이력');
+    await press(history, '이력 닫기');
+    await history.waitFor({ state: 'hidden' });
+
+    await press(sidebar, '요약 없는 회의');
+    await page.getByRole('tab', { name: '기록 정리' }).click();
+    await press(page, '전체 요약 직접 작성');
+    const writer = page.getByRole('dialog', { name: '전체 요약 직접 작성' });
+    await press(writer, '취소');
+    await writer.waitFor({ state: 'detached' });
+    assert.ok(!(await savedMeeting(page, 'unwritten')).summary);
+    await press(page, '전체 요약 직접 작성');
+    await writer.getByRole('textbox').first().fill('직접 쓴 전체 요약입니다.');
+    for (const name of ['결정사항 추가', '할 일 추가']) {
+      const boxes = await writer.getByRole('textbox').count();
+      await press(writer, name);
+      assert.ok(await writer.getByRole('textbox').count() > boxes, `${name} opens a new line`);
+    }
+    await press(writer, '저장');
+    await writer.getByText('빈 항목에 내용을 입력하거나 해당 항목을 삭제해 주세요.', { exact: true }).waitFor();
+    for (const box of await writer.getByRole('textbox').all()) {
+      if (!await box.inputValue()) await box.fill('새로 적은 항목');
+    }
+    await press(writer, '저장');
+    await writer.waitFor({ state: 'detached' });
+    assert.equal((await savedMeeting(page, 'unwritten')).summary, '직접 쓴 전체 요약입니다.');
+
+    await press(sidebar, '주제 네 개 회의');
+    await page.getByRole('tab', { name: '기록 정리' }).click();
+    await press(page, '대화록에서 같은 문구 보기');
+    await page.getByRole('region', { name: '대화록 인용' }).getByText(original[0].text).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('region', { name: '대화록 인용' }).waitFor({ state: 'detached' });
+    await page.locator('details').filter({ hasText: '예산' }).last().locator('summary').click();
+    await page.getByRole('button', { name: '주제별 정리에서 열기', exact: true }).first().click();
+    await page.getByRole('button', { name: '정리 보기 · 주제별 정리', exact: true, pressed: true }).waitFor();
+    await page.getByRole('button', { name: '전체', exact: true }).click();
+    await press(page, '예산');
+    await page.getByText('일정 이야기입니다.').waitFor({ state: 'detached' });
+    await press(page, '전체');
+    await page.getByText('일정 이야기입니다.').waitFor();
+    assert.deepEqual(seen.errors, []);
+    console.log('ok - meeting screen search, recording, names, original transcript and summary history');
+  } finally { await context.close(); }
+};
+
+const zipCommit = 'a'.repeat(40);
+const runPcDownload = async browser => {
+  const { context, page, seen, sidebar, press } = await open(browser);
+  try {
+    const origin = 'https://barorok.ecomarin.workers.dev';
+    const body = 'test download';
+    let published = false;
+    let archives = 0;
+    let hold = true;
+    await page.route(`${origin}/downloads/desktop-install-beta.json`, route => {
+      if (!published) return route.abort();
+      return route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: {
+        schemaVersion: 1, type: 'portable-install', origin, commit: zipCommit, generatedAt: '2026-12-09T00:00:00Z',
+        downloadPath: `/downloads/lmo_audio_install_${zipCommit}.zip`, bytes: Buffer.byteLength(body), sha256: 'b'.repeat(64),
+      } });
+    });
+    await page.route(`${origin}/downloads/lmo_audio_install_${zipCommit}.zip`, route => {
+      archives += 1;
+      if (hold) return undefined; // Still downloading until it is stopped.
+      return route.fulfill({ contentType: 'application/octet-stream', body, headers: {
+        'content-disposition': 'attachment; filename="LMO_PC_aaaaaaaa.zip"', 'access-control-allow-origin': '*',
+        'access-control-expose-headers': 'content-disposition, content-length',
+      } });
+    });
+    await press(sidebar, 'PC 버전 받기');
+    const guide = page.getByRole('dialog', { name: 'PC 버전 받기' });
+    await guide.getByText('다운로드 정보를 확인하지 못했습니다.').waitFor();
+    published = true;
+    await guide.getByRole('button', { name: '다시 확인', exact: true }).first().click();
+    await press(guide, '회의록 PC앱 ZIP 다운로드');
+    await press(guide, '회의록 PC앱 ZIP 다운로드 중지');
+    await guide.getByText('다운로드를 중지했습니다.').waitFor();
+    hold = false;
+    for (const name of ['회의록 PC앱 ZIP 다운로드', '회의록 PC앱 ZIP 다시 받기']) {
+      const [download] = await Promise.all([page.waitForEvent('download'), press(guide, name)]);
+      assert.equal(download.suggestedFilename(), 'LMO_PC_aaaaaaaa.zip');
+      await guide.getByText('다운로드 완료').waitFor();
+    }
+    assert.equal(archives, 3, 'stopping is not followed by a download nobody asked for');
+    assert.deepEqual(seen.errors, []);
+    console.log('ok - PC app download: failed lookup, check again, stop, finish and download again');
+  } finally { await context.close(); }
+};
+
+const runRecovery = async browser => {
+  const { context, page, seen, sidebar, press } = await open(browser);
+  try {
+    await page.route('**/api/stored-analyses', route => route.fulfill(json({ analyses: [{ job_id: 'left-job', completed_at: '2026-05-01T12:00:00Z', size_bytes: 1024 }] })));
+    await page.route('**/api/outputs/left-job/json*', route => route.fulfill(json({
+      job_id: 'left-job', partial: false, source_file: 'left.wav', summary: '남아 있던 요약', recovery_metadata: { title: '복구할 회의', date: '2026-05-01T12:00:00Z' },
+      segments: [{ start: '00:00:00', end: '00:00:05', speaker: 'SPEAKER_00', text: '남아 있던 대화록입니다.' }],
+    })));
+    await press(sidebar, '설정');
+    await press(page.getByRole('dialog', { name: '설정' }), 'PC에서 회의록 복구');
+    const recovery = page.getByRole('dialog', { name: 'PC에서 회의록 복구', exact: true });
+    await press(recovery, '회의록 복구');
+    await cancelDialog(page, '회의록 1개를 복구할까요?');
+    assert.deepEqual(await titles(page), []);
+    await press(recovery, '회의록 복구');
+    await press(page.getByRole('dialog', { name: '회의록 1개를 복구할까요?' }).or(page.getByRole('alertdialog', { name: '회의록 1개를 복구할까요?' })), '복구');
+    await page.getByText('회의록 1개를 복구했습니다.', { exact: true }).waitFor();
+    await press(page, '정리 알림 닫기');
+    await page.getByRole('button', { name: '정리 알림 닫기', exact: true }).waitFor({ state: 'detached' });
+    await press(recovery, '복구 창 닫기');
+    await press(page.getByRole('dialog', { name: '설정' }), '설정 닫기');
+    await press(sidebar, '복구할 회의');
+    await page.getByText('남아 있던 대화록입니다.').waitFor();
+    assert.deepEqual(seen.errors, []);
+    console.log('ok - a recording left on this PC is restored only after confirming');
+  } finally { await context.close(); }
+};
+
+const runFolderReload = async browser => {
+  const { context, page, seen, sidebar, press } = await open(browser);
+  try {
+    await page.evaluate(async () => { await (await import('/src/meetingRepository.ts')).addMeetingFolder('보존할 폴더'); });
+    await page.context().addInitScript(() => {
+      const read = IDBObjectStore.prototype.getAll;
+      IDBObjectStore.prototype.getAll = function getAll(...args) {
+        if (this.name === 'folders' && !window.__foldersReadable) throw new DOMException('test read failure', 'UnknownError');
+        return read.apply(this, args);
+      };
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const reload = sidebar.getByRole('button', { name: '폴더 다시 불러오기', exact: true });
+    await reload.waitFor();
+    await page.evaluate(() => { window.__foldersReadable = true; });
+    await reload.click();
+    await sidebar.getByRole('button', { name: '보존할 폴더', exact: true }).waitFor();
+    assert.equal(await reload.count(), 0);
+    assert.deepEqual(seen.errors, []);
+    console.log('ok - folders come back after reading them again');
+  } finally { await context.close(); }
+};
+
+const runActiveDraft = async browser => {
+  const active = { ...draft, status: 'active' };
+  const { context, page, seen, press } = await open(browser);
+  try {
+    let checks = 0;
+    let state = { status: 'active', stage: 'transcribing', active: true };
+    await page.route('**/api/analyze/draft-statuses', route => { checks += 1; return route.fulfill(json({ drafts: [{
+      job_id: active.jobId, resume_supported: true, completed_chunk_count: 1, last_progress: { message: '음성 인식 중', progress: 35 }, ...state,
+    }] })); });
+    await page.evaluate(value => localStorage.setItem('analysisResumeDrafts', JSON.stringify([value])), active);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const card = page.locator('.writer-recovery');
+    await card.getByText('분석 상태 확인 중', { exact: true }).waitFor();
+    await card.getByRole('button', { name: '상태 확인', exact: true }).waitFor();
+    const before = checks;
+    await press(card, '상태 확인');
+    const deadline = Date.now() + 10000;
+    while (checks === before) { assert.ok(Date.now() < deadline, '상태 확인 asks the engine'); await sleep(50); }
+    // Only now: the page also asks by itself, and would take the button away before it is pressed.
+    state = { status: 'stopped', stage: 'stopped', active: false };
+    await card.getByRole('button', { name: '이어서 분석', exact: true }).waitFor({ timeout: 40000 });
+    assert.deepEqual(seen.errors, []);
+    console.log('ok - checking a running analysis offers to continue it once it stopped');
+  } finally { await context.close(); }
+};
+
 let browser;
 try {
   browser = await chromium.launch({ headless: true });
-  const results = await Promise.allSettled([runSidebar, runSearch, runSettings, runDraft].map(run => run(browser)));
+  const results = await Promise.allSettled([runSidebar, runSearch, runSettings, runSettingsNotice, runDraft, runActiveDraft, runMeeting, runPcDownload, runRecovery, runFolderReload].map(run => run(browser)));
   const failures = results.filter(result => result.status === 'rejected');
   for (const failure of failures) console.error(failure.reason);
   assert.equal(failures.length, 0, `${failures.length} button scenario(s) failed`);

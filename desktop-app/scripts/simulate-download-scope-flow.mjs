@@ -416,6 +416,7 @@ const run = async () => {
     await transcriptSaveButton.waitFor({ timeout: 10000 });
     assert.equal(await transcriptSaveButton.innerText(), '');
     assert.equal(await transcriptSaveButton.getAttribute('aria-label'), '대화록 TXT 저장');
+    await page.keyboard.press('Tab');
     await transcriptSaveButton.focus();
     await page.getByRole('tooltip', { name: '대화록 TXT 저장' }).waitFor();
     await transcriptSaveButton.press('Enter');

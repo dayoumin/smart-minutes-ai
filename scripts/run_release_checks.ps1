@@ -39,6 +39,9 @@ $BackendReleaseModules = @(
     "backend.test_web_local_engine_installer_preflight",
     "backend.test_ollama_runtime_update",
     "backend.test_update_activity",
+    "backend.test_web_local_engine_process_exit",
+    "backend.test_web_local_engine_shutdown",
+    "backend.test_windows_process_job",
     "tests.test_pre_push_hook",
     "tests.test_source_python_runtime",
     "tests.test_update_package_scripts"
@@ -56,7 +59,9 @@ $FrontendSimulationScripts = @(
     "test:desktop-diarization-readiness",
     "test:settings-backend-restart",
     "test:settings-model-management",
+    "test:settings-model-downloads",
     "test:topic-generation-ui",
+    "test:organize-ui",
     "test:local-engine-first-install",
     "test:local-engine-connection-ui",
     "test:local-engine-launch",
@@ -64,7 +69,12 @@ $FrontendSimulationScripts = @(
     "test:meeting-archive-flow",
     "test:sidebar-collapse",
     "test:update-guide",
-    "test:screen-buttons"
+    "test:screen-buttons",
+    "test:report-ui",
+    "test:template-selection-flow",
+    "test:download-scope-flow",
+    "test:writer-model-readiness",
+    "test:review-trial"
 )
 
 function Invoke-External([string]$FilePath, [string[]]$ArgumentList) {
@@ -172,7 +182,7 @@ if (-not $SkipFrontend) {
                 "--test", "--test-concurrency=1", "scripts/test-api-auth-boundary.mjs",
                 "scripts/test-desktop-release.mjs", "scripts/test-update-activity.mjs",
                 "scripts/test-meeting-deletion-policy.mjs", "scripts/test-desktop-startup-read.mjs",
-                "scripts/test-local-engine-browser-access.mjs"
+                "scripts/test-local-engine-browser-access.mjs", "scripts/test-finite-engine-json.mjs"
             )
         }
     }
@@ -233,10 +243,18 @@ if (($Tier -in @("release", "portable")) -and (-not $SkipSimulations)) {
             "NEW_RECORD_HOME_SCENARIO", "SETTINGS_MODEL_SCENARIO", "WRITER_READINESS_SCENARIO")) {
         Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
     }
+    # The simulations write here which controls they showed and pressed; the step after them compares the two.
+    # Storybook stays out: a press on an example does not prove the button in the app.
+    $ButtonCoverage = Join-Path $RepoRoot (".tmp\button-coverage\release-{0:yyyyMMdd-HHmmss}-{1}" -f (Get-Date), $PID)
+    $env:BUTTON_COVERAGE_DIR = $ButtonCoverage
     foreach ($scriptName in $FrontendSimulationScripts) {
         Invoke-Step "frontend simulation $scriptName" {
             Invoke-External "corepack" @("pnpm", "--dir", "desktop-app", "run", $scriptName)
         }
+    }
+    Remove-Item -LiteralPath "Env:BUTTON_COVERAGE_DIR"
+    Invoke-Step "every shown button is pressed" {
+        Invoke-External "node" @("desktop-app\scripts\report-button-coverage.mjs", $ButtonCoverage)
     }
 }
 elseif ($Tier -in @("release", "portable")) {

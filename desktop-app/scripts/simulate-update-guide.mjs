@@ -202,7 +202,8 @@ try {
         await receive.click();
         await dialog.getByText('진행 중인 작업이 있습니다. 작업이 끝난 뒤 다시 눌러 주세요.', { exact: true }).waitFor();
         assert.equal(await countDownloads(), 0);
-        await page.keyboard.press('Escape');
+        await closeGuide.click();
+        await dialog.waitFor({ state: 'hidden' });
         backendBusy = false;
         await entry.click();
         await until(() => receive.isEnabled());
@@ -361,7 +362,8 @@ try {
             await dialog.getByText(/작업을 저장하고 이 PC의 모든 .+ 창을 닫습니다\./).waitFor();
             await dialog.getByText(/설치 파일을 실행합니다\. 설치 후 자동으로 다시 연결됩니다\./).waitFor();
             assert.equal(await countDownloads(), 3);
-            await page.keyboard.press('Escape');
+            await dialog.getByRole('button', { name: '설치 안내 닫기', exact: true }).click();
+            await dialog.waitFor({ state: 'hidden' });
             // The exemption is for unknown activity only: connected installs still block real work.
             unknown = false;
             backendBusy = true;
@@ -400,7 +402,7 @@ try {
                     await settings.getByRole('button', { name: summaryModel + ' 중지', exact: true }).waitFor();
                     assert.deepEqual(summaryPulls.slice(previousPulls), [summaryModel], 'downloads the selected model once');
                 } else {
-                    if (scenario === 'runtime-missing') await settings.getByRole('button', { name: 'AI 모델 사용 준비', exact: true }).waitFor();
+                    if (scenario === 'runtime-missing') await settings.getByRole('button', { name: '요약 프로그램 받기', exact: true }).waitFor();
                     if (scenario === 'inventory-unconfirmed') await settings.getByRole('button', { name: summaryModel + ' AI 모델 받기', exact: true }).waitFor();
                 }
                 await settings.getByRole('button', { name: '설정 닫기', exact: true }).click();

@@ -21,6 +21,9 @@
 
 ## 2026-12-27
 
+- 말풍선 규칙을 `useTooltip`으로 모으고, 204를 오류로 읽어 연결 확인을 반복하던 `bufferJsonResponse`를 고쳤다. `분석 시작`이 클릭 절반을 무시하던 원인이다. [검사](docs/frontend-simulation-testing.md#tooltip-presence-20261227)
+- 화면에 나온 버튼을 배포 검사가 모두 누르는지 스스로 비교한다. [방법](docs/frontend-simulation-testing.md#button-coverage)
+- 새 웹 화면을 두 운영 주소에 공개했다. [배포 결과](docs/release-checklist.md#web-20261227)
 - 배포 전 필수 검사에 빠졌던 화면의 클릭 시뮬레이션 6개와 닫기·취소·스위치를 누르는 `test:screen-buttons`를 넣었다. [검사 범위](docs/frontend-simulation-testing.md#배포-전-필수-버튼-검사--2026-12-27)
 - 설정의 음성 인식 모델에 용량과 짧은 설명을 넣고, 화면의 이름·설명·용량·순서를 `writerSpeechChoices.ts`에 모았다. `test_speech_models_on_screen_match_the_engine`이 엔진의 모델 키·용량과 대조한다. 모델을 바꿀 때의 절차는 [음성 인식 모델 변경](docs/speech-model-change.md)에 정리했다. [판단 근거](worklog.md#음성-인식-모델-설명)
 - 첫 방문 팝업을 없애고 새 회의록·왼쪽 메뉴·회의록 검색을 고쳤다. 날짜 표시, 날짜 검색, 여러 개 폴더 이동, 폴더 `더 보기`·`접기`를 넣었다. 빈칸 안내와 업데이트 아이콘 때문에 `분석 시작`이 밀리던 문제와 CSS 중복 규칙도 해결했다. [검사 범위](docs/frontend-simulation-testing.md#첫-화면왼쪽-메뉴회의록-검색-개선--2026-12-27)

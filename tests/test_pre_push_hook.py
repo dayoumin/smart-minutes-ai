@@ -732,6 +732,7 @@ class PrePushHookTest(unittest.TestCase):
         self.assertIn("--test-concurrency=1", checks[1]["arguments"])
         self.assertEqual(checks[2]["program"], "qa-python")
         self.assertIn("backend.test_update_activity", checks[2]["arguments"])
+        self.assertIn("backend.test_web_local_engine_process_exit", checks[2]["arguments"])
 
 
 if __name__ == "__main__":

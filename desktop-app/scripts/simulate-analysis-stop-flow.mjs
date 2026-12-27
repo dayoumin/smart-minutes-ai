@@ -570,6 +570,8 @@ const runScenario = async (
       await page.getByRole('status').getByText('중지할 분석을 찾지 못했습니다.', { exact: true }).waitFor({ timeout: 10000 });
       // The hidden writer's toast joins the detail screen's toast stack so the two never cover each other.
       assert.equal(await page.locator('.meeting-history-toast-stack .operation-toast').filter({ hasText: '중지할 분석을 찾지 못했습니다.' }).count(), 1, 'writer toast stacks with the detail toasts');
+      await page.getByRole('button', { name: '작업 알림 닫기', exact: true }).click();
+      await page.locator('.operation-toast').filter({ hasText: '중지할 분석을 찾지 못했습니다.' }).waitFor({ state: 'detached' });
       await page.locator('.analysis-stop-panel').waitFor({ state: 'detached' });
       if (!completedResultAfterStop) {
         await stopMenuButton.waitFor({ state: 'visible' });

@@ -516,6 +516,7 @@ const runCleanupEntryScene = async browser => {
     await settings.getByRole('button', { name: '설정 닫기', exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await settings.getByRole('tab').count(), 0);
     const recovery = page.getByRole('button', { name: 'PC에서 회의록 복구' });
+    await page.keyboard.press('Tab');
     await recovery.focus();
     await page.getByRole('tooltip', { name: 'PC에서 회의록 복구' }).waitFor();
     assert.equal(await recovery.innerText(), '');

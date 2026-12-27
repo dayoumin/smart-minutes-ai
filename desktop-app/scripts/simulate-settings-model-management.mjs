@@ -10,6 +10,9 @@ import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 import { assertPlainModelSearchStatus } from './modelSearchUi.mjs';
 
+// `test:settings-model-downloads` names its scenario here, because npm scripts cannot set a variable on every system.
+if (process.argv[2]) process.env.SETTINGS_MODEL_SCENARIO = process.argv[2];
+
 let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173';
 const shouldStartServer = !process.env.APP_URL;
 const PAGE_GOTO_TIMEOUT_MS = 60000;
@@ -1633,18 +1636,31 @@ const run = async () => {
       state.runtimeStatusOverride = { available: false, active: false, status: 'cancelled', can_resume: true,
         message: 'legacy long message', downloaded_bytes: 4800000, expected_bytes: 1600000000, progress_percent: 0.3 };
       await refreshModelsOnFocus(page, state);
-      await modelsPanel.getByRole('button', { name: 'AI 모델 사용 준비 이어받기', exact: true }).waitFor();
+      await modelsPanel.getByRole('button', { name: '요약 프로그램 이어받기', exact: true }).waitFor();
       assert.equal(await summaryPanel.getByText('legacy long message', { exact: true }).count(), 0);
       await captureSettings('settings-runtime-paused');
       // A restarted engine can recover progress from disk without an in-memory cancellation status.
       state.runtimeStatusOverride = { ...state.runtimeStatusOverride, status: 'idle', message: '' };
       await refreshModelsOnFocus(page, state);
-      await modelsPanel.getByRole('button', { name: 'AI 모델 사용 준비 이어받기', exact: true }).waitFor();
-      await modelsPanel.getByRole('progressbar', { name: 'AI 모델 사용 준비 진행률', exact: true }).waitFor();
+      await modelsPanel.getByRole('button', { name: '요약 프로그램 이어받기', exact: true }).waitFor();
+      await modelsPanel.getByRole('progressbar', { name: '요약 프로그램 받기 진행률', exact: true }).waitFor();
+      const pausedRuntime = state.runtimeStatusOverride;
+      let runtimeResumes = 0;
+      const resumeRuntime = route => {
+        runtimeResumes += 1;
+        state.runtimeStatusOverride = { ...pausedRuntime, active: true, status: 'downloading' };
+        return route.fulfill({ json: { key: 'ollama_runtime', ...state.runtimeStatusOverride } });
+      };
+      await page.route('**/api/models/ollama/runtime/download', resumeRuntime);
+      await modelsPanel.getByRole('button', { name: '요약 프로그램 이어받기', exact: true }).click();
+      await modelsPanel.getByRole('button', { name: '요약 프로그램 받기 중지', exact: true }).waitFor();
+      assert.equal(runtimeResumes, 1, 'one press resumes the summary program');
+      await page.unroute('**/api/models/ollama/runtime/download', resumeRuntime);
+      state.runtimeStatusOverride = pausedRuntime;
       state.runtimeStatusOverride = { ...state.runtimeStatusOverride, can_resume: false, status: 'idle', downloaded_bytes: 0, progress_percent: null };
       await refreshModelsOnFocus(page, state);
-      await modelsPanel.getByRole('button', { name: 'AI 모델 사용 준비', exact: true }).waitFor();
-      assert.equal(await modelsPanel.getByRole('button', { name: 'AI 모델 사용 준비 이어받기', exact: true }).count(), 0, 'discarded/empty state offers a fresh download');
+      await modelsPanel.getByRole('button', { name: '요약 프로그램 받기', exact: true }).waitFor();
+      assert.equal(await modelsPanel.getByRole('button', { name: '요약 프로그램 이어받기', exact: true }).count(), 0, 'discarded/empty state offers a fresh download');
       state.runtimeStatusOverride = { ...state.runtimeStatusOverride, status: 'failed', message: '회사 보안 정책 또는 인터넷 연결 문제일 수 있습니다. 사내망 담당자와 someone@example.com으로 문의해 주세요.' };
       await refreshModelsOnFocus(page, state);
       await modelsPanel.locator('.settings-ollama').getByText('받지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.', { exact: true }).waitFor();
@@ -1968,6 +1984,7 @@ const run = async () => {
     assert.equal(await preserveAudio.isChecked(), false, 'the audio-retention switch is off before showing dependent-setting help');
     assert.equal(await autoSaveAudio.isDisabled(), true, 'automatic audio saving requires keeping the audio file');
     const autoSaveAudioHelp = settingsDialog.getByRole('img', { name: '음성 파일 자동 저장 도움말', exact: true });
+    await page.keyboard.press('Tab');
     await autoSaveAudioHelp.focus();
     await page.getByRole('tooltip').waitFor();
     assert.equal(await page.getByRole('tooltip').innerText(), '재생용 음성 보관을 켜면 사용할 수 있습니다.', 'disabled audio saving explains the action that enables it');
@@ -2329,6 +2346,9 @@ const run = async () => {
     assert.deepEqual(state.deleteRequests.at(-1), { model: 'list-only:1b', deleteFiles: false });
     assert.equal(state.settingsState.summary.user_models.some(model => model.model === 'list-only:1b'), false);
     await waitForSaved(page, () => searchInput().evaluate(element => element === document.activeElement), 'removed row restores focus to model search');
+    const settingsNotice = settingsDialog.getByRole('button', { name: '설정 안내 닫기', exact: true });
+    await settingsNotice.click();
+    await settingsNotice.waitFor({ state: 'detached' });
 
     // A registration response owns only the added model. Its old list must not
     // resurrect another model that was removed while that response was delayed.
@@ -2481,13 +2501,16 @@ const run = async () => {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ key: 'ollama_runtime', available: true, active: false, status: 'completed', message: '요약 프로그램이 준비되어 있습니다.' }) });
     });
     await refreshModelsOnFocus(page, state);
-    const installRuntime = modelsPanel.getByRole('button', { name: 'AI 모델 사용 준비', exact: true });
+    const installRuntime = modelsPanel.getByRole('button', { name: '요약 프로그램 받기', exact: true });
     const externalInstall = modelsPanel.getByRole('button', { name: 'Ollama 설치 페이지 열기', exact: true });
     await installRuntime.waitFor();
     assert.equal(runtimeDownloadRequests, 0, 'opening Settings never downloads a runtime automatically');
     await externalInstall.click();
     assert.equal((await page.evaluate(() => window.__openedUrls)).at(-1), 'https://ollama.com/download/windows');
     assert.equal(runtimeDownloadRequests, 0, 'official install alternative never starts an app-managed download');
+    const installNotice = modelsPanel.getByRole('button', { name: 'Ollama 설치 안내 닫기', exact: true });
+    await installNotice.click();
+    await installNotice.waitFor({ state: 'detached' });
     await installRuntime.click();
     await installRuntime.waitFor({ state: 'hidden' });
     assert.equal(runtimeDownloadRequests, 1);

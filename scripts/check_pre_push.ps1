@@ -270,7 +270,7 @@ function Invoke-PrePushChecks(
                 "pnpm", "--dir", "desktop-app", "exec", "node", "--experimental-strip-types",
                 "--test", "--test-concurrency=1", "scripts/test-api-auth-boundary.mjs",
                 "scripts/test-desktop-release.mjs", "scripts/test-update-activity.mjs",
-                "scripts/test-local-engine-browser-access.mjs"
+                "scripts/test-local-engine-browser-access.mjs", "scripts/test-finite-engine-json.mjs"
             ) + $ExtraNode)
         }
         if ($Backend -or $Hook -or $Installer) {
@@ -282,7 +282,7 @@ function Invoke-PrePushChecks(
             Invoke-PrePushCommand $python (@(
                 "-X", "utf8", "-B", "-m", "unittest", "backend.test_analysis_errors",
                 "backend.test_brand", "backend.test_job_checkpoints", "backend.test_storage_preflight",
-                "backend.test_update_activity"
+                "backend.test_update_activity", "backend.test_web_local_engine_process_exit"
             ) + $ExtraPython)
         }
         if ($Hook) {

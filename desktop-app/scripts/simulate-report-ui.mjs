@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
+import { openTestApp } from './viteServer.mjs';
 
-const appUrl = process.env.APP_URL;
-assert.ok(appUrl, 'Set APP_URL to the caller-owned UI server; this script does not start or stop servers.');
+const app = await openTestApp();
+const appUrl = app.url;
 const baseline = process.env.REPORT_UI_BASELINE === '1';
 const preparing = '요약 프로그램이 아직 준비되지 않았습니다. 잠시 후 생성을 다시 눌러 주세요.';
 const json = (body, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -314,7 +315,11 @@ const run = async (browser, width) => {
   }
 };
 
-const browser = await chromium.launch({ headless: true });
+let browser;
 try {
+  browser = await chromium.launch({ headless: true });
   for (const width of [1440, 1024]) await run(browser, width);
-} finally { await browser.close(); }
+} finally {
+  await browser?.close();
+  await app.stop();
+}

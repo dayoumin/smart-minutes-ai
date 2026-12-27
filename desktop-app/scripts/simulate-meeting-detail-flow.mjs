@@ -1110,14 +1110,17 @@ const verifyReviewedFixes = async page => {
       page.waitForRequest(request => request.url().endsWith(`/${jobId}/sync-record`)),
       firstInput.press('Enter'),
     ]);
-    assert.equal(await firstInput.isEditable(), false);
+    await firstInput.waitFor({ state: 'detached' });
 
     await selectMeeting('다른 회의록');
     const secondInput = await editSpeaker();
     assert.equal(await secondInput.isEditable(), true);
     await secondInput.fill('다른 회의 이름');
-    await secondInput.press('Enter');
-    await waitForSpeakerEditable();
+    await Promise.all([
+      page.waitForRequest(request => request.url().endsWith(`/${otherJobId}/sync-record`)),
+      secondInput.press('Enter'),
+    ]);
+    await secondInput.waitFor({ state: 'detached' });
     assert.ok(Object.values(syncBodies.get(otherJobId).speakerLabels).includes('다른 회의 이름'));
 
     await selectMeeting('시뮬레이션 회의록');
@@ -1592,7 +1595,7 @@ const run = async () => {
       appDialogs.once(async dialog => {
         try {
           assert.equal(dialog.type(), 'prompt');
-          await dialog.accept('UI 검수 폴더 변경');
+          await dialog.accept('이름을 바꾼 검수 폴더');
           resolve();
         } catch (error) {
           reject(error);
@@ -1601,8 +1604,8 @@ const run = async () => {
     });
     await folderMenu.getByRole('menuitem', { name: '이름 변경', exact: true }).click();
     await renameFolderDialog;
-    folderMenuName = 'UI 검수 폴더 변경';
-    const renamedFolderButton = page.getByRole('button', { name: 'UI 검수 폴더 변경', exact: true });
+    folderMenuName = '이름을 바꾼 검수 폴더';
+    const renamedFolderButton = page.getByRole('button', { name: '이름을 바꾼 검수 폴더', exact: true });
     await renamedFolderButton.waitFor({ state: 'visible' });
     await openFolderMenu();
     const deleteFolderDialog = new Promise((resolve, reject) => {
@@ -2433,6 +2436,12 @@ const run = async () => {
     await speakerButton.click();
     await page.getByText('AI 시스템 통제권과 지식 확장에 대한 핵심 의견을 제시했습니다.').waitFor({ timeout: 10000 });
     await page.getByText('주요 의견 제안자').waitFor({ timeout: 10000 });
+    await page.getByRole('button', { name: '이름 변경', exact: true }).click();
+    await page.getByRole('tab', { name: '대화록', exact: true, selected: true }).waitFor();
+    await page.getByRole('button', { name: '취소', exact: true }).first().click();
+    await page.locator('.tab-list').getByRole('tab', { name: '기록 정리' }).click();
+    await selectOrganizeView(page, 'speakers');
+    await page.getByText('주요 의견 제안자').waitFor({ timeout: 10000 });
     const speakerSummaryCards = page.locator('article.detail-subtle-card');
     const kimCard = speakerSummaryCards.filter({ hasText: '김검토' });
     const participantCard = speakerSummaryCards.filter({ hasText: '참석자02' });
@@ -2840,10 +2849,14 @@ const run = async () => {
     await speakerInput.evaluate(input => {
       for (let n = 0; n < 2; n++) input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
-    const waitForSpeakerSave = () => page.waitForFunction(() => {
-      const input = document.querySelector('.speaker-label-field input');
-      return input && !input.readOnly && !document.querySelector('.speaker-label-panel-header');
-    });
+    // Saving closes the name fields; opened again they stay read-only until the engine copy has been updated.
+    const waitForSpeakerSave = async () => {
+      await speakerInput.waitFor({ state: 'detached' });
+      await page.waitForFunction(() => document.activeElement?.id === 'speaker-label-trigger');
+      await page.getByRole('button', { name: '참석자 이름 변경', exact: true }).click();
+      await page.waitForFunction(() => document.querySelector('.speaker-label-field input')?.readOnly === false);
+      assert.equal(await page.locator('.speaker-label-panel-header').count(), 0, 'nothing is left unsaved');
+    };
     await waitForSpeakerSave();
     assert.equal(syncBodies.length, beforeSpeakerSync + 1);
     assert.ok(Object.values(syncBodies.at(-1).speakerLabels).includes('김확정'));
@@ -2953,6 +2966,9 @@ const run = async () => {
     // A saved glossary adds its terms.
     await keyTermsDialog.getByRole('button', { name: '새 용어집', exact: true }).click();
     const glossaryDialog = page.getByRole('dialog', { name: '새 용어집' });
+    await glossaryDialog.getByRole('button', { name: '취소', exact: true }).click();
+    await glossaryDialog.waitFor({ state: 'hidden' });
+    await keyTermsDialog.getByRole('button', { name: '새 용어집', exact: true }).click();
     await glossaryDialog.getByLabel('이름', { exact: true }).fill('기술 회의');
     const addTermButton = glossaryDialog.getByRole('button', { name: '용어 추가' });
     for (const value of ['첫 번째', '두 번째', '세 번째']) {
@@ -2970,12 +2986,35 @@ const run = async () => {
     await glossaryDialog.getByRole('button', { name: '저장', exact: true }).click();
     await glossaryDialog.waitFor({ state: 'hidden' });
     assert.deepEqual(await keyTermChips.allTextContents(), ['수산과학원', '연근해 자원조사', '1,000톤']);
+    await keyTermsDialog.getByLabel('용어집', { exact: true }).selectOption({ label: '기술 회의' });
+    assert.deepEqual(await keyTermChips.allTextContents(), ['수산과학원', '연근해 자원조사', '1,000톤'], 'choosing the same glossary again adds nothing twice');
+    await keyTermsDialog.getByRole('button', { name: '1,000톤 용어 삭제', exact: true }).click();
+    assert.equal(await keyTermChips.count(), 2);
+    await keyTermsDialog.getByLabel('용어집', { exact: true }).selectOption({ label: '기술 회의' });
+    assert.deepEqual(await keyTermChips.allTextContents(), ['수산과학원', '연근해 자원조사', '1,000톤'], 'choosing a glossary adds its missing terms');
     const editGlossary = keyTermsDialog.getByRole('button', { name: '용어집 편집', exact: true });
     await editGlossary.click();
     const editor = page.getByRole('dialog', { name: '용어집 편집' });
     const confirm = page.getByRole('dialog', { name: '용어집 삭제' });
     const remove = editor.getByRole('button', { name: '삭제', exact: true });
     const nameInput = editor.getByLabel('이름', { exact: true });
+    // 취소 drops an added term; 저장 keeps a removed one removed.
+    const terms = editor.getByRole('textbox', { name: /^용어 \d+$/ });
+    const before = await terms.count();
+    await editor.getByRole('button', { name: '용어 추가', exact: true }).click();
+    await terms.last().fill('버릴 용어');
+    await editor.getByRole('button', { name: '취소', exact: true }).click();
+    await editor.waitFor({ state: 'hidden' });
+    await editGlossary.click();
+    assert.equal(await terms.count(), before);
+    await editor.getByRole('button', { name: '용어 추가', exact: true }).click();
+    await terms.last().fill('지울 용어');
+    await editor.getByRole('button', { name: `용어 ${before + 1} 삭제`, exact: true }).click();
+    assert.equal(await terms.count(), before);
+    await editor.getByRole('button', { name: '저장', exact: true }).click();
+    await editor.waitFor({ state: 'hidden' });
+    await editGlossary.click();
+    assert.equal(await terms.count(), before);
     await nameInput.fill('변경 중인 이름');
     const editBox = await editor.boundingBox();
     await assertNoDialogScroll(editor);

@@ -323,6 +323,12 @@ const run = async () => {
     const options = page.getByRole('group', { name: '정리 설정', exact: true });
     await options.getByRole('button', { name: '기준 추가', exact: true }).click();
     const contextDialog = page.getByRole('dialog', { name: '정리 맥락 추가' });
+    for (const close of ['정리 맥락 창 닫기', '취소']) {
+      await contextDialog.getByRole('button', { name: close, exact: true }).click();
+      await contextDialog.waitFor({ state: 'hidden' });
+      await openOrganizeSettings();
+      await options.getByRole('button', { name: '기준 추가', exact: true }).click();
+    }
     await page.getByPlaceholder('예: LMO 심사 회의, 월간 사업 점검').fill('이사회 보고');
     await page.getByPlaceholder('예: 심사 안건, 위해성 평가 쟁점, 보완 요청, 결정사항을 중심으로 정리한다.').fill('보고 안건, 의사결정 배경, 후속 조치 중심으로 간결하게 정리한다.');
     await contextDialog.getByRole('button', { name: '저장', exact: true }).click();
@@ -363,6 +369,15 @@ const run = async () => {
     await openOrganizeSettings();
     await options.getByRole('button', { name: '기준 변경', exact: true }).click();
     const editContextDialog = page.getByRole('dialog', { name: '정리 맥락 수정' });
+    const savedContext = await editContextDialog.locator('textarea').inputValue();
+    for (const close of ['정리 맥락 창 닫기', '취소']) {
+      await editContextDialog.locator('textarea').fill('저장하지 않을 내용');
+      await editContextDialog.getByRole('button', { name: close, exact: true }).click();
+      await editContextDialog.waitFor({ state: 'hidden' });
+      await openOrganizeSettings();
+      await options.getByRole('button', { name: '기준 변경', exact: true }).click();
+      assert.equal(await editContextDialog.locator('textarea').inputValue(), savedContext);
+    }
     await editContextDialog.locator('textarea').fill('수정된 보고 안건과 후속 조치 중심으로 정리한다.');
     await editContextDialog.getByRole('button', { name: '저장', exact: true }).click();
     await page.waitForFunction(async ({ meetingId }) => {
@@ -406,6 +421,9 @@ const run = async () => {
     assert.equal(await page.getByRole('dialog', { name: '정리 맥락 삭제' }).count(), 0);
     await openOrganizeSettings();
     assert.equal((await contextSelect.inputValue()).startsWith('custom-context-'), true);
+    await options.getByRole('button', { name: '기준 삭제', exact: true }).click();
+    await deleteDialog.getByRole('button', { name: '삭제 확인 창 닫기', exact: true }).click();
+    await deleteDialog.waitFor({ state: 'hidden' });
 
     await openOrganizeSettings();
     await options.getByRole('button', { name: '기준 삭제', exact: true }).click();
@@ -626,6 +644,9 @@ const run = async () => {
     await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'menuitem' && document.activeElement?.textContent?.includes('추가'));
     await initialReportMenu.getByRole('menuitem', { name: '양식 추가', exact: true }).click();
     const reportDialog = page.getByRole('dialog', { name: '보고 양식 추가' });
+    await reportDialog.getByRole('button', { name: '취소', exact: true }).click();
+    await reportDialog.waitFor({ state: 'hidden' });
+    await (await openReportTemplateManagement(page)).getByRole('menuitem', { name: '양식 추가', exact: true }).click();
     await reportDialog.getByLabel('제목', { exact: true }).fill('삭제 검증 보고 양식');
     const reportTextareas = reportDialog.locator('textarea');
     assert.equal(await reportTextareas.count(), 2);
@@ -676,6 +697,12 @@ const run = async () => {
     await openReportTemplateManagement(page);
     await reportMenu.getByRole('menuitem', { name: '양식 삭제', exact: true }).click();
     const reportDeleteDialog = page.getByRole('dialog', { name: '보고 양식 삭제' });
+    for (const close of ['삭제 확인 창 닫기', '취소']) {
+      await reportDeleteDialog.getByRole('button', { name: close, exact: true }).click();
+      await reportDeleteDialog.waitFor({ state: 'hidden' });
+      await openReportTemplateManagement(page);
+      await reportMenu.getByRole('menuitem', { name: '양식 삭제', exact: true }).click();
+    }
     await reportDeleteDialog.getByText('삭제 검증 보고 양식', { exact: true }).waitFor({ timeout: 10000 });
     await reportDeleteDialog.getByRole('button', { name: '삭제', exact: true }).click();
     await page.waitForFunction(async ({ meetingId }) => {
@@ -768,6 +795,14 @@ const run = async () => {
     await reportMenu.getByRole('menuitem', { name: '양식 변경', exact: true }).click();
     const reportEditDialog = page.getByRole('dialog', { name: '보고 양식 수정' });
     const revisedReportName = '부분 복원 중에 저장한 보고 양식';
+    for (const close of ['보고 양식 창 닫기', '취소']) {
+      await reportEditDialog.getByLabel('제목', { exact: true }).fill('저장하지 않을 제목');
+      await reportEditDialog.getByRole('button', { name: close, exact: true }).click();
+      await reportEditDialog.waitFor({ state: 'hidden' });
+      await openReportTemplateManagement(page);
+      await reportMenu.getByRole('menuitem', { name: '양식 변경', exact: true }).click();
+      assert.equal(await reportEditDialog.getByLabel('제목', { exact: true }).inputValue(), '삭제 검증 보고 양식');
+    }
     await reportEditDialog.getByLabel('제목', { exact: true }).fill(revisedReportName);
     await reportEditDialog.getByRole('button', { name: '저장', exact: true }).click();
     await page.getByRole('button', { name: `보고 양식 · ${revisedReportName}`, exact: true }).waitFor({ timeout: 10000 });
@@ -812,6 +847,19 @@ const run = async () => {
     await page.getByRole('tab', { name: '보고서', exact: true }).click();
     await reportTemplateTrigger(page).waitFor();
     assert.equal(await reportSelectionError.count(), 0, 'a failed selection belongs only to the meeting where it occurred');
+
+    // 양식 목록 returns from management to the choices; closing the notice keeps the deletion.
+    await page.getByText('템플릿 선택 검증 회의록', { exact: true }).first().click();
+    await page.getByRole('tab', { name: '보고서', exact: true }).click();
+    const lastMenu = await openReportTemplateManagement(page);
+    await lastMenu.getByRole('menuitem', { name: '양식 목록', exact: true }).click();
+    await page.getByRole('menuitem', { name: '양식 관리', exact: true }).click();
+    await page.getByRole('menuitem', { name: '양식 삭제', exact: true }).click();
+    await page.getByRole('dialog', { name: '보고 양식 삭제' }).getByRole('button', { name: '삭제', exact: true }).click();
+    const deletionNotice = page.getByRole('button', { name: '삭제 알림 닫기', exact: true });
+    await deletionNotice.click();
+    await deletionNotice.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(id => JSON.parse(localStorage.getItem('meetingReportTemplates') ?? '[]').some(template => template.id === id), customReportTemplateId), false);
     console.log('ok - template selection flow simulation');
   } catch (error) {
     console.error(error);

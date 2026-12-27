@@ -558,6 +558,19 @@ const run = async () => {
     );
     assert.equal(await autoSaveAudioCheckbox.isChecked(), false, 'delayed save response should not re-check the audio auto-save box');
 
+    // 다시 저장 sends the same value again and the notice goes away once it is saved.
+    routeState.dropNextSettingsPatchReply = true;
+    await autoSaveAudioCheckbox.check();
+    const saveAgain = settingsDialog.getByRole('button', { name: '다시 저장', exact: true });
+    await saveAgain.waitFor();
+    const writesBeforeRetry = routeState.settingsPatches.length;
+    await saveAgain.click();
+    await saveAgain.waitFor({ state: 'detached' });
+    assert.ok(routeState.settingsPatches.length > writesBeforeRetry);
+    assert.equal(routeState.settingsPatches.at(-1)?.privacy?.auto_save_audio_copy, true);
+    await autoSaveAudioCheckbox.uncheck();
+    for (let attempt = 0; attempt < 60 && routeState.settingsPatches.at(-1)?.privacy?.auto_save_audio_copy !== false; attempt += 1) await sleep(100);
+
     routeState.dropNextSettingsPatchReply = true;
     await autoSaveAudioCheckbox.check();
     await settingsDialog.getByRole('button', { name: '다시 저장', exact: true }).waitFor();

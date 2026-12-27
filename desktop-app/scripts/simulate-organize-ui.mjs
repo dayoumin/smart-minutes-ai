@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
+import { openTestApp } from './viteServer.mjs';
 
-// The caller owns the Vite server and its lifecycle. Never attach to a default port.
-const appUrl = process.env.APP_URL;
-assert.ok(appUrl, 'Set APP_URL to the caller-owned UI server before running this simulation.');
+// APP_URL names a server that the caller owns. Without it this run starts its own on a free port.
+const app = await openTestApp();
+const appUrl = app.url;
 const preparationMessage = '요약 프로그램이 아직 준비되지 않았습니다. 잠시 후 정리를 다시 눌러 주세요.';
 const reviewMessage = 'AI가 정리한 내용에는 누락이나 잘못된 해석이 있을 수 있습니다. 중요한 내용은 대화록과 대조해 주세요.';
 const json = (body, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -373,7 +374,10 @@ const run = async (browser, width) => {
     assert.equal((await readMeeting(page, failure.id)).generationIssues.summary, 'invalid_model_response');
     await openOrganize(page, existing);
     await openOrganize(page, failure);
-    await status.getByRole('button', { name: '모델 설정' }).waitFor();
+    await status.getByRole('button', { name: '모델 설정' }).click();
+    const settings = page.getByRole('dialog', { name: '설정', exact: true });
+    await settings.getByRole('button', { name: '설정 닫기', exact: true }).click();
+    await settings.waitFor({ state: 'hidden' });
     assert.equal(await panel.getByText('전체 요약이 아직 없습니다.').count(), 0);
     await screenshot(page, width, 'error');
     await selectOrganizeView(page, 'speakers');
@@ -404,11 +408,17 @@ const run = async (browser, width) => {
       assert.equal(await save.isEnabled(), true, `${field} results can be saved without a whole summary`);
       assert.equal((await save.innerText()).trim(), '');
       assert.match(await save.getAttribute('aria-label'), /^정리 저장 · 기록 정리 전체 /);
+      await page.keyboard.press('Tab');
       await save.focus();
       await page.getByRole('tooltip').filter({ hasText: '정리 저장' }).waitFor();
       await assertToolbarFits(page, width, field);
       await screenshot(page, width, field);
       const callsBefore = exportBodies.length;
+      await save.click();
+      const naming = page.getByRole('dialog', { name: '기록 정리 파일 이름 지정' });
+      await naming.getByRole('button', { name: '취소', exact: true }).click();
+      await naming.waitFor({ state: 'detached' });
+      assert.equal(exportBodies.length, callsBefore, '취소 saves nothing');
       await save.click();
       await page.getByRole('dialog', { name: '기록 정리 파일 이름 지정' }).getByRole('button', { name: '파일 저장', exact: true }).click();
       await page.waitForFunction(() => document.querySelector('.detail-command-bar-organize button.detail-download-button')?.getAttribute('aria-label')?.includes('저장됨'));
@@ -424,9 +434,11 @@ const run = async (browser, width) => {
   }
 };
 
-const browser = await chromium.launch({ headless: true });
+let browser;
 try {
+  browser = await chromium.launch({ headless: true });
   for (const width of [1440, 1024, 760]) await run(browser, width);
 } finally {
-  await browser.close();
+  await browser?.close();
+  await app.stop();
 }

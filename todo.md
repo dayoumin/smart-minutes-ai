@@ -207,6 +207,19 @@
   - 남은 확인(사용자): 탐색기에서 받은 설치 파일을 실행해 Windows 보안 경고, 설치 완료, 기존 기록·모델 보존을 본다. 웹 배포 뒤에는 운영 화면에서 첫 연결을 끝까지 진행한다. 입력값과 선택한 파일이 유지되어야 한다.
   - 남은 확인(환경): 실제 Mac에서 받기 버튼 없이 안내만 나오는지, 권한 거부 후 재허용, 바뀐 화면의 Edge 연결을 본다. 최신 Edge에서 꺼진 프로그램의 실패 시간을 재서 Chrome처럼 빠르면 `closedPortFailureLimitMs`의 기준을 낮춘다.
 
+## 회사에서 할 일 · 설치 오류 확인 (2026-12-27)
+
+집에서 하는 다음 버전 준비는 아래 ‘웹 엔진 설치 실패 원인과 진단 안내’에서 관리한다. 회사에서는 순서대로 한다.
+
+- [ ] **지난 오류의 기록 모으기.** 0.1.26을 다시 설치하기 전에 한다. 오류 화면이 보이면 먼저 캡처하고 PowerShell에서 아래 명령을 실행한다. 바탕 화면의 `설치기록` 폴더가 비어 있으면 비어 있다고 적는다.
+
+  ```powershell
+  $d = Join-Path ([Environment]::GetFolderPath('Desktop')) '설치기록'; New-Item -ItemType Directory -Force $d | Out-Null; Copy-Item "$env:TEMP\LMO-engine-install-*.txt", "$env:LOCALAPPDATA\Barorok\LocalEngine\logs\engine-startup.log" $d -ErrorAction SilentlyContinue; Get-ChildItem $d
+  ```
+
+- [ ] **오류가 난 단계 구분.** 설치 중인지, 설치 후 연결인지, 분석 중인지 확인한다. 설치 중이면 [엔진 설치 실패 제보 대응](docs/release-checklist.md#engine-install-failure)의 표로 첫 실패 단계를 찾는다. 0.1.26에서 이미 고친 느린 점검 도구 문제와 같은지 판정하면 완료한다.
+- [ ] **다음 버전으로 업데이트.** 후보가 준비된 뒤 진행한다. 설치 파일은 약 505MB이므로 데이터 한도가 없는 곳에서 받아 온다. 기존 프로그램은 제거하지 않고 그 위에 설치한다. [느린 PC의 설치 완료 확인](docs/release-checklist.md#slow-helper-check)의 세 항목을 통과해야 공개할 수 있다.
+
 ## 회사 PC에서 이어서 할 일 · 2026-12-14
 
 개발용 소스에서 실행하는 PC만 해당한다. [설정 예시와 이전·복구 절차](docs/two-pc-guide.html#office)를 따른다. 집 PC의 이전 검증에 이어 2026-12-15에 격리한 집·회사 프로필로 설정 API를 검사했다. Windows에서 저장한 UTF-8 BOM 설정을 읽고, 회사 설정 저장 뒤에도 집 설정과 두 공통 파일이 유지됐다. 실제 회사 PC는 아래 항목을 확인해야 한다.

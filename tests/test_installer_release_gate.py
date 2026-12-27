@@ -230,7 +230,7 @@ class InstallerHelperDelayTest(unittest.TestCase):
         self.assertGreaterEqual(total, 1.5)
 
     def test_every_exit_code_used_by_the_helper_is_returned(self):
-        for expected in (0, 2, 10, 20, 30, 259):
+        for expected in (0, 2, 3, 10, 20, 30):
             with self.subTest(code=expected):
                 self.assertEqual(self._run(0, expected)[2], expected)
 

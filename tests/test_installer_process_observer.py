@@ -8,8 +8,12 @@ import unittest
 
 from test_installer_diagnostic_log import COMPILER, ROOT
 
-# Fixtures run from the system temporary folder. Under the repository's .tmp
-# they occasionally ended with 0xC000004B instead of their own exit code.
+# 259 is also Windows' "still running" value (STILL_ACTIVE). If another thread is
+# ending when a program exits with 259, Windows can report that thread's status,
+# 0xC000004B, instead. Both values mean the program has ended. No other tested
+# exit code changed, so fixtures use 259 only to check that this value is not
+# mistaken for a running program.
+ENDED_WITH_259 = ("259", "-1073741749")
 
 
 @unittest.skipUnless(os.name == "nt" and COMPILER.is_file(), "Windows NSIS compiler required")
@@ -59,7 +63,8 @@ SectionEnd
 Section
   Call InitInstallerStartup
   !insertmacro RunInstallerChild "exit" "$EXEDIR\exit.exe" '' 5000 $0
-  StrCmp $0 "259" 0 failed
+  StrCmp $0 "{ENDED_WITH_259[0]}" +2
+  StrCmp $0 "{ENDED_WITH_259[1]}" 0 failed
   !insertmacro RunInstallerChild "missing" "$EXEDIR\missing.exe" '' 5000 $0
   StrCmp $0 "launch_failed" 0 failed
   !insertmacro RunInstallerChild "deadline" "$EXEDIR\wait.exe" '' 1500 $0
@@ -70,7 +75,8 @@ Section
   !insertmacro RunInstallerChild "response" "$EXEDIR\responsive.exe" '' 5000 $0
   StrCmp $0 0 0 failed
   Call ObserveInstallerEngineExit
-  StrCmp $ObservedEngineExit "259" 0 failed
+  StrCmp $ObservedEngineExit "{ENDED_WITH_259[0]}" +2
+  StrCmp $ObservedEngineExit "{ENDED_WITH_259[1]}" 0 failed
   Call CloseInstallerEngineHandle
   Sleep 1700
   SetErrorLevel 0
@@ -87,11 +93,12 @@ SectionEnd
             self.assertEqual(result.returncode, 0, output)
             self.assertRegex(output, r"process.begin stage=exit pid=\d+ limit_ms=5000\n")
             self.assertRegex(output, r"process.begin stage=deadline pid=\d+ limit_ms=1500\n")
-            self.assertRegex(output, r"stage=exit pid=\d+ result=259 win32=0 tree=empty")
+            ended = "|".join(ENDED_WITH_259)
+            self.assertRegex(output, rf"stage=exit pid=\d+ result=({ended}) win32=0 tree=empty")
             self.assertRegex(output, r"stage=missing pid=0 result=launch_failed win32=2 tree=none")
             self.assertRegex(output, r"stage=deadline pid=\d+ result=timeout win32=0 tree=empty")
             self.assertRegex(output, r"stage=response pid=\d+ result=0 win32=0 tree=empty")
-            self.assertRegex(output, r"engine.process.exit pid=\d+ exit=259")
+            self.assertRegex(output, rf"engine.process.exit pid=\d+ exit=({ended})\n")
             self.assertTrue((folder / "descendant-started").exists())
             self.assertFalse((folder / "escaped-job").exists())
 

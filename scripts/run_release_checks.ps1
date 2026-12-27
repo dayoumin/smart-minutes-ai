@@ -195,6 +195,14 @@ if (-not $SkipBackend) {
             Invoke-Step "backend API unittest" {
                 Invoke-PythonUnittest $python $BackendReleaseModules
             }
+            # The same runner as the pre-push hook and the GitHub engine build.
+            Invoke-Step "engine installer checks" {
+                . (Join-Path $PSScriptRoot "check_pre_push.ps1")
+                Invoke-External "powershell" @(
+                    "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $PSScriptRoot "check_engine_installer.ps1"),
+                    "-Python", $python, "-Makensis", (Get-PrePushMakensis)
+                )
+            }
         }
 
         if ($IncludeModelSmoke) {

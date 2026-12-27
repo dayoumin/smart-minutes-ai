@@ -145,7 +145,7 @@ function Get-StorybookScope($Scope) {
 
 function Get-PrePushCheckPlan($Scope) {
     $frontend = $false; $backend = $false; $hook = $false
-    $extraNode = @(); $extraPython = @()
+    $extraNode = @(); $extraPython = @(); $installer = $false
     if (-not $Scope.DocumentationOnly) {
         if ($Scope.ForceCore -or @($Scope.Paths).Count -eq 0) {
             $frontend = $true; $backend = $true; $hook = $true
@@ -210,13 +210,23 @@ function Get-PrePushCheckPlan($Scope) {
             $paths -match '^scripts/(Resolve-SecurePython|run-python|start_dev_backend|prepare_ci_python|ensure_backend_build_env|setup_asr_benchmark_env|setup_llama_cpp_env|package_backend_sidecar|release_portable|build_installer_diagnostic_report|build_web_local_engine_(installer_helper|installer_poc|poc))\.ps1$') {
             $extraPython += "tests.test_source_python_runtime"
         }
-        if ($extraNode.Count -or $extraPython.Count) {
+        # GitHub runs these before an engine build. Run them here first, so a broken
+        # installer check does not surface only when a release candidate is made.
+        $installer = [bool]($hook -or $paths -match '^installer/' -or
+            $paths -contains 'backend/web_local_engine_installer_preflight.py' -or
+            $paths -contains 'scripts/installer_helper_delay.cs' -or
+            $paths -contains 'scripts/python_security.py' -or $paths -contains 'scripts/Resolve-SecurePython.ps1' -or
+            $paths -contains 'deploy/cloudflare/release.json' -or $paths -contains 'desktop-app/src-tauri/icons/icon.ico' -or
+            $paths -match '^scripts/(check_engine_installer|engine_baseline_installer|installer_trace_timing|verify_web_local_engine_installer_ci|build_web_local_engine_installer_(helper|poc))\.ps1$' -or
+            $paths -match '^tests/test_installer_(diagnostic_log|stage_engine|process_observer|release_gate)\.py$' -or
+            $paths -match '^\.github/workflows/(cloud-build-jobs|manual-cloud-build)\.yml$')
+        if ($extraNode.Count -or $extraPython.Count -or $installer) {
             $frontend = $true; $backend = $true
         }
     }
     return [pscustomobject]@{
         Frontend = $frontend; Backend = $backend; Hook = $hook
-        ExtraNode = $extraNode; ExtraPython = $extraPython
+        ExtraNode = $extraNode; ExtraPython = $extraPython; Installer = $installer
         Storybook = Get-StorybookScope $Scope
         Reason = $Scope.Reason
     }
@@ -230,14 +240,30 @@ function Get-PrePushPython {
     throw "Pre-push requires an existing Windows backend virtual environment."
 }
 
+function Get-PrePushMakensis {
+    # The installer checks also start PowerShell 7, as the GitHub runner does.
+    if (-not (Get-Command pwsh -ErrorAction SilentlyContinue)) {
+        throw "Installer changes need PowerShell 7 (pwsh) for their pre-push checks. Install it and open a new terminal."
+    }
+    $candidates = @($env:LMO_MAKENSIS)
+    if ($env:LOCALAPPDATA) { $candidates += Join-Path $env:LOCALAPPDATA "tauri\NSIS\makensis.exe" }
+    if (${env:ProgramFiles(x86)}) { $candidates += Join-Path ${env:ProgramFiles(x86)} "NSIS\makensis.exe" }
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) { return $candidate }
+    }
+    throw "Installer changes need NSIS for their pre-push checks. Install NSIS 3.11 or later, or set LMO_MAKENSIS to makensis.exe."
+}
+
 function Invoke-PrePushChecks(
     [bool]$Frontend = $true, [bool]$Backend = $true, [bool]$Hook = $false, [string]$Storybook = "",
-    [string[]]$ExtraNode = @(), [string[]]$ExtraPython = @()
+    [string[]]$ExtraNode = @(), [string[]]$ExtraPython = @(), [bool]$Installer = $false
 ) {
     $previousPythonPath = $env:PYTHONPATH
     Push-Location $PrePushRepoRoot
     try {
-        Write-Host "Pre-push groups: frontend=$Frontend backend=$Backend hook=$Hook"
+        Write-Host "Pre-push groups: frontend=$Frontend backend=$Backend hook=$Hook installer=$Installer"
+        # Report a missing compiler before the other checks spend several minutes.
+        if ($Installer) { $makensis = Get-PrePushMakensis }
         if ($Frontend) {
             Invoke-PrePushCommand "corepack" @("pnpm", "--dir", "desktop-app", "typecheck")
             Invoke-PrePushCommand "corepack" (@(
@@ -247,7 +273,7 @@ function Invoke-PrePushChecks(
                 "scripts/test-local-engine-browser-access.mjs"
             ) + $ExtraNode)
         }
-        if ($Backend -or $Hook) {
+        if ($Backend -or $Hook -or $Installer) {
             $python = Get-PrePushPython
             $env:PYTHONPATH = (Join-Path $PrePushRepoRoot "backend") + ";" + $PrePushRepoRoot
             if ($previousPythonPath) { $env:PYTHONPATH += ";" + $previousPythonPath }
@@ -261,6 +287,13 @@ function Invoke-PrePushChecks(
         }
         if ($Hook) {
             Invoke-PrePushCommand $python @("-X", "utf8", "-B", "-m", "unittest", "tests.test_pre_push_hook")
+        }
+        if ($Installer) {
+            Write-Host "Installer checks with inert programs"
+            Invoke-PrePushCommand "powershell" @(
+                "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $PSScriptRoot "check_engine_installer.ps1"),
+                "-Python", $python, "-Makensis", $makensis
+            )
         }
         if ($Storybook) {
             Write-Host "Storybook scope: $Storybook"
@@ -292,7 +325,7 @@ if ($MyInvocation.InvocationName -ne ".") {
             Write-Host ("Pre-push: " + $scope.Reason)
             $plan = Get-PrePushCheckPlan $scope
             Invoke-PrePushChecks -Frontend $plan.Frontend -Backend $plan.Backend -Hook $plan.Hook -Storybook $plan.Storybook `
-                -ExtraNode $plan.ExtraNode -ExtraPython $plan.ExtraPython
+                -ExtraNode $plan.ExtraNode -ExtraPython $plan.ExtraPython -Installer $plan.Installer
         }
     }
     catch {

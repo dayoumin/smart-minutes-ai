@@ -343,6 +343,13 @@ class SlowUpgradeCheckTest(unittest.TestCase):
         order = [engine.index(step) for step in steps]
         self.assertEqual(order, sorted(order))
         self.assertEqual([jobs.count(step) for step in steps[1:4]], [1, 1, 1])
+        # The installer build may reuse only the checks that passed earlier in this job.
+        self.assertEqual(jobs.count("-InstallerChecksPassed"), 1)
+        check = re.search(r"      - name: Check the installer with inert programs before building\n        run: ", engine)
+        self.assertIsNotNone(check, "The reused checks must run without a condition.")
+        builder = (ROOT / "scripts/build_web_local_engine_installer_poc.ps1").read_text(encoding="utf-8")
+        self.assertIn('if ($InstallerChecksPassed -and $env:GITHUB_ACTIONS -cne "true") {\n    throw ', builder)
+        self.assertIn("if (-not $InstallerChecksPassed) {\n$PreviousMakensis", builder)
         manual = (ROOT / ".github/workflows/manual-cloud-build.yml").read_text(encoding="utf-8")
         release_check = manual.split("\n  release-check:\n", 1)[1]
         for step in steps[1:4]:

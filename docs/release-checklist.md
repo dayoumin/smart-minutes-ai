@@ -4,6 +4,43 @@
 
 공개 후 다운로드 집계와 장애 확인은 [운영 체크리스트](operations.md)를 따른다.
 
+<a name="release-order"></a>
+
+## 배포 순서 · 웹과 연결 프로그램
+
+배포할 때 이 순서대로 진행한다. 자세한 명령과 예외는 연결된 절에 있다. 이 절 아래에는 날짜별 기록이 섞여 있으므로 지금 할 일은 이 표로 판단한다.
+
+| 순서 | 할 일 | 넘어가는 조건 |
+| --- | --- | --- |
+| 1. 푸시 | 사용자 요청 후 `git push`. 바뀐 파일에 맞는 검사를 훅이 고른다. | 훅 통과. 설치 관련 변경은 설치 모의 검사까지 통과. 빌드·배포·훅 변경은 [푸시 전 확인](#approval-before-push) |
+| 2. GitHub 사전 점검 | 설치 관련 파일·검사·빌드 작업을 바꿨다면 필수. 바로 엔진 후보를 만들면 후보 빌드가 같은 검사를 먼저 하므로 따로 실행하지 않는다. 후보를 나중에 만들면 푸시 직후 [`release-check`](#github-actions-후보-사전-검사와-전송-복구)를 실행한다. | GitHub Windows에서 통과 |
+| 3. 후보 빌드 | [후보 만들기](../deploy/cloudflare/DESKTOP-UPDATES.md#github-actions에서-데스크톱-신규-설치-후보-만들기). 웹만 바뀌면 웹만, 엔진만 바뀌면 엔진만 만든다. | 신규 설치·업데이트·자료 보존·전송 해시 통과 |
+| 4. 후보 등록 | 엔진이 있으면 먼저 `release.json`을 새 크기·해시로 바꿔 커밋·푸시하고 웹 후보를 만든다([웹·엔진 갱신](web-local-engine-followup-plan.md#웹엔진과-pages-주소-갱신)). 사용자 승인 후 `promote.mjs`로 버전을 준비하고, `versions deploy`로 이전 버전 100%·후보 0%를 등록한다([명령](web-local-engine-followup-plan.md#github-빌드와-wrangler-웹-배포) 2~3번). | 공개 중인 버전이 여전히 100% |
+| 5. 실제 환경 확인 | 엔진은 [느린 PC 설치](#slow-helper-check), 연결 화면은 [실제 Chrome·Edge](#real-browser-check) | 해당 항목 모두 통과. 하나라도 미확인이면 공개하지 않음 |
+| 6. 공개 | 사용자 승인 후 같은 후보를 100%로 전환한다. 다시 빌드하지 않는다. | 공개 주소의 버전·해시가 후보와 같음 |
+| 7. 기록 | 태그, 이 문서의 결과, `todo.md`를 갱신한다. | 남은 확인과 되돌릴 버전이 적혀 있음 |
+
+**실패했을 때.** 원인이 소스나 검사에 있으면 같은 커밋을 다시 빌드하지 않고 고친 커밋으로 새 후보를 만든다. 전송 오류나 GitHub 장애처럼 일시적인 원인이 로그로 확인됐거나, 보관 기간 7일이 지났거나, 실행 시도가 갈렸거나, 비공개 저장소에 파일이 없는 경우에만 다시 실행한다. 원인을 재현하지 못했으면 `미확정`으로 적는다.
+
+**재사용.** 통과한 검사와 전송까지 끝난 후보는 관련 소스·설정·환경이 그대로면 다시 만들지 않는다.
+
+<a name="real-browser-check"></a>
+
+### 연결 화면의 실제 브라우저 확인
+
+연결 안내, 브라우저 권한 요청, 프로그램 실행 링크, 자동 연결 중 하나라도 바뀐 웹 후보는 공개 전에 실제 Windows의 Chrome과 Edge에서 확인한다. 모의 검사는 권한 창과 외부 프로그램 창을 재현하지 못한다. 문구나 색만 바뀌었다면 생략하고 이유를 적는다.
+
+- [ ] 새 프로필에서 설치 안내 → 설치 → 권한 `허용` → 모델 준비까지 이어진다.
+- [ ] 꺼진 프로그램을 `실행`했을 때 외부 프로그램 `열기` 창과 권한 창의 순서와 안내 문구가 맞는다.
+- [ ] 권한을 거부하거나 창을 닫은 뒤 안내대로 다시 연결된다.
+- [ ] 이미 연결했던 브라우저는 새로고침 후 자동으로 연결된다.
+
+**후보를 여는 방법.** 운영 주소를 그냥 열면 후보가 아니라 공개 중인 화면이 나온다. 새 브라우저 프로필에서 운영 주소 요청에만 `Cloudflare-Workers-Version-Overrides: barorok="<후보-버전-ID>"` 헤더를 붙인다. 화면을 조작하기 전에 받은 HTML의 해시가 후보의 `webIndexHash`와 같은지 대조한다. 다르면 결과로 인정하지 않는다. 헤더를 붙일 도구와 실제 절차는 아직 실측하지 않았다([할 일](../todo.md)).
+
+브라우저 버전, 후보 버전, HTML 해시, 결과를 기록한다.
+
+## 최근 배포 기록
+
 **연결 프로그램 0.1.26 운영 전환 완료 · 2026-12-24 (UTC).** 엔진 [Actions 51512252494](https://github.com/dayoumin/smart-minutes-ai/actions/runs/51512252494) 시도 1, 소스 `425555ff`, `0.1.26-beta-20261224`, 505,374,470바이트, SHA-256 `fc5a99801a9346f80706ecf28630e45d6164b81e5ff79ebb35a35ce4f02482a7`. GitHub Windows에서 실제 신규 설치, 0.1.25가 실행 중인 상태의 업데이트, 연결 바로가기·합성 자료 보존과 R2 전체 해시 검증을 통과했다.
 
 웹 [Actions 51516004832](https://github.com/dayoumin/smart-minutes-ai/actions/runs/51516004832) 시도 1, 소스 `833dd52`. 배포 `ddc0a49a-0019-4284-b10a-19e4635d95fe`, Worker `9e901b4e-3440-4d2f-b08a-ce0607b997c9` 100%, 복구 기준 `1939e614-e632-4e55-9ece-48d6aaf69a15`. 기존 HTML 해시 `601e367c428864258e420a6313f78dcf`와 데스크톱 설치·업데이트 `9e09b684`를 유지했다. 두 운영 주소에서 HEAD로 `LMO-Audio-Connection-Setup-0.1.26-beta-20261224.exe`와 이전 링크 16개의 307을 확인했다. 이 PC에서는 설치 파일과 모델을 받지 않았다. 로컬 태그 `prod-2026-12-24.2`, `v0.1.26-beta-20261224`. 오류 발생 PC의 종료 확인 실측과 별도 Python 오류창의 출처는 [설치 오류 조사](#설치-화면-전-python-기동-오류-조사--2026-10-28)에 남겨둔다.
@@ -363,6 +400,19 @@ NSIS가 시작되기 전에 차단되거나 Windows 임시 폴더에 쓸 수 없
 2026-12-24의 0.1.25 사용자 설치는 파일 준비와 검증이 끝났지만 기존 엔진의 종료 확인이 5초에 시간 초과되어 교체 전에 보류됐다. 수정 후보는 종료 점검 프로세스 기동까지 포함해 각 호출에 최대 120초를 허용한다. 종료를 수락한 뒤에는 확인 도구를 한 번 띄워 최대 5초간 상태를 확인한다. 다음 실제 Windows 후보는 기존 엔진이 꺼진 상태, 유휴 실행 중, 작업 중인 세 상태에서 실행한다. 느린 PC에서는 시간 초과가 줄어드는지 설치 TXT로 비교하고, 상태가 불명확하거나 작업 중인 경우 기존 설치와 자료 보존을 확인한다.
 
 <a name="slow-helper-check"></a>**느린 PC의 설치 완료 확인 · 엔진 공개의 필수 조건 · 2026-12-24, 0.1.27 이후 후보 대기.** 0.1.26 설치에서는 점검 도구가 켜지는 데 약 41초가 걸렸지만 엔진 시작·롤백 확인이 5초마다 도구를 끝내 `ENGINE_START_NOT_READY`가 됐다. 느린 도구, 응답 없는 엔진, 먼저 꺼진 엔진은 `tests/test_installer_process_observer.py`가 빌드마다 모의로 검사하고, GitHub의 업데이트 검사는 실제 설치 파일의 점검 도구를 45초 늦게 켠다. 백신과 실제 디스크 속도는 재현하지 못하므로 후보를 트래픽 0%로 등록한 뒤 후보마다 다음을 확인한다. **하나라도 확인하지 못하면 공개하지 않는다.**
+
+<a name="engine-0127"></a>**현재 후보 · 0.1.27-beta-20261227.** 소스 `a33f82a`, [실행 52074409677](https://github.com/dayoumin/smart-minutes-ai/actions/runs/52074409677) 시도 1. `Barorok-Local-Engine-Setup-0.1.27-beta-20261227.exe`, 508,401,682바이트, SHA-256 `c9d6c0c4b4bbce9b09c3b71d93ee471b2efcf36a0d803b30e86d756cd784bd5a`. 비공개 저장소에 2027-01-03까지 있다. 트래픽 0% 등록과 공개는 하지 않았다.
+
+- GitHub에서 통과: 신규 설치와 엔진 시작, 동시 설치(두 번째는 종료 코드 20), 실행 중인 공개 0.1.26 위 업데이트, 자료와 바로가기 보존, 제거 후 자료 보존.
+- 점검 도구가 매번 45초 늦게 켜지게 한 업데이트에서 모든 단계가 제한의 37% 이하로 끝났고 엔진 시작 확인은 한 번만 실행됐다.
+- 남은 확인: 아래 세 항목. GitHub의 지연은 모의 조건이므로 실제 느린 PC를 대신하지 않는다.
+
+후보 설치 파일은 공개 전이므로 웹 화면에서 받을 수 없다. 트래픽 0% 등록 뒤 확인할 PC의 PowerShell에서 아래처럼 받고, 출력된 해시가 후보의 SHA-256과 같을 때만 실행한다. 헤더를 빼면 다른 버전이거나 받을 수 없다. 이 명령은 다음 후보에서 처음 확인한다.
+
+```powershell
+curl.exe -fL -o "$env:USERPROFILE\Downloads\engine-candidate.exe" -H 'Cloudflare-Workers-Version-Overrides: barorok=\"<후보-버전-ID>\"' "https://barorok.ecomarin.workers.dev/downloads/Barorok-Local-Engine-Setup-<후보 버전>.exe"
+Get-FileHash "$env:USERPROFILE\Downloads\engine-candidate.exe"
+```
 
 - [ ] 제보된 느린 PC에서 기존 설치 위 업데이트가 `installer.success`로 끝난다. 다른 PC로 대신하려면 그 PC에 남은 설치 TXT 중 하나에서 `program.validate`가 20초를 넘어야 한다. 새 버전은 점검 도구를 한 번만 풀어 더 빨리 끝날 수 있으므로 이전 버전의 TXT로 판단해도 된다.
 - [ ] 그 설치 TXT가 시간 판정을 통과한다. 모든 단계가 스스로 끝나고 각 제한의 절반 이내여야 하며 `engine.start.probe`는 한 번만 실행돼야 한다. 통과하지 못하면 제한을 늘리기 전에 도구가 느린 이유를 확인한다.
@@ -889,7 +939,7 @@ CPU 기본 경로에서 clean `8e76d159` 웹과 설치 엔진 `0.1.12-beta-20261
 
 ### GitHub Actions 후보 사전 검사와 전송 복구
 
-- 후보를 만들기 전에 `gh workflow run manual-cloud-build.yml --ref main -f target=release-check`로 실제 Windows Shell과 전송 재시도 계약을 확인할 수 있다. Windows 호스팅 러너에서 설치용 모델이나 패키지를 만들거나 내려받지 않고, 합성 파일과 모의 R2에 오류를 주입해 전송 코드를 실행한다. 실제 설치 및 R2 전송 증거는 릴리스 후보 실행에서 확인한다.
+- 설치 관련 파일·검사·빌드 작업을 바꾼 푸시 뒤에 바로 엔진 후보를 만들지 않으면 푸시 직후 반드시 실행한다([배포 순서](#release-order) 2번). 후보를 만들기 전에 `gh workflow run manual-cloud-build.yml --ref main -f target=release-check`로 실제 Windows Shell과 전송 재시도 계약을 확인할 수 있다. Windows 호스팅 러너에서 설치용 모델이나 패키지를 만들거나 내려받지 않고, 합성 파일과 모의 R2에 오류를 주입해 전송 코드를 실행한다. 실제 설치 및 R2 전송 증거는 릴리스 후보 실행에서 확인한다.
 - `engine`·`both`의 `Verify Windows Shell launch before packaging`은 GitHub 호스팅 Windows의 임시 URI 등록을 통해 실제 Shell 인자 전달을 확인한다. 브라우저와 설치 명령의 계약, 끝 슬래시 정규화, 쿼리·추가 인자 거부를 모델·의존성 준비 전에 검사한다. 이후 완성된 설치 파일의 신규·업데이트 설치, 실제 등록·실행·자료 보존 검사를 계속 수행한다.
 - 일시적인 전송 오류는 같은 작업에서 검증한 파일과 R2 세션을 재사용한다. 분할 전송과 R2 읽기 검증은 해당 단계만 최대 두 번 재시도한다. 완료 요청의 응답이 유실되면 요청을 다시 보내기 전에 같은 세션의 R2 객체를 읽고 전체 크기와 SHA-256으로 완료 여부를 확인한다. 파일이나 R2 객체의 무결성이 다르면 후보 처리를 중단한다.
 - 전체 R2 읽기 검증까지 통과한 같은 SHA·대상·버전 후보는 기존 `candidate:start`로 재사용한다. 재시도 한도를 넘겨 러너가 끝났고 검증에 성공한 비공개 후보가 없으면 빌드와 전송을 새로 요청한다. 이 저장소는 공개이며 설치 파일·데스크톱 ZIP을 Actions 아티팩트에 보관하지 않는다. 현재 릴리스 절차는 이 PC에 모델이나 설치 파일을 받지 않는다.
@@ -926,8 +976,9 @@ Windows의 push 전 자동 검사는 각 체크아웃에서 `git config core.hoo
 | 일반 프론트 `desktop-app/src/`의 TS/TSX/JS/JSX/CSS, 프론트 ESLint·TypeScript 설정, 기본 Node 계약 검사 파일 | 프론트 타입 검사와 기본 Node 계약 3모듈. 아래 공통 계약 예외와 추가 검사 대상은 양쪽을 검사한다. |
 | `backend/analysis_errors.py`·`job_checkpoints.py`·`storage_preflight.py` 및 각 `test_*.py` | 직접 소유가 확인된 빠른 백엔드 5모듈(35검사). 다른 백엔드 파일은 아직 이 축소 대상이 아니다. |
 | 프론트/백엔드 혼합, 공통 계약·설정·네이티브·빌드·배포·AI 지침·미분류 코드 | 프론트·백엔드 그룹을 모두 실행한다. |
-| hook·`check_pre_push.ps1`·`run_release_checks.ps1`·`test_pre_push_hook.py` | 프론트·백엔드와 hook 자체 회귀를 실행한다. |
-| 신규 원격 ref, 원격 기준 커밋이 로컬에 없음, 변경 범위 판정 실패·수동 빈 입력·실행 권한·심볼릭 링크 | 보수적으로 프론트·백엔드와 hook 자체 회귀를 실행한다. |
+| 설치 프로그램(`installer/`), 설치 점검 도구와 빌드·검사 스크립트, `test_installer_*` 네 파일, 엔진 빌드 작업 파일 | 프론트·백엔드와 `scripts/check_engine_installer.ps1`의 설치 모의 검사. GitHub가 엔진 빌드 전에 쓰는 것과 같다. PowerShell 7(`pwsh`)과 NSIS가 필요하다. NSIS는 `LMO_MAKENSIS`, `%LOCALAPPDATA%\tauri\NSIS`, Program Files 순서로 찾는다. 하나라도 없으면 다른 검사를 시작하기 전에 push를 멈추고 안내한다. |
+| hook·`check_pre_push.ps1`·`run_release_checks.ps1`·`test_pre_push_hook.py` | 프론트·백엔드, 설치 모의 검사와 hook 자체 회귀를 실행한다. |
+| 신규 원격 ref, 원격 기준 커밋이 로컬에 없음, 변경 범위 판정 실패·수동 빈 입력·실행 권한·심볼릭 링크 | 보수적으로 프론트·백엔드, 설치 모의 검사와 hook 자체 회귀를 실행한다. |
 
 코드 검사 경로는 미커밋·미추적 소스가 있으면 먼저 멈춘다. 여러 경로와 ref에서 필요한 그룹을 모두 모아 직렬 실행하며, 어느 검사든 실패하면 push를 막는다. 공통 계약 예외는 `src/`의 `api*`, `localEngine*`, `LocalEngine*`, `useLocalEngine*`, `runtimeEnvironment`, `Update*`·`update*`, `desktopRelease`, `meetingRepository`·`meetingGeneration`·`meetingDeletion`·`meetingKnowledge`, `brand`, `types`, `Settings`, `MeetingWriter`, `writerStatusRow` 파일이다. `configs/`·`src-tauri/`·package/lock·공개 자산 등 분류되지 않은 경로도 양쪽을 유지한다. 이 목록은 전체 테스트 의존성 자동 추적기가 아니며, 변경한 기능의 전용 검사·데이터 안전 검토는 별도로 수행한다.
 
@@ -1097,7 +1148,7 @@ portable 앱은 프로그램과 사용자 자료가 같은 `lmo_audio` 폴더 �
 - [ ] **저장 형식 버전**: `DB_VERSION`은 올리기만 한다. 올릴 때는 이전 형식을 읽어 올리는 코드와 테스트를 같이 둔다. 화면을 예전 빌드로 되돌릴 때는 그 빌드의 `DB_VERSION`이 운영 중인 값보다 낮지 않은지 확인한다. 낮으면 브라우저가 기존 저장소를 열지 않는다. 데스크톱 WebView도 같은 코드라 함께 해당한다.
 - [ ] **화면·엔진 호환**: 화면은 즉시 바뀌고 엔진은 늦게 바뀐다. 호환 번호를 바꾸기 전에, 새 화면이 아직 업데이트하지 않은 엔진을 만났을 때 무엇을 보여 줄지(업데이트 안내) 먼저 정하고 시험한다. 한 번에 한쪽만 올려도 동작하도록 순서를 정한다.
 - [ ] **엔진 설치 프로그램 약속**: 실행 중인 엔진은 `--stop`으로 멈추고 멈춤을 확인한 뒤 교체한다. 설치 프로그램이 만든 파일 목록 밖은 지우지 않는다. 새 엔진이 시작되지 않으면 되돌린다. 제거해도 자료 폴더는 남긴다. 이 동작을 바꾸면 기존 설치본 위 실제 업데이트로 파일 해시와 자료 보존을 대조한다.
-  - **매번 빌드할 때** `scripts/build_web_local_engine_installer_poc.ps1`이 기존 산출물을 교체하기 전에 같은 Python과 NSIS로 `tests/test_installer_stage_engine.py`와 `tests/test_installer_process_observer.py`를 실행한다. 이미 잠긴 상태에서 설치·제거 차단과 잠금 해제 후 재진입, 실행 파일 쓰기 재시도와 중단, 교체 전후 검증·폴더 이동 실패와 이전 설치 복구, 임시 파일 정리 실패 표시, 느린 점검 도구의 엔진 시작 확인과 롤백을 검사한다. 누락·실패 시 빌드를 중단한다. 실제 설치와 사용자 자료를 사용하지 않는다.
+  - **매번 빌드할 때** `scripts/build_web_local_engine_installer_poc.ps1`이 기존 산출물을 교체하기 전에 같은 Python과 NSIS로 `tests/test_installer_stage_engine.py`와 `tests/test_installer_process_observer.py`를 실행한다. 이미 잠긴 상태에서 설치·제거 차단과 잠금 해제 후 재진입, 실행 파일 쓰기 재시도와 중단, 교체 전후 검증·폴더 이동 실패와 이전 설치 복구, 임시 파일 정리 실패 표시, 느린 점검 도구의 엔진 시작 확인과 롤백을 검사한다. 누락·실패 시 빌드를 중단한다. GitHub 엔진 빌드에서는 같은 작업의 앞 단계가 이 검사를 통과했으므로 `-InstallerChecksPassed`로 반복을 생략한다. 실제 설치와 사용자 자료를 사용하지 않는다.
   - **GitHub에서 빌드하기 전에** `scripts/check_engine_installer.ps1`이 같은 두 검사와 실제 설치 스크립트의 컴파일, 시간 판정 규칙을 1분 안팎에 확인한다. 이전 공개 설치 파일을 받을 수 있는지도 `scripts/engine_baseline_installer.ps1`이 먼저 확인한다. 엔진 빌드를 마친 뒤에야 실패하던 문제를 앞에서 잡기 위한 순서다. `release-check`만 따로 실행해도 같은 검사를 한다.
   - **빌드한 뒤에** `scripts/verify_web_local_engine_installer_ci.ps1`이 신규 설치와 업데이트의 모든 단계가 제한의 절반 이내인지 판정한다. 업데이트는 점검 도구가 45초 늦게 켜지는 상태로 실행한다.
   - **배포 후보 확인** 격리한 Windows 계정에서 신규 설치와 이전 공개본 업데이트를 확인한다. 첫 설치가 파일을 푸는 동안 같은 후보를 다시 실행한다. 두 번째 실행이 `INSTALL_ALREADY_RUNNING`과 종료 코드 20으로 압축 해제 전에 끝나고 첫 실행만 `installer.success`로 끝나야 한다. 종료 후 재실행, 기존 설정·모델·기록 보존, 이전 엔진 복구와 웹 연결도 확인한다. [느린 PC의 설치 완료 확인](#slow-helper-check)을 통과하기 전에는 공개하지 않는다. 버전·SHA-256, 각 설치 기록과 종료 코드, 자료 대조 결과를 남긴다. 새 설치 프로그램은 잠금 오류가 있는 구버전의 후속 실행까지 차단할 수 없으므로 동시에 실행하지 않는다.

@@ -21,6 +21,7 @@
 
 ## 2026-12-27
 
+- 설치 관련 변경은 푸시 전에 GitHub와 같은 설치 모의 검사를 실행한다(`scripts/check_pre_push.ps1`의 `Get-PrePushCheckPlan`). 릴리스 검사에도 추가하고 GitHub 엔진 빌드 안의 중복 실행은 뺐다. 훅 테스트 25개, 설치 검사 41개, 포장·릴리스 계약 58개가 통과했다. [배포 순서](docs/release-checklist.md#release-order)와 미확정 원인 기록 기준을 추가했다.
 - **재발 수정.** 설치 모의 검사가 가끔 `0xC000004B`로 실패하던 문제를 고쳤다. 가짜 프로그램이 쓰는 종료 코드 259를 Windows가 드물게 바꿔 읽는 것이 원인이다. `test_exit_launch_failure_timeout_tree_and_async_engine`은 두 값을 모두 “끝남”으로 인정하고 다른 값은 실패로 본다. `test_every_exit_code_used_by_the_helper_is_returned`는 점검 도구가 실제로 쓰는 코드만 검사한다. 정상 두 값과 잘못된 값 17로 확인했다.
 - 원격 0.1.26 변경 병합 뒤 연결 화면의 네 문제를 고쳤다. 권한 창이 열려 있는데 실행 안내로 바뀜, 실행 중 허용 안내 누락, 설치 파일을 받아도 실행만 권함, 늦게 켜진 엔진에 자동 연결되지 않음이다. 원인은 `useLocalEngineLaunch`의 15초 제한과 `getLocalEngineConnectionView`의 우선순위, 세션이 남은 탭의 재확인 중단이다. 재발 방지: `launch-recovery` 시뮬레이션과 `test-runtime-boundary`.
 - 개발 백엔드에 항상 뜨던 업데이트 표시, 첫 설정 확인 실패 뒤 연결 단계에 머무는 문제, 모의 분석 개발 모드가 막히는 문제를 고쳤다.

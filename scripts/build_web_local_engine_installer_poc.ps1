@@ -3,7 +3,10 @@ param(
     [string]$Makensis = "makensis.exe",
     [string]$ArtifactDir = "releases\web-local-engine-poc",
     [string]$OutputDir = "releases\web-local-engine-installer-poc",
-    [switch]$DiagnosticLogs
+    [switch]$DiagnosticLogs,
+    # Only for a GitHub job whose earlier step ran check_engine_installer.ps1 on
+    # the same checkout with the same compiler. Every other build runs the checks.
+    [switch]$InstallerChecksPassed
 )
 
 $ErrorActionPreference = "Stop"
@@ -110,8 +113,12 @@ if ($LASTEXITCODE -ne 0) {
     throw "The frozen artifact failed closed-manifest verification."
 }
 
+if ($InstallerChecksPassed -and $env:GITHUB_ACTIONS -cne "true") {
+    throw "InstallerChecksPassed is only for a GitHub job that already ran check_engine_installer.ps1."
+}
 # Run isolated Windows fixtures with the exact compiler used below. Fail before
 # replacing any previous output, even if the compiler or test is missing.
+if (-not $InstallerChecksPassed) {
 $PreviousMakensis = $env:LMO_MAKENSIS
 try {
     $env:LMO_MAKENSIS = $ResolvedMakensis
@@ -126,6 +133,7 @@ try {
     }
 } finally {
     $env:LMO_MAKENSIS = $PreviousMakensis
+}
 }
 
 if (Test-Path -LiteralPath $ResolvedOutputDir) {

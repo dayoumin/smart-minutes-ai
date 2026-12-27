@@ -96,7 +96,8 @@ class PrePushHookTest(unittest.TestCase):
             ("backend/pipeline/summary_decisions.py", ["types", "node", "backend"]),
             ("configs/brand.json", ["types", "node", "backend", "storybook:all"]),
             ("AGENTS.md", ["types", "node", "backend"]),
-            ("tests/test_pre_push_hook.py", ["types", "node", "backend", "hook"]),
+            ("tests/test_pre_push_hook.py", ["types", "node", "backend", "hook", "installer"]),
+            ("installer/stage-engine.nsh", ["types", "node", "backend", "installer"]),
         ):
             with self.subTest(changed=changed), fixture_repository() as (fixture, git):
                 record = fixture / ".tmp" / "commands.txt"
@@ -108,6 +109,7 @@ class PrePushHookTest(unittest.TestCase):
                 # Stub tool execution only inside the disposable fixture, never in the real hook.
                 recorder = (
                     "function Get-PrePushPython { 'qa-python' }\n"
+                    "function Get-PrePushMakensis { 'qa-makensis' }\n"
                     "function Invoke-PrePushCommand([string]$FilePath, [string[]]$ArgumentList) {\n"
                     f"[IO.File]::AppendAllText('{record}', ($FilePath + '|' + ($ArgumentList -join ' ')) + [Environment]::NewLine)\n"
                     "}\n"
@@ -132,6 +134,8 @@ class PrePushHookTest(unittest.TestCase):
                         actual.append("backend")
                     elif "typecheck" in line:
                         actual.append("types")
+                    elif "check_engine_installer.ps1" in line:
+                        actual.append("installer")
                     elif "storybook:verify" in line:
                         actual.append("storybook:" + line.split()[-1])
                     else:
@@ -206,6 +210,74 @@ class PrePushHookTest(unittest.TestCase):
                 self.assertCountEqual(plan["ExtraPython"], python)
                 if node or python:
                     self.assertTrue(plan["Frontend"] and plan["Backend"])
+
+    def test_installer_changes_run_the_installer_checks(self):
+        cases = [
+            (["docs/readme.md"], False),
+            (["AGENTS.md"], False),
+            (["desktop-app/src/Layout.tsx"], False),
+            (["backend/main.py"], False),
+            (["scripts/verify_portable.ps1"], False),
+            (["installer/process-observer.nsh"], True),
+            (["installer/web-local-engine.nsi", "desktop-app/src/Layout.tsx"], True),
+            (["backend/web_local_engine_installer_preflight.py"], True),
+            (["scripts/check_engine_installer.ps1"], True),
+            (["scripts/installer_helper_delay.cs"], True),
+            (["scripts/python_security.py"], True),
+            (["deploy/cloudflare/release.json"], True),
+            (["deploy/cloudflare/worker.mjs"], False),
+            (["scripts/build_web_local_engine_installer_helper.ps1"], True),
+            ([".github/workflows/cloud-build-jobs.yml"], True),
+            (["scripts/check_pre_push.ps1"], True),
+            ([], True),
+        ]
+        # A check added to the shared runner must also be selected by its own path.
+        runner = (SCRIPT.parent / "check_engine_installer.ps1").read_text(encoding="utf-8")
+        names = sorted(set(re.findall(r"test_installer_\w+\.py", runner)))
+        self.assertGreaterEqual(len(names), 4)
+        cases += [([f"tests/{name}"], True) for name in names]
+        payload = json.dumps([paths for paths, _ in cases])
+        result = run_powershell(
+            f". '{SCRIPT}'; $cases = ConvertFrom-Json '{payload}'; $plans = @(); "
+            "foreach ($paths in $cases) { $scope = [pscustomobject]@{ "
+            "DocumentationOnly=($paths -contains 'docs/readme.md'); Paths=@($paths); "
+            "ForceCore=($paths.Count -eq 0); Reason='installer' }; "
+            "$plans += Get-PrePushCheckPlan $scope }; ConvertTo-Json -InputObject $plans -Compress"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for (paths, expected), plan in zip(cases, json.loads(result.stdout), strict=True):
+            with self.subTest(paths=paths):
+                self.assertIs(plan["Installer"], expected)
+                if expected:
+                    self.assertTrue(plan["Frontend"] and plan["Backend"])
+
+    def test_installer_group_runs_the_shared_runner_and_needs_a_compiler(self):
+        with tempfile.TemporaryDirectory() as value:
+            compiler = Path(value) / "makensis.exe"
+            compiler.touch()
+            setup = (f". '{SCRIPT}'; $script:calls = @(); function Get-PrePushPython {{ 'qa-python' }}; "
+                     "function Invoke-PrePushCommand($FilePath, $ArgumentList) { $script:calls += ,(@($FilePath) + $ArgumentList) }; ")
+            show = "ConvertTo-Json -InputObject @($script:calls) -Compress"
+            result = run_powershell(
+                setup + f"$env:LMO_MAKENSIS = '{compiler}'; "
+                "Invoke-PrePushChecks -Frontend $false -Backend $false -Installer $true; " + show)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            call, = json.loads(result.stdout.strip().splitlines()[-1])
+            self.assertEqual(Path(call[call.index("-File") + 1]).name, "check_engine_installer.ps1")
+            self.assertEqual(call[call.index("-Python") + 1], "qa-python")
+            self.assertEqual(Path(call[call.index("-Makensis") + 1]), compiler)
+
+            # A full release check covers this push group too.
+            release = (SCRIPT.parent / "run_release_checks.ps1").read_text(encoding="utf-8")
+            self.assertIn('"check_engine_installer.ps1"', release.split('if ($Tier -in @("release", "portable")) {')[-2])
+
+            # A missing compiler stops the push before any other check runs.
+            result = run_powershell(
+                setup + f"$env:LMO_MAKENSIS = ''; $env:LOCALAPPDATA = '{value}'; ${{env:ProgramFiles(x86)}} = '{value}'; "
+                "try { Invoke-PrePushChecks -Installer $true; 'passed' } catch { $_.Exception.Message }; " + show)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Installer changes need NSIS", result.stdout)
+            self.assertEqual(result.stdout.strip().splitlines()[-1], "[]")
 
     def test_selected_groups_execute_only_their_commands_without_recursive_hook_calls(self):
         for frontend, backend, hook, expected in (

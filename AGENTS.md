@@ -27,6 +27,7 @@
 ### 수정 전 재발 여부 확인
 
 - 버그 수정이나 구조 개선 전에는 증상과 관련 함수·검사 이름으로 `todo.md`, `worklog.md`, `todo_history.md`, 모든 `todo_history-archive-*.md`, `roadmap.md`, 별도 대기 목록이 있으면 그 문서와 관련 경로의 Git 이력을 검색한다. 미커밋 작업도 확인한다. 날짜로 과거 근거를 제한하지 말고 검색 결과 주변과 직접 의존 경로를 읽는다.
+- 재현이나 로그로 확인하지 못한 원인은 `미확정`으로 적고, 재현 조건과 함께 `todo.md`에 남긴다. 실행 위치나 시점을 바꾸자 증상이 사라진 것만으로 원인이나 해결로 적지 않는다.
 - 재발은 과거에 고친 실패가 같은 원인으로 다시 발생한 근거가 있을 때만 기록한다. 기존 동작이 유지된 규칙 통합·검사 보강은 예방 개선으로 구분한다.
 - 같은 원인이 재발했거나 다른 경로에서 같은 규칙을 우회하면 정의 위치·호출부와 기존 검사를 대조한다. 단순히 같은 파일을 여러 번 수정한 경우와 구분한다. 수정 시 재발 사례를 검사에 반영하고 미해결 과제는 기존 항목에 재현 조건과 완료 기준을 보완한다.
 
@@ -63,6 +64,7 @@
 - Windows에서는 `core.hooksPath=.githooks`를 확인하고 변경에 필요한 전용 검증을 한다. 일반 푸시는 실제 `git push`에서 `pre-push`를 한 번 실행한다. PowerShell이 없는 클라우드 세션에서는 커밋까지만 진행한다.
 - 공통 규칙 2번의 별도 확인 대상은 [승인 전 검사 절차](docs/release-checklist.md#approval-before-push)를 따른다. 작업본의 집중 검사와 필요한 독립 리뷰를 마치고, 커밋이 승인되면 전송할 커밋에서 필수 훅 검사를 원격 전송 없이 실행한다. 대상 커밋·위험·검사 결과를 공유해 사용자 확인을 받은 뒤에만 실제 푸시를 진행한다.
 - 웹 Worker `barorok`의 기존 배포 경로는 `corepack pnpm --dir deploy/cloudflare run deploy`다. [웹·로컬 엔진 배포 문서](docs/web-local-engine-followup-plan.md)를 따른다. 웹 연결용 설치 엔진의 릴리스 태그에는 설치 파일의 `engineVersion`을 쓴다. 포터블 데스크톱은 `release-manifest.json`의 커밋으로 식별한다.
+- 웹이나 연결 프로그램을 배포할 때는 [배포 순서](docs/release-checklist.md#release-order)부터 읽고 순서대로 진행한다.
 - 포터블 제작·검증은 릴리스 체크리스트 7절과 [릴리스 빌드 스킬](.agents/skills/lmo-audio-release-build/SKILL.md)을 따른다. 패키징·업데이트·설치 엔진·웹 배포·저장 위치나 형식·웹/엔진 계약 버전 변경 전에는 체크리스트 6-1절의 데이터 안전 기준을 확인한다.
 - 별도 웹 빌드 지정 없이 “빌드”를 요청받으면 루트에서 `corepack pnpm build`를 실행한다. 공유나 다른 PC 실행 목적이면 깨끗한 포터블 빌드 후 `corepack pnpm package:handoff`로 신규 설치 패키지(ZIP)를 만든다. 기존 설치에 적용하는 것은 업데이트 패키지라고 부른다. 패키지별 모델 포함 범위는 체크리스트 7절을 따른다.
 - 설치형 엔진의 설치·업데이트 실패는 [엔진 설치 실패 제보 대응](docs/release-checklist.md#engine-install-failure) 순서로 설치 TXT부터 읽는다.

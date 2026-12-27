@@ -178,7 +178,7 @@ jobs:
       - name: Build the unsigned Windows installer
         run: |
           $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
-          ./scripts/build_web_local_engine_installer_poc.ps1 -Makensis $makensis
+          ./scripts/build_web_local_engine_installer_poc.ps1 -Makensis $makensis -InstallerChecksPassed
       - name: Verify Windows installation and public-baseline upgrade
         env:
           HANDOFF: ${{ inputs.handoff }}

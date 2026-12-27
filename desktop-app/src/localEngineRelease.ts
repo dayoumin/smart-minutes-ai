@@ -1,6 +1,8 @@
 export interface LocalEngineRelease {
     version: string;
     downloadUrl: string;
+    /** Size of the installer, shown before the download starts. */
+    bytes?: number;
     signed?: boolean;
     testRelease?: boolean;
 }
@@ -61,7 +63,7 @@ export const parseLocalEngineRelease = (value: unknown, origin: string): LocalEn
         || !/^\/downloads\/[A-Za-z0-9][A-Za-z0-9._-]*\.exe$/.test(payload.downloadPath)
         || !Number.isSafeInteger(payload.bytes) || Number(payload.bytes) <= 0
         || typeof payload.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(payload.sha256)) return null;
-    const release: LocalEngineRelease = { version: payload.engineVersion, downloadUrl: new URL(payload.downloadPath, origin).href };
+    const release: LocalEngineRelease = { version: payload.engineVersion, downloadUrl: new URL(payload.downloadPath, origin).href, bytes: Number(payload.bytes) };
     if (typeof payload.signed === 'boolean') release.signed = payload.signed;
     if (typeof payload.testRelease === 'boolean') release.testRelease = payload.testRelease;
     return release;

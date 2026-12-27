@@ -180,7 +180,7 @@ const run = async () => {
     // Meeting information is a labelled region without a visible heading since a1307b8.
     await page.locator('.writer-section-heading').first().getByRole('heading', { name: '영상·음성 파일', exact: true }).waitFor();
     await page.getByRole('region', { name: '회의 정보' }).waitFor({ timeout: 10000 });
-    await page.getByRole('button', { name: '처리·보관 방식 자세히', exact: true }).waitFor({ timeout: 10000 });
+    await page.getByRole('button', { name: /처리·보관 방식 자세히$/ }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('button', { name: '처리 방식', exact: true }).count(), 0, 'the writer has no persistent processing-help button');
     const desktopLayout = await page.evaluate(() => {
       const dropZone = document.querySelector('.file-drop-zone')?.getBoundingClientRect();

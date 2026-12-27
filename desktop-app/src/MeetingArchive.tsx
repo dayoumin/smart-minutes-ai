@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, CheckSquare, FileText, RotateCw, Search, X } from 'lucide-react';
-import { getAllMeetings, MeetingRecord } from './meetingRepository';
+import { getAllMeetingFolders, getAllMeetings, type MeetingFolder, type MeetingRecord } from './meetingRepository';
+import { sortMeetingFolders } from './meetingFolderOrder';
+import { SidebarRecordMoveMenu } from './SidebarRecordMoveMenu';
 import { Button, SelectionActions, TooltipIconButton } from './components/common';
 import { useMeetingSelection } from './useMeetingSelection';
 import {
@@ -15,6 +17,7 @@ interface MeetingArchiveProps {
     onOpenMeeting: (meetingId: string) => void;
     onMeetingsDeleted?: (ids: string[]) => void;
     readMeetings?: typeof getAllMeetings;
+    readFolders?: typeof getAllMeetingFolders;
 }
 
 const PAGE_SIZE = 50;
@@ -35,18 +38,20 @@ const highlightText = (text: string, query: string): React.ReactNode => {
         : part);
 };
 
-export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ onClose, onOpenMeeting, onMeetingsDeleted, beforeDelete, readMeetings = getAllMeetings }) => {
+export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ onClose, onOpenMeeting, onMeetingsDeleted, beforeDelete, readMeetings = getAllMeetings, readFolders = getAllMeetingFolders }) => {
     const dialogRef = useRef<HTMLElement>(null);
     const selectRef = useRef<HTMLButtonElement>(null);
     const [selectionMode, setSelecting] = useState(false);
     const [selectedIds, setSelectedIds] = useState(new Set<string>());
-    const { busy, deleteSelected, feedback, progress, clearMessage } = useMeetingSelection(onMeetingsDeleted, setSelectedIds);
+    const { busy, deleting, deleteSelected, moveSelected, feedback, progress, clearMessage } = useMeetingSelection(onMeetingsDeleted, setSelectedIds);
     const selecting = selectionMode || busy;
     const clearSelection = () => {
         setSelectedIds(new Set());
         clearMessage();
     };
     const [meetings, setMeetings] = useState<MeetingRecord[]>([]);
+    const [folders, setFolders] = useState<MeetingFolder[]>([]);
+    const selectAllRef = useRef<HTMLInputElement>(null);
     const [loaded, setLoaded] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [query, setQuery] = useState('');
@@ -54,12 +59,18 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ onClose, onOpenM
     const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
     const searchRef = useRef<HTMLInputElement>(null);
     const resultListRef = useRef<HTMLOListElement>(null);
-    const pendingFocus = useRef<'select' | 'first' | null>(null);
+    const pendingFocus = useRef<'select' | 'first' | 'all' | null>(null);
     React.useLayoutEffect(() => {
         if (pendingFocus.current === 'select') selectRef.current?.focus();
         if (pendingFocus.current === 'first') resultListRef.current?.querySelector('input')?.focus();
+        // After a move the pressed button is disabled; the list is read again before 모두 선택 takes over.
+        if (pendingFocus.current === 'all' && selecting) {
+            if (busy || !loaded) return;
+            const active = document.activeElement;
+            if (!active || active === document.body || active === dialogRef.current) selectAllRef.current?.focus();
+        }
         pendingFocus.current = null;
-    }, [selecting]);
+    }, [busy, loaded, selecting]);
     const loadId = useRef(0);
     const cancelLoad = useCallback(() => { ++loadId.current; }, []);
 
@@ -68,8 +79,10 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ onClose, onOpenM
         setLoaded(false);
         setLoadError(null);
         try {
-            const records = await readMeetings();
+            // Without the folder list the meetings can still be searched; only 폴더 이동 has nowhere to go.
+            const [records, savedFolders] = await Promise.all([readMeetings(), readFolders().catch(() => [])]);
             if (loadId.current === id) {
+                setFolders(sortMeetingFolders(savedFolders));
                 setMeetings(records);
                 setSelectedIds(current => new Set(records.filter(record => current.has(record.id)).map(record => record.id)));
                 if (!records.length) {
@@ -84,7 +97,7 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ onClose, onOpenM
         } finally {
             if (loadId.current === id) setLoaded(true);
         }
-    }, [readMeetings]);
+    }, [readFolders, readMeetings]);
 
     useEffect(() => {
         void loadMeetings();
@@ -100,7 +113,9 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ onClose, onOpenM
         const opener = document.querySelector<HTMLElement>('.sidebar-archive-button, .sidebar-rail-expand');
         searchRef.current?.focus();
         return () => { window.requestAnimationFrame(() => {
-            if (document.activeElement === document.body && opener?.isConnected) opener.focus();
+            if (document.activeElement !== document.body) return;
+            // Deleting the last meeting also takes away the entry that opened this dialog.
+            (opener?.isConnected ? opener : document.querySelector<HTMLElement>('.sidebar-create-button'))?.focus();
         }); };
     }, []);
 
@@ -187,7 +202,7 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ onClose, onOpenM
                             <div className="meeting-archive-selection">
                                 <label className="meeting-cleanup-row-head">
                                     <input className="meeting-cleanup-checkbox" type="checkbox" checked={allChecked}
-                                        ref={el => { if (el) el.indeterminate = targets.length > 0 && !allChecked; }}
+                                        ref={el => { selectAllRef.current = el; if (el) el.indeterminate = targets.length > 0 && !allChecked; }}
                                         disabled={busy || !loaded || !matchedIds.size}
                                         onChange={() => { clearMessage(); setSelectedIds(allChecked ? new Set() : new Set(matchedIds)); }} />
                                     모두 선택
@@ -197,15 +212,25 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ onClose, onOpenM
                                 </span>
                             </div>
                         ) : <span className="text-xs text-muted-foreground" aria-live="polite">{matchedIds.size}건</span>}
-                        {selecting ? <SelectionActions target="회의록" hasSelection={targets.length > 0}
-                                busy={!loaded} deleting={busy} onDelete={async () => {
+                        {selecting ? <div className="flex items-center gap-2">
+                            <SidebarRecordMoveMenu variant="toolbar" recordId="selection" folders={folders}
+                                canLeaveFolder={targets.some(record => record.folderId)}
+                                disabled={busy || !loaded || targets.length === 0}
+                                onClose={() => undefined}
+                                onMove={async folderId => {
+                                    pendingFocus.current = 'all';
+                                    await moveSelected(targets, folders.find(folder => folder.id === folderId) ?? null);
+                                }} />
+                            <SelectionActions target="회의록" hasSelection={targets.length > 0}
+                                busy={!loaded || busy} deleting={deleting} onDelete={async () => {
                                     if (!beforeDelete || await beforeDelete(targets.map(record => record.id))) await deleteSelected(targets);
                                 }}
                                 onCancel={() => {
                                     clearSelection();
                                     pendingFocus.current = 'select';
                                     setSelecting(false);
-                                }} /> :
+                                }} />
+                            </div> :
                             <Button ref={selectRef} variant="ghost" className="text-foreground px-3" disabled={!loaded || !matchedIds.size} onClick={event => {
                                 clearSelection();
                                 if (event.detail === 0) pendingFocus.current = 'first';

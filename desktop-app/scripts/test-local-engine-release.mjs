@@ -33,7 +33,7 @@ test('compares numeric versions, prereleases and build metadata without downgrad
 });
 
 test('only a prepared installer on this website can become an update link', () => {
-  assert.deepEqual(release, { version: manifest.engineVersion, downloadUrl: origin + manifest.downloadPath });
+  assert.deepEqual(release, { version: manifest.engineVersion, downloadUrl: origin + manifest.downloadPath, bytes: manifest.bytes });
   for (const change of [
     { origin: 'https://other.example' }, { engineVersion: 'bad' }, { bytes: 0 }, { sha256: 'bad' },
     { downloadPath: 'https://other.example/setup.exe' }, { downloadPath: '//other.example/setup.exe' },
@@ -44,7 +44,7 @@ test('only a prepared installer on this website can become an update link', () =
 test('the exact Pages alias accepts only the canonical publication and downloads locally', () => {
   const alias = 'https://nifs-lmo.pages.dev';
   assert.deepEqual(parseLocalEngineRelease(manifest, alias), {
-    version: manifest.engineVersion, downloadUrl: alias + manifest.downloadPath,
+    version: manifest.engineVersion, downloadUrl: alias + manifest.downloadPath, bytes: manifest.bytes,
   });
   assert.equal(parseLocalEngineRelease(manifest, 'https://preview.nifs-lmo.pages.dev'), null);
   assert.equal(parseLocalEngineRelease({ ...manifest, origin: alias }, origin), null);

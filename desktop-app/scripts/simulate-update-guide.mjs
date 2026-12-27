@@ -3,12 +3,12 @@ import { LOCAL_ENGINE_NAME } from '../src/brand.ts';
 import { assertNoDialogScroll } from './dialogLayout.mjs';
 import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
+import { openTestApp } from './viteServer.mjs';
 import { mkdir } from 'node:fs/promises';
 import http from 'node:http';
 
-const app = process.env.APP_URL;
-assert.ok(app, 'Set APP_URL to the caller-owned Vite server.');
-const upstream = new URL(app).origin;
+let app;
+let upstream;
 const artifact = { failure: false, requests: 0 };
 // Chromium handles a[download] outside Playwright's page routing. Serve real HTTP responses.
 const server = http.createServer((request, response) => {
@@ -39,6 +39,8 @@ const browser = await chromium.launch({ headless: true });
 const output = process.env.QA_OUTPUT_DIR;
 if (output) await mkdir(output, { recursive: true });
 try {
+    app = await openTestApp();
+    upstream = new URL(app.url).origin;
     for (const desktop of [false, true]) {
         const page = await browser.newPage({ viewport: { width: 1100, height: 850 } });
         const errors = [];
@@ -408,10 +410,13 @@ try {
             await page.reload({ waitUntil: 'domcontentloaded' });
             await entry.waitFor();
             await page.evaluate(() => window.setUpdateEngineVersion('0.1.12-beta-20261026'));
-            const idleEntry = page.getByRole('button', { name: '업데이트', exact: true });
-            await idleEntry.click();
+            await entry.waitFor({ state: 'detached' });
+            assert.equal(await page.locator('[data-update-entry]').count(), 0, 'without a new version the menu has no update entry');
+            // The guide a user already opened keeps telling the truth when the release disappears.
+            await page.evaluate(() => window.setUpdateEngineVersion('0.1.8'));
+            await entry.click();
+            await page.evaluate(() => window.setUpdateEngineVersion('0.1.12-beta-20261026'));
             await dialog.getByText('새로 받을 업데이트가 없습니다.', { exact: true }).waitFor();
-            assert.equal(await idleEntry.locator('.sidebar-rail-dot').count(), 0);
             assert.equal(await receive.count(), 0);
             assert.equal(await dialog.locator('ol').count(), 0);
             await page.evaluate(() => window.setTestEngineRelease(null));
@@ -479,6 +484,7 @@ try {
     await browser.close();
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
+    await app?.stop();
 }
 
 async function until(check) {

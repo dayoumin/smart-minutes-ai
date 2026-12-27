@@ -25,6 +25,8 @@ interface LocalEngineConnectionControlsOptions {
 export interface LocalEngineConnectionControls {
     view: LocalEngineConnectionViewModel;
     installerUrl?: string;
+    /** Known only when the published release is the file this page offers. */
+    installerBytes?: number;
     updateUrl?: string;
     showHelp: boolean;
     setShowHelp: React.Dispatch<React.SetStateAction<boolean>>;
@@ -67,6 +69,7 @@ export const useLocalEngineConnectionControls = ({
     // address still offers one once the release note loads.
     const supportedPlatform = canRunWindowsPrograms();
     const installerUrl = supportedPlatform ? configuredInstallerUrl ?? latestRelease?.downloadUrl : undefined;
+    const installerBytes = installerUrl && installerUrl === latestRelease?.downloadUrl ? latestRelease.bytes : undefined;
     const [connectionStarted, setConnectionStarted] = useState(false);
     // A launch or check from before the installer was taken says nothing about the file just received.
     useEffect(() => {
@@ -178,6 +181,7 @@ export const useLocalEngineConnectionControls = ({
     return {
         view,
         installerUrl,
+        installerBytes,
         updateUrl,
         showHelp,
         setShowHelp,

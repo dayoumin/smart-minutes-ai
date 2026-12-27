@@ -909,19 +909,17 @@ const verifyDesktopStatusRow = async (browser) => {
     await startButtonOf(page).click();
     await waitForRowState(page, 'required-fields');
     assert.deepEqual(await readRow(page), {
-      state: 'required-fields', title: '필수 항목이 비어 있습니다', message: '회의 제목, 회의 목적', buttons: ['문제해결'],
+      state: 'required-fields', title: '회의 제목, 회의 목적을 입력하세요', message: null, buttons: [],
     });
     await page.waitForFunction(() => document.activeElement?.id === 'meeting-title');
     assert.equal(await page.locator('#writer-form-error').count(), 1, 'one list, in the status line');
-    assert.equal(await page.locator('#writer-form-error').textContent(), '회의 제목, 회의 목적');
+    assert.equal(await page.locator('#writer-form-error').textContent(), '회의 제목, 회의 목적을 입력하세요');
     await page.locator('#writer-form-error').waitFor({ state: 'visible' });
     assert.equal(await page.locator('#meeting-title').getAttribute('aria-describedby'), 'writer-form-error');
-    await rowOf(page).getByRole('button', { name: '문제해결', exact: true }).click();
-    await page.waitForFunction(() => document.activeElement?.id === 'meeting-title');
     await page.locator('#meeting-title').fill('데스크톱 상태 줄');
-    await page.waitForFunction(() => document.querySelector('#writer-form-error')?.textContent === '회의 목적');
+    await page.waitForFunction(() => document.querySelector('#writer-form-error')?.textContent === '회의 목적을 입력하세요');
     assert.equal(await page.locator('#meeting-title').getAttribute('aria-describedby'), null);
-    await rowOf(page).getByRole('button', { name: '문제해결', exact: true }).click();
+    await startButtonOf(page).click();
     await page.waitForFunction(() => document.activeElement?.id === 'meeting-purpose');
     await assertDesktopSurfaces();
     assert.deepEqual(await page.evaluate(() => window.__unexpectedTauriCommands), []);
@@ -939,7 +937,6 @@ const verifyConnectedReinstall = async browser => {
   let modelRecoveryGate = null;
   let releaseModelRecovery;
   await page.addInitScript(() => {
-    localStorage.setItem('localProcessingIntroSeen', '1');
     const query = navigator.permissions.query.bind(navigator.permissions);
     navigator.permissions.query = value => value?.name === 'loopback-network'
       ? Promise.resolve({ state: 'granted' }) : query(value);
@@ -1026,7 +1023,6 @@ const verifyRecoveryCompletion = async browser => {
     let markModelRefreshHeld;
     page.on('pageerror', error => errors.push(error.message));
     await page.addInitScript(() => {
-      localStorage.setItem('localProcessingIntroSeen', '1');
       const query = navigator.permissions.query.bind(navigator.permissions);
       navigator.permissions.query = value => value?.name === 'loopback-network'
         ? Promise.resolve({ state: 'granted' }) : query(value);

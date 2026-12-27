@@ -83,12 +83,9 @@ import { LocalEngineCodeDialog } from './LocalEngineCodeDialog';
 import { useLocalEngineConnectionControls } from './useLocalEngineConnectionControls';
 import { WriterActionRow } from './WriterActionRow';
 import { useWriterSpeechModelDownload } from './useWriterSpeechModelDownload';
-import { selectWriterStatusRow, type WriterStatusAction } from './writerStatusRow';
+import { selectWriterStatusRow, WRITER_FILE_FIELD_LABEL, type WriterStatusAction } from './writerStatusRow';
 import { useUpdateControls } from './UpdateContext';
-import { LocalProcessingNotice } from './LocalProcessingNotice';
-import { hasSeenLocalProcessingIntro } from './localProcessingIntro';
 import { getMeetingStorageNotice, type MeetingStorageSettings } from './meetingStorageNotice';
-import { getRuntimeEnvironment } from './runtimeEnvironment';
 
 const ANALYSIS_MODE = import.meta.env.VITE_ANALYSIS_MODE ?? 'real';
 const sampleJobId = import.meta.env.VITE_SAMPLE_JOB_ID;
@@ -580,12 +577,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const [developmentPreview, setDevelopmentPreview] = useState(DEVELOPMENT_WEB_PREVIEW);
     const [webConnectionCheckPending, setWebConnectionCheckPending] = useState(false);
     const [connectionCheckRequired, setConnectionCheckRequired] = useState(false);
-    // The web build explains local processing once per browser before the user installs the engine.
-    const [showLocalProcessingIntro, setShowLocalProcessingIntro] = useState(() => (
-        (LOCAL_ENGINE_CONNECTION_UI_ENABLED || DEVELOPMENT_WEB_PREVIEW)
-        && getRuntimeEnvironment().kind === 'web-local-engine'
-        && !hasSeenLocalProcessingIntro()
-    ));
     const [title, setTitle] = useState('');
     const [date, setDate] = useState(() => toLocalDateTimeInputValue());
     const [initialDateValue, setInitialDateValue] = useState(date);
@@ -1077,7 +1068,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         if (!title.trim()) inputs.push({ label: '회의 제목', focusId: 'meeting-title' });
         if (!date) inputs.push({ label: '일시', focusId: 'meeting-date' });
         if (!meetingPurpose.trim()) inputs.push({ label: '회의 목적', focusId: 'meeting-purpose' });
-        if (!file) inputs.push({ label: '영상·음성 파일', focusId: 'meeting-file-drop' });
+        if (!file) inputs.push({ label: WRITER_FILE_FIELD_LABEL, focusId: 'meeting-file-drop' });
         return inputs;
     }, [date, file, meetingPurpose, title]);
 
@@ -2847,9 +2838,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
 
     const handleStatusRowAction = (action: WriterStatusAction) => {
         switch (action.kind) {
-            case 'focus-required':
-                document.getElementById(missingRequiredInputs[0]?.focusId ?? 'meeting-title')?.focus();
-                return;
             case 'speech-model':
                 void speechDownload.toggle();
                 return;
@@ -3146,6 +3134,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             statusRef={attachWriterStatus}
             onAction={handleStatusRowAction}
             installerUrl={connectionControls.installerUrl}
+            installerBytes={connectionControls.installerBytes}
             updateUrl={connectionControls.updateUrl}
             recheckingReadiness={isRecheckingEngine}
             refreshingAnalysisStatus={analysisStatusRefreshPending}
@@ -3194,13 +3183,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             {/* App hides this writer surface while the analysis meeting view is shown, so its toasts would render
                 unseen: during that view they join the detail screen's toasts, otherwise they go straight to the shared stack. */}
             {operationToastNode && createPortal(operationToastNode, analysisToastTarget ?? getAppToastHost())}
-            {showLocalProcessingIntro && (
-                <LocalProcessingNotice
-                    runtime={localEngineConnection.runtime}
-                    storageMessage={filePrivacyMessage}
-                    onClose={() => setShowLocalProcessingIntro(false)}
-                />
-            )}
             <div className="writer-header">
                 <h2 className="page-title" tabIndex={-1}>{writerHeading}</h2>
             </div>

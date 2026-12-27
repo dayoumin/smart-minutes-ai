@@ -720,6 +720,8 @@ const seedSidebarMenuMeetings = async (page) => {
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
+    const twoDaysAgo = new Date(Date.now() - (2 * 86_400_000));
+    const pad = value => String(value).padStart(2, '0');
     const records = [
       { id: 'sidebar-old-pinned', date: '2026-04-01 09:00', title: '오래된 고정 회의', pinned: true },
       { id: 'sidebar-duplicate-later', date: '2026-05-08 00:09', title: '반복 주간회의', pinned: false },
@@ -727,10 +729,9 @@ const seedSidebarMenuMeetings = async (page) => {
       { id: 'sidebar-recent-filler', date: '2026-05-08 00:07', title: '최근 회의 기록', pinned: false },
       {
         id: 'sidebar-relative-time',
-        date: '2026-05-08 00:06',
+        date: `${twoDaysAgo.getFullYear()}-${pad(twoDaysAgo.getMonth() + 1)}-${pad(twoDaysAgo.getDate())} 09:00`,
         title: '경과 시간 검수 회의',
         pinned: false,
-        createdAt: new Date(Date.now() - (2 * 86_400_000)).toISOString(),
       },
     ].map(record => ({
       ...record,
@@ -1619,7 +1620,7 @@ const run = async () => {
     await deleteFolderDialog;
     await renamedFolderButton.waitFor({ state: 'detached' });
 
-    const relativeTimeRecordButton = page.getByTitle('경과 시간 검수 회의', { exact: true });
+    const relativeTimeRecordButton = page.locator('.sidebar-record-open').filter({ hasText: '경과 시간 검수 회의' });
     const relativeTimeRecordRow = relativeTimeRecordButton.locator('xpath=..');
     const relativeTimeAge = relativeTimeRecordRow.locator('[data-sidebar-record-age]');
     await relativeTimeAge.getByText('2일', { exact: true }).waitFor({ timeout: 10000 });
@@ -1656,14 +1657,15 @@ const run = async () => {
       element => getComputedStyle(element).opacity === '0',
       await sidebarRecordMenuTriggers.first().elementHandle(),
     );
-    await sidebarRecordMenuTriggers.first().locator('xpath=..').hover();
+    await page.locator('.sidebar-record-row').first().hover();
     await page.waitForFunction(
       element => getComputedStyle(element).opacity === '1',
       await sidebarRecordMenuTriggers.first().elementHandle(),
     );
     const sidebarRecordMenuLabels = await sidebarRecordMenuTriggers.evaluateAll(triggers => triggers.map(trigger => ({
       label: trigger.getAttribute('aria-label') ?? '',
-      title: trigger.closest('.group')?.querySelector('button[title]:not([data-sidebar-record-menu-trigger])')?.getAttribute('title') ?? '',
+      // The tooltip carries the title and, on its own line, the full date.
+      title: trigger.closest('.group')?.querySelector('button[title]:not([data-sidebar-record-menu-trigger])')?.getAttribute('title')?.split('\n')[0] ?? '',
     })));
     assert.equal(sidebarRecordMenuLabels.every(({ label, title }) => Boolean(title) && label.startsWith(title)), true);
     assert.equal(new Set(sidebarRecordMenuLabels.map(({ label }) => label)).size, sidebarRecordMenuLabels.length);
@@ -2548,7 +2550,7 @@ const run = async () => {
     assert.equal(cancelledTransitionState.activeLabel, '김검토 대화록 수정');
     assert.equal(await page.getByRole('heading', { name: '시뮬레이션 회의록' }).count(), 1);
     assert.equal(await unsavedTranscriptDraft.inputValue(), '저장하지 않은 대화록 편집 내용');
-    await page.waitForFunction(() => document.querySelector('button[aria-current="page"]')?.getAttribute('title') === '시뮬레이션 회의록');
+    await page.waitForFunction(() => document.querySelector('button[aria-current="page"]')?.innerText.trim() === '시뮬레이션 회의록');
     let unexpectedRefreshDialogCount = 0;
     const handleUnexpectedRefreshDialog = async dialog => {
       unexpectedRefreshDialogCount += 1;
@@ -2579,7 +2581,7 @@ const run = async () => {
     }, failedTransitionMeetingId);
     await acceptedMissingTargetDialog;
     await page.getByText('선택한 회의록을 찾지 못했습니다. 회의 기록을 새로고침한 뒤 다시 시도해 주세요.').waitFor({ timeout: 10000 });
-    await page.waitForFunction(() => document.querySelector('button[aria-current="page"]')?.getAttribute('title') === '시뮬레이션 회의록');
+    await page.waitForFunction(() => document.querySelector('button[aria-current="page"]')?.innerText.trim() === '시뮬레이션 회의록');
     assert.equal(await page.getByRole('heading', { name: '시뮬레이션 회의록' }).count(), 1);
     assert.equal(await unsavedTranscriptDraft.inputValue(), '저장하지 않은 대화록 편집 내용');
     await page.evaluate(() => {
@@ -2620,7 +2622,7 @@ const run = async () => {
     await page.getByText('회의 기록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.').waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('heading', { name: '시뮬레이션 회의록' }).count(), 1);
     assert.equal(await unsavedTranscriptDraft.inputValue(), '저장하지 않은 대화록 편집 내용');
-    await page.waitForFunction(() => document.querySelector('button[aria-current="page"]')?.getAttribute('title') === '시뮬레이션 회의록');
+    await page.waitForFunction(() => document.querySelector('button[aria-current="page"]')?.innerText.trim() === '시뮬레이션 회의록');
     await page.evaluate(() => {
       window.__failedTransitionDbOpen = false;
       Object.defineProperty(indexedDB, 'open', {
@@ -2772,7 +2774,7 @@ const run = async () => {
     assert.equal(await page.getByText('회의 기록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.').count(), 0);
     assert.equal(await page.getByText('회의 제목과 일시는 비워둘 수 없습니다.').count(), 0);
     assert.equal(await page.locator('.meeting-detail-shell[aria-busy="true"]').count(), 0);
-    await page.waitForFunction(() => document.querySelector('button[aria-current="page"]')?.getAttribute('title') === '기본 별칭 참석자 회의록');
+    await page.waitForFunction(() => document.querySelector('button[aria-current="page"]')?.innerText.trim() === '기본 별칭 참석자 회의록');
 
     await page.getByText('기본 별칭 참석자 회의록').first().click();
     await page.getByRole('heading', { name: '기본 별칭 참석자 회의록' }).waitFor({ timeout: 10000 });
@@ -2812,7 +2814,7 @@ const run = async () => {
     assert.deepEqual(legacyDeleteRequests, ['DELETE']);
     const fallbackSelectedRecord = page.locator('button[aria-current="page"]');
     await fallbackSelectedRecord.waitFor({ timeout: 10000 });
-    const fallbackSelectedTitle = await fallbackSelectedRecord.getAttribute('title');
+    const fallbackSelectedTitle = (await fallbackSelectedRecord.innerText()).trim();
     assert.ok(fallbackSelectedTitle);
     assert.notEqual(fallbackSelectedTitle, '기본 별칭 참석자 회의록');
     await page.getByRole('heading', { name: fallbackSelectedTitle, exact: true }).waitFor({ timeout: 10000 });

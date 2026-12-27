@@ -6,77 +6,13 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
+import { openTestApp } from './viteServer.mjs';
 import { installAppDialogs } from './appDialogHarness.mjs';
 
-let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173/';
-const shouldStartServer = !process.env.APP_URL;
-
-const waitForApp = async (url, timeoutMs = 30000) => {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(url);
-      if (response.ok) return;
-    } catch {
-      // Retry until the dedicated Vite server is ready.
-    }
-    await sleep(500);
-  }
-  throw new Error(`Timed out waiting for ${url}`);
-};
-
-const getAvailablePort = async (host) => new Promise((resolve, reject) => {
-  const server = net.createServer();
-  server.once('error', reject);
-  server.listen(0, host, () => {
-    const address = server.address();
-    if (!address || typeof address === 'string') {
-      server.close(() => reject(new Error('Could not allocate a local test port.')));
-      return;
-    }
-    const { port } = address;
-    server.close(() => resolve(port));
-  });
-});
-
-const startServer = async () => {
-  if (!shouldStartServer) {
-    await waitForApp(APP_URL);
-    return null;
-  }
-  const url = new URL(APP_URL);
-  url.port = String(await getAvailablePort(url.hostname));
-  APP_URL = url.toString();
-  const child = spawn(
-    process.env.ComSpec ?? 'cmd.exe',
-    ['/d', '/s', '/c', `corepack pnpm exec vite --host ${url.hostname} --port ${url.port} --strictPort --configLoader runner`],
-    {
-      cwd: fileURLToPath(new URL('..', import.meta.url)),
-      env: { ...process.env, BROWSER: 'none' },
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-    },
-  );
-  await waitForApp(APP_URL);
-  return child;
-};
-
-const stopServer = async child => {
-  if (!child || child.exitCode !== null) return;
-  await new Promise(resolve => {
-    const killer = spawn(
-      process.env.ComSpec ?? 'cmd.exe',
-      ['/d', '/s', '/c', `taskkill /pid ${child.pid} /t /f`],
-      { stdio: 'ignore', windowsHide: true },
-    );
-    killer.on('exit', resolve);
-    killer.on('error', resolve);
-  });
-};
+let APP_URL;
 
 const installBaseRoutes = async page => {
   page.setDefaultNavigationTimeout(60000);
-  await page.addInitScript(() => localStorage.setItem('localProcessingIntroSeen', '1'));
   await page.route('**/api/**', route => route.fulfill({ status: 404, json: {} }));
   await page.route('**/api/health', route => route.fulfill({
     status: 200,
@@ -137,9 +73,11 @@ const assertNoHorizontalOverflow = async page => {
 const openArchive = async page => {
     const sidebar = page.locator('.barorok-navigation');
     const archiveEntry = sidebar.getByRole('button', { name: '회의록 검색', exact: true });
-    if (!await archiveEntry.isVisible()) await page.getByRole('button', { name: '메뉴', exact: true }).click();
+    const menu = page.getByRole('button', { name: '메뉴', exact: true });
+    await archiveEntry.or(menu).first().waitFor();
+    if (await menu.isVisible()) await page.getByRole('button', { name: '메뉴', exact: true }).click();
     await archiveEntry.hover();
-    assert.equal(await archiveEntry.innerText(), '');
+    assert.equal((await archiveEntry.innerText()).trim(), '회의록 검색', 'the entry says what it does');
     assert.equal(await archiveEntry.getAttribute('title'), null);
     assert.equal(await page.getByRole('tooltip', { name: '회의록 검색' }).count(), 0);
     assert.ok(await archiveEntry.locator('svg').isVisible());
@@ -430,8 +368,19 @@ const runEmptyArchive = async browser => {
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor({ timeout: 10000 });
+    // The search entry needs a record; the dialog becomes empty when the last one goes while it is open.
+    await putMeetings(page, [{ id: 'last-meeting', title: '마지막 회의', date: '2026-05-01 10:00', summary: '', participants: '', segments: [], analysisStatus: 'completed' }]);
     await openArchive(page);
     const archive = page.locator('.meeting-archive');
+    await archive.getByRole('listitem').waitFor();
+    await page.evaluate(() => new Promise(resolve => {
+      const request = indexedDB.open('MeetingHistoryDB', 2);
+      request.onsuccess = () => {
+        const transaction = request.result.transaction('meetings', 'readwrite');
+        transaction.objectStore('meetings').delete('last-meeting');
+        transaction.oncomplete = () => { request.result.close(); window.dispatchEvent(new Event('meetings:updated')); resolve(); };
+      };
+    }));
     await archive.getByText('저장된 회의록이 없습니다.', { exact: true }).waitFor();
     assert.equal(await archive.getByRole('searchbox').count(), 1);
     assert.equal(await archive.getByRole('button', { name: 'PC에서 회의록 복구' }).count(), 0);
@@ -439,7 +388,7 @@ const runEmptyArchive = async browser => {
     if (process.env.ARCHIVE_SCREENSHOT_PATH) await page.screenshot({ path: process.env.ARCHIVE_SCREENSHOT_PATH + '.empty.png', animations: 'disabled' });
     await page.keyboard.press('Escape');
     await archive.waitFor({ state: 'hidden' });
-    await page.locator('.sidebar-archive-button:focus').waitFor();
+    await page.getByRole('button', { name: '새 회의록', exact: true }).and(page.locator(':focus')).waitFor();
     const settings = await openBackupSettings(page);
     const recovery = settings.getByRole('button', { name: 'PC에서 회의록 복구' });
     assert.equal(await recovery.count(), 0);
@@ -700,8 +649,8 @@ const runFolderFlow = async browser => {
     assert.deepEqual(preserved, original, 'moving changes only the folder and timestamp');
     assert.deepEqual(stored.meetings.find(record => record.id === other.id), other);
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await sidebar.getByRole('button', { name: '두 번째 폴더', exact: true }).click();
     await recordButton.waitFor();
+    assert.equal(await sidebar.getByRole('button', { name: '두 번째 폴더', exact: true }).getAttribute('aria-expanded'), 'true', 'an open folder stays open');
     assert.equal(await otherButton.isVisible(), true);
     assert.deepEqual((await readStored()).meetings.find(record => record.id === original.id), moved);
     await moveRecord('폴더에서 빼기');
@@ -792,7 +741,7 @@ const runFolderPaginationFlow = async browser => {
       request.onsuccess = () => {
         const db = request.result;
         const transaction = db.transaction(['meetings', 'folders'], 'readwrite');
-        for (const [id, name, count] of [['page-a', '첫 묶음', 12], ['page-b', '둘째 묶음', 7], ['page-empty', '빈 폴더', 0], [null, '', 11]]) {
+        for (const [id, name, count] of [['page-a', '첫 묶음', 27], ['page-b', '둘째 묶음', 25], ['page-empty', '빈 폴더', 0], [null, '', 11]]) {
           if (id) transaction.objectStore('folders').put({ id, name });
           for (let index = 1; index <= count; index += 1) {
             transaction.objectStore('meetings').put({
@@ -820,21 +769,57 @@ const runFolderPaginationFlow = async browser => {
     assert.equal(await groupA.locator('.sidebar-record-row').count(), 5);
     await folderB.click();
     assert.equal(await groupB.locator('.sidebar-record-row').count(), 5);
-    await groupA.getByRole('button', { name: '더 보기', exact: true }).click();
-    assert.equal(await groupA.locator('.sidebar-record-row').count(), 10);
+    await groupA.getByRole('button', { name: '20개 더 보기', exact: true }).click();
+    assert.equal(await groupA.locator('.sidebar-record-row').count(), 25);
     assert.equal(await groupB.locator('.sidebar-record-row').count(), 5);
-    await groupA.getByRole('button', { name: '더 보기', exact: true }).press('Enter');
-    assert.equal(await groupA.locator('.sidebar-record-row').count(), 12);
-    assert.equal(await groupA.getByRole('button', { name: '더 보기', exact: true }).count(), 0);
-    assert.equal(await groupA.locator('.sidebar-record-row').nth(10).locator('button').first().evaluate(element => element === document.activeElement), true);
-    await groupB.getByRole('button', { name: '더 보기', exact: true }).click();
-    assert.equal(await groupB.locator('.sidebar-record-row').count(), 7);
-    assert.equal(await groupB.getByRole('button', { name: '더 보기', exact: true }).count(), 0);
+    await groupA.getByRole('button', { name: '2개 더 보기', exact: true }).press('Enter');
+    assert.equal(await groupA.locator('.sidebar-record-row').count(), 27);
+    assert.equal(await groupA.getByRole('button', { name: /더 보기/ }).count(), 0);
+    assert.equal(await groupA.locator('.sidebar-record-row').nth(25).locator('button').first().evaluate(element => element === document.activeElement), true);
+    const nameOnTop = () => folderA.evaluate(element => {
+      const list = element.closest('.sidebar-content-scroll').getBoundingClientRect();
+      const box = element.getBoundingClientRect();
+      return box.top >= list.top - 1 && document.elementFromPoint(box.left + 20, box.top + box.height / 2)?.closest('button') === element;
+    });
+    assert.equal(await nameOnTop(), true, 'the folder name stays while its meetings scroll');
+    await groupA.getByRole('button', { name: '접기', exact: true }).click();
+    assert.equal(await groupA.locator('.sidebar-record-row').count(), 5);
+    assert.equal(await nameOnTop(), true, '접기 returns to the folder');
+    await groupA.getByRole('button', { name: '20개 더 보기', exact: true }).and(page.locator(':focus')).waitFor();
+    // The menu of the last row lies over the next folder's name.
+    const lastRow = groupA.locator('.sidebar-record-row').last();
+    await lastRow.hover();
+    await lastRow.locator('[data-sidebar-record-menu-trigger]').click();
+    // The menu is drawn hidden in the corner first and shown once it is placed.
+    await sidebar.locator('[data-sidebar-record-menu]').waitFor({ state: 'visible' });
+    const covered = await sidebar.locator('[data-sidebar-record-menu] button').evaluateAll(items => items.filter(item => {
+      const box = item.getBoundingClientRect();
+      return document.elementFromPoint(box.left + 30, box.top + box.height / 2)?.closest('button') !== item;
+    }).length);
+    assert.equal(covered, 0, 'no folder name covers an open record menu');
+    await page.keyboard.press('Escape');
+    await groupB.getByRole('button', { name: '20개 더 보기', exact: true }).press('Enter');
+    assert.equal(await groupB.locator('.sidebar-record-row').count(), 25);
+    await groupB.locator('.sidebar-record-row').nth(5).locator('button:focus').first().waitFor();
+    assert.equal(await groupB.getByRole('button', { name: /더 보기/ }).count(), 0);
     await folderA.click();
     assert.equal(await groupA.count(), 0);
-    assert.equal(await groupB.locator('.sidebar-record-row').count(), 7);
+    assert.equal(await groupB.locator('.sidebar-record-row').count(), 25);
+    await groupB.locator('.sidebar-record-row').last().scrollIntoViewIfNeeded();
+    await folderB.click();
+    await page.waitForFunction(element => {
+      const list = element.closest('.sidebar-content-scroll').getBoundingClientRect();
+      const box = element.getBoundingClientRect();
+      return box.top >= list.top - 1 && box.bottom <= list.bottom + 1;
+    }, await folderB.elementHandle());
+    await folderB.click();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: '메뉴', exact: true }).click();
+    await groupB.locator('.sidebar-record-row').first().waitFor();
+    assert.equal(await groupB.locator('.sidebar-record-row').count(), 5, 'an open folder stays open, short again');
+    assert.equal(await groupA.count(), 0, 'a closed folder stays closed');
     await folderA.click();
-    assert.equal(await groupA.locator('.sidebar-record-row').count(), 12);
+    assert.equal(await groupA.locator('.sidebar-record-row').count(), 5);
     await sidebar.getByRole('button', { name: '빈 폴더', exact: true }).click();
     await sidebar.getByRole('group', { name: '빈 폴더 회의록', exact: true }).getByText('회의록이 없습니다.', { exact: true }).waitFor();
     assert.equal(await unfiled.count(), 11);
@@ -844,15 +829,167 @@ const runFolderPaginationFlow = async browser => {
     assert.equal(await scroll.evaluate(element => element.scrollTop > 0), true);
     assert.equal(await sidebar.getByRole('button', { name: '설정', exact: true }).evaluate(element => element.getBoundingClientRect().top), settingsTop);
     await assertNoHorizontalOverflow(page);
-    console.log('ok - folders expand independently, reveal 5/10/12 and 5/7 records, preserve unfiled list and scroll above fixed settings');
+    console.log('ok - folders expand independently, reveal 5/25/27 and 5/25 records, fold back, survive a reload, preserve unfiled list and scroll above fixed settings');
   } finally {
     await context.close();
   }
 };
 
-const server = await startServer();
-const browser = await chromium.launch({ headless: true });
+// 30 meetings over the last year: 18 of them in one folder.
+const runFindAndMoveFlow = async browser => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 820 }, locale: 'ko-KR' });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  await installBaseRoutes(page);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const pad = value => String(value).padStart(2, '0');
+  const label = date => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} 10:00`;
+  const daysAgo = days => { const date = new Date(); date.setDate(date.getDate() - days); return date; };
+  const meetings = Array.from({ length: 30 }, (_, index) => ({
+    id: `find-${index}`, title: '주간 회의', date: label(daysAgo(index * 12)),
+    // Saved in the opposite order: the lists go by the meeting date, not by when it was added.
+    createdAt: new Date(Date.now() - (30 - index) * 60000).toISOString(),
+    participants: '', summary: `${index}차 점검`, segments: [], displaySegments: [], analysisStatus: 'completed', speakerLabels: {},
+    ...(index % 5 < 3 ? { folderId: 'find-folder' } : {}),
+  }));
+  const readFolders = () => page.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('MeetingHistoryDB', 2);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const all = request.result.transaction('meetings').objectStore('meetings').getAll();
+      all.onsuccess = () => { request.result.close(); resolve(Object.fromEntries(all.result.map(item => [item.id, item.folderId ?? '']))); };
+    };
+  }));
+  try {
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    const sidebar = page.locator('.barorok-navigation');
+    const entry = sidebar.getByRole('button', { name: '회의록 검색', exact: true });
+    await sidebar.getByText('저장된 회의록이 없습니다.', { exact: true }).waitFor();
+    assert.equal(await entry.count(), 0, 'nothing to search without records');
+    await page.evaluate(() => new Promise((resolve, reject) => {
+      const request = indexedDB.open('MeetingHistoryDB', 2);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const transaction = request.result.transaction('folders', 'readwrite');
+        const now = new Date().toISOString();
+        [['find-folder', '정기 점검'], ['find-other', '장비']].forEach(([id, name], sortOrder) =>
+          transaction.objectStore('folders').put({ id, name, sortOrder, createdAt: now, updatedAt: now }));
+        transaction.oncomplete = () => { request.result.close(); resolve(); };
+      };
+    }));
+    await putMeetings(page, meetings);
+    await entry.waitFor();
+
+    // Rows with the same title are told apart by their date.
+    const unfiled = sidebar.locator('[data-sidebar-records] .sidebar-record-row');
+    await unfiled.nth(11).waitFor();
+    const expectedAge = meeting => {
+      const [year, month, day] = meeting.date.slice(0, 10).split('-');
+      return Number(year) === new Date().getFullYear() ? `${month}.${day}` : `${year.slice(2)}.${month}.${day}`;
+    };
+    assert.deepEqual(await unfiled.locator('[data-sidebar-record-age]').allInnerTexts(),
+      meetings.filter(meeting => !meeting.folderId).map(expectedAge), 'the newest meeting comes first with its date');
+
+    // The whole row opens the meeting, not only its title.
+    const corner = await unfiled.nth(1).boundingBox();
+    await page.mouse.click(corner.x + 3, corner.y + 3);
+    await page.waitForFunction(() => document.querySelectorAll('[data-sidebar-records] .sidebar-record-row')[1]?.classList.contains('sidebar-record-row-active'));
+
+    // Dates in the forms people type.
+    await openArchive(page);
+    const archive = page.getByRole('dialog', { name: '회의록 검색', exact: true });
+    const search = archive.getByRole('searchbox');
+    const total = async query => {
+      await search.fill(query);
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      return archive.getByRole('listitem').count();
+    };
+    for (const month of [1, 2, 11, 12]) {
+      const expected = meetings.filter(meeting => Number(meeting.date.slice(5, 7)) === month).length;
+      assert.equal(await total(`${month}월`), expected, `${month}월 finds only that month`);
+    }
+    const target = meetings[25];
+    const [year, month, day] = target.date.slice(0, 10).split('-');
+    for (const query of [`${year}.${month}.${day}`, `${year.slice(2)}.${month}.${day}`, `${Number(month)}월${Number(day)}일`, `${year}-${month}-${day}`, `${year}년 ${Number(month)}월 ${Number(day)}일`]) {
+      assert.equal(await total(query), 1, `${query} finds the meeting of that day`);
+    }
+
+    // Opening a result shows where the meeting is in the menu.
+    await archive.getByRole('listitem').getByRole('button').click();
+    await archive.waitFor({ state: 'hidden' });
+    const row = sidebar.locator(`[data-sidebar-record="${target.id}"]`);
+    await row.waitFor();
+    assert.ok(await row.evaluate(element => element.classList.contains('sidebar-record-row-active')));
+    await page.waitForFunction(id => {
+      const list = document.querySelector('.sidebar-content-scroll').getBoundingClientRect();
+      const box = document.querySelector(`[data-sidebar-record="${id}"]`).getBoundingClientRect();
+      return box.top >= list.top - 1 && box.bottom <= list.bottom + 1;
+    }, target.id);
+    const folder = sidebar.locator('.sidebar-folder-button').filter({ hasText: '정기 점검' });
+    assert.equal(await folder.getAttribute('aria-expanded'), 'true');
+    await folder.click();
+    await page.evaluate(() => window.dispatchEvent(new Event('meetings:updated')));
+    await sleep(500);
+    assert.equal(await folder.getAttribute('aria-expanded'), 'false', 'a folder the user closes stays closed');
+
+    // Several meetings move at once.
+    await openArchive(page);
+    await total('주간 회의');
+    await archive.getByRole('button', { name: '선택', exact: true }).click();
+    const move = archive.getByRole('button', { name: '폴더 이동', exact: true });
+    assert.equal(await move.isDisabled(), true, 'nothing to move before a selection');
+    const boxes = archive.getByRole('listitem').getByRole('checkbox');
+    for (const index of [0, 1, 3]) await boxes.nth(index).check();
+    // 취소 appeared under the pointer; its tooltip would take the Escape meant for the list.
+    await page.getByRole('tooltip').waitFor({ state: 'hidden' });
+    await move.click();
+    await page.keyboard.press('Escape');
+    assert.equal(await archive.isVisible(), true, 'Escape closes only the folder list');
+    await move.and(page.locator(':focus')).waitFor();
+    await move.click();
+    await page.getByRole('menuitem', { name: '장비', exact: true }).click();
+    await page.getByText('회의록 3개를 ‘장비’ 폴더로 옮겼습니다.', { exact: true }).waitFor();
+    const moved = await readFolders();
+    assert.deepEqual(['find-0', 'find-1', 'find-3', 'find-2'].map(id => moved[id]), ['find-other', 'find-other', 'find-other', 'find-folder']);
+    await archive.getByRole('checkbox', { name: /모두 선택/ }).and(page.locator(':focus')).waitFor();
+    await boxes.nth(0).check();
+    await move.click();
+    await page.getByRole('menuitem', { name: '폴더에서 빼기', exact: true }).click();
+    await page.getByText('회의록 1개를 폴더에서 뺐습니다.', { exact: true }).waitFor();
+    assert.equal((await readFolders())['find-0'], '');
+
+    // All or nothing: a meeting that is gone leaves the others where they were.
+    const failed = await page.evaluate(async () => {
+      const { moveMeetingsToFolder } = await import('/src/meetingRepository.ts');
+      return moveMeetingsToFolder(['find-5', 'missing-meeting', 'find-6', 'find-7'], 'find-other').then(() => false, () => true);
+    });
+    assert.equal(failed, true);
+    assert.equal((await readFolders())['find-5'], 'find-folder', 'a failed move changes nothing');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await archive.waitFor({ state: 'hidden' });
+
+    // The date is part of the row: pressing it opens the meeting.
+    const other = sidebar.locator('.sidebar-record-row:not(.sidebar-record-row-active)').first();
+    const otherId = await other.getAttribute('data-sidebar-record');
+    await other.scrollIntoViewIfNeeded();
+    const date = await other.locator('.sidebar-record-meta-slot').boundingBox();
+    await page.mouse.click(date.x + 2, date.y + date.height / 2);
+    await sidebar.locator(`.sidebar-record-row-active[data-sidebar-record="${otherId}"]`).waitFor();
+    assert.deepEqual(errors, []);
+    console.log('ok - dated rows, date search, reveal in the menu and moving several meetings');
+  } finally {
+    await context.close();
+  }
+};
+
+assert.ok(['folders', 'archive', 'find', 'scale'].includes(process.env.ARCHIVE_FLOW_SCENARIO || 'folders'), 'Unknown archive flow scenario');
+const app = await openTestApp();
+APP_URL = app.url;
+let browser;
 try {
+  browser = await chromium.launch({ headless: true });
   if (!process.env.ARCHIVE_FLOW_SCENARIO || process.env.ARCHIVE_FLOW_SCENARIO === 'folders') {
     await runFolderFlow(browser);
     await runFolderPaginationFlow(browser);
@@ -861,8 +998,9 @@ try {
     await runArchiveFlow(browser);
     await runEmptyArchive(browser);
   }
+  if (!process.env.ARCHIVE_FLOW_SCENARIO || process.env.ARCHIVE_FLOW_SCENARIO === 'find') await runFindAndMoveFlow(browser);
   if (process.env.ARCHIVE_FLOW_SCENARIO === 'scale') await runScaledArchiveFlow(browser);
 } finally {
-  await browser.close();
-  await stopServer(server);
+  await browser?.close();
+  await app.stop();
 }

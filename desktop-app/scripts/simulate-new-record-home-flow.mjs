@@ -6,78 +6,14 @@ import { mkdir } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
+import { openTestApp } from './viteServer.mjs';
 import { expect } from 'playwright/test';
 import { BRAND_NAME, LOCAL_ENGINE_NAME, withJosa } from '../src/brand.ts';
 import { installAppDialogs } from './appDialogHarness.mjs';
 
 
-let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173/';
-const shouldStartServer = !process.env.APP_URL;
+let APP_URL;
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-const waitForApp = async (url, timeoutMs = 30000) => {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(url);
-      if (response.ok) return;
-    } catch {
-      // Retry until ready.
-    }
-    await sleep(500);
-  }
-  throw new Error(`Timed out waiting for ${url}`);
-};
-
-const getAvailablePort = async (host) => new Promise((resolve, reject) => {
-  const server = net.createServer();
-  server.once('error', reject);
-  server.listen(0, host, () => {
-    const address = server.address();
-    if (!address || typeof address === 'string') {
-      server.close(() => reject(new Error('Could not allocate a local test port.')));
-      return;
-    }
-    const { port } = address;
-    server.close(() => resolve(port));
-  });
-});
-
-const startServer = async () => {
-  if (!shouldStartServer) {
-    await waitForApp(APP_URL);
-    return null;
-  }
-  const url = new URL(APP_URL);
-  url.port = String(await getAvailablePort(url.hostname));
-  APP_URL = url.toString();
-  const command = `corepack pnpm exec vite --host ${url.hostname} --port ${url.port} --strictPort --configLoader runner`;
-  const child = spawn(
-    process.env.ComSpec ?? 'cmd.exe',
-    ['/d', '/s', '/c', command],
-    {
-      cwd: fileURLToPath(new URL('..', import.meta.url)),
-      env: { ...process.env, BROWSER: 'none' },
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-    },
-  );
-  await waitForApp(APP_URL);
-  return child;
-};
-
-const stopServer = async (child) => {
-  if (!child || child.exitCode !== null) return;
-  await new Promise(resolve => {
-    const killer = spawn(
-      process.env.ComSpec ?? 'cmd.exe',
-      ['/d', '/s', '/c', `taskkill /pid ${child.pid} /t /f`],
-      { stdio: 'ignore', windowsHide: true },
-    );
-    killer.on('exit', resolve);
-    killer.on('error', resolve);
-  });
-};
 
 const installBaseRoutes = async page => {
   await page.route('**/api/health', route => route.fulfill({
@@ -95,17 +31,6 @@ const installBaseRoutes = async page => {
     contentType: 'application/json',
     body: JSON.stringify({ ready: true, models: [{ key: 'stt_faster_whisper', required: true, installed: true, downloadable: true }] }),
   }));
-};
-
-const dismissFirstVisitNotice = async page => {
-  await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor({ timeout: 10000 });
-  const notice = page.getByRole('dialog', { name: '회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다', exact: true });
-  if (await notice.isVisible()) {
-    // Production web builds show the real first-visit notice; close it through
-    // its user action rather than bypassing storage or forcing clicks underneath.
-    await notice.getByRole('button', { name: '시작하기', exact: true }).click();
-    await notice.waitFor({ state: 'detached', timeout: 10000 });
-  }
 };
 
 const assertNoHorizontalOverflow = async page => {
@@ -227,7 +152,7 @@ const runEmptyHomeScene = async browser => {
     assert.equal(await page.getByRole('button', { name: `${BRAND_NAME} 첫 화면` }).getAttribute('aria-current'), 'page');
     await page.locator('#meeting-purpose + p').getByText('* 필수 입력', { exact: true }).waitFor();
     assert.equal(await page.locator('.writer-header').getByText('* 필수 입력', { exact: true }).count(), 0);
-    const help = page.locator('.writer-privacy').getByRole('button', { name: '처리·보관 방식 자세히', exact: true });
+    const help = page.locator('.writer-privacy').getByRole('button', { name: /처리·보관 방식 자세히$/ });
     await help.click();
     const privacy = page.getByRole('dialog', { name: '처리·보관 방식' });
     await privacy.getByText('음성 인식, 참석자 구분, 요약까지 모두 이 PC에서 합니다.').waitFor();
@@ -332,16 +257,16 @@ const runEmptyHomeScene = async browser => {
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'meeting-title');
     const missing = page.locator('#writer-form-error');
     await missing.waitFor({ state: 'visible' });
-    assert.equal(await missing.innerText(), '회의 제목, 일시, 회의 목적', 'missing fields are visible in reading order');
+    assert.equal(await missing.innerText(), '회의 제목, 일시, 회의 목적을 입력하세요', 'missing fields are visible in reading order');
     assert.equal(await page.locator('#meeting-title').getAttribute('aria-describedby'), 'writer-form-error');
     await page.getByLabel('회의 제목', { exact: true }).fill('두 열 입력 검증');
     await start.click();
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'meeting-date');
-    assert.equal(await missing.innerText(), '일시, 회의 목적');
+    assert.equal(await missing.innerText(), '일시, 회의 목적을 입력하세요');
     await page.getByLabel('일시', { exact: true }).fill('2026-10-23T10:00');
     await start.click();
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'meeting-purpose');
-    assert.equal(await missing.innerText(), '회의 목적');
+    assert.equal(await missing.innerText(), '회의 목적을 입력하세요');
     await page.getByLabel('회의 목적', { exact: true }).fill('입력 순서 확인');
     await missing.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'weekly-meeting.wav 제거', exact: true }).click();
@@ -467,7 +392,7 @@ const runIHomeLayoutScene = async browser => {
           assert.equal(layout.status.top, layout.status.bottom, 'empty live status consumes no space');
           assert.ok(layout.cta.top >= 0 && layout.cta.bottom <= viewport.height, 'analysis start is reachable inside the desktop viewport');
           const guidance = page.locator('.writer-privacy');
-          await guidance.getByRole('button', { name: '처리·보관 방식 자세히' }).waitFor();
+          await guidance.getByRole('button', { name: /처리·보관 방식 자세히$/ }).waitFor();
           assert.equal(await page.getByRole('button', { name: '분석 시작', exact: true }).count(), hasFile ? 1 : 0, 'analysis is offered only after selecting a file');
           for (const id of ['meeting-title', 'meeting-date', 'meeting-purpose']) {
             assert.equal(await page.locator(`label[for="${id}"] sup.writer-required-mark`).innerText(), '*');
@@ -580,7 +505,6 @@ const runSidebarListScene = async browser => {
   await installBaseRoutes(page);
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await dismissFirstVisitNotice(page);
     // Anchor to local midnight so the grouping does not depend on when the test runs.
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
@@ -648,7 +572,6 @@ const runRecoveryScene = async browser => {
   }));
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await dismissFirstVisitNotice(page);
     await putMeeting(page, meetingAt('home-recovery-recent', '복구보다 오래된 최근 회의', Date.now() - DAY_MS));
     const recovery = page.locator('.writer-recovery');
     await recovery.getByText('이어서 할 분석', { exact: true }).waitFor({ timeout: 10000 });
@@ -684,7 +607,6 @@ const runPendingCancellationLockScene = async browser => {
 
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
-    await dismissFirstVisitNotice(page);
     const writerStartButton = page.getByRole('button', { name: '분석 시작', exact: true });
     // The status row says why; the reason's text stays only as the recovery card's hidden description.
     await page.locator('.writer-action-row[data-state="other-analysis"]').waitFor({ timeout: 10000 });
@@ -766,13 +688,11 @@ const runPrivacyNoteWithoutEngineScene = async browser => {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor({ timeout: 10000 });
     const privacyNote = page.locator('.writer-file-heading .writer-privacy');
-    await privacyNote.getByRole('button', { name: '처리·보관 방식 자세히' }).waitFor();
+    await privacyNote.getByRole('button', { name: /처리·보관 방식 자세히$/ }).waitFor();
     assert.equal(await privacyNote.innerText().then(text => text.includes('자세히')), false);
-    const helpTitle = '회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다';
-    // The first-visit notice belongs to the web connection build; the default dev UI opens straight to the writer.
-    assert.equal(await page.getByRole('dialog', { name: helpTitle }).count(), 0, 'first-visit notice must not open without the connection build flag');
+    assert.equal(await page.getByRole('dialog').count(), 0, 'the writer opens without a dialog');
 
-    assert.equal(await privacyNote.getByRole('button', { name: '처리·보관 방식 자세히', exact: true }).count(), 1);
+    assert.equal(await privacyNote.getByRole('button', { name: /처리·보관 방식 자세히$/ }).count(), 1);
     // The stacked fallback keeps privacy guidance readable without horizontal scrolling.
     await page.setViewportSize({ width: 800, height: 720 });
     assert.equal(await privacyNote.isVisible(), true, 'the shield stays in a narrow window');
@@ -1015,9 +935,11 @@ const run = async () => {
   if (process.env.NEW_RECORD_HOME_SCENARIO === 'capture') {
     assert.ok(process.env.APP_URL, 'Capture requires APP_URL pointing to a caller-owned server.');
   }
-  const server = await startServer();
-  const browser = await chromium.launch({ headless: true });
+  const app = await openTestApp();
+  APP_URL = app.url;
+  let browser;
   try {
+    browser = await chromium.launch({ headless: true });
     if (process.env.NEW_RECORD_HOME_SCENARIO === 'first-screen') {
       await runEmptyHomeScene(browser);
       await runIHomeLayoutScene(browser);
@@ -1062,8 +984,8 @@ const run = async () => {
     await runPrivacyNoteWithoutEngineScene(browser);
     await runEngineDownDeleteScene(browser);
   } finally {
-    await browser.close();
-    await stopServer(server);
+    await browser?.close();
+    await app.stop();
   }
 };
 

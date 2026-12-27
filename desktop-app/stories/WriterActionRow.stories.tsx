@@ -38,7 +38,7 @@ function WriterActionPreview({ speechModelInstalled, nanoResumeUnsupported, miss
         input: { missingRequired, resumeUnavailable: nanoResumeUnsupported ? 'nano-unsupported' : undefined },
     });
     return <div className="writer-upload-main max-w-xl"><div className={row.stage === 'connection' ? 'writer-connection' : undefined}>
-        <WriterActionRow row={row} statusRef={statusRef} onAction={onAction} installerUrl={installerUrl} updateUrl={updateUrl}
+        <WriterActionRow row={row} statusRef={statusRef} onAction={onAction} installerUrl={installerUrl} installerBytes={installerUrl ? 505_000_000 : undefined} updateUrl={updateUrl}
             speechModelLabel="Whisper"
             speechDownload={speechStatus ? { status: speechStatus, error: '', pending: false } : undefined}>
             {row.state === 'ready' && <Button variant="run" className="writer-start-button">분석 시작</Button>}
@@ -156,7 +156,7 @@ export const RequiredFields: Story = {
     args: { speechModelInstalled: true, missingRequired: ['회의 제목', '회의 목적'] },
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
-        await expect(canvas.getByText('회의 제목, 회의 목적', { exact: true })).toBeVisible();
+        await expect(canvas.getByText('회의 제목, 회의 목적을 입력하세요', { exact: true })).toBeVisible();
     },
 };
 
@@ -174,7 +174,7 @@ export const Install: Story = {
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
         await expect(canvas.getByRole('button', { name: '연결 프로그램 받기' })).toBeVisible();
-        await expect(canvas.getByRole('status')).toHaveTextContent('이 PC에서 분석하려면 필요합니다.');
+        await expect(canvas.getByRole('status')).toHaveTextContent('처음 한 번만 설치합니다. 약 505MB');
         await expect(canvas.getAllByRole('button')[0]).toHaveAccessibleName('연결 프로그램 받기');
         await expect(canvas.queryByRole('button', { name: '이미 설치했어요' })).not.toBeInTheDocument();
         await expect(canvas.getAllByRole('button')).toHaveLength(1);
@@ -282,7 +282,7 @@ export const FirstCheckNoResponse: Story = {
         const canvas = within(canvasElement);
         await expect(canvas.getByRole('button', { name: '연결 프로그램 받기' })).toBeVisible();
         await expect(canvas.queryByRole('button', { name: '이미 설치했어요' })).not.toBeInTheDocument();
-        await expect(canvas.getByText('이 PC에서 분석하려면 필요합니다.')).toBeVisible();
+        await expect(canvas.getByText('처음 한 번만 설치합니다. 약 505MB')).toBeVisible();
     },
 };
 
@@ -297,7 +297,7 @@ export const PermissionNeeded: Story = {
     },
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
-        await expect(canvas.getByRole('status')).toHaveTextContent('이 PC에서 분석하려면 필요합니다.');
+        await expect(canvas.getByRole('status')).toHaveTextContent('처음 한 번만 설치합니다. 약 505MB');
         await expect(canvas.getAllByRole('button')).toHaveLength(1);
         await expect(canvas.getByRole('button', { name: '연결 프로그램 받기' })).toHaveClass('btn-primary');
     },

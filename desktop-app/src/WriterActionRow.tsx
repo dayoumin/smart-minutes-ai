@@ -25,6 +25,7 @@ interface WriterActionRowProps {
     statusRef: React.Ref<HTMLDivElement>;
     onAction: (action: WriterStatusAction) => void;
     installerUrl?: string;
+    installerBytes?: number;
     updateUrl?: string;
     /** The readiness re-check is running (its button spins instead of changing its label). */
     recheckingReadiness?: boolean;
@@ -76,6 +77,7 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
     statusRef,
     onAction,
     installerUrl,
+    installerBytes,
     updateUrl,
     recheckingReadiness = false,
     refreshingAnalysisStatus = false,
@@ -172,7 +174,7 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
     }, [askingNow]);
     const promptPlace = '주소창 아래 창에서 ‘허용’을 누르세요.';
     const allowHint = ALLOW_PROMPT_HINT;
-    const installCopy = firstInstall ? { title: '연결 프로그램 설치', message: '이 PC에서 분석하려면 필요합니다.' } : { title: row.title, message: row.message };
+    const installCopy = firstInstall ? { title: '연결 프로그램 설치', message: `처음 한 번만 설치합니다.${installerBytes ? ` 약 ${Math.round(installerBytes / 1e6)}MB` : ''}` } : { title: row.title, message: row.message };
     // The setup card says one thing to do and at most one line under it.
     const setup = promptOverlooked ? { title: '허용을 기다리고 있습니다', message: promptPlace }
         : !offersInstall ? null
@@ -238,7 +240,7 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                                     : speechDownloadFailed ? <AlertTriangle size={16} className="text-[var(--status-warning-fg)]" />
                                         : <StatusIcon row={row} />}
                             </span>}
-                            <strong className="writer-status-title">
+                            <strong id={message ? undefined : row.messageId} className="writer-status-title">
                                 {centered && row.busy && <Loader2 size={16} className="mr-2 inline animate-spin align-[-3px] text-muted-foreground motion-reduce:animate-none" aria-hidden="true" />}
                                 {heading}
                                 {speechDownloadActive && hasProgress && <span className="ml-2 tabular-nums text-primary">{percent}%</span>}

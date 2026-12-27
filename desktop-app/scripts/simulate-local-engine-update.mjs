@@ -90,7 +90,6 @@ try {
     let probeGate;
     const origin = new URL(appUrl).origin;
     await page.addInitScript(({ permission, downloadPath, fallbackUrl }) => {
-      localStorage.setItem('localProcessingIntroSeen', '1');
       window.simulatedEnginePermission = permission;
       const query = navigator.permissions.query.bind(navigator.permissions);
       navigator.permissions.query = descriptor => descriptor?.name === 'loopback-network'
@@ -209,7 +208,7 @@ try {
         const updateBox = await update.boundingBox();
         const dimensions = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
         assert.equal(dimensions.scroll, dimensions.client, `${width}px has no horizontal overflow`);
-        assert.ok(updateBox.x + updateBox.width <= startBox.x + 1, 'update and start controls do not overlap');
+        assert.ok(updateBox.x + updateBox.width <= startBox.x + 1 || updateBox.y + updateBox.height <= startBox.y, 'update and start controls do not overlap');
         boxes[width] = await startPosition();
         await page.screenshot({ path: join(outputDir, `update-available-${width}.png`), fullPage: true });
       }
@@ -375,7 +374,7 @@ try {
         assert.equal(await page.locator('#meeting-file-drop').isVisible(), true, 'the upload area remains present while setup is pending');
         const probesBeforeClick = engineProbes;
         await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-        await row.getByText('이 PC에서 분석하려면 필요합니다.', { exact: true }).waitFor();
+        await row.getByText(/^처음 한 번만 설치합니다\./).waitFor();
         await waitState('intro');
         assert.deepEqual(await installerClicks(), [], 'background checks never download a file');
         engineOff = false;

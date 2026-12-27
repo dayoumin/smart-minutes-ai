@@ -5,73 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
+import { openTestApp } from './viteServer.mjs';
 import { BRAND_NAME } from '../src/brand.ts';
 
-let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173/';
-const shouldStartServer = !process.env.APP_URL;
-
-const waitForApp = async (url, timeoutMs = 30000) => {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(url);
-      if (response.ok) return;
-    } catch {
-      // Retry until the dedicated Vite server is ready.
-    }
-    await sleep(500);
-  }
-  throw new Error(`Timed out waiting for ${url}`);
-};
-
-const getAvailablePort = async (host) => new Promise((resolve, reject) => {
-  const server = net.createServer();
-  server.once('error', reject);
-  server.listen(0, host, () => {
-    const address = server.address();
-    if (!address || typeof address === 'string') {
-      server.close(() => reject(new Error('Could not allocate a local test port.')));
-      return;
-    }
-    const { port } = address;
-    server.close(() => resolve(port));
-  });
-});
-
-const startServer = async () => {
-  if (!shouldStartServer) {
-    await waitForApp(APP_URL);
-    return null;
-  }
-  const url = new URL(APP_URL);
-  url.port = String(await getAvailablePort(url.hostname));
-  APP_URL = url.toString();
-  const child = spawn(
-    process.env.ComSpec ?? 'cmd.exe',
-    ['/d', '/s', '/c', `corepack pnpm exec vite --host ${url.hostname} --port ${url.port} --strictPort --configLoader runner`],
-    {
-      cwd: fileURLToPath(new URL('..', import.meta.url)),
-      env: { ...process.env, BROWSER: 'none' },
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-    },
-  );
-  await waitForApp(APP_URL);
-  return child;
-};
-
-const stopServer = async child => {
-  if (!child || child.exitCode !== null) return;
-  await new Promise(resolve => {
-    const killer = spawn(
-      process.env.ComSpec ?? 'cmd.exe',
-      ['/d', '/s', '/c', `taskkill /pid ${child.pid} /t /f`],
-      { stdio: 'ignore', windowsHide: true },
-    );
-    killer.on('exit', resolve);
-    killer.on('error', resolve);
-  });
-};
+let APP_URL;
 
 const json = body => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 
@@ -127,7 +64,6 @@ const records = [
 const run = async (browser, { width, deniedStorage = false }) => {
   const context = await browser.newContext({ viewport: { width, height: 768 } });
   const page = await context.newPage();
-  await page.addInitScript(() => localStorage.setItem('localProcessingIntroSeen', '1'));
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await installBaseRoutes(page);
@@ -323,10 +259,12 @@ const run = async (browser, { width, deniedStorage = false }) => {
     throw error;
   } finally { await context.close(); }
 };
-const server = await startServer();
-const browser = await chromium.launch({ headless: true });
+const app = await openTestApp();
+APP_URL = app.url;
+let browser;
 try {
+  browser = await chromium.launch({ headless: true });
   if (!process.argv.includes('narrow')) await run(browser, { width: 1280 });
   await run(browser, { width: 1024 });
   if (!process.argv.includes('narrow')) await run(browser, { width: 1280, deniedStorage: true });
-} finally { await browser.close(); await stopServer(server); }
+} finally { await browser?.close(); await app.stop(); }

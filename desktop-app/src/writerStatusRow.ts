@@ -24,8 +24,7 @@ export type WriterStatusActionKind =
     /** Opens the file picker. */
     | 'choose-file'
     /** Asks the engine again how the saved analyses stand. */
-    | 'refresh-analysis-status'
-    | 'focus-required';
+    | 'refresh-analysis-status';
 // Keep the display label separate from the action so each problem retains its own destination.
 
 export interface WriterStatusAction {
@@ -62,7 +61,7 @@ export interface WriterStatusRow {
     busy: boolean;
     title: string;
     message: string | null;
-    /** Set when form fields point at the message with aria-describedby. */
+    /** Set when form fields point at the message (or the title, without one) with aria-describedby. */
     messageId?: string;
     offerFirstInstallHelp?: boolean;
     /** 연결하기 was pressed without connecting, so the card must not repeat the same text. */
@@ -105,6 +104,12 @@ export interface WriterInputState {
 
 /** The required-field list's id; the empty fields point at it with aria-describedby. */
 export const WRITER_REQUIRED_FIELDS_MESSAGE_ID = 'writer-form-error';
+export const WRITER_FILE_FIELD_LABEL = '영상·음성 파일';
+
+const describeMissingFields = (labels: readonly string[]): string => {
+    const onlyFile = labels.length === 1 && labels[0] === WRITER_FILE_FIELD_LABEL;
+    return `${withJosa(labels.join(', '), '을/를')} ${onlyFile ? '선택하세요' : '입력하세요'}`;
+};
 
 export type WriterReadinessState = 'checking' | 'server-waiting' | 'ready' | 'missing-models' | 'error';
 
@@ -412,10 +417,10 @@ const selectInputRow = (state: WriterInputState | undefined): WriterStatusRow | 
         return inputRow({
             state: 'required-fields',
             tone: 'error',
-            title: '필수 항목이 비어 있습니다',
-            message: state.missingRequired.join(', '),
+            title: describeMissingFields(state.missingRequired),
+            message: null,
             messageId: WRITER_REQUIRED_FIELDS_MESSAGE_ID,
-            actions: [{ kind: 'focus-required', label: '문제해결' }],
+            actions: [],
             blocksStart: false,
         });
     }

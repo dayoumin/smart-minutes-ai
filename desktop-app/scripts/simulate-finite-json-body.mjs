@@ -71,7 +71,6 @@ try {
     });
     await page.goto(origin + '/?view=minutes', { waitUntil: 'domcontentloaded' });
     assert.equal(await page.title(), BRAND_NAME);
-    await page.getByRole('button', { name: '시작하기', exact: true }).click();
     const title = page.getByLabel('회의 제목', { exact: true });
     await title.fill(`body-deadline-${status}`);
     const initialCount = requests.length;

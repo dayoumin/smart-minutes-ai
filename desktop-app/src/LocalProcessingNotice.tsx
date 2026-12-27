@@ -1,12 +1,9 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Globe, HardDrive, Laptop, ShieldCheck, X } from 'lucide-react';
-import { LOCAL_ENGINE_NAME } from './brand';
-import { Button, TooltipIconButton } from './components/common';
-import { markLocalProcessingIntroSeen } from './localProcessingIntro';
+import { TooltipIconButton } from './components/common';
 import type { RuntimeKind } from './runtimeEnvironment';
 
 interface LocalProcessingNoticeProps {
-    mode?: 'intro' | 'help';
     runtime: RuntimeKind;
     /** Setting-aware storage sentence; do not promise a retention the engine does not apply. */
     storageMessage: string;
@@ -14,28 +11,21 @@ interface LocalProcessingNoticeProps {
 }
 
 export const LocalProcessingNotice: React.FC<LocalProcessingNoticeProps> = ({
-    mode = 'intro',
     runtime,
     storageMessage,
     onClose,
 }) => {
     const dialogRef = useRef<HTMLDivElement>(null);
-    const primaryRef = useRef<HTMLButtonElement>(null);
     const contentRef = useRef<HTMLDivElement>(null);
-    // Any way of closing the intro (button, Escape, backdrop) counts as having read it.
-    const close = useCallback(() => {
-        if (mode === 'intro') markLocalProcessingIntroSeen();
-        onClose();
-    }, [onClose, mode]);
-    const closeRef = useRef(close);
+    const closeRef = useRef(onClose);
     useEffect(() => {
-        closeRef.current = close;
-    }, [close]);
+        closeRef.current = onClose;
+    }, [onClose]);
     const isWeb = runtime === 'web-local-engine';
 
     useEffect(() => {
         const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        const focusTimer = window.setTimeout(() => (primaryRef.current ?? contentRef.current)?.focus(), 0);
+        const focusTimer = window.setTimeout(() => contentRef.current?.focus(), 0);
         const handleKeyDown = (event: KeyboardEvent) => {
             const dialog = dialogRef.current;
             // A dialog opened above this one (the pairing code dialog) owns Escape and Tab while it has focus.
@@ -80,7 +70,7 @@ export const LocalProcessingNotice: React.FC<LocalProcessingNoticeProps> = ({
         <div
             className="local-processing-backdrop"
             onMouseDown={event => {
-                if (event.target === event.currentTarget) close();
+                if (event.target === event.currentTarget) onClose();
             }}
         >
             <div
@@ -91,23 +81,17 @@ export const LocalProcessingNotice: React.FC<LocalProcessingNoticeProps> = ({
                 aria-describedby="local-processing-summary"
                 className="local-processing-dialog"
             >
-                {mode === 'help' && <div className="local-processing-close">
-                    <TooltipIconButton variant="ghost" className="h-9 w-9" onClick={close}
+                <div className="local-processing-close">
+                    <TooltipIconButton variant="ghost" className="h-9 w-9" onClick={onClose}
                         aria-label="처리·보관 방식 닫기" tooltip="닫기" allowEscapeThrough icon={<X size={18} aria-hidden="true" />} />
-                </div>}
+                </div>
                 <div ref={contentRef} className="local-processing-content" role="region" aria-label="처리 방식 안내 내용" tabIndex={0}>
-                    <div className={`local-processing-header${mode === 'help' ? ' pr-9' : ''}`}>
+                    <div className="local-processing-header pr-9">
                         <span className="icon-badge" aria-hidden="true">
                             <ShieldCheck size={20} />
                         </span>
-                        <h2 id="local-processing-title">{mode === 'intro' ? '회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다' : '처리·보관 방식'}</h2>
+                        <h2 id="local-processing-title">처리·보관 방식</h2>
                     </div>
-                    {isWeb && mode === 'intro' && (
-                        <section className="local-processing-setup" aria-labelledby="local-processing-setup-title">
-                            <h3 id="local-processing-setup-title">처음 사용 준비</h3>
-                            <p>‘{LOCAL_ENGINE_NAME}’ 설치와 분석에 필요한 파일 받기는 다음 화면에서 진행합니다.</p>
-                        </section>
-                    )}
                     <dl id="local-processing-details" className="local-processing-details">
                         <div>
                             <dt><Laptop size={15} aria-hidden="true" />처리</dt>
@@ -127,9 +111,6 @@ export const LocalProcessingNotice: React.FC<LocalProcessingNoticeProps> = ({
                         </div>
                     </dl>
                 </div>
-                {mode === 'intro' && <div className="local-processing-actions">
-                    <Button ref={primaryRef} onClick={close}>시작하기</Button>
-                </div>}
             </div>
         </div>
     );

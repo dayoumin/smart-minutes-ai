@@ -384,10 +384,12 @@ export function ProcessingInfoButton({ storageMessage, runtime = 'web-local-engi
     const [open, setOpen] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
     return <>
-        <TooltipIconButton ref={trigger} variant="ghost" className="text-primary"
-            aria-label="처리·보관 방식 자세히" aria-haspopup="dialog" tooltip="처리·보관 방식" tooltipSide="top"
-            icon={<ShieldCheck size={19} aria-hidden="true" />} onClick={() => setOpen(true)} />
-        {open && createPortal(<LocalProcessingNotice runtime={runtime} mode="help"
+        <button ref={trigger} type="button" className="writer-privacy-button"
+            aria-label="파일은 이 PC 밖으로 나가지 않습니다. 처리·보관 방식 자세히" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+            <ShieldCheck size={17} aria-hidden="true" />
+            파일은 이 PC 밖으로 나가지 않습니다
+        </button>
+        {open && createPortal(<LocalProcessingNotice runtime={runtime}
             storageMessage={storageMessage} onClose={() => {
                 setOpen(false);
                 requestAnimationFrame(() => trigger.current?.focus());

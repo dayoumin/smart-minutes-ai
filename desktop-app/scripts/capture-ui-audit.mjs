@@ -871,12 +871,10 @@ const captures = [
       return { recordStillListed: await page.locator('.barorok-navigation').getByText(unorganizedMeeting.title, { exact: true }).count() };
     },
   },
-  { id: 'C0', path: '?view=minutes&localEngineConnection=1', routes: { engineDown: true }, note: '웹 첫 방문 처리 방식 안내', steps: async page => { await page.getByRole('dialog').waitFor(); await page.waitForTimeout(400); } },
-  { id: 'C0@800', viewport: NARROW, path: '?view=minutes&localEngineConnection=1', routes: { engineDown: true }, note: '웹 첫 방문 처리 방식 안내, 좁은 창', steps: async page => { await page.getByRole('dialog').waitFor(); await page.waitForTimeout(400); } },
-  { id: 'C1', path: '?view=minutes&localEngineConnection=1', routes: { engineDown: true }, note: '웹 연결 화면 (연결 없음)', init: () => window.localStorage.setItem('localProcessingIntroSeen', '1'), steps: async page => { await page.waitForTimeout(4000); } },
-  { id: 'C1@800', viewport: NARROW, path: '?view=minutes&localEngineConnection=1', routes: { engineDown: true }, note: '웹 연결 화면 (연결 없음), 좁은 창 첫 화면', init: () => window.localStorage.setItem('localProcessingIntroSeen', '1'), steps: async page => { await page.waitForTimeout(4000); } },
-  { id: 'C2', path: '?view=minutes&localEngineConnection=1', routes: { engineDown: true }, note: '웹 연결 실패 (연결 확인 뒤)', init: () => window.localStorage.setItem('localProcessingIntroSeen', '1'), steps: async page => { await page.getByRole('button', { name: '연결 확인' }).click(); await page.locator('#writer-local-engine-requirement').getByText('이 PC의 연결 프로그램이 응답하지 않습니다', { exact: true }).waitFor(); await page.waitForTimeout(400); } },
-  { id: 'C2@800', viewport: NARROW, path: '?view=minutes&localEngineConnection=1', routes: { engineDown: true }, note: '웹 연결 실패, 좁은 창', init: () => window.localStorage.setItem('localProcessingIntroSeen', '1'), steps: async page => { await page.getByRole('button', { name: '연결 확인' }).click(); await page.locator('#writer-local-engine-requirement').getByText('이 PC의 연결 프로그램이 응답하지 않습니다', { exact: true }).waitFor(); await page.waitForTimeout(400); } },
+  { id: 'C1', path: '?view=minutes&localEngineConnection=1', routes: { engineDown: true }, note: '웹 연결 화면 (연결 없음)', steps: async page => { await page.waitForTimeout(4000); } },
+  { id: 'C1@800', viewport: NARROW, path: '?view=minutes&localEngineConnection=1', routes: { engineDown: true }, note: '웹 연결 화면 (연결 없음), 좁은 창 첫 화면', steps: async page => { await page.waitForTimeout(4000); } },
+  { id: 'C2', path: '?view=minutes&localEngineConnection=1', routes: { engineDown: true }, note: '웹 연결 실패 (연결 확인 뒤)', steps: async page => { await page.getByRole('button', { name: '연결 확인' }).click(); await page.locator('#writer-local-engine-requirement').getByText('이 PC의 연결 프로그램이 응답하지 않습니다', { exact: true }).waitFor(); await page.waitForTimeout(400); } },
+  { id: 'C2@800', viewport: NARROW, path: '?view=minutes&localEngineConnection=1', routes: { engineDown: true }, note: '웹 연결 실패, 좁은 창', steps: async page => { await page.getByRole('button', { name: '연결 확인' }).click(); await page.locator('#writer-local-engine-requirement').getByText('이 PC의 연결 프로그램이 응답하지 않습니다', { exact: true }).waitFor(); await page.waitForTimeout(400); } },
   { id: 'F1', path: '?view=archive', note: '회의록 검색 (개발용 진입)', steps: async page => { await seedAndReload(page); } },
 ];
 

@@ -255,14 +255,17 @@ export const getLocalEngineConnectionView = ({
     // Once the installer was requested, running that file comes first.
     if (launchAvailable && !installRequested && (snapshot.transport === 'unreachable' || heldBackgroundCheck)
         && !snapshot.promptClosed && (rememberedBrowser || snapshot.engineVersion || launchState === 'unconfirmed')) {
+        const connectedBefore = rememberedBrowser || Boolean(snapshot.engineVersion);
         return view({
             scene: 'unreachable',
             tone: 'info',
-            title: RUN_ENGINE_TITLE,
-            message: permissionUndecided ? LAUNCH_ALLOW_HINT : LAUNCH_FALLBACK_MESSAGE,
+            // On a new browser a launch that did not answer most likely means there is nothing to launch.
+            title: connectedBefore || !installerAvailable ? RUN_ENGINE_TITLE : '연결되지 않았습니다',
+            message: !connectedBefore && installerAvailable ? '설치하지 않았다면 먼저 받으세요.'
+                : permissionUndecided ? LAUNCH_ALLOW_HINT : LAUNCH_FALLBACK_MESSAGE,
             primaryAction: 'launch',
             primaryLabel: '연결 프로그램 실행',
-            ...(installerAvailable ? { secondaryAction: 'download' as const, secondaryLabel: rememberedBrowser || snapshot.engineVersion ? '다시 받기' : '연결 프로그램 받기', offerFirstInstallHelp: true } : {}),
+            ...(installerAvailable ? { secondaryAction: 'download' as const, secondaryLabel: connectedBefore ? '다시 받기' : '연결 프로그램 받기', offerFirstInstallHelp: true } : {}),
         });
     }
 

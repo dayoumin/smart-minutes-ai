@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Clock3, Folder, FolderOpen, FolderPlus, Loader2, Menu, MoreVertical, Pencil, Pin, PinOff, Plus, Search, Settings, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronUp, Clock3, Folder, FolderOpen, FolderPlus, Loader2, Menu, MoreVertical, Pencil, Pin, PinOff, Plus, Search, Settings, Trash2, X } from 'lucide-react';
 import { AnalysisResumeDraft } from './analysisResumeDrafts';
 import type { AppView } from './appView';
 import { selectVisibleRecoveryDrafts, useAnalysisResumeSnapshot } from './analysisResumeState';
@@ -24,7 +24,9 @@ import { DELETION_PENDING_NEXT_STEP, useDeletionPendingRecordIds } from './useDe
 import { isTauriRuntime } from './apiBase';
 import { toUserFacingError } from './apiError';
 import { BRAND_NAME, LOCAL_ENGINE_NAME, withJosa } from './brand';
-import { AppToast, IconButton, ProgressBar, TooltipIconButton, getAppToastHost, useAppDialog, type AppToastMessage } from './components/common';
+import { AppToast, ProgressBar, TooltipIconButton, getAppToastHost, useAppDialog, type AppToastMessage } from './components/common';
+import { sortMeetingFolders } from './meetingFolderOrder';
+import { meetingTimestamp } from './meetingArchiveModel';
 import { SidebarRecordMoveMenu } from './SidebarRecordMoveMenu';
 import { formatAnalysisDuration, formatTranscriptReadyEstimate, getTranscriptReadyProgressPercent } from './analysisTimeEstimate';
 import type { SidebarMode } from './useSidebarCollapse';
@@ -130,12 +132,6 @@ const formatResumeDraftUpdatedAt = (value: string): string => {
     });
 };
 
-const parseMeetingTimestamp = (value?: string): number | null => {
-    if (!value) return null;
-    const timestamp = Date.parse(value.includes('T') ? value : value.replace(' ', 'T'));
-    return Number.isNaN(timestamp) ? null : timestamp;
-};
-
 // Menu names and tooltips use the usual 'YYYY-MM-DD HH:MM' record date; some records store a raw ISO
 // timestamp instead, which is shown in the same local format (X-N8).
 const formatRecordDateLabel = (value?: string): string => {
@@ -146,28 +142,34 @@ const formatRecordDateLabel = (value?: string): string => {
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
 
-const formatRecordElapsedTime = (record: MeetingRecord): string => {
-    const timestamp = parseMeetingTimestamp(record.createdAt) ?? parseMeetingTimestamp(record.date);
-    if (timestamp === null) return '';
-    const elapsedDays = Math.max(0, Math.floor((Date.now() - timestamp) / 86_400_000));
-    if (elapsedDays === 0) return '오늘';
-    if (elapsedDays < 7) return `${elapsedDays}일`;
-    if (elapsedDays < 28) return `${Math.floor(elapsedDays / 7)}주`;
-    if (elapsedDays < 365) return `${Math.max(1, Math.floor(elapsedDays / 30))}개월`;
-    return `${Math.floor(elapsedDays / 365)}년`;
+// Within a week the row says how long ago the meeting was; after that only its date tells meetings
+// with the same title apart. The year appears once it differs from this year.
+const FOLDER_FIRST_COUNT = 5;
+const FOLDER_MORE_COUNT = 20;
+const EXPANDED_FOLDERS_KEY = 'smart-minutes-expanded-folders';
+
+const readExpandedFolders = (): Set<string> => {
+    try {
+        const saved: unknown = JSON.parse(window.localStorage.getItem(EXPANDED_FOLDERS_KEY) ?? '[]');
+        return new Set(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : []);
+    } catch {
+        return new Set();
+    }
 };
 
-const sortMeetingFolders = (folders: MeetingFolder[]): MeetingFolder[] => (
-    folders.slice().sort((a, b) => {
-        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-        const aOrder = a.sortOrder;
-        const bOrder = b.sortOrder;
-        if (aOrder !== undefined && bOrder !== undefined && aOrder !== bOrder) return aOrder - bOrder;
-        if (aOrder !== undefined && bOrder === undefined) return -1;
-        if (aOrder === undefined && bOrder !== undefined) return 1;
-        return a.name.localeCompare(b.name, 'ko');
-    })
-);
+const formatRecordDay = (record: MeetingRecord): string => {
+    const timestamp = meetingTimestamp(record);
+    if (!timestamp) return '';
+    const date = new Date(timestamp);
+    const today = new Date();
+    const midnight = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+    const days = Math.round((midnight(today) - midnight(date)) / 86_400_000);
+    if (days === 0) return '오늘';
+    if (days > 0 && days < 7) return `${days}일`;
+    const pad = (part: number) => String(part).padStart(2, '0');
+    const monthDay = `${pad(date.getMonth() + 1)}.${pad(date.getDate())}`;
+    return date.getFullYear() === today.getFullYear() ? monthDay : `${pad(date.getFullYear() % 100)}.${monthDay}`;
+};
 
 // Focus fallback when a menu target disappears: the create button may be disabled during an analysis,
 // so fall back to the 분석 중 card and then the brand button.
@@ -200,8 +202,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
     const [folderLoadFailed, setFolderLoadFailed] = useState(false);
     const [isLoadingFolders, setIsLoadingFolders] = useState(false);
     const folderLoadSequence = useRef(0);
-    const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(() => new Set());
+    const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(readExpandedFolders);
     const [folderVisibleCounts, setFolderVisibleCounts] = useState<Record<string, number>>({});
+    useEffect(() => {
+        try {
+            window.localStorage.setItem(EXPANDED_FOLDERS_KEY, JSON.stringify([...expandedFolderIds]));
+        } catch { /* Without storage the folders open closed next time. */ }
+    }, [expandedFolderIds]);
     const [showFolderForm, setShowFolderForm] = useState(false);
     const folderCreateTrigger = useRef<HTMLButtonElement>(null);
     const folderCreationPending = useRef(false);
@@ -348,7 +355,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
     const sortedRecords = useMemo(
         () => records.slice().sort((a, b) => {
             if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-            return new Date(b.createdAt ?? b.date).getTime() - new Date(a.createdAt ?? a.date).getTime();
+            // The same order as the search results: by meeting date.
+            return meetingTimestamp(b) - meetingTimestamp(a);
         }),
         [records],
     );
@@ -369,12 +377,47 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
     const visibleRecords = useMemo(
         () => [
             ...folders.flatMap(folder => expandedFolderIds.has(folder.id)
-                ? (folderRecords.get(folder.id) ?? []).slice(0, folderVisibleCounts[folder.id] ?? 5)
+                ? (folderRecords.get(folder.id) ?? []).slice(0, folderVisibleCounts[folder.id] ?? FOLDER_FIRST_COUNT)
                 : []),
             ...unfiledRecords,
         ],
         [folders, expandedFolderIds, folderRecords, folderVisibleCounts, unfiledRecords],
     );
+    // Opening a meeting (from search or a finished analysis) shows where it is in the menu. It happens once per
+    // opened meeting, so a folder the user closes afterwards stays closed.
+    const openRecordId = (activeTab === 'history' || activeTab === 'minutes' && analysisStatus?.completionVisible)
+        ? selectedMeetingId ?? null : null;
+    const revealedRecordId = useRef<string | null>(null);
+    const pendingRecordScroll = useRef<string | null>(null);
+    useEffect(() => {
+        if (!openRecordId) {
+            revealedRecordId.current = null;
+            pendingRecordScroll.current = null;
+            return;
+        }
+        if (revealedRecordId.current === openRecordId) return;
+        const record = records.find(item => item.id === openRecordId);
+        if (!record) return;
+        revealedRecordId.current = openRecordId;
+        pendingRecordScroll.current = openRecordId;
+        const folderId = record.folderId;
+        if (!folderId) return;
+        const position = (folderRecords.get(folderId) ?? []).findIndex(item => item.id === openRecordId);
+        setExpandedFolderIds(current => current.has(folderId) ? current : new Set(current).add(folderId));
+        setFolderVisibleCounts(current => (current[folderId] ?? FOLDER_FIRST_COUNT) > position
+            ? current : { ...current, [folderId]: position + 1 });
+    }, [folderRecords, openRecordId, records]);
+    // The menu list is rebuilt when a narrow window opens it, so the open meeting is brought into view again.
+    useEffect(() => {
+        if (mode === 'overlay') pendingRecordScroll.current = revealedRecordId.current;
+    }, [mode]);
+    useEffect(() => {
+        if (!pendingRecordScroll.current || mode === 'rail') return;
+        const row = sidebarRef.current?.querySelector(`[data-sidebar-record="${CSS.escape(pendingRecordScroll.current)}"]`);
+        if (!row) return;
+        pendingRecordScroll.current = null;
+        row.scrollIntoView({ block: 'nearest' });
+    });
     // The recovery sync finishes a 삭제 대기 record on its own: say so, and leave it if it was open.
     const deletionFinishedContextRef = useRef({ records, visibleRecords, onDeleteMeeting });
     useEffect(() => {
@@ -892,26 +935,28 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
     };
 
     const renderRecord = (record: MeetingRecord) => {
-        const isSelected = (activeTab === 'history' || activeTab === 'minutes' && analysisStatus?.completionVisible)
-            && selectedMeetingId === record.id;
+        const isSelected = openRecordId === record.id;
         // A saved deletion outranks the analysis state: the record is about to leave the list.
         const analysisStateLabel = deletionPendingIds.has(record.id) ? '삭제 대기'
-            : record.analysisStatus === 'diarization_in_progress' ? '참석자 구분 중'
-            : record.analysisStatus === 'diarization_failed' ? '참석자 구분 실패'
+            : record.analysisStatus === 'diarization_in_progress' ? '구분 중'
+            : record.analysisStatus === 'diarization_failed' ? '구분 실패'
             : record.analysisStatus === 'diarization_stopped' ? '구분 중지'
             : '';
+
+        const dateLabel = formatRecordDateLabel(record.date);
 
         return (
             <div
                 key={record.id}
+                data-sidebar-record={record.id}
                 className={`group sidebar-record-row ${isSelected ? 'sidebar-record-row-active' : ''}`}
             >
                 <div className="flex items-center gap-1 px-2 py-1.5">
                     <button
                         type="button"
-                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                        className="sidebar-record-open flex min-w-0 flex-1 items-center gap-1.5 text-left"
                         onClick={() => handleSelectRecord(record.id)}
-                        title={record.title}
+                        title={[record.title, dateLabel].filter(Boolean).join('\n')}
                         aria-current={isSelected ? 'page' : undefined}
                     >
                         <Pin
@@ -924,13 +969,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                     </button>
                     <div
                         className={`sidebar-record-meta-slot ${analysisStateLabel ? 'sidebar-record-meta-slot-status' : ''}`}
-                        title={analysisStateLabel ? `${analysisStateLabel} · ${formatRecordDateLabel(record.date)}` : formatRecordDateLabel(record.date)}
                     >
                         <span
                             className="sidebar-record-age ui-meta-text truncate text-muted-foreground"
                             data-sidebar-record-age
                         >
-                            {analysisStateLabel || formatRecordElapsedTime(record)}
+                            {analysisStateLabel || formatRecordDay(record)}
                         </span>
                         <button
                             ref={element => {
@@ -953,8 +997,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                             aria-haspopup="dialog"
                             aria-expanded={openMenuId === record.id}
                             aria-controls={`sidebar-record-menu-${record.id}`}
-                            title={`${record.title}, ${formatRecordDateLabel(record.date)} 회의록 메뉴`}
-                            aria-label={`${record.title}, ${formatRecordDateLabel(record.date)} 회의록 메뉴`}
+                            title={`${record.title}, ${dateLabel} 회의록 메뉴`}
+                            aria-label={`${record.title}, ${dateLabel} 회의록 메뉴`}
                         >
                             <MoreVertical size={14} />
                         </button>
@@ -968,8 +1012,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                         }}
                         id={`sidebar-record-menu-${record.id}`}
                         role="dialog"
-                        aria-label={`${record.title}, ${formatRecordDateLabel(record.date)} 회의록 메뉴`}
-                        className="menu-panel fixed z-20 w-44"
+                        aria-label={`${record.title}, ${dateLabel} 회의록 메뉴`}
+                        className="menu-panel fixed z-30 w-44"
                         style={recordMenuPosition
                             ? { top: recordMenuPosition.top, left: recordMenuPosition.left }
                             : { top: 0, left: 0, visibility: 'hidden' }}
@@ -1025,7 +1069,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
                 }
             }}
-            className="barorok-navigation flex max-h-none shrink-0 flex-col border-r">
+            className={`barorok-navigation flex max-h-none shrink-0 flex-col${mode === 'rail' ? '' : ' border-r'}`}>
             {mode === 'rail' ? <div className="sidebar-rail">
                 <TooltipIconButton variant="ghost" className="sidebar-rail-expand relative h-9 w-9" aria-label="메뉴" tooltip="메뉴 열기"
                     aria-expanded={false} aria-haspopup="dialog" aria-describedby={resumeDrafts.length > 0 ? 'sidebar-rail-resume-note' : undefined}
@@ -1052,7 +1096,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                 <button
                     ref={createMeetingButtonRef}
                     type="button"
-                    className={`sidebar-create-button sidebar-new-meeting-button mb-1 ${activeTab === 'minutes' && !selectedMeetingId && !analysisStatus?.active ? 'sidebar-create-button-active' : ''}`}
+                    className="sidebar-create-button mb-1"
                     disabled={newMeetingBlocked || Boolean(analysisStatus?.active)}
                     aria-describedby={newMeetingBlocked ? 'sidebar-create-blocked' : analysisStatus?.active ? 'sidebar-create-analysis-note' : undefined}
                     title={newMeetingBlocked
@@ -1068,6 +1112,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                 </button>
                 {analysisStatus?.active && !newMeetingBlocked && (
                     <span id="sidebar-create-analysis-note" className="sr-only">분석이 끝나면 새 회의록을 만들 수 있습니다. 로고를 누르면 진행 상황을 볼 수 있습니다.</span>
+                )}
+                {onOpenArchive && records.length > 0 && (
+                    <button type="button" className="sidebar-create-button sidebar-archive-button mb-1" aria-haspopup="dialog"
+                        onClick={() => {
+                            setOpenMenuId(null);
+                            onOpenArchive();
+                        }}>
+                        <Search size={17} aria-hidden="true" />
+                        회의록 검색
+                    </button>
                 )}
                 <div className="sidebar-content-scroll custom-scrollbar">
                 <div className={`sidebar-folder-toolbar ${folders.length ? 'sidebar-section-header' : ''}`}>
@@ -1090,6 +1144,39 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                         {!folders.length && '폴더 만들기'}
                     </button>
                 </div>
+                {showFolderForm && (
+                    <form className="sidebar-folder-form" onSubmit={handleCreateFolder} aria-busy={isCreatingFolder}
+                        onKeyDown={event => {
+                            if (event.key !== 'Escape' || event.nativeEvent.isComposing || folderCreationPending.current) return;
+                            event.preventDefault();
+                            event.stopPropagation();
+                            closeFolderForm();
+                        }}
+                    >
+                        <div>
+                            <input
+                                id="sidebar-folder-name"
+                                autoFocus
+                                readOnly={isCreatingFolder}
+                                className="input-field"
+                                aria-label="새 폴더 이름"
+                                placeholder="새 폴더 이름"
+                                value={folderName}
+                                maxLength={40}
+                                onChange={event => {
+                                    setFolderName(event.target.value);
+                                    setFolderError('');
+                                }}
+                            />
+                            <TooltipIconButton type="submit" variant="ghost" className="sidebar-folder-submit"
+                                aria-label={isCreatingFolder ? '만드는 중' : '만들기'} tooltip="만들기" disabled={isCreatingFolder || !folderName.trim()}
+                                icon={isCreatingFolder ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <Check size={16} aria-hidden="true" />} />
+                            <TooltipIconButton variant="ghost" aria-label="취소" tooltip="취소" allowEscapeThrough disabled={isCreatingFolder}
+                                onClick={closeFolderForm} icon={<X size={16} aria-hidden="true" />} />
+                        </div>
+                        {folderError && <p className="text-xs text-destructive" role="alert">{folderError}</p>}
+                    </form>
+                )}
                 {folderLoadFailed && (
                     <div className="px-2.5 py-2 text-xs text-muted-foreground" role="status">
                         <p>폴더를 불러오지 못했습니다.</p>
@@ -1109,7 +1196,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                         {folders.map(folder => {
                             const isExpanded = expandedFolderIds.has(folder.id);
                             const recordsInFolder = folderRecords.get(folder.id) ?? [];
-                            const visibleCount = folderVisibleCounts[folder.id] ?? 5;
+                            const visibleCount = folderVisibleCounts[folder.id] ?? FOLDER_FIRST_COUNT;
+                            const nextCount = Math.min(FOLDER_MORE_COUNT, recordsInFolder.length - visibleCount);
                             const folderIndex = folders.findIndex(item => item.id === folder.id);
                             const canMoveUp = folderIndex > 0
                                 && Boolean(folders[folderIndex - 1]?.pinned) === Boolean(folder.pinned);
@@ -1141,16 +1229,21 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                                             aria-expanded={isExpanded}
                                             aria-controls={`sidebar-folder-records-${folder.id}`}
                                             draggable={!isReorderingFolders}
-                                            title={`${folder.name} · 같은 고정 그룹 안에서 끌어서 순서 이동`}
+                                            title={folder.name}
                                             onDragStart={event => handleFolderDragStart(event, folder)}
                                             onDragEnd={handleFolderDragEnd}
-                                            onClick={() => {
+                                            onClick={event => {
+                                                const group = event.currentTarget.closest('.sidebar-folder-group');
+                                                // Closed from its name on top of a scrolled list, the folder stays in view.
+                                                if (isExpanded) window.requestAnimationFrame(() => group?.scrollIntoView({ block: 'nearest' }));
                                                 setExpandedFolderIds(current => {
                                                     const next = new Set(current);
                                                     if (next.has(folder.id)) next.delete(folder.id);
                                                     else next.add(folder.id);
                                                     return next;
                                                 });
+                                                // Opened again, a long folder starts short.
+                                                setFolderVisibleCounts(current => ({ ...current, [folder.id]: FOLDER_FIRST_COUNT }));
                                                 setOpenMenuId(null);
                                                 setOpenFolderMenuId(null);
                                             }}
@@ -1235,7 +1328,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                                                     tabIndex={-1}
                                                     className="menu-item"
                                                     disabled={isReorderingFolders || !canMoveUp}
-                                                    title={!canMoveUp ? '고정 상태가 같은 폴더끼리 이동할 수 있습니다.' : undefined}
+                                                    title={!canMoveUp && folderIndex > 0 ? '고정 상태가 같은 폴더끼리 이동할 수 있습니다.' : undefined}
                                                     onClick={() => void handleMoveFolder(folder, -1)}
                                                 >
                                                     <ArrowUp size={13} />
@@ -1247,7 +1340,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                                                     tabIndex={-1}
                                                     className="menu-item"
                                                     disabled={isReorderingFolders || !canMoveDown}
-                                                    title={!canMoveDown ? '고정 상태가 같은 폴더끼리 이동할 수 있습니다.' : undefined}
+                                                    title={!canMoveDown && folderIndex < folders.length - 1 ? '고정 상태가 같은 폴더끼리 이동할 수 있습니다.' : undefined}
                                                     onClick={() => void handleMoveFolder(folder, 1)}
                                                 >
                                                     <ArrowDown size={13} />
@@ -1274,20 +1367,32 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                                         {isExpanded && <>
                                             {recordsInFolder.slice(0, visibleCount).map(renderRecord)}
                                             {recordsInFolder.length === 0 && <p className="px-2 py-2 text-xs text-muted-foreground">회의록이 없습니다.</p>}
-                                            {recordsInFolder.length > visibleCount && (
-                                                <button
+                                            {recordsInFolder.length > FOLDER_FIRST_COUNT && <div className="sidebar-folder-paging">
+                                                {nextCount > 0 && <button
                                                     type="button"
                                                     className="sidebar-folder-more"
                                                     onClick={event => {
-                                                        const focusNext = event.detail === 0 && recordsInFolder.length <= visibleCount + 5;
-                                                        const group = event.currentTarget.parentElement;
-                                                        setFolderVisibleCounts(current => ({ ...current, [folder.id]: visibleCount + 5 }));
+                                                        const focusNext = event.detail === 0 && visibleCount + nextCount >= recordsInFolder.length;
+                                                        const group = event.currentTarget.closest('.sidebar-folder-records');
+                                                        setFolderVisibleCounts(current => ({ ...current, [folder.id]: visibleCount + nextCount }));
                                                         if (focusNext) window.requestAnimationFrame(() => {
                                                             group?.querySelectorAll<HTMLElement>('.sidebar-record-row')[visibleCount]?.querySelector('button')?.focus();
                                                         });
                                                     }}
-                                                >더 보기</button>
-                                            )}
+                                                >{nextCount}개 더 보기</button>}
+                                                {visibleCount > FOLDER_FIRST_COUNT && <button
+                                                    type="button"
+                                                    className="sidebar-folder-more sidebar-folder-less"
+                                                    onClick={event => {
+                                                        const group = event.currentTarget.closest('.sidebar-folder-group');
+                                                        setFolderVisibleCounts(current => ({ ...current, [folder.id]: FOLDER_FIRST_COUNT }));
+                                                        window.requestAnimationFrame(() => {
+                                                            group?.scrollIntoView({ block: 'nearest' });
+                                                            group?.querySelector<HTMLElement>('.sidebar-folder-more')?.focus({ preventScroll: true });
+                                                        });
+                                                    }}
+                                                >접기</button>}
+                                            </div>}
                                         </>}
                                     </div>
                                 </div>
@@ -1295,52 +1400,21 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                         })}
                     </div>
                 )}
-                {showFolderForm && (
-                    <form className="sidebar-folder-form" onSubmit={handleCreateFolder} aria-busy={isCreatingFolder}
-                        onKeyDown={event => {
-                            if (event.key !== 'Escape' || event.nativeEvent.isComposing || folderCreationPending.current) return;
-                            event.preventDefault();
-                            event.stopPropagation();
-                            closeFolderForm();
-                        }}
-                    >
-                        <label htmlFor="sidebar-folder-name">새 폴더 이름</label>
-                        <input
-                            id="sidebar-folder-name"
-                            autoFocus
-                            readOnly={isCreatingFolder}
-                            className="input-field"
-                            value={folderName}
-                            maxLength={40}
-                            onChange={event => {
-                                setFolderName(event.target.value);
-                                setFolderError('');
-                            }}
-                        />
-                        {folderError && <p className="text-xs text-destructive" role="alert">{folderError}</p>}
-                        <div>
-                            <button type="button" className="btn btn-ghost" disabled={isCreatingFolder} onClick={closeFolderForm}>취소</button>
-                            <button type="submit" className="btn btn-primary" disabled={isCreatingFolder || !folderName.trim()}>
-                                {isCreatingFolder ? '만드는 중' : '만들기'}
-                            </button>
-                        </div>
-                    </form>
-                )}
-                <div className="sidebar-section-header sidebar-records-header">
-                    <span className="inline-flex h-6 items-center">회의록</span>
-                    {onOpenArchive && <IconButton variant="ghost" className="sidebar-archive-button h-8 w-8"
-                        aria-label="회의록 검색" aria-haspopup="dialog"
-                        icon={<Search size={17} aria-hidden="true" />} onClick={onOpenArchive} />}
-                </div>
-                <div className="flex flex-col" data-sidebar-records>
-                    {unfiledRecords.length ? (
-                        unfiledRecords.map(renderRecord)
-                    ) : (
-                        <div className="sidebar-empty-note px-3 py-2 leading-relaxed text-muted-foreground">
-                            {records.length ? '폴더 없는 회의록이 없습니다.' : '저장된 회의록이 없습니다.'}
-                        </div>
-                    )}
-                </div>
+                {/* With every meeting in a folder there is nothing to list here. */}
+                {(unfiledRecords.length > 0 || records.length === 0) && <>
+                    <div className="sidebar-section-header sidebar-records-header">
+                        <span className="inline-flex h-6 items-center">회의록</span>
+                    </div>
+                    <div className="flex flex-col" data-sidebar-records>
+                        {unfiledRecords.length ? (
+                            unfiledRecords.map(renderRecord)
+                        ) : (
+                            <div className="sidebar-empty-note px-3 py-2 leading-relaxed text-muted-foreground">
+                                저장된 회의록이 없습니다.
+                            </div>
+                        )}
+                    </div>
+                </>}
                 </div>
                 {/* Status dock: analysis progress and unfinished drafts sit above settings so the
                     folder and record lists never shift when they appear. */}
@@ -1399,19 +1473,18 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                                                     ? '완료된 분석 결과를 다시 가져오고 있습니다.'
                                                     : selectionBlocked
                                                         ? '진행 중인 분석이 끝난 뒤 이어서 분석할 수 있습니다.'
-                                                        : undefined}
+                                                        : [draft.sourceFilename, formatResumeDraftUpdatedAt(draft.updatedAt)].filter(Boolean).join('\n')}
                                                 onClick={() => {
                                                     setOpenMenuId(null);
                                                     onSelectResumeDraft?.(draft.jobId);
                                                 }}
                                             >
                                                 <span className="flex min-w-0 items-center justify-between gap-2">
-                                                    <span className="truncate font-medium text-foreground">{draft.title || draft.sourceFilename}</span>
+                                                    <span className="ui-item-text truncate font-medium text-foreground">{draft.title || draft.sourceFilename}</span>
                                                     <span className={`status-pill status-${tone}`}>{getSidebarResumeDraftStatus(draft)}</span>
                                                 </span>
-                                                <span className="mt-1 block truncate text-[11px] text-muted-foreground">{draft.sourceFilename}</span>
-                                                <span className="mt-1 block truncate text-[11px] text-muted-foreground">
-                                                    {formatResumeDraftUpdatedAt(draft.updatedAt)}{draft.lastMessage ? ` · ${formatSidebarStatus(draft.lastMessage)}` : ''}
+                                                <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                                                    {draft.lastMessage ? formatSidebarStatus(draft.lastMessage) : formatResumeDraftUpdatedAt(draft.updatedAt)}
                                                 </span>
                                             </button>
                                         );

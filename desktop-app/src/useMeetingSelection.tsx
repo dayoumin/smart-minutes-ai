@@ -5,7 +5,7 @@ import { LOCAL_ENGINE_NAME, withJosa } from './brand';
 import { AppToast, getAppToastHost, useAppDialog, type AppToastMessage } from './components/common';
 import { deleteMeetingsWithAnalysis, type MeetingDeletionSummary } from './meetingDeletion';
 import { meetingDeletionDescription } from './meetingDeletionPolicy';
-import type { MeetingRecord } from './meetingRepository';
+import { moveMeetingsToFolder, type MeetingRecord } from './meetingRepository';
 
 const engineLaterSentence = (): string => (
     isTauriRuntime()
@@ -37,6 +37,7 @@ export const useMeetingSelection = (
 ) => {
     const appDialog = useAppDialog();
     const [deleting, setDeleting] = useState<{ done: number; total: number } | null>(null);
+    const [moving, setMoving] = useState(false);
     const [keptMessage, setKeptMessage] = useState('');
     const [toast, setToast] = useState<AppToastMessage | null>(null);
     const mountedRef = useRef(true);
@@ -59,7 +60,7 @@ export const useMeetingSelection = (
     }, [toast]);
 
     const deleteSelected = async (targets: MeetingRecord[]) => {
-        if (!targets.length || deleting) return;
+        if (!targets.length || deleting || moving) return;
         const confirmed = await appDialog.confirm({
             title: `회의록 ${targets.length}개를 삭제할까요?`,
             description: meetingDeletionDescription(isTauriRuntime()),
@@ -101,9 +102,37 @@ export const useMeetingSelection = (
         }
     };
 
+    /** Moves all of them or none; an empty folder id takes them out of their folders. */
+    const moveSelected = async (targets: MeetingRecord[], folder: { id: string; name: string } | null) => {
+        if (!targets.length || deleting || moving) return;
+        setKeptMessage('');
+        setToast(null);
+        setMoving(true);
+        try {
+            await moveMeetingsToFolder(targets.map(record => record.id), folder?.id);
+            if (mountedRef.current) {
+                setSelectedIds(new Set());
+                setToast({
+                    id: Date.now(),
+                    tone: 'neutral',
+                    message: folder
+                        ? `회의록 ${targets.length}개를 ‘${folder.name}’ 폴더로 옮겼습니다.`
+                        : `회의록 ${targets.length}개를 폴더에서 뺐습니다.`,
+                });
+            }
+        } catch {
+            if (mountedRef.current) setKeptMessage('회의록을 옮기지 못했습니다. 목록을 확인한 뒤 다시 시도해 주세요.');
+        } finally {
+            window.dispatchEvent(new Event('meetings:updated'));
+            if (mountedRef.current) setMoving(false);
+        }
+    };
+
     return {
-        busy: Boolean(deleting),
-        progress: deleting ? `삭제하는 중 ${deleting.done}/${deleting.total}` : '',
+        busy: Boolean(deleting) || moving,
+        deleting: Boolean(deleting),
+        moveSelected,
+        progress: moving ? '옮기는 중' : deleting ? `삭제하는 중 ${deleting.done}/${deleting.total}` : '',
         deleteSelected,
         clearMessage: () => setKeptMessage(''),
         feedback: keptMessage ? <p className="meeting-cleanup-kept" role="alert">{keptMessage}</p> : toast && createPortal(

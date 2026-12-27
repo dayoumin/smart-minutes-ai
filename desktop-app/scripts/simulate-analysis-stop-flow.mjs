@@ -397,7 +397,7 @@ const runScenario = async (
     // Meeting information is a labelled region without a visible heading since a1307b8.
     await page.getByRole('heading', { name: '영상·음성 파일', exact: true, level: 3 }).waitFor();
     await page.getByRole('region', { name: '회의 정보' }).waitFor({ timeout: 10000 });
-    await page.getByRole('button', { name: '처리·보관 방식 자세히', exact: true }).waitFor({ timeout: 10000 });
+    await page.getByRole('button', { name: /처리·보관 방식 자세히$/ }).waitFor({ timeout: 10000 });
     const titleInput = page.getByLabel('회의 제목', { exact: true });
     await page.getByLabel('회의 목적', { exact: true }).fill('분석 중 중지와 취소 동작 확인');
     // Participants and key terms are edited after analysis in the meeting detail (2026-12-07).

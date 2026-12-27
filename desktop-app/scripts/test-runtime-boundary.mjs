@@ -538,10 +538,12 @@ assert.deepEqual(inputStateRow({}), readyRow, 'nothing blocked in the form leave
 assert.deepEqual(inputStateRow({ missingRequired: [] }), readyRow, 'before 분석 시작 is pressed, empty fields say nothing');
 const missingTwo = inputStateRow({ missingRequired: ['영상·음성 파일', '회의 목적'] });
 assert.deepEqual(rowSummary(missingTwo), {
-  ...inputSummary('required-fields', 'error', '필수 항목이 비어 있습니다', '영상·음성 파일, 회의 목적', [{ kind: 'focus-required', label: '문제해결' }], false),
+  ...inputSummary('required-fields', 'error', '영상·음성 파일, 회의 목적을 입력하세요', null, [], false),
   messageId: 'writer-form-error',
-}, 'a list without a period; 분석 시작 stays available');
-assert.equal(inputStateRow({ missingRequired: ['회의 목적'] }).message, '회의 목적', 'the list shrinks as fields fill');
+}, 'one sentence names the fields; 분석 시작 stays available and goes to the first of them');
+assert.equal(inputStateRow({ missingRequired: ['회의 목적'] }).title, '회의 목적을 입력하세요', 'the list shrinks as fields fill');
+assert.equal(inputStateRow({ missingRequired: ['일시'] }).title, '일시를 입력하세요');
+assert.equal(inputStateRow({ missingRequired: ['영상·음성 파일'] }).title, '영상·음성 파일을 선택하세요');
 const resumeFile = { sourceFilename: '주간 운영 회의.m4a' };
 const inputCases = [
   [{ resumeUnavailable: 'unavailable' }, inputSummary('resume-unavailable', 'error', '이전 분석을 이어서 진행할 수 없습니다', '새 분석으로 시작할 수 있습니다.', [])],
@@ -1172,7 +1174,7 @@ await assert.rejects(
 );
 assert.equal(slowHeaderResolverStarted, false, 'timeout must include base URL resolution');
 
-for (const kind of ['models', 'device', 'diarization', 'choose-file', 'refresh-analysis-status', 'focus-required', 'troubleshoot', 'pair']) {
+for (const kind of ['models', 'device', 'diarization', 'choose-file', 'refresh-analysis-status', 'troubleshoot', 'pair']) {
   const row = { ...readyRow, state: 'problem', stage: 'input', blocksStart: true, actions: [{ kind, label: 'original action' }] };
   assert.deepEqual(getWriterVisibleActions(row), [{ kind, label: '문제해결' }], 'one shared label preserves the actual destination');
 }

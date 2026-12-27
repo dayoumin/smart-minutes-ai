@@ -841,33 +841,38 @@ export const reorderMeetingFolders = async (folderIds: string[]): Promise<void> 
     });
 };
 
-export const moveMeetingToFolder = async (meetingId: string, folderId?: string): Promise<void> => {
+/** Moves every listed meeting or, when one of them or the folder is gone, none of them. */
+export const moveMeetingsToFolder = async (meetingIds: string[], folderId?: string): Promise<void> => {
     const db = await initDB();
     return new Promise((resolve, reject) => {
         const transaction = db.transaction([STORE_NAME, FOLDER_STORE_NAME], 'readwrite');
         const meetingStore = transaction.objectStore(STORE_NAME);
         const folderStore = transaction.objectStore(FOLDER_STORE_NAME);
-        const meetingRequest = meetingStore.get(meetingId);
+        const updatedAt = new Date().toISOString();
 
         const move = () => {
-            const record = meetingRequest.result as StoredMeetingRecord | undefined;
-            if (!record) {
-                transaction.abort();
-                return;
+            for (const meetingId of meetingIds) {
+                const meetingRequest = meetingStore.get(meetingId);
+                meetingRequest.onsuccess = () => {
+                    const record = meetingRequest.result as StoredMeetingRecord | undefined;
+                    if (!record) {
+                        transaction.abort();
+                        return;
+                    }
+                    meetingStore.put({
+                        ...record,
+                        folderId: folderId || undefined,
+                        folder_id: undefined,
+                        updatedAt,
+                    });
+                };
+                // A failed read ends the transaction by itself; aborting again throws.
             }
-            meetingStore.put({
-                ...record,
-                folderId: folderId || undefined,
-                folder_id: undefined,
-                updatedAt: new Date().toISOString(),
-            });
         };
 
-        meetingRequest.onsuccess = () => {
-            if (!folderId) {
-                move();
-                return;
-            }
+        if (!folderId) {
+            move();
+        } else {
             const folderRequest = folderStore.get(folderId);
             folderRequest.onsuccess = () => {
                 if (!folderRequest.result) {
@@ -877,8 +882,7 @@ export const moveMeetingToFolder = async (meetingId: string, folderId?: string):
                 move();
             };
             folderRequest.onerror = () => transaction.abort();
-        };
-        meetingRequest.onerror = () => transaction.abort();
+        }
         transaction.oncomplete = () => {
             db.close();
             resolve();
@@ -893,6 +897,9 @@ export const moveMeetingToFolder = async (meetingId: string, folderId?: string):
         };
     });
 };
+
+export const moveMeetingToFolder = (meetingId: string, folderId?: string): Promise<void> =>
+    moveMeetingsToFolder([meetingId], folderId);
 
 export const deleteMeetingFolder = async (folderId: string): Promise<void> => {
     const db = await initDB();

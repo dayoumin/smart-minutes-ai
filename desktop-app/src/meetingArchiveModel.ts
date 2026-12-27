@@ -13,6 +13,8 @@ export interface MeetingArchiveItem {
     text: string;
     topics: string[];
     searchableText: string;
+    /** The meeting date in the forms people type: 9월 12일, 2026.09.12, 2026-09-12. */
+    dateText: string;
 }
 
 export interface MeetingArchiveQuery {
@@ -26,10 +28,43 @@ const normalizeSearchText = (value: string): string => (
     value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim()
 );
 
-const meetingTimestamp = (meeting: MeetingRecord): number => {
-    const raw = meeting.date || meeting.createdAt || '';
-    const timestamp = Date.parse(raw.includes('T') ? raw : raw.replace(' ', 'T'));
-    return Number.isNaN(timestamp) ? 0 : timestamp;
+/** When the meeting took place; the sidebar and the search results sort by it. 0 when unknown. */
+export const meetingTimestamp = (meeting: MeetingRecord): number => {
+    for (const raw of [meeting.date, meeting.createdAt]) {
+        const timestamp = Date.parse(raw?.includes('T') ? raw : (raw ?? '').replace(' ', 'T'));
+        if (!Number.isNaN(timestamp)) return timestamp;
+    }
+    return 0;
+};
+
+const meetingDateSearchText = (meeting: MeetingRecord): string => {
+    const timestamp = meetingTimestamp(meeting);
+    if (!timestamp) return '';
+    const date = new Date(timestamp);
+    const [year, month, day] = [date.getFullYear(), date.getMonth() + 1, date.getDate()];
+    const pad = (part: number) => String(part).padStart(2, '0');
+    return normalizeSearchText([
+        `${year}년 ${month}월 ${day}일`, `${year}년 ${pad(month)}월 ${pad(day)}일`, `${year}년${month}월${day}일`,
+        `${pad(year % 100)}.${pad(month)}.${pad(day)}`,
+        `${year}.${pad(month)}.${pad(day)}`, `${year}.${month}.${day}`, `${year}. ${pad(month)}. ${pad(day)}.`,
+        `${year}-${pad(month)}-${pad(day)}`, `${year}/${pad(month)}/${pad(day)}`,
+    ].join(' | '));
+};
+
+// A number typed as a date starts there: 1월 must not find 11월.
+const startsAtNumber = (text: string, query: string): boolean => {
+    for (let index = text.indexOf(query); index >= 0; index = text.indexOf(query, index + 1)) {
+        if (index === 0 || !/\d/.test(text[index - 1])) return true;
+    }
+    return false;
+};
+
+const matchesArchiveQuery = (item: MeetingArchiveItem, query: string): boolean => {
+    if (!query) return true;
+    if (/^\d/.test(query) && startsAtNumber(item.dateText, query)) return true;
+    return /^\d{1,2}월/.test(query)
+        ? startsAtNumber(item.searchableText, query)
+        : item.searchableText.includes(query);
 };
 
 const commonMeetingSearchText = (meeting: MeetingRecord): string => normalizeSearchText([
@@ -60,6 +95,7 @@ export const buildMeetingArchiveItems = (meetings: MeetingRecord[]): MeetingArch
             meetingId: meeting.id,
             meetingTitle: meeting.title || '제목 없는 회의',
             meetingDate: meeting.date || meeting.createdAt || '',
+            dateText: meetingDateSearchText(meeting),
             topics,
         };
         const meetingItem: MeetingArchiveItem = {
@@ -99,7 +135,7 @@ export const filterMeetingArchiveItems = (
         if (filter === 'decisions' && item.kind !== 'decision') return false;
         if (filter === 'actions' && item.kind !== 'action') return false;
         if (filter === 'meetings' && item.kind !== 'meeting') return false;
-        if (normalizedQuery && !item.searchableText.includes(normalizedQuery)) return false;
+        if (!matchesArchiveQuery(item, normalizedQuery)) return false;
         if (cutoff !== null) {
             const timestamp = Date.parse(item.meetingDate.includes('T')
                 ? item.meetingDate

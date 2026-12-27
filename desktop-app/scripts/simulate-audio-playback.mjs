@@ -16,7 +16,6 @@ const browser = await chromium.launch({ headless: true });
 try {
   const context = await browser.newContext();
   const page = await context.newPage();
-  await page.addInitScript(() => localStorage.setItem('localProcessingIntroSeen', '1'));
   await page.route('**/api/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;

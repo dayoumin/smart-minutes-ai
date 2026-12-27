@@ -31,7 +31,7 @@ export const Available: Story = {
     },
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
-        await userEvent.click(canvas.getByRole('button', { name: '처리·보관 방식 자세히' }));
+        await userEvent.click(canvas.getByRole('button', { name: /처리·보관 방식 자세히$/ }));
         const dialog = within(document.body).getByRole('dialog', { name: '처리·보관 방식' });
         await expect(dialog).toHaveAccessibleDescription('음성 인식, 참석자 구분, 요약까지 모두 이 PC에서 합니다.');
         await expect(within(dialog).getByText(/다운로드 폴더에 회의 요약 HWPX 사본/)).toBeVisible();

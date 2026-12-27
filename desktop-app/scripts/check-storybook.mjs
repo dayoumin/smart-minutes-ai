@@ -220,8 +220,8 @@ try {
         if (includes('writer') || iconActionsOnly) {
         await page.setViewportSize({ width: 760, height: 420 });
         await visit('writer-help--close-actions');
-        await page.getByRole('button', { name: '처리·보관 방식 자세히' }).locator('svg.lucide-shield-check').waitFor();
-        for (const [entry, dialogName, closeName] of [['처리·보관 방식 자세히', '처리·보관 방식', '처리·보관 방식 닫기'], ['PC 버전 받기', 'PC 버전 받기', 'PC 버전 안내 닫기']]) {
+        await page.getByRole('button', { name: /처리·보관 방식 자세히$/ }).locator('svg.lucide-shield-check').waitFor();
+        for (const [entry, dialogName, closeName] of [['파일은 이 PC 밖으로 나가지 않습니다. 처리·보관 방식 자세히', '처리·보관 방식', '처리·보관 방식 닫기'], ['PC 버전 받기', 'PC 버전 받기', 'PC 버전 안내 닫기']]) {
             const trigger = page.getByRole('button', { name: entry, exact: true });
             await trigger.click();
             const dialog = page.getByRole('dialog', { name: dialogName, exact: true });

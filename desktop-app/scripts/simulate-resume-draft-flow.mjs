@@ -273,7 +273,7 @@ const runWriterLayoutScenario = async (browser) => {
     await startButton.click();
     // The status row beside 분석 시작 lists what is left; no banner under the form repeats it.
     await page.locator('.writer-action-row[data-state="required-fields"]').waitFor({ timeout: 10000 });
-    assert.equal(await page.locator('#writer-local-engine-requirement .writer-status-title').innerText(), '필수 항목이 비어 있습니다');
+    assert.equal(await page.locator('#writer-local-engine-requirement .writer-status-title').innerText(), '회의 제목, 회의 목적을 입력하세요');
     await page.locator('#writer-form-error').waitFor({ timeout: 10000 });
     assert.equal(await page.locator('.status-banner').count(), 0, 'no required-field banner');
     assert.equal(await page.getByLabel('회의 제목', { exact: true }).getAttribute('aria-invalid'), 'true');
@@ -481,7 +481,7 @@ const runPartialRecordFailureScenario = async (browser, fixtureUpload) => {
     appDialogs.once(dialog => dialog.accept());
     await page.getByRole('button', { name: '중간 저장 실패 테스트', exact: true }).click();
     await page.getByText('실패 전 저장된 대화록', { exact: true }).waitFor({ timeout: 10000 });
-    await page.getByText('참석자 구분 실패', { exact: true }).first().waitFor({ timeout: 10000 });
+    await page.getByText('구분 실패', { exact: true }).first().waitFor({ timeout: 10000 });
     console.log('ok - partial record failure preservation scenario');
   } finally {
     await context.close();
@@ -1568,9 +1568,9 @@ const checkActiveDraftRecovery = async (browser, fixtureUpload, hasExactRecord, 
 
 const runRemoteTerminalTranscriptRecoveryScenario = async (browser, fixtureUpload) => {
   for (const testCase of [
-    { name: 'failed', remoteStatus: 'failed', recoverableStatus: 200, expectedAnalysisStatus: 'diarization_failed', expectedLabel: '참석자 구분 실패' },
+    { name: 'failed', remoteStatus: 'failed', recoverableStatus: 200, expectedAnalysisStatus: 'diarization_failed', expectedLabel: '구분 실패' },
     { name: 'stopped', remoteStatus: 'stopped', recoverableStatus: 200, expectedAnalysisStatus: 'diarization_stopped', expectedLabel: '구분 중지' },
-    { name: 'failed-recovery-unavailable', remoteStatus: 'failed', recoverableStatus: 500, expectedAnalysisStatus: 'diarization_failed', expectedLabel: '참석자 구분 실패' },
+    { name: 'failed-recovery-unavailable', remoteStatus: 'failed', recoverableStatus: 500, expectedAnalysisStatus: 'diarization_failed', expectedLabel: '구분 실패' },
     { name: 'stopped-recovery-unavailable', remoteStatus: 'stopped', recoverableStatus: 500, expectedAnalysisStatus: 'diarization_stopped', expectedLabel: '구분 중지' },
     { name: 'cancelled-crash-recovery', remoteStatus: 'missing', recoverableStatus: 404, expectedAnalysisStatus: null, expectedLabel: null, pendingCancellation: true },
     { name: 'cancelled-keeps-stopped-meeting', remoteStatus: 'cancelled', recoverableStatus: 404, expectedAnalysisStatus: 'diarization_stopped', expectedLabel: null, pendingCancellation: true, seedAnalysisStatus: 'diarization_stopped' },

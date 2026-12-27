@@ -14,7 +14,7 @@ import { installAppDialogs } from './appDialogHarness.mjs';
 let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173/?view=minutes&localEngineConnection=1';
 const shouldStartServer = !process.env.APP_URL;
 const SCENARIO = process.argv[2] ?? process.env.LOCAL_ENGINE_UI_SCENARIO;
-const scenarios = ['whisper-first-visit', 'automatic', 'permission-prompt', 'browser-blocked', 'writer-guidance', 'summary-readiness', 'missing-models', 'no-response', 'intro-dismissal', 'input-stage', 'connection-flow', 'on-demand-launch', 'launch-recovery'];
+const scenarios = ['whisper-first-visit', 'automatic', 'permission-prompt', 'browser-blocked', 'writer-guidance', 'summary-readiness', 'missing-models', 'no-response', 'first-visit', 'input-stage', 'connection-flow', 'on-demand-launch', 'launch-recovery'];
 assert.ok(SCENARIO === undefined || scenarios.includes(SCENARIO), `Unknown local engine UI scenario: ${SCENARIO}`);
 const PAGE_GOTO_TIMEOUT_MS = 60_000;
 
@@ -141,7 +141,7 @@ const isAriaDisabled = async locator => (await locator.getAttribute('aria-disabl
 const whisperSetupAction = page => page.getByRole('button', { name: 'Whisper 음성 인식 모델 받기', exact: true });
 const assertWebWriterFirstScreen = async page => {
   const header = page.locator('.writer-header');
-  await page.locator('.writer-privacy').getByRole('button', { name: '처리·보관 방식 자세히', exact: true }).waitFor();
+  await page.locator('.writer-privacy').getByRole('button', { name: /처리·보관 방식 자세히$/ }).waitFor();
   await page.locator('#meeting-purpose + p').getByText('* 필수 입력', { exact: true }).waitFor();
   assert.equal(await header.getByRole('button', { name: 'PC 버전 받기', exact: true }).count(), 0);
   assert.equal(await header.getByRole('link', { name: 'PC 버전 받기', exact: true }).count(), 0);
@@ -151,10 +151,10 @@ const assertWebWriterFirstScreen = async page => {
   assert.equal(await page.locator('.barorok-navigation').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(247, 247, 245)');
   assert.equal(await page.locator('[data-update-entry]').count(), 0, 'there is no competing sidebar download button on the web writer');
 };
-const dismissFirstVisitNotice = async page => {
-  const notice = page.getByRole('dialog', { name: '회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다' });
-  await notice.getByRole('button', { name: '시작하기', exact: true }).click({ noWaitAfter: true });
-  await notice.waitFor({ state: 'hidden' });
+// A first visit starts on the writer itself: nothing has to be closed before the first step.
+const expectNoFirstVisitDialog = async page => {
+  await page.getByRole('heading', { name: '새 회의록', level: 2 }).waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0, 'a first visit opens no dialog');
 };
 const captureWhisperFirstVisit = async (page, action, modelState) => {
   const screenshots = process.env.LOCAL_PROCESSING_SCREENSHOTS;
@@ -344,8 +344,6 @@ const verifyDefaultWriterGuidance = async browser => {
 const verifySummaryReadinessAfterPairing = async browser => {
   const page = await newTestPage(browser, { viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(15000);
-  // The first-visit notice is covered by the main flow; this scenario starts from a returning browser.
-  await page.addInitScript(() => window.localStorage.setItem('localProcessingIntroSeen', '1'));
   const sessionToken = 'summary-readiness-ui-test-session-token';
   const record = {
     id: 'summary-readiness-after-pairing',
@@ -517,7 +515,7 @@ const verifyMissingModelsAfterPairing = async browser => {
   });
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
-    await dismissFirstVisitNotice(page);
+    await expectNoFirstVisitDialog(page);
     const rail = statusRowOf(page);
     assert.equal(await page.getByLabel('연결 코드', { exact: true }).count(), 0);
     const upload = page.locator('.writer-upload-section');
@@ -634,7 +632,6 @@ const verifyReadinessNoResponse = async browser => {
   const page = await newTestPage(browser, { viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(15000);
   await page.addInitScript(() => {
-    window.localStorage.setItem('localProcessingIntroSeen', '1');
     // '기기에 있는 앱' already allowed: no prompt can hold the user's check, so it has a time limit.
     // (Headless Chromium otherwise reports the permission as undecided.)
     const query = navigator.permissions.query.bind(navigator.permissions);
@@ -760,7 +757,6 @@ const verifyBrowserBlockedConnection = async browser => {
   const page = await newTestPage(browser, { viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(15000);
   await page.addInitScript(() => {
-    window.localStorage.setItem('localProcessingIntroSeen', '1');
     // Stand-in for Chrome's '기기에 있는 앱' setting; the test flips it like a user would.
     window.__loopbackPermission = 'denied';
     const query = navigator.permissions.query.bind(navigator.permissions);
@@ -834,7 +830,6 @@ const verifyPermissionPromptWaitsForUser = async browser => {
     return route.fulfill({ response });
   });
   await page.addInitScript(() => {
-    window.localStorage.setItem('localProcessingIntroSeen', '1');
     window.__loopbackPermission = 'prompt';
     window.__allowWhenAsked = false;
     window.__promptsShown = 0;
@@ -946,7 +941,6 @@ const verifyInstallConnectsAutomatically = async (browser, closePrompt, alreadyR
     return route.fulfill({ response });
   });
   await page.addInitScript(() => {
-    localStorage.setItem('localProcessingIntroSeen', '1');
     Object.assign(window, { __permission: 'prompt', __engineRunning: false, __requests: 0, __prompts: 0, __downloads: 0, __refusalMs: 2000 });
     const query = navigator.permissions.query.bind(navigator.permissions);
     navigator.permissions.query = descriptor => descriptor?.name === 'loopback-network'
@@ -1003,7 +997,7 @@ const verifyInstallConnectsAutomatically = async (browser, closePrompt, alreadyR
     const rail = statusRowOf(page);
     await rail.getByRole('button', { name: '연결 프로그램 받기', exact: true }).waitFor({ timeout: PAGE_GOTO_TIMEOUT_MS });
     assert.deepEqual((await rail.getByRole('button').allTextContents()).map(text => text.trim()), ['연결 프로그램 받기', '이미 설치했다면 실행']);
-    await rail.getByText('이 PC에서 분석하려면 필요합니다.', { exact: true }).waitFor();
+    await rail.getByText(/^처음 한 번만 설치합니다\./).waitFor();
     const assertSetupCard = async () => {
       const card = await page.evaluate(() => {
         const connection = document.querySelector('.writer-connection');
@@ -1148,7 +1142,6 @@ const verifyInstallConnectsAutomatically = async (browser, closePrompt, alreadyR
 const verifyOtherDevice = async browser => {
   const page = await newTestPage(browser, { viewport: { width: 1280, height: 900 } });
   await page.addInitScript(() => {
-    localStorage.setItem('localProcessingIntroSeen', '1');
     Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
     Object.defineProperty(navigator, 'userAgentData', { get: () => undefined });
   });
@@ -1251,18 +1244,13 @@ const verifyOnDemandLaunch = async browser => {
     const rail = statusRowOf(page);
     const load = () => page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
     await load();
-    await page.getByRole('dialog', { name: '회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다' }).waitFor();
-    await capture('01-first-visit-notice');
-    await dismissFirstVisitNotice(page);
+    await expectNoFirstVisitDialog(page);
     await rail.getByRole('button', { name: '연결 프로그램 받기', exact: true }).waitFor();
     const alreadyInstalled = rail.getByRole('button', { name: '이미 설치했다면 실행', exact: true });
     await alreadyInstalled.waitFor();
     assert.equal(launches, 0, 'a first-time browser never starts an unknown program automatically');
-    const brandColor = await page.locator('.sidebar-brand .app-brand-copy strong').evaluate(el => getComputedStyle(el).color);
-    const newMeeting = page.getByRole('button', { name: '새 회의록', exact: true });
-    assert.equal(await newMeeting.evaluate(el => getComputedStyle(el).color), brandColor);
-    assert.equal(await newMeeting.locator('svg').evaluate(el => getComputedStyle(el).color), brandColor);
-    assert.notEqual(await page.getByRole('button', { name: '폴더 만들기', exact: true }).evaluate(el => getComputedStyle(el).color), brandColor);
+    const menuLook = name => page.getByRole('button', { name, exact: true }).evaluate(el => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor]);
+    assert.deepEqual(await menuLook('새 회의록'), await menuLook('폴더 만들기'), '새 회의록 looks like the other menu rows');
     await capture('02-first-visit-install');
     allowLaunch = true;
     await alreadyInstalled.click();
@@ -1412,7 +1400,6 @@ const verifyLaunchRecovery = async browser => {
       return route.fulfill({ response });
     });
     await page.addInitScript(state => {
-      localStorage.setItem('localProcessingIntroSeen', '1');
       Object.assign(window, { __permission: state.permission, __running: state.running, __prompts: 0 });
       const query = navigator.permissions.query.bind(navigator.permissions);
       navigator.permissions.query = descriptor => ['loopback-network', 'local-network-access'].includes(descriptor?.name)
@@ -1479,8 +1466,8 @@ const verifyLaunchRecovery = async browser => {
     await missing.rail.getByText(allowHint, { exact: true }).waitFor();
     await missing.capture('3-launching');
     await missing.page.clock.fastForward(16_000);
-    await missing.rail.getByRole('button', { name: '연결 프로그램 실행', exact: true }).waitFor();
-    await missing.rail.getByText(allowHint, { exact: true }).waitFor();
+    await missing.rail.getByText('연결되지 않았습니다', { exact: true }).waitFor();
+    await missing.rail.getByText('설치하지 않았다면 먼저 받으세요.', { exact: true }).waitFor();
     await missing.capture('4-launch-failed');
     await missing.rail.getByRole('button', { name: '연결 프로그램 받기', exact: true }).click();
     await missing.rail.getByText('받은 파일을 실행하세요', { exact: true }).waitFor();
@@ -1554,7 +1541,7 @@ const verifyAutomaticEngineConnection = async browser => {
   });
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
-    await dismissFirstVisitNotice(page);
+    await expectNoFirstVisitDialog(page);
     await expectQuietReady(page);
     const picker = page.locator('#meeting-file-drop');
     await picker.waitFor();
@@ -1615,7 +1602,6 @@ const verifyInputStage = async browser => {
   page.on('pageerror', error => errors.push(error.message));
   appDialogs.on(dialog => dialog.accept());
   await page.addInitScript(() => {
-    window.localStorage.setItem('localProcessingIntroSeen', '1');
     // Only over.wav reports a length past the 2-hour limit; other files keep the browser's own metadata.
     const names = new Map();
     const createObjectUrl = URL.createObjectURL.bind(URL);
@@ -1674,13 +1660,13 @@ const verifyInputStage = async browser => {
   const waitState = state => page.waitForFunction(
     expected => document.querySelector('.writer-action-row')?.dataset.state === expected, state,
   );
-  const expectRow = async (state, title, message) => {
+  const expectRow = async (state, title) => {
     await waitState(state);
     assert.equal(await status.locator('.writer-status-title').innerText(), title, `${state}: title`);
-    assert.equal(await status.locator('.writer-status-message').count(), state === 'required-fields' ? 1 : 0, `${state}: only required fields need a visible list`);
+    assert.equal(await status.locator('.writer-status-message').count(), 0, `${state}: one sentence, no second line`);
     assert.equal(await rail.locator('.writer-status-help-toggle, #writer-status-help').count(), 0, `${state}: details live at the recovery destination`);
     if (state === 'required-fields') {
-      assert.equal(await page.locator('#writer-form-error').textContent(), message, 'missing fields remain available to field descriptions');
+      assert.equal(await page.locator('#writer-form-error').textContent(), title, 'missing fields remain available to field descriptions');
       await page.locator('#writer-form-error').waitFor({ state: 'visible' });
     }
   };
@@ -1735,13 +1721,11 @@ const verifyInputStage = async browser => {
       return { x: box.x + window.scrollX, y: box.y + window.scrollY, width: box.width, height: box.height };
     });
     const readyBox = await actionBox();
-    const rowHeight = async () => Math.round((await rail.boundingBox()).height);
-    const readyRowHeight = await rowHeight();
     assert.ok((await actionBox()).height >= 40, 'the action area reserves at least a 40px button height');
 
     // Required fields: 분석 시작 stays available, lists what is left in screen order and goes to the first empty field.
     await start.click();
-    await expectRow('required-fields', '필수 항목이 비어 있습니다', '회의 제목, 회의 목적');
+    await expectRow('required-fields', '회의 제목, 회의 목적을 입력하세요');
     assert.equal(await activeId(), 'meeting-title', 'focus moves to the first empty field on screen');
     assert.equal(await start.getAttribute('aria-disabled'), null, 'empty fields alone do not block 분석 시작');
     assert.equal(await page.locator('#writer-form-error').count(), 1);
@@ -1750,24 +1734,19 @@ const verifyInputStage = async browser => {
     assert.equal(await page.locator('#meeting-date').getAttribute('aria-describedby'), null, 'a filled field is not described as missing');
     assert.equal(await page.getByText('필수 항목을 확인해 주세요', { exact: false }).count(), 0, 'the old error sentence is gone');
     await expectNoOldSurfaces('required-fields');
-    const requiredBox = await actionBox();
-    const addedHeight = await rowHeight() - readyRowHeight;
-    assert.ok(addedHeight >= 56, 'required-field guidance has its own line and gap');
-    const fileHeight = (await page.locator('.selected-file-card').boundingBox()).height;
-    assert.deepEqual(requiredBox, { ...readyBox, y: readyBox.y + addedHeight - (fileHeight - readyRowHeight) / 2 },
-      'guidance starts at the top of the file card while ready actions are vertically centered');
+    assert.deepEqual(await actionBox(), readyBox, 'the guidance does not move the button that was just pressed');
     await page.locator('#meeting-title').fill('입력 단계 확인');
-    await expectRow('required-fields', '필수 항목이 비어 있습니다', '회의 목적');
+    await expectRow('required-fields', '회의 목적을 입력하세요');
     assert.equal(await page.locator('#meeting-title').getAttribute('aria-describedby'), null);
-    assert.deepEqual(await fixButtons(), ['문제해결']);
-    await rail.getByRole('button', { name: '문제해결', exact: true }).click();
-    assert.equal(await activeId(), 'meeting-purpose', 'the common recovery action focuses the next missing field');
+    assert.deepEqual(await fixButtons(), [], 'the sentence already says what to do');
+    await start.click();
+    assert.equal(await activeId(), 'meeting-purpose', '분석 시작 goes to the next missing field');
     await page.locator('#meeting-purpose').fill('막힌 첫 단계만 말하는지 확인');
     await waitState('ready');
     assert.equal(await page.locator('#writer-form-error').count(), 0, 'the list disappears once everything is filled');
     assert.equal(await page.locator('#meeting-purpose').getAttribute('aria-describedby'), null);
     await page.locator('#meeting-title').fill('');
-    await expectRow('required-fields', '필수 항목이 비어 있습니다', '회의 제목');
+    await expectRow('required-fields', '회의 제목을 입력하세요');
     await start.click();
     assert.equal(await activeId(), 'meeting-title', 'with a file chosen, the first empty field is the title');
     await page.locator('#meeting-title').fill('입력 단계 확인');
@@ -1788,7 +1767,7 @@ const verifyInputStage = async browser => {
     await (await chooser).setFiles(okFile);
     await waitState('ready');
     assert.equal(await start.getAttribute('aria-disabled'), null);
-    assert.equal(await activeId(), 'writer-local-engine-requirement', 'the pressed fix went away; focus follows to the line, not the page');
+    assert.equal(await start.evaluate(element => element === document.activeElement), true, 'the pressed fix went away; focus follows to the next step, not the page');
 
     // Another run holds the engine (the sidebar's 분석 중 card leads there, so no button).
     const draft = {
@@ -1829,7 +1808,7 @@ const verifyInputStage = async browser => {
     await waitState('ready');
     assert.equal(await start.getAttribute('aria-disabled'), null, 'a stopped run no longer blocks the same file');
     // The answer arrives through the draft store, so the focus effect may run just after the row paints.
-    await page.waitForFunction(() => document.activeElement?.id === 'writer-local-engine-requirement', null, { timeout: 3000 });
+    await page.waitForFunction(() => document.activeElement?.classList.contains('writer-start-button'), null, { timeout: 3000 });
 
     // Resume: choose the matching file before the 이어하기 action appears.
     await page.locator('.writer-recovery').getByRole('button', { name: '이어서 분석', exact: true }).click();
@@ -1919,90 +1898,62 @@ const verifyInputStage = async browser => {
   }
 };
 
-const verifyIntroDismissals = async browser => {
-  // Escape and a click on the dim area close the first-visit notice like 시작하기 does, and count as read.
+const verifyFirstVisit = async browser => {
+  // The promise about the files is on the screen itself; its button opens the full explanation.
   const context = await newTestContext(browser, { viewport: { width: 1280, height: 720 } });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   await page.route('**/api/**', route => route.abort('connectionrefused'));
-  const intro = page.getByRole('dialog', { name: '회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다' });
-  const seen = () => page.evaluate(() => window.localStorage.getItem('localProcessingIntroSeen'));
+  const help = page.getByRole('dialog', { name: '처리·보관 방식', exact: true });
+  const open = page.locator('.writer-privacy').getByRole('button', { name: /처리·보관 방식 자세히$/ });
   try {
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
-    await intro.waitFor({ state: 'visible' });
-    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '시작하기');
-    assert.equal(await seen(), null);
-    await intro.locator('#local-processing-details').waitFor({ state: 'visible' });
-    assert.deepEqual(await intro.locator('dt').allTextContents(), ['처리', '인터넷', '보관']);
-    assert.equal(await intro.getByRole('button', { name: /자세히|간단히/ }).count(), 0, 'the notice has one complete version');
-    await intro.getByText(`‘${LOCAL_ENGINE_NAME}’ 설치와 분석에 필요한 파일 받기는 다음 화면에서 진행합니다.`, { exact: true }).waitFor();
-    for (const key of ['Tab', 'Shift+Tab']) {
-      await page.keyboard.press(key);
-      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), '처리 방식 안내 내용');
-      await page.keyboard.press(key);
-      assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), '시작하기');
-    }
+    await expectNoFirstVisitDialog(page);
+    assert.equal((await open.innerText()).trim(), '파일은 이 PC 밖으로 나가지 않습니다', 'the promise is readable without opening anything');
+    // The same card in the same place as for a browser that connected before.
+    const setup = page.locator('.writer-upload-section > .writer-connection');
+    await setup.waitFor();
+    assert.ok((await setup.boundingBox()).x >= (await page.locator('#meeting-file-drop').evaluate(element => element.getBoundingClientRect().right)), 'the setup card sits beside the file area');
     const screenshots = process.env.LOCAL_PROCESSING_SCREENSHOTS;
     if (screenshots) await mkdir(screenshots, { recursive: true });
     for (const [width, height] of [[1280, 720], [760, 720], [760, 420]]) {
       await page.setViewportSize({ width, height });
-      const geometry = await intro.evaluate(element => {
+      await open.click();
+      await help.getByRole('region', { name: '처리 방식 안내 내용', exact: true }).and(page.locator(':focus')).waitFor();
+      assert.deepEqual(await help.locator('dt').allTextContents(), ['처리', '인터넷', '보관']);
+      const geometry = await help.evaluate(element => {
         const content = element.querySelector('.local-processing-content');
-        const action = element.querySelector('button').getBoundingClientRect();
         const box = element.getBoundingClientRect();
-        return {
-          top: box.top, bottom: box.bottom, actionBottom: action.bottom,
-          overflowX: content.scrollWidth - content.clientWidth,
-          overflowY: content.scrollHeight - content.clientHeight,
-          footerOutsideScroll: !content.contains(element.querySelector('button')),
-        };
+        return { top: box.top, bottom: box.bottom, close: element.querySelector('.local-processing-close button').getBoundingClientRect().top,
+          overflowX: content.scrollWidth - content.clientWidth, overflowY: content.scrollHeight - content.clientHeight };
       });
       assert.ok(geometry.top >= 16 && geometry.bottom <= height - 15, 'the dialog fits the viewport');
-      assert.ok(geometry.actionBottom <= height - 16, 'the primary action remains visible');
+      assert.ok(geometry.close >= geometry.top, 'the close button stays visible');
       assert.equal(geometry.overflowX, 0, 'no horizontal scrolling');
-      assert.equal(geometry.footerOutsideScroll, true, 'the primary action stays outside scrolling content');
       if (height === 720) assert.ok(geometry.overflowY <= 1, 'all details fit the supported desktop height');
-      if (screenshots) await page.screenshot({ path: join(screenshots, `intro-${width}x${height}.png`) });
+      if (screenshots) await page.screenshot({ path: join(screenshots, `help-${width}x${height}.png`) });
       if (height === 420) {
-        const content = intro.getByRole('region', { name: '처리 방식 안내 내용' });
-        await page.keyboard.press('Tab');
         await page.keyboard.press('End');
         await page.waitForFunction(() => {
           const element = document.querySelector('.local-processing-content');
-          return element.scrollTop > 0 && element.scrollHeight - element.clientHeight - element.scrollTop < 2;
+          return element.scrollHeight - element.clientHeight - element.scrollTop < 2;
         });
-        assert.ok(await content.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop < 2), 'keyboard scroll reaches the deletion guidance');
-        await page.keyboard.press('Tab');
-        assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), '시작하기');
       }
+      await page.keyboard.press('Escape');
+      await help.waitFor({ state: 'hidden' });
+      await open.and(page.locator(':focus')).waitFor();
     }
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.keyboard.press('Escape');
-    await intro.waitFor({ state: 'hidden' });
-    assert.equal(await seen(), '1', 'Escape counts as having read the notice');
-
-    await page.evaluate(() => window.localStorage.removeItem('localProcessingIntroSeen'));
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
-    await intro.waitFor({ state: 'visible' });
-    assert.equal(await seen(), null);
-    // A click inside the dialog is not a backdrop click.
-    await intro.getByRole('heading', { name: '회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다' }).click();
-    assert.equal(await intro.isVisible(), true, 'a click inside the notice keeps it open');
-    assert.equal(await seen(), null);
+    await open.click();
+    // Focus that left the dialog comes back on Tab.
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('Tab');
+    assert.equal(await help.evaluate(element => element.contains(document.activeElement)), true, 'Tab from outside returns to the dialog');
+    await help.getByRole('heading', { name: '처리·보관 방식' }).click();
+    assert.equal(await help.isVisible(), true, 'a click inside keeps it open');
     await page.mouse.click(8, 8);
-    await intro.waitFor({ state: 'hidden' });
-    assert.equal(await seen(), '1', 'a backdrop click counts as having read the notice');
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
-    assert.equal(await intro.count(), 0, 'the first-visit notice does not repeat after reload');
-    await page.getByRole('button', { name: '처리·보관 방식 자세히', exact: true }).click();
-    const privacy = page.getByRole('dialog', { name: '처리·보관 방식' });
-    await privacy.getByRole('button', { name: '처리·보관 방식 닫기', exact: true }).click();
-    assert.equal(await seen(), '1', 'consulting help preserves the first-visit preference');
-    await page.evaluate(() => window.localStorage.removeItem('localProcessingIntroSeen'));
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
-    await intro.getByRole('button', { name: '시작하기', exact: true }).click();
-    assert.equal(await seen(), '1', 'the primary action also remembers the notice');
-    console.log('ok - first-visit notice is remembered after Escape or a backdrop click');
+    await help.waitFor({ state: 'hidden' });
+    console.log('ok - a first visit starts on the writer, and the processing help opens and closes from there');
   } finally {
     await context.close();
   }
@@ -2070,8 +2021,8 @@ const run = async () => {
       await verifyReadinessNoResponse(browser);
       return;
     }
-    if (SCENARIO === 'intro-dismissal') {
-      await verifyIntroDismissals(browser);
+    if (SCENARIO === 'first-visit') {
+      await verifyFirstVisit(browser);
       return;
     }
     if (SCENARIO === 'input-stage') {
@@ -2185,38 +2136,11 @@ const run = async () => {
     }));
 
     await page.goto(APP_URL, { waitUntil: 'networkidle', timeout: PAGE_GOTO_TIMEOUT_MS });
-    const introTitle = '회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다';
-    const intro = page.getByRole('dialog', { name: introTitle });
-    await intro.waitFor({ state: 'visible' });
-    assert.equal(await page.evaluate(() => window.localStorage.getItem('localProcessingIntroSeen')), null, 'opening the notice is not yet a confirmation');
-    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '시작하기');
-    await intro.getByText(`‘${LOCAL_ENGINE_NAME}’ 설치와 분석에 필요한 파일 받기는 다음 화면에서 진행합니다.`, { exact: true }).waitFor();
-    await intro.locator('#local-processing-details').waitFor({ state: 'visible' });
-    assert.equal(await intro.getByRole('button', { name: /자세히|간단히/ }).count(), 0);
-    // Focus that left the dialog comes back on Tab: forward to the reading region, backward to the button.
-    const activeText = () => page.evaluate(() => document.activeElement?.textContent?.trim());
-    const blurActive = () => page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
-    await blurActive();
-    await page.keyboard.press('Tab');
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), '처리 방식 안내 내용', 'Tab from outside the notice returns to the reading region');
-    await blurActive();
-    await page.keyboard.press('Shift+Tab');
-    assert.equal(await activeText(), '시작하기', 'Shift+Tab from outside the notice returns to its last button');
-    await intro.locator('dd').getByText('웹사이트 접속, 업데이트 확인, 연결 프로그램과 모델 다운로드에 사용합니다.', { exact: true }).waitFor();
-    // The dialog's height is capped to the window, so its box always fits; content that does not fit scrolls inside it.
-    await page.setViewportSize({ width: 1280, height: 720 });
-    const introOverflow = await intro.evaluate(element => element.scrollHeight - element.clientHeight);
-    assert.ok(introOverflow <= 0, `expanded notice must show everything without scrolling at 1280x720 (overflow ${introOverflow}px)`);
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await intro.getByRole('button', { name: '시작하기', exact: true }).click();
-    await intro.waitFor({ state: 'hidden' });
-    assert.equal(await page.evaluate(() => window.localStorage.getItem('localProcessingIntroSeen')), '1', 'closing the notice is remembered in this browser');
-    await page.reload({ waitUntil: 'networkidle', timeout: PAGE_GOTO_TIMEOUT_MS });
+    await expectNoFirstVisitDialog(page);
     const rail = statusRowOf(page);
     const status = statusOf(page);
     await status.getByText('설치 파일을 불러오지 못했습니다', { exact: true }).waitFor({ state: 'visible' });
     assert.equal(await status.locator('.writer-status-message').innerText(), '잠시 뒤 다시 시도하세요.', 'a missing installer has one clear next step');
-    assert.equal(await page.getByRole('dialog', { name: introTitle }).count(), 0, 'the first-visit notice must not repeat in the same browser');
     const analyzeButton = page.getByRole('button', { name: '분석 시작', exact: true });
     assert.equal(await analyzeButton.count(), 0, 'first connection setup exposes only the next applicable action');
     assert.deepEqual(await status.evaluate(element => ({
@@ -2339,7 +2263,7 @@ const run = async () => {
     await verifyMissingModelsAfterPairing(browser);
     await verifyReadinessNoResponse(browser);
     await verifyAutomaticEngineConnection(browser);
-    await verifyIntroDismissals(browser);
+    await verifyFirstVisit(browser);
     await verifyInputStage(browser);
     console.log('ok - local engine connection UI and auth recovery simulation');
   } catch (error) {

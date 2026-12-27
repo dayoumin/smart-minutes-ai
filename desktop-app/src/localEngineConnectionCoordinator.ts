@@ -387,6 +387,11 @@ export class LocalEngineConnectionCoordinator {
         return !this.explicitlyDisconnected && !this.credentials.current() && !this.authorizationIntentPending;
     }
 
+    /** A tab that keeps its session still has to notice an engine that starts later than the launch wait. */
+    shouldRecheckStoppedEngine(): boolean {
+        return !this.explicitlyDisconnected && !this.authorizationIntentPending;
+    }
+
     async startBrowserApproval(): Promise<LocalEnginePairingStart | null> {
         this.explicitlyDisconnected = false;
         const operationId = this.beginUserAuthorizationOperation();

@@ -490,7 +490,7 @@ export const selectWriterStatusRow = (input: SelectWriterStatusRowInput): Writer
             help: null,
             actions: [
                 ...row.actions.filter(action => action.kind === 'probe' || action.kind === 'launch'),
-                { kind: 'download', label: '다시 받기' },
+                { kind: 'download', label: input.connection.primaryAction === 'launch' && input.connection.secondaryLabel || '다시 받기' },
             ],
             offerFirstInstallHelp: true,
         };

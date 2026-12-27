@@ -44,6 +44,8 @@ export const useLocalEngineLaunch = (
     const previouslyConnected = useRef(false);
     const resumeAttempted = useRef(false);
     const resumePending = useRef(false);
+    const askingForAccess = useRef(false);
+    useEffect(() => { askingForAccess.current = snapshot.blockedBy === 'permission-pending'; }, [snapshot.blockedBy]);
     const clearAttempt = useCallback(() => {
         const current = attempt.current;
         if (!current) return;
@@ -83,7 +85,12 @@ export const useLocalEngineLaunch = (
             }
             if (attempt.current === current) current.retry = window.setTimeout(() => void poll(false), RETRY_MS);
         };
-        current.timeout = window.setTimeout(() => finish('unconfirmed'), LAUNCH_WAIT_MS);
+        // The browser's own question has no time limit, so the wait for the engine does not run out under it.
+        const expire = () => {
+            if (askingForAccess.current) current.timeout = window.setTimeout(expire, RETRY_MS);
+            else finish('unconfirmed');
+        };
+        current.timeout = window.setTimeout(expire, LAUNCH_WAIT_MS);
         void poll(true);
     }, [clearAttempt, enabled, probe]);
     const launchLocalEngine = useCallback(() => start(true), [start]);
@@ -131,7 +138,9 @@ export const useLocalEngineLaunch = (
             && shouldAttemptResumedEngineLaunch(snapshot)) start(false);
     }, [canResumeRememberedBrowser, snapshot, start]);
     useEffect(() => {
-        if (snapshot.blockedBy === 'browser-permission' || snapshot.blockedBy === 'response-blocked') {
+        const questionClosed = snapshot.transport === 'unreachable'
+            && snapshot.blockedBy === 'permission-prompt' && Boolean(snapshot.promptClosed);
+        if (questionClosed || snapshot.blockedBy === 'browser-permission' || snapshot.blockedBy === 'response-blocked') {
             if (attempt.current) {
                 clearAttempt();
                 setLaunchState('unconfirmed');
@@ -141,7 +150,7 @@ export const useLocalEngineLaunch = (
         if (snapshot.transport !== 'reachable' && snapshot.transport !== 'incompatible') return;
         clearAttempt();
         setLaunchState('idle');
-    }, [clearAttempt, snapshot.blockedBy, snapshot.transport]);
+    }, [clearAttempt, snapshot.blockedBy, snapshot.promptClosed, snapshot.transport]);
     useEffect(() => clearAttempt, [clearAttempt]);
 
     return { launchState, launchLocalEngine, resumeLocalEngine };

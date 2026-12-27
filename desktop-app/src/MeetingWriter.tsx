@@ -120,6 +120,7 @@ const LOCAL_ENGINE_CONNECTION_UI_ENABLED = import.meta.env.VITE_LOCAL_ENGINE_CON
 // The development server shows people the page the website shows. Playwright checks (webdriver) name the mode they
 // need, and `?localEngineConnection=0` opens the plain development page.
 const DEVELOPMENT_WEB_PREVIEW = import.meta.env.DEV
+    && ANALYSIS_MODE === 'real'
     && typeof window !== 'undefined'
     && !window.navigator.webdriver
     && !new URLSearchParams(window.location.search).has('localEngineConnection');
@@ -1187,11 +1188,11 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     }, [developmentEngineAnswered]);
 
     // The status row beside 분석 시작 names the first blocked step and its fix. Its connection step (and these
-    // controls' state) is the web connection build's; the desktop app and the development UI start at readiness.
+    // controls' state) is the web connection build's; the desktop app and `?localEngineConnection=0` start at readiness.
     const connectionControls = useLocalEngineConnectionControls({
         connectionRequested: webConnectionRecoveryStarted || engineRecheckStarted,
         checkRequested: webConnectionCheckPending,
-        onProbeCompleted: webConnectionRecoveryStarted ? recheckDevelopmentReadiness : undefined,
+        onProbeCompleted: webConnectionRecoveryStarted || developmentPreview ? recheckDevelopmentReadiness : undefined,
     });
     // 45s of checking without an answer turns the row into a warning (design.md 동작 줄 v2). With a connection
     // step, only while connected, so a reconnect starts again from the plain check.

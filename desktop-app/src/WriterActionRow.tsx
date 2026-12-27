@@ -349,8 +349,12 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                 <div ref={installHelp} id={installHelpId} popover="auto" role="dialog" aria-label="설치 도움말" className="writer-install-help" data-no-engine-resume=""
                     onToggle={event => setInstallHelpOpen(event.currentTarget.matches(':popover-open'))}>
                     <p>파일은 브라우저 다운로드 목록에 있습니다.</p>
-                    {row.permissionTried && <p>설치했다면 시작 메뉴에서 ‘{LOCAL_ENGINE_NAME}’을 여세요.</p>}
+                    {row.permissionTried && !row.offerManualLaunch && <p>설치했다면 시작 메뉴에서 ‘{LOCAL_ENGINE_NAME}’을 여세요.</p>}
                     {installerNotice && <p className="text-xs text-muted-foreground">{installerNotice}</p>}
+                    {row.offerManualLaunch && <Button variant="outline" data-no-engine-resume="" onClick={() => {
+                        installHelp.current?.hidePopover();
+                        onAction({ kind: 'launch', label: '설치했다면 실행' });
+                    }}>설치했다면 실행</Button>}
                     <Button variant="outline" data-no-engine-resume="" onClick={() => {
                         installHelp.current?.hidePopover();
                         startFirstInstall();

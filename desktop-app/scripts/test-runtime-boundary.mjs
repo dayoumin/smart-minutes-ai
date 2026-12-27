@@ -205,6 +205,19 @@ assert.match(launchableReturning.message, /바로록 연결/);
 assert.match(launchableReturning.message, /LMO 회의록 연결/);
 assert.equal(getLocalEngineConnectionView({ ...rememberedOffline, launchAvailable: true, launchState: 'launching' }).title, '연결 프로그램 실행 중');
 assert.equal(getLocalEngineConnectionView({ ...rememberedOffline, launchAvailable: true, snapshot: { ...rememberedOffline.snapshot, blockedBy: 'browser-permission' } }).scene, 'browser-blocked');
+const askedOffline = { ...rememberedOffline, launchAvailable: true, snapshot: { ...rememberedOffline.snapshot, blockedBy: 'permission-prompt' } };
+for (const launchState of ['launching', 'unconfirmed']) {
+  assert.match(getLocalEngineConnectionView({ ...askedOffline, launchState }).message, /허용/, 'a launch never hides the question the browser still has');
+}
+const closedQuestion = getLocalEngineConnectionView({ ...askedOffline, launchState: 'launching', rememberedBrowser: false, connectionStarted: true,
+  snapshot: { ...askedOffline.snapshot, promptClosed: true } });
+assert.equal(closedQuestion.busy, false);
+assert.equal(closedQuestion.offerManualLaunch, undefined, 'the engine that raised the question already runs');
+for (const rememberedBrowser of [true, false]) {
+  const received = getLocalEngineConnectionView({ ...rememberedOffline, rememberedBrowser, launchAvailable: true, launchState: 'unconfirmed', installRequested: true });
+  assert.notEqual(received.primaryAction, 'launch', 'the received installer comes before launching');
+  assert.equal(received.offerManualLaunch, true);
+}
 const launchableFirstVisit = getLocalEngineConnectionView({ ...rememberedOffline, rememberedBrowser: false, launchAvailable: true });
 assert.equal(launchableFirstVisit.primaryAction, 'download');
 assert.equal(launchableFirstVisit.offerManualLaunch, true);

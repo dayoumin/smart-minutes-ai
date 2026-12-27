@@ -14,7 +14,7 @@ import { installAppDialogs } from './appDialogHarness.mjs';
 let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173/?view=minutes&localEngineConnection=1';
 const shouldStartServer = !process.env.APP_URL;
 const SCENARIO = process.argv[2] ?? process.env.LOCAL_ENGINE_UI_SCENARIO;
-const scenarios = ['whisper-first-visit', 'automatic', 'permission-prompt', 'browser-blocked', 'writer-guidance', 'summary-readiness', 'missing-models', 'no-response', 'intro-dismissal', 'input-stage', 'connection-flow', 'on-demand-launch'];
+const scenarios = ['whisper-first-visit', 'automatic', 'permission-prompt', 'browser-blocked', 'writer-guidance', 'summary-readiness', 'missing-models', 'no-response', 'intro-dismissal', 'input-stage', 'connection-flow', 'on-demand-launch', 'launch-recovery'];
 assert.ok(SCENARIO === undefined || scenarios.includes(SCENARIO), `Unknown local engine UI scenario: ${SCENARIO}`);
 const PAGE_GOTO_TIMEOUT_MS = 60_000;
 
@@ -1389,6 +1389,131 @@ const verifyOnDemandLaunch = async browser => {
   }
 };
 
+// Pressing 실행 while the browser has not decided yet, without an installed program, or on a PC where it starts slowly.
+const verifyLaunchRecovery = async browser => {
+  const version = '0.1.26-beta-20261224';
+  const grant = { session_token: 'launch-recovery-session-token-long-enough', expires_at: Math.floor(Date.now() / 1000) + 24 * 3600,
+    capabilities: ['analysis', 'model-management', 'meeting-storage', 'export'] };
+  const screenshots = process.env.LOCAL_PROCESSING_SCREENSHOTS;
+  if (screenshots) await mkdir(screenshots, { recursive: true });
+  const open = async ({ permission, running }) => {
+    const context = await newTestContext(browser, { viewport: { width: 1280, height: 900 }, acceptDownloads: false });
+    const page = await context.newPage();
+    page.setDefaultTimeout(20000);
+    await page.clock.install();
+    let launches = 0;
+    await page.exposeFunction('simulateEngineLaunch', () => { launches += 1; });
+    await page.route(`${PUBLIC_TEST_ORIGIN}/**`, async route => {
+      const requested = new URL(route.request().url());
+      if (requested.pathname === '/downloads/engine-beta.json') return route.fulfill({ json: { engineVersion: version,
+        origin: PUBLIC_TEST_ORIGIN, downloadPath: `/downloads/Barorok-Local-Engine-Setup-${version}.exe`, bytes: 500000000, sha256: 'a'.repeat(64) } });
+      if (requested.pathname.startsWith('/downloads/')) return route.abort();
+      const response = await route.fetch({ url: new URL(`${requested.pathname}${requested.search}`, APP_URL).toString(), timeout: PAGE_GOTO_TIMEOUT_MS });
+      return route.fulfill({ response });
+    });
+    await page.addInitScript(state => {
+      localStorage.setItem('localProcessingIntroSeen', '1');
+      Object.assign(window, { __permission: state.permission, __running: state.running, __prompts: 0 });
+      const query = navigator.permissions.query.bind(navigator.permissions);
+      navigator.permissions.query = descriptor => ['loopback-network', 'local-network-access'].includes(descriptor?.name)
+        ? Promise.resolve({ state: window.__permission }) : query(descriptor);
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        if (!String(input instanceof Request ? input.url : input).startsWith('http://127.0.0.1')) return originalFetch(input, init);
+        if (window.__permission === 'prompt') window.__prompts += 1;
+        // Chrome refuses a closed port at once although its question stays up.
+        if (!window.__running) return Promise.reject(new TypeError('Failed to fetch'));
+        if (window.__permission === 'granted') return originalFetch(input, init);
+        return new Promise((_, reject) => { window.__closePrompt = () => reject(new TypeError('Failed to fetch')); });
+      };
+    }, { permission, running });
+    await page.route('http://127.0.0.1:17863/api/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json',
+        headers: { 'Access-Control-Allow-Origin': PUBLIC_TEST_ORIGIN, 'Access-Control-Allow-Headers': '*' }, body: JSON.stringify(body) });
+      if (route.request().method() === 'OPTIONS') return json({});
+      if (path === '/api/probe') return json({ product_id: 'barorok-local-engine', engine_version: version,
+        api_contract_version: 1, capabilities: grant.capabilities, auth_state: 'pairing-required',
+        pairing_available: true, pairing_mode: 'browser-connection', update_required: false });
+      if (path === '/api/pair/start') return json({ mode: 'browser-connection', pairing_id: 'launch-recovery', expires_in_seconds: 120 });
+      if (path === '/api/pair/complete' || path === '/api/pair/restore') return json(grant);
+      if (path === '/api/session/presence') return json({});
+      if (path === '/api/health') return json({ ok: true });
+      if (path === '/api/models/status') return json({ ready: true, models: [{ key: 'stt_faster_whisper', installed: true, required: true }], errors: [] });
+      if (path === '/api/settings') return json({});
+      if (path === '/api/analyze/draft-statuses') return json({ drafts: [] });
+      return json({}, 404);
+    });
+    const url = new URL(APP_URL);
+    await page.goto(`${PUBLIC_TEST_ORIGIN}${url.pathname}${url.search}`, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+    const rail = statusRowOf(page);
+    return { context, page, rail, launches: () => launches,
+      buttons: async () => (await rail.getByRole('button').allTextContents()).map(text => text.trim()),
+      capture: async name => { if (screenshots) await page.screenshot({ path: join(screenshots, `${name}.png`), animations: 'disabled' }); } };
+  };
+  const allowHint = '브라우저가 물으면 ‘열기’와 ‘허용’을 누르세요.';
+
+  // The engine runs and the browser's question stays open longer than the launch wait.
+  const waiting = await open({ permission: 'prompt', running: true });
+  try {
+    await waiting.rail.getByRole('button', { name: '이미 설치했다면 실행', exact: true }).click({ timeout: PAGE_GOTO_TIMEOUT_MS });
+    await waiting.page.waitForFunction(() => typeof window.__closePrompt === 'function');
+    await waiting.page.clock.fastForward(20_000);
+    await waiting.rail.getByText('허용을 기다리고 있습니다', { exact: true }).waitFor();
+    await sleep(1500);
+    assert.deepEqual(await waiting.buttons(), [], 'an open question is not replaced by another launch');
+    await waiting.capture('1-question-open');
+    await waiting.page.evaluate(() => window.__closePrompt());
+    await waiting.rail.getByRole('button', { name: '연결하기', exact: true }).waitFor();
+    await waiting.capture('2-question-closed');
+    assert.deepEqual(await waiting.buttons(), ['연결하기', '연결 프로그램 받기'], 'a running engine needs no launch button');
+    assert.equal(waiting.launches(), 1);
+    assert.equal(await waiting.page.evaluate(() => window.__prompts), 1);
+  } finally { await waiting.context.close(); }
+
+  // Nothing is installed: the launch cannot work, and the installer leads to running the received file.
+  const missing = await open({ permission: 'prompt', running: false });
+  try {
+    await missing.rail.getByRole('button', { name: '이미 설치했다면 실행', exact: true }).click({ timeout: PAGE_GOTO_TIMEOUT_MS });
+    await missing.rail.getByText('연결 프로그램 실행 중', { exact: true }).waitFor();
+    await missing.rail.getByText(allowHint, { exact: true }).waitFor();
+    await missing.capture('3-launching');
+    await missing.page.clock.fastForward(16_000);
+    await missing.rail.getByRole('button', { name: '연결 프로그램 실행', exact: true }).waitFor();
+    await missing.rail.getByText(allowHint, { exact: true }).waitFor();
+    await missing.capture('4-launch-failed');
+    await missing.rail.getByRole('button', { name: '연결 프로그램 받기', exact: true }).click();
+    await missing.rail.getByText('받은 파일을 실행하세요', { exact: true }).waitFor();
+    assert.deepEqual(await missing.buttons(), ['설치가 안 되나요?'], 'running the received file is the only step');
+    await missing.capture('5-installer-received');
+    await missing.rail.getByRole('button', { name: '설치가 안 되나요?', exact: true }).click();
+    const help = missing.page.getByRole('dialog', { name: '설치 도움말', exact: true });
+    await help.getByRole('button', { name: '다시 받기', exact: true }).waitFor();
+    await missing.capture('6-install-help');
+    await help.getByRole('button', { name: '설치했다면 실행', exact: true }).click();
+    await missing.rail.getByText('연결 프로그램 실행 중', { exact: true }).waitFor();
+    assert.equal(missing.launches(), 2);
+  } finally { await missing.context.close(); }
+
+  // A connected tab whose engine stopped and comes back only after the launch wait.
+  const slow = await open({ permission: 'granted', running: true });
+  try {
+    await expectQuietReady(slow.page, PAGE_GOTO_TIMEOUT_MS);
+    await slow.page.evaluate(() => { window.__running = false; });
+    await slow.page.clock.fastForward(61 * 60_000);
+    await slow.rail.getByRole('button', { name: '연결 프로그램 실행', exact: true }).click();
+    await slow.rail.getByText('연결 프로그램 실행 중', { exact: true }).waitFor();
+    await slow.page.clock.fastForward(16_000);
+    await slow.rail.getByRole('button', { name: '연결 프로그램 실행', exact: true }).waitFor();
+    const launched = slow.launches();
+    await slow.page.evaluate(() => { window.__running = true; });
+    await slow.page.clock.fastForward(11_000);
+    await expectQuietReady(slow.page, 20000);
+    assert.equal(slow.launches(), launched, 'waiting for a slow engine does not open the program again');
+  } finally { await slow.context.close(); }
+  console.log('ok - an open question keeps the launch waiting, a received installer comes first, and a slow engine connects by itself');
+};
+
 const verifyAutomaticEngineConnection = async browser => {
   const page = await newTestPage(browser, { viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(15000);
@@ -1905,6 +2030,10 @@ const run = async () => {
     if (SCENARIO === 'whisper-first-visit') {
       await verifyMissingModelsAfterPairing(browser);
       await verifyAutomaticEngineConnection(browser);
+      return;
+    }
+    if (SCENARIO === 'launch-recovery') {
+      await verifyLaunchRecovery(browser);
       return;
     }
     if (SCENARIO === 'automatic') {

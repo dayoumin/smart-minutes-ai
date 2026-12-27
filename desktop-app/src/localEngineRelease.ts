@@ -25,6 +25,8 @@ const parseVersion = (value: string) => {
 /** Unknown versions never trigger a download, and newer installs are never downgraded. */
 export const isNewerEngineVersion = (latest: string, installed: string): boolean => {
     const candidate = parseVersion(latest);
+    // The development backend is not an install that a published file could update.
+    if (installed === '0.0.0-dev') return false;
     const current = parseVersion(installed);
     if (!candidate || !current) return false;
     for (let index = 0; index < 3; index += 1) {

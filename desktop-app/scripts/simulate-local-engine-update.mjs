@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { BRAND_NAME } from '../src/brand.ts';
 import { assertNoDialogScroll } from './dialogLayout.mjs';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -187,7 +188,7 @@ try {
     };
     const waitState = async state => { await page.locator(`.writer-action-row[data-state="${state}"]`).waitFor(); };
     await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    assert.ok((await page.title()).includes('회의록'), 'the intended project page is loaded');
+    assert.ok((await page.title()).includes(BRAND_NAME), 'the intended project page is loaded');
     const expected = scenario === 'old' || scenario === 'old-unpaired' ? 'update-available' : scenario === 'browser-blocked' ? 'browser-blocked'
       : scenario === 'incompatible' ? 'update-required' : firstInstall ? 'intro' : 'ready';
     await waitState(expected);
@@ -368,7 +369,7 @@ try {
         assert.equal(await page.locator('.writer-connection .writer-action-row').count(), 1);
         assert.equal(await page.locator('.writer-upload-section > .writer-action-row').count(), 0);
         const install = row.getByRole('button', { name: '연결 프로그램 받기', exact: true });
-        assert.deepEqual(await row.locator('.writer-status-actions button').allTextContents(), ['연결 프로그램 받기']);
+        assert.deepEqual(await row.locator('.writer-status-actions button').allTextContents(), ['연결 프로그램 받기', '이미 설치했다면 실행']);
         assert.doesNotMatch(await row.innerText(), /Windows 보안 경고/, 'the file warning belongs with the download action');
         assert.deepEqual(await installerClicks(), []);
         assert.equal(await page.locator('#meeting-file-drop').isVisible(), true, 'the upload area remains present while setup is pending');

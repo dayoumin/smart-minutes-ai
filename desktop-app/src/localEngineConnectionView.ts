@@ -88,6 +88,7 @@ export const ALLOW_PROMPT_HINT = '브라우저가 물으면 ‘허용’을 누�
 const RUN_ENGINE_TITLE = '연결 프로그램을 실행하세요';
 const RUN_ENGINE_MESSAGE = `시작 메뉴에서 ‘${LOCAL_ENGINE_NAME}’을 여세요.`;
 const NOT_RUNNING_HELP = `Windows 시작 메뉴에서 ${withJosa(LOCAL_ENGINE_NAME, '을/를')} 실행하세요. ${ALLOW_PROMPT_HINT} 회사 정책으로 막히면 관리자에게 문의하세요.`;
+const LAUNCH_ALLOW_HINT = '브라우저가 물으면 ‘열기’와 ‘허용’을 누르세요.';
 const LAUNCH_FALLBACK_MESSAGE = `시작 메뉴에서 ‘${LOCAL_ENGINE_NAME}’(이전 버전: ‘LMO 회의록 연결’, ‘바로록 연결’)을 열 수도 있습니다.`;
 
 const view = (
@@ -203,13 +204,17 @@ export const getLocalEngineConnectionView = ({
     // so their brief 'checking' must not flash a spinner over the unreachable guidance.
     const heldBackgroundCheck = snapshot.transport === 'checking' && snapshot.blockedBy === 'permission-prompt';
 
-    if (launchAvailable && launchState === 'launching' && (snapshot.transport === 'checking' || snapshot.transport === 'unreachable')) {
+    // Closing the browser's question ends the wait: connecting is then the next step.
+    const permissionUndecided = snapshot.blockedBy === 'permission-prompt';
+    if (launchAvailable && launchState === 'launching' && !(permissionUndecided && snapshot.promptClosed)
+        && (snapshot.transport === 'checking' || snapshot.transport === 'unreachable')) {
         const askingForAccess = snapshot.blockedBy === 'permission-pending';
         return view({
             scene: 'checking',
             tone: 'neutral',
             title: '연결 프로그램 실행 중',
-            message: askingForAccess ? ALLOW_PROMPT_HINT : '브라우저가 물으면 프로그램을 열어 주세요.',
+            // Chrome keeps its question up although the stopped engine has already refused the request.
+            message: askingForAccess ? ALLOW_PROMPT_HINT : permissionUndecided ? LAUNCH_ALLOW_HINT : '브라우저가 물으면 프로그램을 열어 주세요.',
             ...(askingForAccess ? { promptExpected: true } : {}),
             primaryAction: null,
             primaryLabel: null,
@@ -247,16 +252,17 @@ export const getLocalEngineConnectionView = ({
 
     // A remembered browser only tells us that this browser connected before. Offer execution
     // without assuming the install still exists, and leave the installer as an explicit choice.
-    if (launchAvailable && (snapshot.transport === 'unreachable' || heldBackgroundCheck)
+    // Once the installer was requested, running that file comes first.
+    if (launchAvailable && !installRequested && (snapshot.transport === 'unreachable' || heldBackgroundCheck)
         && !snapshot.promptClosed && (rememberedBrowser || snapshot.engineVersion || launchState === 'unconfirmed')) {
         return view({
             scene: 'unreachable',
             tone: 'info',
             title: RUN_ENGINE_TITLE,
-            message: LAUNCH_FALLBACK_MESSAGE,
+            message: permissionUndecided ? LAUNCH_ALLOW_HINT : LAUNCH_FALLBACK_MESSAGE,
             primaryAction: 'launch',
             primaryLabel: '연결 프로그램 실행',
-            ...(installerAvailable ? { secondaryAction: 'download' as const, secondaryLabel: '다시 받기', offerFirstInstallHelp: true } : {}),
+            ...(installerAvailable ? { secondaryAction: 'download' as const, secondaryLabel: rememberedBrowser || snapshot.engineVersion ? '다시 받기' : '연결 프로그램 받기', offerFirstInstallHelp: true } : {}),
         });
     }
 
@@ -361,7 +367,8 @@ export const getLocalEngineConnectionView = ({
                     : null,
             primaryAction: 'download',
             primaryLabel: '연결 프로그램 받기',
-            ...(launchAvailable ? { offerManualLaunch: true } : {}),
+            // A closed question means the engine already runs.
+            ...(launchAvailable && !(needsPermission && snapshot.promptClosed) ? { offerManualLaunch: true } : {}),
             ...(needsPermission ? { secondaryAction: 'probe' as const, secondaryLabel: '연결하기' } : {}),
             ...(promptExpected ? { promptExpected: true } : {}),
             ...(needsPermission ? { needsPermission: true } : {}),
@@ -441,7 +448,6 @@ export const getLocalEngineConnectionView = ({
                 promptClosed: true,
                 primaryAction: 'probe',
                 primaryLabel: '연결하기',
-                ...(launchAvailable ? { offerManualLaunch: true } : {}),
                 ...installer,
             });
         }
@@ -460,6 +466,7 @@ export const getLocalEngineConnectionView = ({
             help: NOT_RUNNING_HELP,
             primaryAction: 'probe',
             primaryLabel: '다시 확인',
+            ...(launchAvailable && offerInstall ? { offerManualLaunch: true } : {}),
             ...installer,
         });
     }

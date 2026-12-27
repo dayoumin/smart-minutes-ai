@@ -96,6 +96,8 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
         );
         return created;
     });
+    const engineStoppedRef = useRef(false);
+    useEffect(() => { engineStoppedRef.current = snapshot.transport === 'unreachable'; }, [snapshot.transport]);
     const probeLocalEngine = useCallback((options?: { userInitiated?: boolean }) => (
         coordinator.probe(options)
     ), [coordinator]);
@@ -215,7 +217,9 @@ export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = 
         );
         let checking = false;
         const reconnect = () => {
-            if (checking || !coordinator.shouldReconnectBrowser()) return;
+            // This only looks for the engine; it never opens the program.
+            if (checking || !(coordinator.shouldReconnectBrowser()
+                || (engineStoppedRef.current && coordinator.shouldRecheckStoppedEngine()))) return;
             checking = true;
             void coordinator.probe().catch(() => undefined).finally(() => { checking = false; });
         };

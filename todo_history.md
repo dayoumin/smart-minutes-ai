@@ -19,6 +19,11 @@
 - [2026-10-05 ~ 2026-10-20](todo_history-archive-2026-10-05-to-2026-10-20.md) · 엔진·저장 복구와 장시간 분석
 - [2026-05-07 ~ 2026-07-29](todo_history-archive-2026-05-07-to-2026-07-29.md) · 초기 모델 비교·포터블과 화면 구성
 
+## 2026-12-27
+
+- 원격 0.1.26 변경 병합 뒤 연결 화면의 네 문제를 고쳤다. 권한 창이 열려 있는데 실행 안내로 바뀜, 실행 중 허용 안내 누락, 설치 파일을 받아도 실행만 권함, 늦게 켜진 엔진에 자동 연결되지 않음이다. 원인은 `useLocalEngineLaunch`의 15초 제한과 `getLocalEngineConnectionView`의 우선순위, 세션이 남은 탭의 재확인 중단이다. 재발 방지: `launch-recovery` 시뮬레이션과 `test-runtime-boundary`.
+- 개발 백엔드에 항상 뜨던 업데이트 표시, 첫 설정 확인 실패 뒤 연결 단계에 머무는 문제, 모의 분석 개발 모드가 막히는 문제를 고쳤다.
+
 ## 2026-12-24
 
 - `AGENTS.md`·`.agents`·`.claude`만 바꾼 푸시에서 훅 자체 회귀 23건과 추가 계약 검사를 제외했다. 이 파일들은 훅의 동작을 바꾸지 않는데 `scripts/check_pre_push.ps1`의 `Get-PrePushCheckPlan`이 훅 변경과 같게 취급했다. 프론트·백엔드 기본 검사는 유지하고, 훅·검사 스크립트 변경과 범위 판정 실패는 이전처럼 모두 검사한다. `test_check_plan_uses_owned_paths_and_unions_all_groups`와 `test_regression_contracts_follow_changes_and_combine_once`로 확인한다.

@@ -1,7 +1,7 @@
-import { wasFirstInstallRequested } from './firstInstallRequest';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocalEngineConnection } from './LocalEngineConnectionContext';
 import type { LocalEngineProbePayload, LocalEngineTransportState } from './localEngineConnection';
+import { useUpdateControls } from './UpdateContext';
 import { getDistributionUrl } from './localEngineDistribution';
 import { canRunWindowsPrograms } from './devicePlatform';
 import {
@@ -61,12 +61,17 @@ export const useLocalEngineConnectionControls = ({
         startPairing,
         resetPairing,
     } = useLocalEngineConnection();
+    const { firstInstallDownloadRequested } = useUpdateControls();
     const updateUrl = latestRelease?.downloadUrl ?? configuredUpdateUrl;
     // The published latest installer is also the first-install file, so a deploy built without an installer
     // address still offers one once the release note loads.
     const supportedPlatform = canRunWindowsPrograms();
     const installerUrl = supportedPlatform ? configuredInstallerUrl ?? latestRelease?.downloadUrl : undefined;
     const [connectionStarted, setConnectionStarted] = useState(false);
+    // A launch or check from before the installer was taken says nothing about the file just received.
+    useEffect(() => {
+        if (firstInstallDownloadRequested) setConnectionStarted(false);
+    }, [firstInstallDownloadRequested]);
     const [manualCheckPending, setManualCheckPending] = useState(false);
     const [showHelp, setShowHelp] = useState(false);
     const [codeDialogOpen, setCodeDialogOpen] = useState(false);
@@ -94,14 +99,14 @@ export const useLocalEngineConnectionControls = ({
         supportedPlatform,
         // The recovery page explains the connection; a missing installer is the writer's first step.
         installerLookupFailed: installerLookupFailed && !recoveryPage,
-        installRequested: installerLookupFailed && wasFirstInstallRequested(),
+        installRequested: firstInstallDownloadRequested,
         updateAvailable: Boolean(updateUrl),
         latestRelease,
         // The cause survives the 'checking' state, so it tells whether the prompt may be up now.
         permissionPromptPending: userCheckPending
             && (snapshot.blockedBy === 'permission-prompt' || snapshot.blockedBy === 'permission-pending'),
         pairingErrorReason: pairingState.phase === 'error' ? pairingState.reason : undefined,
-    }), [connectionRequested, connectionStarted, installerLookupFailed, installerUrl, latestRelease, recoveryPage, pairingState.phase, pairingState.reason, rememberedBrowser, launchLocalEngine, launchState, settledTransport, snapshot, supportedPlatform, updateUrl, userCheckPending]);
+    }), [connectionRequested, connectionStarted, firstInstallDownloadRequested, installerLookupFailed, installerUrl, latestRelease, recoveryPage, pairingState.phase, pairingState.reason, rememberedBrowser, launchLocalEngine, launchState, settledTransport, snapshot, supportedPlatform, updateUrl, userCheckPending]);
 
     useEffect(() => {
         if (pairingState.phase !== 'awaiting-code') return;

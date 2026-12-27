@@ -33,6 +33,8 @@ interface WriterActionRowProps {
     refreshingAnalysisStatus?: boolean;
     speechModelLabel?: string;
     speechDownload?: Pick<SpeechModelDownload, 'status' | 'pending' | 'error'>;
+    /** Set while the summary program is missing: 모델 받기 receives it after the model. 0 when its size is unknown. */
+    summaryProgramBytes?: number;
     /** Start/resume appears last only after file selection and blocking issues are resolved. */
     children: React.ReactNode;
 }
@@ -82,6 +84,7 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
     recheckingReadiness = false,
     refreshingAnalysisStatus = false,
     speechDownload,
+    summaryProgramBytes,
     speechModelLabel,
     children,
 }) => {
@@ -187,11 +190,18 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
         : allowNext ? { title: installRequested ? '설치가 끝났나요?' : '연결을 허용해 주세요', message: allowHint }
         : installRequested ? { title: '받은 파일을 실행하세요', message: row.promptExpected || needsAllow ? allowHint : null }
         : installCopy;
-    const modelSize = offerDownload && modelStatus?.expected_bytes ? ` 약 ${(modelStatus.expected_bytes / 1e9).toFixed(1)}GB` : '';
-    const message = setup ? setup.message
-        : (speechSetup && speechDownload?.error) || (speechDownloadActive ? null
+    const sizeOf = (bytes?: number) => bytes ? `약 ${(bytes / 1e9).toFixed(1)}GB` : '';
+    const modelBytes = offerDownload ? modelStatus?.expected_bytes : undefined;
+    // One line in every case, so the card keeps its height when the sizes arrive.
+    const offerMessage = offerDownload && summaryProgramBytes !== undefined
+        ? modelBytes && summaryProgramBytes ? `요약 프로그램까지 ${sizeOf(modelBytes + summaryProgramBytes)}를 받습니다.` : '요약 프로그램도 함께 받습니다.'
+        : row.message && [row.message, sizeOf(modelBytes)].filter(Boolean).join(' ');
+    const speechMessage = (speechSetup && speechDownload?.error) || (speechDownloadActive ? null
         : modelStatus?.status === 'failed' ? modelStatus.message?.trim() || '모델을 받지 못했어요. 다시 시도해 주세요.'
-        : paused ? null : row.message && row.message + modelSize);
+        : paused ? null : offerMessage);
+    // 다시 받기 after a stop or a failure receives the summary program as well, so it says so too.
+    const alsoReceives = speechSetup && !offerDownload && !speechDownloadActive && summaryProgramBytes !== undefined && '다시 받으면 요약 프로그램도 받습니다.';
+    const message = setup ? setup.message : [speechMessage, alsoReceives].filter(Boolean).join(' ') || null;
     const heading = setup?.title ?? title;
     // Every setup step is centered in the same place, so the card does not shift from one step to the next.
     const centered = offersInstall || offerDownload || launchRecovery || Boolean(row.permissionDenied)

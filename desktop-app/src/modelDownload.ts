@@ -20,6 +20,8 @@ export interface ModelDownloadStatus {
 
 export interface SpeechModelDownload {
     status: ModelDownloadStatus | null;
+    /** The engine's latest answer, also when it is about a model that is no longer selected. */
+    lastStatus: ModelDownloadStatus | null;
     pending: boolean;
     error: string;
     toggle: (stop?: boolean) => Promise<void>;
@@ -50,4 +52,9 @@ export const getModelDownloadStatus = (key: string, signal?: AbortSignal) =>
 export const requestModelDownload = (key: string, stop = false, signal?: AbortSignal) =>
     requestFiniteEngineJson(localEngineClient, stop ? '/api/models/download/stop' : '/api/models/download', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }), signal,
+    }, 20_000);
+
+export const requestSummaryRuntimeDownload = () =>
+    requestFiniteEngineJson(localEngineClient, '/api/models/ollama/runtime/download', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
     }, 20_000);

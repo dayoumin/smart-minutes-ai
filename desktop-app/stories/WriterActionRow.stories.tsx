@@ -19,9 +19,10 @@ interface WriterActionPreviewProps {
     installerUrl?: string;
     updateUrl?: string;
     speechStatus?: ModelDownloadStatus;
+    summaryProgramBytes?: number;
 }
 
-function WriterActionPreview({ speechModelInstalled, nanoResumeUnsupported, missingRequired, onAction, connection, installerUrl, updateUrl, speechStatus }: WriterActionPreviewProps) {
+function WriterActionPreview({ speechModelInstalled, nanoResumeUnsupported, missingRequired, onAction, connection, installerUrl, updateUrl, speechStatus, summaryProgramBytes }: WriterActionPreviewProps) {
     const statusRef = useRef<HTMLDivElement>(null);
     const row = selectWriterStatusRow({
         connection: connection ?? null,
@@ -39,7 +40,7 @@ function WriterActionPreview({ speechModelInstalled, nanoResumeUnsupported, miss
     });
     return <div className="writer-upload-main max-w-xl"><div className={row.stage === 'connection' ? 'writer-connection' : undefined}>
         <WriterActionRow row={row} statusRef={statusRef} onAction={onAction} installerUrl={installerUrl} installerBytes={installerUrl ? 505_000_000 : undefined} updateUrl={updateUrl}
-            speechModelLabel="Whisper"
+            speechModelLabel="Whisper" summaryProgramBytes={summaryProgramBytes}
             speechDownload={speechStatus ? { status: speechStatus, error: '', pending: false } : undefined}>
             {row.state === 'ready' && <Button variant="run" className="writer-start-button">분석 시작</Button>}
         </WriterActionRow>
@@ -70,6 +71,16 @@ export const Missing: Story = {
         await expect(download).toHaveClass('btn-primary');
         await userEvent.click(download);
         await expect(args.onAction).toHaveBeenCalledWith({ kind: 'speech-model', label: '음성 인식 모델 받기' });
+    },
+};
+
+export const MissingWithSummaryProgram: Story = {
+    name: '0개 설치 · 요약 프로그램도 받기',
+    args: { ...Missing.args, summaryProgramBytes: 1_600_000_000 },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        await expect(canvas.getByText('요약 프로그램까지 약 4.7GB를 받습니다.')).toBeVisible();
+        await expect(canvas.getByRole('button', { name: 'Whisper 음성 인식 모델 받기' })).toHaveTextContent(/^모델 받기$/);
     },
 };
 

@@ -83,6 +83,7 @@ import { LocalEngineCodeDialog } from './LocalEngineCodeDialog';
 import { useLocalEngineConnectionControls } from './useLocalEngineConnectionControls';
 import { WriterActionRow } from './WriterActionRow';
 import { useWriterSpeechModelDownload } from './useWriterSpeechModelDownload';
+import { isSummaryRuntimeMissing, useSummaryRuntimeFollowUp } from './useSummaryRuntimeFollowUp';
 import { selectWriterStatusRow, WRITER_FILE_FIELD_LABEL, type WriterStatusAction } from './writerStatusRow';
 import { useUpdateControls } from './UpdateContext';
 import { getMeetingStorageNotice, type MeetingStorageSettings } from './meetingStorageNotice';
@@ -1250,6 +1251,14 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const speechDownload = useWriterSpeechModelDownload(
         speechModelSetup, notifyModelAvailabilityUpdated, selectedModelKey,
     );
+    const summaryRuntimeMissing = isSummaryRuntimeMissing(modelsPayload) && !modelsPayload?.ollama_runtime_status?.active;
+    const requestSummaryRuntimeAfter = useSummaryRuntimeFollowUp(modelsPayload, speechDownload.lastStatus, useCallback(started => {
+        setOperationToast({
+            id: Date.now(),
+            message: started ? '이어서 요약 프로그램을 받습니다. 요약 모델은 설정에서 받으세요.' : '요약 프로그램을 받지 못했습니다. 설정에서 다시 받아 주세요.',
+            tone: started ? 'neutral' : 'error',
+        });
+    }, []));
     const speechInstalled = whisperInstalled || nanoInstalled || fullInstalled;
     const uploadSectionRef = useRef<HTMLElement>(null);
     const lastUploadFocus = useRef<HTMLElement | null>(null);
@@ -2839,6 +2848,9 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const handleStatusRowAction = (action: WriterStatusAction) => {
         switch (action.kind) {
             case 'speech-model':
+                // One press receives the speech model and then the summary program. Stopping stops both.
+                // The summary model itself is chosen in Settings.
+                requestSummaryRuntimeAfter(!speechDownload.status?.active && summaryRuntimeMissing ? selectedModelKey : null);
                 void speechDownload.toggle();
                 return;
             case 'models':
@@ -3139,6 +3151,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             recheckingReadiness={isRecheckingEngine}
             refreshingAnalysisStatus={analysisStatusRefreshPending}
             speechDownload={speechDownload}
+            summaryProgramBytes={summaryRuntimeMissing ? modelsPayload?.ollama_runtime_status?.expected_bytes ?? 0 : undefined}
             speechModelLabel={speechChoices.find(choice => choice.id === selectedSttModel)?.label}
         >
             {(file || selectedResumeDraft) && !nanoResumeUnavailable && (speechInstalled || (selectedResumeDraft && modelsPayload)) && (

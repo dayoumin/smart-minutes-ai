@@ -108,5 +108,5 @@ export const useWriterSpeechModelDownload = (enabled: boolean, onReady: () => vo
     }, [applyStatus, enabled, modelKey, status]);
 
     const error = commandError?.key === modelKey ? commandError.message : '';
-    return useMemo(() => ({ status, pending, error, toggle }), [status, pending, error, toggle]);
+    return useMemo(() => ({ status, lastStatus, pending, error, toggle }), [status, lastStatus, pending, error, toggle]);
 };

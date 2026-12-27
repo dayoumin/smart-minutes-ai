@@ -174,7 +174,9 @@ const isolateModelTestPage = async (page) => {
 
 const installRoutes = async (page) => {
   await isolateModelTestPage(page);
-  const state = { ready: false, downloadable: true, downloading: false, paused: false, starts: 0, stops: 0, extraSpeech: false };
+  const state = { ready: false, downloadable: true, downloading: false, paused: false, starts: 0, stops: 0, extraSpeech: false,
+    // The summary program (Ollama): unset means the engine says nothing about it.
+    ollama: undefined, runtimeStarts: 0, runtimeReply: 'running', nano: false, refuseStart: false };
   await page.route('**/api/health', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -186,35 +188,51 @@ const installRoutes = async (page) => {
     contentType: 'application/json',
     body: JSON.stringify({
       ready: state.ready,
+      ...(state.nano && { nano_stt_ready: state.ready, selected_stt_device: 'cpu', stt_device_status: { gpu_usable: false } }),
       models: [
+        ...(state.nano ? [{ key: 'stt_cohere_nano', label: 'Transcribe 2 Nano', required: false, installed: state.ready, downloadable: true }] : []),
         {
           key: 'stt_faster_whisper',
           label: 'Faster Whisper Large v3',
           required: true,
-          installed: state.ready,
+          installed: state.ready && !state.nano,
           downloadable: state.downloadable,
           manual_note: '설정에서 음성 인식 모델을 받을 수 있습니다.',
         },
         ...(state.extraSpeech ? [{ key: 'stt_cohere_full', label: 'Cohere Transcribe 2', required: false, installed: false, downloadable: true }] : []),
       ],
       errors: [],
+      ...(state.ollama && {
+        ollama_connection: { status: state.ollama, executable_available: state.ollama !== 'missing' },
+        ollama_runtime_status: { key: 'ollama_runtime', available: false, active: state.ollama === 'missing' && state.runtimeActive === true,
+          status: 'idle', message: '', expected_bytes: 1_600_000_000 },
+      }),
     }),
   }));
+  await page.route('**/api/models/ollama/runtime/download', route => {
+    state.runtimeStarts += 1;
+    if (state.runtimeReply === 'unavailable') return route.fulfill({ status: 503, json: { detail: 'engine restarting' } });
+    state.runtimeActive = state.runtimeReply === 'running';
+    return route.fulfill({ json: { key: 'ollama_runtime', available: false, active: state.runtimeActive, status: state.runtimeReply, message: '저장 공간이 부족합니다.' } });
+  });
 
-  const downloadStatus = () => ({ key: 'stt_faster_whisper',
+  const speechKey = () => state.nano ? 'stt_cohere_nano' : 'stt_faster_whisper';
+  const downloadStatus = () => ({ key: speechKey(),
     status: state.downloading ? (state.ready ? 'completed' : 'running') : state.paused ? 'cancelled' : 'idle',
     active: state.downloading && !state.ready, message: '', progress_percent: state.downloading || state.paused ? 42 : null,
-    can_resume: state.paused });
+    // The engine restarts a partial speech model, so it never offers 이어받기 for one.
+    can_resume: false, ...(state.ollama && { expected_bytes: 3_090_839_274 }) });
   await page.route('**/api/models/download-status?*', route => route.fulfill({ json: downloadStatus() }));
   await page.route('**/api/models/download', route => {
-    assert.deepEqual(route.request().postDataJSON(), { key: 'stt_faster_whisper' });
+    assert.deepEqual(route.request().postDataJSON(), { key: speechKey() });
+    if (state.refuseStart) return route.fulfill({ status: 503, json: { detail: 'engine busy' } });
     state.downloading = true;
     state.paused = false;
     state.starts += 1;
     return route.fulfill({ json: downloadStatus() });
   });
   await page.route('**/api/models/download/stop', route => {
-    assert.deepEqual(route.request().postDataJSON(), { key: 'stt_faster_whisper' });
+    assert.deepEqual(route.request().postDataJSON(), { key: speechKey() });
     state.downloading = false;
     state.paused = true;
     state.stops += 1;
@@ -250,7 +268,7 @@ const verifySpeechModelButtons = async browser => {
     assert.equal(state.starts, 1);
     await capture('speech-model-downloading');
     await rowOf(page).getByRole('button', { name: '음성 인식 모델 중지', exact: true }).click();
-    const resume = rowOf(page).getByRole('button', { name: '음성 인식 모델 이어받기', exact: true });
+    const resume = rowOf(page).getByRole('button', { name: '음성 인식 모델 다시 받기', exact: true });
     await resume.waitFor();
     assert.equal(state.stops, 1);
     await capture('speech-model-paused');
@@ -271,10 +289,187 @@ const verifySpeechModelButtons = async browser => {
     await dialog.getByRole('button', { name: '설정 닫기', exact: true }).click();
     await dialog.waitFor({ state: 'hidden' });
     assert.equal(await picker.inputValue(), 'faster-whisper-large-v3');
+    assert.equal(state.runtimeStarts, 0, 'an engine that says nothing about Ollama is not asked for it');
     console.log('ok - mocked speech model receive, stop, resume, completion and add-model settings');
   } finally {
     await page.close();
   }
+};
+
+// One 모델 받기 on the first screen also receives the summary program (Ollama), once the speech model is in place.
+const verifySummaryProgramFollowUp = async browser => {
+  const withPage = async (name, ollama, scenario, setup) => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    try {
+      const state = await installRoutes(page);
+      state.ollama = ollama;
+      await setup?.({ page, state });
+      await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+      await waitForRowState(page, 'models-missing', 30000);
+      const action = label => rowOf(page).getByRole('button', { name: label, exact: true });
+      const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')));
+      await scenario({
+        page, state, action, refresh,
+        receive: () => action('Whisper 음성 인식 모델 받기').click(),
+        progress: () => rowOf(page).getByRole('progressbar').waitFor(),
+        finish: async () => { state.ready = true; await refresh(); await waitForRowState(page, 'ready', 15000); },
+        capture: async file => {
+          if (!process.env.WRITER_READINESS_SCREENSHOTS) return;
+          await mkdir(process.env.WRITER_READINESS_SCREENSHOTS, { recursive: true });
+          await page.screenshot({ path: `${process.env.WRITER_READINESS_SCREENSHOTS}/${file}.png`, animations: 'disabled' });
+        },
+      });
+      console.log(`ok - summary program: ${name}`);
+    } finally {
+      await page.close();
+    }
+  };
+  // A request that must not come gets two more status answers to show itself.
+  const assertNotRequested = async ({ page, state, refresh }, count, message) => {
+    for (let turn = 0; turn < 2; turn += 1) {
+      const answered = page.waitForResponse(response => response.url().endsWith('/api/models/status'));
+      await refresh();
+      await answered;
+    }
+    await page.waitForTimeout(300);
+    assert.equal(state.runtimeStarts, count, message);
+  };
+  const started = '이어서 요약 프로그램을 받습니다. 요약 모델은 설정에서 받으세요.';
+  const failed = '요약 프로그램을 받지 못했습니다. 설정에서 다시 받아 주세요.';
+
+  await Promise.all([
+    withPage('follows the speech model once', 'missing', async run => {
+      const { page, state } = run;
+      await rowOf(page).getByText('요약 프로그램까지 약 4.7GB를 받습니다.', { exact: true }).waitFor();
+      await run.capture('summary-program-offer');
+      await run.receive();
+      await run.progress();
+      assert.equal(state.runtimeStarts, 0, 'the speech model is received first');
+      await run.finish();
+      await page.getByText(started, { exact: true }).waitFor();
+      await run.capture('summary-program-started');
+      await assertNotRequested(run, 1, 'later status answers do not ask again');
+    }),
+    withPage('stopping stops both, resuming brings both back', 'missing', async run => {
+      const { page, state } = run;
+      await run.receive();
+      await run.progress();
+      await run.action('음성 인식 모델 중지').click();
+      const resume = run.action('음성 인식 모델 다시 받기');
+      await resume.waitFor();
+      await rowOf(page).getByText('다시 받으면 요약 프로그램도 받습니다.', { exact: true }).waitFor();
+      await run.capture('summary-program-stopped');
+      await run.finish();
+      await assertNotRequested(run, 0, 'a stopped download is not followed by another one');
+      state.ready = false;
+      await run.refresh();
+      await waitForRowState(page, 'models-missing');
+      await resume.click();
+      await run.progress();
+      await run.finish();
+      await page.getByText(started, { exact: true }).waitFor();
+      assert.equal(state.runtimeStarts, 1);
+    }),
+  ]);
+  await Promise.all([
+    withPage('continues after the page was closed', 'missing', async run => {
+      const { page, state } = run;
+      await run.receive();
+      await run.progress();
+      await page.goto('about:blank');
+      state.ready = true;
+      await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+      await page.getByText(started, { exact: true }).waitFor({ timeout: 30000 });
+      assert.equal(state.runtimeStarts, 1);
+    }),
+    withPage('an Ollama that is already installed is left alone', 'system_stopped', async run => {
+      await rowOf(run.page).getByText('음성을 텍스트로 바꿉니다. 약 3.1GB', { exact: true }).waitFor();
+      await run.capture('ollama-installed-offer');
+      await run.receive();
+      await run.progress();
+      await run.finish();
+      await assertNotRequested(run, 0, 'an installed Ollama is not received again');
+    }),
+  ]);
+  await Promise.all([
+    withPage('a refusal does not block the analysis', 'missing', async run => {
+      const { page, state } = run;
+      state.runtimeReply = 'failed';
+      await run.receive();
+      await run.progress();
+      await run.finish();
+      await page.getByText(failed, { exact: true }).waitFor();
+      await run.capture('summary-program-failed');
+      await page.setInputFiles('#meeting-file-input', { name: '모의 회의.wav', mimeType: 'audio/wav', buffer: Buffer.from('fixture') });
+      await startButtonOf(page).waitFor();
+      assert.equal(await isStartBlocked(page), false, 'the analysis does not need the summary program');
+      await assertNotRequested(run, 1, 'a refused download is not repeated by itself');
+    }),
+    withPage('an engine that did not answer is asked again', 'missing', async run => {
+      const { page, state } = run;
+      state.runtimeReply = 'unavailable';
+      await run.receive();
+      await run.progress();
+      await run.finish();
+      await page.waitForTimeout(500);
+      assert.ok(state.runtimeStarts >= 1);
+      assert.equal(await page.getByText(failed, { exact: true }).count(), 0, 'a passing outage is not reported as a failure');
+      state.runtimeReply = 'running';
+      await run.refresh();
+      await page.getByText(started, { exact: true }).waitFor();
+    }),
+  ]);
+  // A press answers only for its own download. What is installed later must not bring 1.6GB nobody asked for.
+  await Promise.all([
+    withPage('a start the engine refused is over', 'missing', async run => {
+      const { page, state } = run;
+      state.refuseStart = true;
+      await run.receive();
+      await rowOf(page).getByText('모델 받기 실패', { exact: true }).waitFor();
+      await page.waitForFunction(() => window.localStorage.getItem('summaryRuntimeAfterSpeechModel') === null);
+      await run.finish();
+      await assertNotRequested(run, 0, 'a refused start is not followed by the summary program');
+    }),
+    withPage('an engine that restarted has dropped the download', 'missing', async run => {
+      const { page, state } = run;
+      await run.receive();
+      await run.progress();
+      state.downloading = false;
+      await page.waitForFunction(() => window.localStorage.getItem('summaryRuntimeAfterSpeechModel') === null);
+      await run.finish();
+      await assertNotRequested(run, 0, 'a dropped download is not followed by the summary program');
+    }),
+  ]);
+  await Promise.all([
+    withPage('the first model may be Nano', 'missing', async run => {
+      const { page, state } = run;
+      await run.action('Nano 음성 인식 모델 받기').click();
+      await run.progress();
+      await run.finish();
+      await page.getByText(started, { exact: true }).waitFor();
+      assert.equal(state.runtimeStarts, 1);
+    }, ({ state }) => { state.nano = true; }),
+    withPage('an old request and an engine that stays silent both end', 'missing', async run => {
+      const { page, state } = run;
+      await page.evaluate(() => window.localStorage.setItem('summaryRuntimeAfterSpeechModel',
+        JSON.stringify({ key: 'stt_faster_whisper', at: Date.now() - 25 * 60 * 60 * 1000 })));
+      await run.finish();
+      await assertNotRequested(run, 0, 'yesterday\'s press is not acted on');
+      state.ready = false;
+      await run.refresh();
+      await waitForRowState(page, 'models-missing');
+      state.runtimeReply = 'unavailable';
+      await run.receive();
+      await run.progress();
+      await run.finish();
+      for (let turn = 0; turn < 6 && !await page.getByText(failed, { exact: true }).count(); turn += 1) {
+        await run.refresh();
+        await page.waitForTimeout(400);
+      }
+      await page.getByText(failed, { exact: true }).waitFor();
+      await assertNotRequested(run, 3, 'it stops after three attempts');
+    }),
+  ]);
 };
 
 // The web app has no 재시작: a failed settings load points at the connection program and offers 다시 확인 (SB-2).
@@ -687,8 +882,12 @@ const verifyDesktopDiarizationFallback = async browser => {
     const describedBy = await runDiarization.getAttribute('aria-describedby');
     assert.match(await page.locator(`[id="${describedBy}"]`).innerText(), /참석자 구분 모델이 없습니다/);
     const prepareModel = page.locator('.meeting-diarization-guidance').getByRole('button', { name: '모델 준비' });
-    await prepareModel.waitFor();
-    assert.equal(diarizationRequests, 0);
+    await prepareModel.click();
+    const modelSettings = page.getByRole('dialog', { name: '설정' });
+    await modelSettings.waitFor();
+    await modelSettings.getByRole('button', { name: '설정 닫기', exact: true }).click();
+    await modelSettings.waitFor({ state: 'hidden' });
+    assert.equal(diarizationRequests, 0, 'preparing the model opens Settings and runs nothing');
     diarizationInstalled = true;
     await page.evaluate(() => window.dispatchEvent(new Event('analysis:model-availability-updated')));
     await page.waitForFunction(() => document.querySelector('button[aria-label="참석자 구분 실행"]')?.disabled === false);
@@ -1185,6 +1384,10 @@ const verifyDevelopmentReadinessError = async (browser, viewport = { width: 1280
     await settings.getByRole('heading', { name: '연결 문제 해결', exact: true }).waitFor();
     await page.waitForFunction(() => document.activeElement?.id === 'settings-troubleshooting');
     assert.deepEqual(await anchors(), before, 'opening the recovery destination does not move the work surface');
+    await settings.getByRole('button', { name: '설치 안내', exact: true }).click();
+    const installGuide = page.getByRole('dialog', { name: '연결 프로그램 설치', exact: true });
+    await installGuide.getByRole('button', { name: '설치 안내 닫기', exact: true }).click();
+    await installGuide.waitFor({ state: 'detached' });
     await settings.getByRole('button', { name: '설정 닫기', exact: true }).press('Escape');
     await settings.waitFor({ state: 'hidden' });
     assert.equal(await recovery.evaluate(el => el === document.activeElement), true, 'recovery returns focus to its opener');
@@ -1244,6 +1447,10 @@ const run = async () => {
       await verifyDiarizationSettingShortcut(browser);
       await verifyDesktopDiarizationFallback(browser);
       await verifySpeechModelButtons(browser);
+      return;
+    }
+    if (process.env.WRITER_READINESS_SCENARIO === 'summary-program') {
+      await verifySummaryProgramFollowUp(browser);
       return;
     }
     if (process.env.WRITER_READINESS_SCENARIO === 'speech-buttons') {
@@ -1344,10 +1551,13 @@ const run = async () => {
     assert.equal(await page.getByText('모델 받기를 누르면', { exact: false }).count(), 0);
     await assertNoOldSurfaces(page);
 
+    await verifySpeechModelButtons(browser);
+    await verifySummaryProgramFollowUp(browser);
     await verifyWebSettingsRecovery(browser);
     await verifyGpuUnavailable(browser);
     await verifyDiarizationSettingShortcut(browser);
     await verifyRecoveryCompletion(browser);
+    await verifyConnectedReinstall(browser);
     await verifyDevelopmentReadinessError(browser);
     await verifyDesktopStatusRow(browser);
     console.log('ok - writer model readiness simulation');

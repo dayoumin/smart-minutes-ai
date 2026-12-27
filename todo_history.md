@@ -98,6 +98,8 @@
 - [디자인 시스템](docs/design.md) 검토 후 폴더 생성 지연 중 초안 교체와 참석자 이름의 조합 중 저장을 막았다. `Sidebar.handleCreateFolder`에서 중복 제출을 막고 `addMeetingFolder`는 실패 시 이미 취소된 트랜잭션을 다시 취소하지 않는다. `MeetingHistory.handleSaveSpeakerLabels`의 중복 저장을 막고, 독립 리뷰에서 발견한 응답 지연에 대비해 `requestMeetingOutputMutation`의 동기화만 15초로 제한했다. `simulate-meeting-detail-flow.mjs`에서 실패·재시도, 입력·저장값, 본문 시간 초과와 재편집, 저장 알림의 수동·자동 닫기와 초점을 확인했다.
 - 저장 알림은 AppToast, 파일 제거는 TooltipIconButton, 시험판 암호는 공통 입력을 사용한다. 설정 모델 삭제와 용어 삭제 후 초점, 연결·업데이트의 중복 닫기, 작성 화면의 높이와 어두운 토큰 대비를 보완했다. [시뮬레이션](docs/frontend-simulation-testing.md)에서 중단됐던 작성·폴더 복구·연결·응답 지연·음성 재생·사이드바·보관함 7종 통과. 저장 알림과 음성 모델 삭제 예제를 추가한 Storybook 검사 153건 통과, 외부 요청 0건. Vite와 Chromium의 합성 자료 기준이며 실기 한글 입력·설치 엔진·운영 검증은 포함하지 않았다.
 
+- [Windows 배포 후보 검증](docs/release-checklist.md#release-20261221) — 실제 공개 엔진 기준 복원, 동시 설치 차단과 요약 이력 검사 보강, 신규 설치·업데이트 후 기록과 음성 재생 확인.
+
 ## 2026-12-19
 
 - [요약 이력](docs/frontend-simulation-testing.md#summary-versions) — 작성본 탭을 오른쪽 이력 버튼으로 바꿨다. 이전 내용을 미리 보고 새 버전으로 저장할 수 있다. 독립 리뷰 후 장기 오프라인 편집과 복원 시 최신 AI 상태 보존을 보완했다. 실모델 두 흐름에서 복원 직전 버전 재열기와 파일 18개를 확인했다.
@@ -126,6 +128,8 @@
 - [요약 변경 검증](docs/prompt-evaluation.md#요약-변경-검증)을 개발 지침과 푸시·릴리스 검사에 연결했다. 합성 109조합을 회귀 검사로 옮기고 `tests.run_model_review --sample`에 입력 8종을 추가했다. 독립 리뷰에서 빠진 기본 설정·기준 파일 경로와 안건 전환 표본을 보완하고 재검토했다. 요약 140건 포함 확대 검사 254건, 훅 검사 23건 통과 후 경로 선택·릴리스 포함 검사 2건을 재확인했다. 실모델 품질 평가는 집 PC에서 진행한다.
 
 - 장문 요약에서 ‘2번 했습니다’ 같은 횟수가 번호 표제로 인식돼 개요가 교체되거나 원문이 중복됐다. `summary_evidence.preserve_numbered_items`의 표제를 제한하고 `test_counts_do_not_replace_or_supplement_summary`로 단독·반복·혼합 발언을 확인했다. 균등 분할 후에도 12·8을 전제한 `test_adaptive_split_preserves_order_and_limits`는 10·10 기준으로 이동·유지, 호출 생략, 잘못된 응답 거부를 구분해 검사한다. 관련 자동 검사 251건 통과, 독립 검토 2건에서 추가 결함 없음.
+
+- [엔진 0.1.24 베타와 데스크톱 1452431 로컬 검증](docs/release-checklist.md#local-1452431) — 12개 커밋을 main에 푸시하고 설치 파일과 신규·업데이트 ZIP을 빌드했다. 엔진의 첫 구간 재사용, 데스크톱 재시작 후 음성 재생, 기존 공개본 업데이트 후 시험 파일 26개의 해시 보존을 확인했다. 설치 마법사와 운영 HTTPS 검증은 체크리스트에 남겼다.
 
 - [푸시·릴리스 검사 범위](docs/release-checklist.md#6-배포-전-자동-점검)에 요약 표시와 내보내기 검사를 연결했다. `Get-PrePushCheckPlan`의 중복 방지·경로 선택과 릴리스 포함 관계를 검증했다. Windows PowerShell 하위 프로세스가 비어 있는 Git 인증 도우미 설정값을 누락해 패키지 검사 6건이 실패했다. 로컬 검사 프로세스에서만 주입된 Git 설정을 분리해 기본 252건과 API 443건이 통과했다. 실제 원격 작업의 인증 설정은 유지한다.
 

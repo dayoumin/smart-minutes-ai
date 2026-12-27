@@ -248,6 +248,16 @@ class WebLocalEngineVerifierTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "storage requirements are invalid"):
                 verifier.verify_manifest(artifact)
 
+    def test_bundled_diarization_manifest_rejects_missing_model(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            artifact = self._write_artifact(Path(temp_dir))
+            path = artifact / "poc-manifest.json"
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            manifest["bundledDiarization"] = True
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "Bundled diarization model file set"):
+                verifier.verify_manifest(artifact)
+
     def test_manifest_is_closed_world_and_rejects_unlisted_files(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             artifact = self._write_artifact(Path(temp_dir))

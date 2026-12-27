@@ -95,7 +95,8 @@ class PrePushHookTest(unittest.TestCase):
             ("desktop-app/src/meetingDeletionPolicy.ts", ["types", "node", "backend", "storybook:all"]),
             ("backend/pipeline/summary_decisions.py", ["types", "node", "backend"]),
             ("configs/brand.json", ["types", "node", "backend", "storybook:all"]),
-            ("AGENTS.md", ["types", "node", "backend", "hook"]),
+            ("AGENTS.md", ["types", "node", "backend"]),
+            ("tests/test_pre_push_hook.py", ["types", "node", "backend", "hook"]),
         ):
             with self.subTest(changed=changed), fixture_repository() as (fixture, git):
                 record = fixture / ".tmp" / "commands.txt"
@@ -157,6 +158,9 @@ class PrePushHookTest(unittest.TestCase):
         exports = ["backend.test_summary_display", "tests.test_export_hwpx", "tests.test_export_record"]
         cases = [
             (["docs/readme.md"], [], []),
+            (["AGENTS.md", ".agents/skills/sample/SKILL.md", ".claude/launch.json"], [], []),
+            (["AGENTS.md", "backend/model_manager.py"], [], [models]),
+            (["tests/test_pre_push_hook.py"], [deletion, startup], [models, *summary, *exports, runtime]),
             (["desktop-app/src/Layout.tsx"], [], []),
             (["desktop-app/src/meetingRecovery.ts", "desktop-app/src/meetingRepository.ts"], [deletion], []),
             (["desktop-app/src/meetingDeletionIntents.ts"], [deletion], []),
@@ -242,9 +246,13 @@ class PrePushHookTest(unittest.TestCase):
             (["backend/main.py"], False, (True, True, False)),
             (["backend/new_module.py"], False, (True, True, False)),
             (["scripts/new_tool.ps1"], False, (True, True, False)),
-            (["AGENTS.md", "backend/analysis_errors.py"], False, (True, True, True)),
-            (["docs/AGENTS.md"], False, (True, True, True)),
-            ([".agents/README.md"], False, (True, True, True)),
+            (["AGENTS.md", "backend/analysis_errors.py"], False, (True, True, False)),
+            (["docs/AGENTS.md"], False, (True, True, False)),
+            ([".agents/README.md"], False, (True, True, False)),
+            ([".claude/settings.json"], False, (True, True, False)),
+            (["AGENTS.md", "scripts/check_pre_push.ps1"], False, (True, True, True)),
+            ([".githooks/pre-push"], False, (True, True, True)),
+            (["scripts/run_release_checks.ps1"], False, (True, True, True)),
             (["scripts/check_pre_push.ps1"], False, (True, True, True)),
             (["tests/test_pre_push_hook.py"], False, (True, True, True)),
             (["docs/notes.md"], True, (True, True, True)),
@@ -274,7 +282,8 @@ class PrePushHookTest(unittest.TestCase):
             git("commit", "-qm", "Frontend")
             frontend_head = git("rev-parse", "HEAD")
             (fixture / "backend" / "job_checkpoints.py").write_text("VALUE = 2\n", encoding="utf-8")
-            (fixture / "AGENTS.md").write_text("Workflow guidance\n", encoding="utf-8")
+            (fixture / "tests").mkdir()
+            (fixture / "tests" / "test_pre_push_hook.py").write_text("VALUE = 1\n", encoding="utf-8")
             git("add", ".")
             git("commit", "-qm", "Backend and workflow")
             head = git("rev-parse", "HEAD")
@@ -282,7 +291,7 @@ class PrePushHookTest(unittest.TestCase):
                     f"refs/heads/other {head} refs/heads/other {base}")
             scope = read_scope(fixture, refs)
             self.assertEqual(set(scope["Paths"]), {
-                "desktop-app/src/Layout.tsx", "backend/job_checkpoints.py", "AGENTS.md",
+                "desktop-app/src/Layout.tsx", "backend/job_checkpoints.py", "tests/test_pre_push_hook.py",
             })
             result = run_powershell(
                 f". '{SCRIPT}'; Get-PrePushCheckPlan (Get-PrePushScope '{refs}') | ConvertTo-Json -Compress",

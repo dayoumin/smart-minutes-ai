@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, AudioLines, ChevronDown, ChevronUp, Clock3, Folder, FolderOpen, FolderPlus, Loader2, Menu, MoreVertical, Pencil, Pin, PinOff, Plus, Search, Settings, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Clock3, Folder, FolderOpen, FolderPlus, Loader2, Menu, MoreVertical, Pencil, Pin, PinOff, Plus, Search, Settings, Trash2, X } from 'lucide-react';
 import { AnalysisResumeDraft } from './analysisResumeDrafts';
 import type { AppView } from './appView';
 import { selectVisibleRecoveryDrafts, useAnalysisResumeSnapshot } from './analysisResumeState';
@@ -30,6 +30,14 @@ import { formatAnalysisDuration, formatTranscriptReadyEstimate, getTranscriptRea
 import type { SidebarMode } from './useSidebarCollapse';
 import { DesktopDownloadButton } from './DesktopInstallDownload';
 import { UpdateEntry } from './UpdateEntry';
+
+const SidebarBrandWordmark = () => {
+    const [heading, ...department] = BRAND_NAME.split(' ');
+    return <span className="app-brand-copy" aria-hidden="true">
+        <strong>{heading}</strong>
+        {department.length > 0 && <span>{department.join(' ')}</span>}
+    </span>;
+};
 
 export interface SidebarProps {
     mode?: SidebarMode;
@@ -1027,8 +1035,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                     </>} />
                 {resumeDrafts.length > 0 && <span id="sidebar-rail-resume-note" className="sr-only">이어서 할 분석 있음</span>}
                 <button type="button" className="sidebar-brand sidebar-rail-button" aria-label={`${BRAND_NAME} 첫 화면`} title={`${BRAND_NAME} 첫 화면`} onClick={onOpenStart}>
-                    <span className="app-brand-mark" aria-hidden="true"><AudioLines size={15} /></span>
-                    <strong>{BRAND_NAME}</strong>
+                    <SidebarBrandWordmark />
                 </button>
                 {!webWriter && <UpdateEntry compact />}
                 {onOpenSettings && <button type="button" data-settings-focus-fallback className="sidebar-rail-button sidebar-rail-settings" aria-label="설정" title="설정" onClick={onOpenSettings}><Settings size={18} aria-hidden="true" /></button>}
@@ -1037,10 +1044,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 <div className="sidebar-brand-row">
                 <button type="button" className="sidebar-brand" aria-label={`${BRAND_NAME} 첫 화면`} aria-current={activeTab === 'minutes' ? 'page' : undefined} onClick={onOpenStart}>
-                    <span className="app-brand-mark" aria-hidden="true"><AudioLines size={15} /></span>
-                    <span className="app-brand-copy">
-                        <strong>{BRAND_NAME}</strong>
-                    </span>
+                    <SidebarBrandWordmark />
                 </button>
                 {mode === 'overlay' && <TooltipIconButton variant="ghost" className="sidebar-collapse-button h-9 w-9"
                     aria-label="메뉴 닫기" tooltip="메뉴 닫기" allowEscapeThrough onClick={onCollapse} icon={<X size={18} aria-hidden="true" />} />}
@@ -1048,7 +1052,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mode = 'expanded', onCollapse,
                 <button
                     ref={createMeetingButtonRef}
                     type="button"
-                    className={`sidebar-create-button mb-1 ${activeTab === 'minutes' && !selectedMeetingId && !analysisStatus?.active ? 'sidebar-create-button-active' : ''}`}
+                    className={`sidebar-create-button sidebar-new-meeting-button mb-1 ${activeTab === 'minutes' && !selectedMeetingId && !analysisStatus?.active ? 'sidebar-create-button-active' : ''}`}
                     disabled={newMeetingBlocked || Boolean(analysisStatus?.active)}
                     aria-describedby={newMeetingBlocked ? 'sidebar-create-blocked' : analysisStatus?.active ? 'sidebar-create-analysis-note' : undefined}
                     title={newMeetingBlocked

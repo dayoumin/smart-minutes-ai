@@ -173,6 +173,21 @@ const run = async (browser, { width, deniedStorage = false }) => {
     const narrow = width < 1200;
     await mode(page, narrow ? 'rail' : 'expanded');
     assert.equal(Math.round((await sidebar(page).boundingBox()).width), narrow ? width : 208);
+    const [wordmarkHeading, ...wordmarkDepartment] = BRAND_NAME.split(' ');
+    const wordmark = sidebar(page).locator('.sidebar-brand .app-brand-copy');
+    assert.equal(await wordmark.locator('strong').innerText(), wordmarkHeading);
+    assert.equal(await wordmark.locator(':scope > span').innerText(), wordmarkDepartment.join(' '));
+    const wordmarkLayout = await wordmark.evaluate(node => {
+      const heading = node.querySelector('strong');
+      const department = node.querySelector(':scope > span');
+      return {
+        lineOrder: heading.getBoundingClientRect().bottom <= department.getBoundingClientRect().top,
+        headingColor: getComputedStyle(heading).color,
+        ruleWidth: getComputedStyle(node).borderLeftWidth,
+        fits: node.scrollWidth <= node.clientWidth,
+      };
+    });
+    assert.deepEqual(wordmarkLayout, { lineOrder: true, headingColor: 'rgb(16, 40, 87)', ruleWidth: '2px', fits: true });
     assert.equal(await page.getByRole('button', { name: '메뉴 접기', exact: true }).count(), 0);
     assert.equal(await page.getByRole('button', { name: '메뉴 펼치기', exact: true }).count(), 0);
     if (narrow) {

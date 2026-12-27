@@ -6,6 +6,7 @@ import desktopInstallPublication from './desktop-install-release.json' with { ty
 import handler, { parseByteRange, serveDesktopDownload, serveDesktopInstallDownload } from './src/index.ts';
 import { parseDesktopRelease } from '../../desktop-app/src/desktopRelease.ts';
 import { parseDesktopInstallRelease } from './src/desktopInstallRelease.ts';
+import pagesProxy from './pages/public/_worker.js';
 
 const productionConfig = JSON.parse(readFileSync(new URL('./wrangler.jsonc', import.meta.url), 'utf8'));
 assert.equal(productionConfig.workers_dev, true, 'Keep the public workers.dev address available');
@@ -24,14 +25,17 @@ assert.equal(parseByteRange('bytes=-8', 0), null);
 release.bytes = 32;
 release.sha256 = 'a'.repeat(64);
 const data = Buffer.alloc(32, 7);
+const engineDisposition = `attachment; filename="LMO-Audio-Connection-Setup-${release.engineVersion}.exe"`;
+const engineKey = release.downloadPath.slice('/downloads/'.length);
 let calls = 0;
 const metadata = { size: data.length, customMetadata: { sha256: release.sha256 } };
 const env = {
     ASSETS: { fetch: async () => new Response('app') },
     RELEASES: {
-        head: async () => { calls++; return metadata; },
-        get: async (_key, options) => {
+        head: async key => { calls++; if (key.endsWith('.exe')) assert.equal(key, engineKey); return metadata; },
+        get: async (key, options) => {
             calls++;
+            if (key.endsWith('.exe')) assert.equal(key, engineKey);
             const range = options?.range;
             return { ...metadata, body: new Response(range ? data.subarray(range.offset, range.offset + range.length) : data).body };
         },
@@ -55,11 +59,12 @@ assert.equal(calls, 0);
 const full = await call(release.downloadPath);
 assert.equal(full.status, 200);
 assert.equal(full.headers.get('content-length'), '32');
-assert.match(full.headers.get('content-disposition'), /attachment/);
+assert.equal(full.headers.get('content-disposition'), engineDisposition);
 assert.deepEqual(Buffer.from(await full.arrayBuffer()), data);
 const partial = await call(release.downloadPath, { headers: { Range: 'bytes=8-15' } });
 assert.equal(partial.status, 206);
 assert.equal(partial.headers.get('content-range'), 'bytes 8-15/32');
+assert.equal(partial.headers.get('content-disposition'), engineDisposition);
 assert.deepEqual(Buffer.from(await partial.arrayBuffer()), data.subarray(8, 16));
 const unsatisfiable = await call(release.downloadPath, { headers: { Range: 'bytes=32-' } });
 assert.equal(unsatisfiable.status, 416);
@@ -69,8 +74,21 @@ const head = await call(release.downloadPath, { method: 'HEAD', headers: { Range
 assert.equal(head.status, 200);
 assert.equal(await head.text(), '');
 assert.equal(head.headers.get('content-length'), '32');
+assert.equal(head.headers.get('content-disposition'), engineDisposition);
 assert.equal((await call(release.downloadPath, { headers: { 'If-None-Match': full.headers.get('etag') } })).status, 304);
-assert.equal((await (await call('/downloads/engine-beta.json')).json()).signed, false);
+assert.deepEqual(await (await call('/downloads/engine-beta.json')).json(), release);
+const aliasOrigin = 'https://nifs-lmo.pages.dev';
+const aliasCall = (path, init, upstream = env) => pagesProxy.fetch(new Request(aliasOrigin + path, init), {
+    BAROROK: { fetch: request => handler.fetch(request, upstream) },
+});
+assert.equal(await (await aliasCall('/')).text(), 'app');
+assert.deepEqual(await (await aliasCall('/downloads/engine-beta.json')).json(), await (await call('/downloads/engine-beta.json')).json());
+const aliasPartial = await aliasCall(release.downloadPath, { headers: { Range: 'bytes=8-15' } });
+assert.equal(aliasPartial.status, 206);
+assert.equal(aliasPartial.headers.get('content-range'), 'bytes 8-15/32');
+assert.equal(aliasPartial.headers.get('content-disposition'), engineDisposition);
+assert.deepEqual(Buffer.from(await aliasPartial.arrayBuffer()), data.subarray(8, 16));
+assert.equal((await aliasCall(release.previousDownloadPath)).headers.get('location'), release.downloadPath);
 metadata.customMetadata.sha256 = 'b'.repeat(64);
 assert.equal((await call(release.downloadPath)).status, 503);
 
@@ -214,8 +232,14 @@ for (const [kind, publication, parse, path] of [
     };
     const head = await handler.fetch(new Request(zipUrl, { method: 'HEAD' }), metricEnv);
     assert.equal(head.status, 200);
+    if (kind === 'install') {
+        assert.equal(head.headers.get('Access-Control-Allow-Origin'), '*');
+        assert.equal(head.headers.get('Access-Control-Expose-Headers'), 'Content-Disposition, Content-Length');
+    }
     const partial = new Request(zipUrl, { headers: { Range: 'bytes=0-0' } });
-    assert.equal((await handler.fetch(partial, metricEnv)).status, 206);
+    const partialResponse = await handler.fetch(partial, metricEnv);
+    assert.equal(partialResponse.status, 206);
+    if (kind === 'install') assert.equal(partialResponse.headers.get('Access-Control-Allow-Origin'), '*');
     assert.equal((await handler.fetch(partial, { ...metricEnv, RELEASES: { head: async () => null } })).status, 503);
     assert.equal((await handler.fetch(new Request(`https://barorok.ecomarin.workers.dev${path}`), metricEnv)).status, 200);
     assert.deepEqual(points, [['HEAD', 200], ['GET', 206], ['GET', 503]].map(([method, status]) => ({
@@ -248,7 +272,27 @@ function trialPost(password, origin = new URL(trialUrl).origin) {
         headers: { origin, 'content-type': 'application/x-www-form-urlencoded', 'content-length': String(body.length) } });
 }
 assert.equal((await handler.fetch(new Request(trialUrl), trialEnv)).status, 404);
-assert.equal((await handler.fetch(new Request(trialUrl, {method:'HEAD'}), trialEnv)).status, 204);
+const trialHead = await handler.fetch(new Request(trialUrl, {method:'HEAD'}), trialEnv);
+assert.equal(trialHead.status, 204);
+assert.equal(trialHead.headers.get('X-Review-Trial-Bytes'), '4');
+if (desktopInstallPublication.release) {
+    const install = parseDesktopInstallRelease(desktopInstallPublication.release);
+    const installKey = new URL(install.downloadUrl).pathname.slice('/downloads/'.length);
+    const feed = await handler.fetch(new Request('https://barorok.ecomarin.workers.dev/downloads/desktop-install-beta.json'), {
+        RELEASES: {
+            head: async key => key === installKey ? { size: install.bytes, customMetadata: { sha256: install.sha256 } }
+                : trialEnv.RELEASES.head(key),
+            get: async key => {
+                assert.equal(key, 'private/review-test/grant.json', 'size lookup never reads the private EXE body');
+                return trialEnv.RELEASES.get(key);
+            },
+        },
+    });
+    assert.equal(feed.status, 200);
+    assert.equal(feed.headers.get('X-Review-Trial'), 'available');
+    assert.equal(feed.headers.get('X-Review-Trial-Bytes'), '4');
+    assert.match(feed.headers.get('Access-Control-Expose-Headers'), /X-Review-Trial-Bytes/);
+}
 assert.equal((await handler.fetch(trialPost(pass, 'https://example.org'), trialEnv)).status, 404);
 assert.equal((await handler.fetch(trialPost('wrong'), trialEnv)).status, 403);
 assert.equal((await handler.fetch(trialPost(pass), {RELEASES:{get:async()=>null}})).status, 404);
@@ -256,7 +300,29 @@ assert.ok(reads.every(key => key.endsWith('grant.json')));
 const trialResult = await handler.fetch(trialPost(pass), trialEnv);
 assert.equal(trialResult.status, 200);
 assert.equal(trialResult.headers.get('cache-control'), 'private, no-store');
+assert.equal(trialResult.headers.get('content-disposition'), 'attachment; filename="LMO_Review_x64-setup.exe"', 'a grant without a version still downloads');
 assert.equal(await trialResult.text(), 'test');
+for (const version of ['0.3.3', '0.4.0', '1.0.0-rc.1']) {
+    trialGrant.version = version;
+    const named = await handler.fetch(trialPost(pass), trialEnv);
+    assert.equal(named.status, 200);
+    assert.equal(named.headers.get('content-disposition'), `attachment; filename="LMO_Review_${version}_x64-setup.exe"`);
+    assert.equal(await named.text(), 'test');
+}
+for (const version of ['', 'v0.3.3', '0.3', '0.3.3"; x="', '0.3.3\r\nX-Test: 1', '../0.3.3', '0.3.3-' + 'a'.repeat(40), 33, null]) {
+    trialGrant.version = version;
+    assert.equal((await handler.fetch(new Request(trialUrl, {method:'HEAD'}), trialEnv)).status, 404, `rejects grant version ${JSON.stringify(version)}`);
+    assert.equal((await handler.fetch(trialPost(pass), trialEnv)).status, 404);
+}
+delete trialGrant.version;
+const trialBody = new URLSearchParams({ password: pass }).toString();
+const aliasTrialPost = origin => aliasCall('/downloads/review-test', { method: 'POST', body: trialBody,
+    headers: { origin, 'content-type': 'application/x-www-form-urlencoded', 'content-length': String(trialBody.length) } }, trialEnv);
+assert.equal((await aliasTrialPost(new URL(trialUrl).origin)).status, 404);
+const aliasTrial = await aliasTrialPost(aliasOrigin);
+assert.equal(aliasTrial.status, 200);
+assert.equal(aliasTrial.headers.get('cache-control'), 'private, no-store');
+assert.equal(await aliasTrial.text(), 'test');
 const originalHash = trialGrant.passwordHash;
 for (const [value, status] of [['abc1234', 200], ['x'.repeat(64), 200], ['short6', 403], ['x'.repeat(65), 403], ['invalid!', 403]]) {
     trialGrant.passwordHash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))).toString('hex');
@@ -270,7 +336,9 @@ for (const [value, status] of [['abc1234', 200], ['x'.repeat(64), 200], ['short6
 }
 trialGrant.passwordHash = originalHash;
 trialGrant.etag = 'e'.repeat(32);
-assert.equal((await handler.fetch(new Request(trialUrl, {method:'HEAD'}), trialEnv)).status, 404);
+const unavailableTrial = await handler.fetch(new Request(trialUrl, {method:'HEAD'}), trialEnv);
+assert.equal(unavailableTrial.status, 404);
+assert.equal(unavailableTrial.headers.get('X-Review-Trial-Bytes'), null);
 assert.equal((await handler.fetch(trialPost(pass), trialEnv)).status, 404);
 trialGrant.etag = 'f'.repeat(32);
 trialGrant.bytes++;

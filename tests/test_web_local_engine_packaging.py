@@ -1,5 +1,7 @@
+import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,6 +13,34 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class WebLocalEnginePackagingTest(unittest.TestCase):
+    def test_bundled_diarization_stages_only_verified_release_files(self) -> None:
+        from scripts.bundle_web_diarization import stage_model
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source"
+            source.mkdir()
+            model = source / "config.yaml"
+            model.write_bytes(b"fixture")
+            (source / "private.txt").write_bytes(b"excluded")
+            release = {"files": {"config.yaml": hashlib.sha256(b"fixture").hexdigest()},
+                       "repository": "example/model", "revision": "fixture", "attribution": "fixture"}
+            destination = root / "bundle"
+            stage_model(source, destination, release)
+            self.assertEqual((destination / "config.yaml").read_bytes(), b"fixture")
+            self.assertEqual({file.name for file in destination.iterdir()}, {"config.yaml", "MODEL-SOURCE.txt"})
+            model.write_bytes(b"corrupt")
+            with self.assertRaisesRegex(ValueError, "hash mismatch"):
+                stage_model(source, root / "bad", release)
+            self.assertFalse((root / "bad").exists())
+
+    def test_pinned_diarization_covers_required_runtime_files(self) -> None:
+        release = json.loads((ROOT / "scripts" / "diarization_model_release.json").read_text(encoding="utf-8"))
+        layout = json.loads((ROOT / "scripts" / "portable_model_layout.json").read_text(encoding="utf-8"))
+        diarization = next(model for model in layout["models"] if model["key"] == "diarization")
+        self.assertEqual(release["folder"], diarization["portableDir"])
+        self.assertLessEqual(set(diarization["requiredMarkers"]), set(release["files"]))
+
     def test_sidecar_packager_keeps_desktop_defaults_and_accepts_web_entrypoint(self) -> None:
         script = (ROOT / "scripts" / "package_backend_sidecar.ps1").read_text(encoding="utf-8")
         self.assertIn('[string]$EntryPoint = "desktop_server.py"', script)
@@ -141,13 +171,14 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         self.assertLess(ffmpeg_version_validated, output_replacement)
         self.assertLess(ffmpeg_probe_disposed, output_replacement)
         self.assertLess(storage_derived, output_replacement)
+        self.assertLess(script.index('& $PythonCommand $DiarizationBundler $DiarizationDir'), output_replacement)
         self.assertIn('Storage requirement derivation failed.', script)
         self.assertIn('storageRequirements = $StorageRequirements', script)
 
     def test_web_poc_builder_embeds_storage_requirements_as_exact_integers(self) -> None:
         script = (ROOT / "scripts" / "build_web_local_engine_poc.ps1").read_text(encoding="utf-8")
         start = script.index('$storageRequirementsJson = ')
-        end = script.index('if (Test-Path -LiteralPath $ResolvedOutputDir)')
+        end = script.index('$DiarizationDir = ')
         snippet = script[start:end]
         harness = (
             '$ErrorActionPreference = "Stop"\n'
@@ -212,10 +243,12 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
             ROOT / "scripts" / "build_web_local_engine_installer_helper.ps1"
         ).read_text(encoding="utf-8")
         self.assertIn('Get-Command $Makensis', builder)
-        gate = builder.index('tests\\test_installer_stage_engine.py')
-        self.assertLess(builder.index('$env:LMO_MAKENSIS = $ResolvedMakensis'), gate)
-        self.assertLess(gate, builder.index('Remove-Item -LiteralPath $resolvedExisting'))
-        self.assertIn('if ($LASTEXITCODE -ne 0)', builder[gate:builder.index('Remove-Item -LiteralPath $resolvedExisting')])
+        replace_output = builder.index('Remove-Item -LiteralPath $resolvedExisting')
+        for name in ('test_installer_stage_engine.py', 'test_installer_process_observer.py'):
+            gate = builder.index('tests\\' + name)
+            self.assertLess(builder.index('$env:LMO_MAKENSIS = $ResolvedMakensis'), gate)
+            self.assertLess(gate, replace_output)
+            self.assertRegex(builder[gate:replace_output], r'^[^\n]+\n    if \(\$LASTEXITCODE -ne 0\) \{\n        throw ')
         self.assertIn('"/INPUTCHARSET" "UTF8"', builder)
         self.assertIn('before the home-PC build gate', builder)
         self.assertIn('build_web_local_engine_installer_helper.ps1', builder)
@@ -292,6 +325,16 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         )
 
         self.assertIn('--onefile', helper_builder)
+        # Setup starts its helper about ten times, so that copy must not unpack itself.
+        self.assertIn('Mode = "--onedir"; Dist = $SetupRoot', helper_builder)
+        self.assertIn('Mode = "--onefile"; Dist = $DistRoot', helper_builder)
+        self.assertIn('"/DHELPER_DIR=$HelperDir"', builder)
+        installer = (ROOT / "installer" / "web-local-engine.nsi").read_text(encoding="utf-8")
+        setup, program = installer.split('Section "Install"\n', 1)
+        self.assertEqual(setup.count('File /r "${HELPER_DIR}\\*.*"'), 1)
+        self.assertNotIn('"${HELPER_PATH}"', setup)
+        self.assertIn('SetOutPath "$StageDir\\installer"\n  File /oname=barorok-installer-preflight.exe "${HELPER_PATH}"', program)
+        self.assertNotIn('${HELPER_DIR}', program)
         self.assertIn('--noconsole', helper_builder)
         self.assertIn('web_local_engine_installer_preflight.py', helper_builder)
 
@@ -311,7 +354,7 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         self.assertIn('$PreflightExit == 20', installer)
         self.assertIn('$PreflightExit == 30', installer)
         preflight_run = installer.split('Function RunInstallerPreflight\n', 1)[1].split('FunctionEnd', 1)[0]
-        self.assertRegex(preflight_run, r'RunInstallerChild "preflight"[^\n]+ 60000 \$PreflightExit')
+        self.assertRegex(preflight_run, r'RunInstallerChild "preflight"[^\n]+ \$\{INSTALLER_HELPER_START_MS\} \$PreflightExit')
         self.assertLess(preflight_run.index('Delete "$PreflightDecision"'), preflight_run.index('RunInstallerChild'))
         self.assertIn('IfFileExists "$PreflightDecision" decision_ready', preflight_run)
         self.assertIn('$PreflightExit == "launch_failed"', installer)
@@ -352,7 +395,6 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         ):
             self.assertRegex(installer, rf'RunInstallerChild "{stage}"[^\n]+{command}')
         observer = (ROOT / "installer" / "process-observer.nsh").read_text(encoding="utf-8")
-        self.assertIn('ReadinessBudget 90000', observer)
         self.assertRegex(observer, r'RunInstallerChild "\$ReadinessStage"[^\n]+--probe-running-engine')
         self.assertNotIn('StrCpy $CleanupExit 0', installer)
         self.assertNotIn('$CleanupExit <> 0', installer)
@@ -362,7 +404,7 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         self.assertIn('.LocalEngine-rollback', installer)
         self.assertIn('${INSTALL_MARKER}', installer)
         self.assertIn('${TRANSACTION_MARKER}', installer)
-        self.assertIn('--probe-running-engine --manifest', observer)
+        self.assertIn('--probe-running-engine --wait-for-ready --manifest', observer)
         self.assertIn('--probe-stopped-engine', installer)
         self.assertIn('--cleanup-owned-tree', installer)
         self.assertIn('--validate-owned-tree', installer)
@@ -381,8 +423,23 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         )
         self.assertIn('Goto recovery_failed', installer[installer.index('readiness_failed:'):])
         self.assertIn('Delete "$INSTDIR\\${TRANSACTION_MARKER}"\n  IfErrors finalize_failed', installer)
+        # A failed rollback has already replaced files, so never claim otherwise.
+        self.assertNotIn('설치 파일을 변경하지 않고', installer)
+        for failure in ('RECOVERY_FAILED', 'INSTALL_ROLLBACK_FAILED', 'ENGINE_STOP_DEFERRED'):
+            report = installer.split(f'InstallerDiagnosticError "{failure}"', 1)[1].split('MessageBox ', 2)[:2]
+            self.assertIn('Call DescribeProgramState', report[0])
+            self.assertIn('$ProgramStateHint', report[1].split('\n', 1)[0])
         self.assertIn('Rename "$INSTDIR" "$RollbackDir"', installer)
-        self.assertIn('Rename "$RollbackDir" "$INSTDIR"', installer)
+        # A helper that was only partly extracted stops setup before any recovery.
+        extracted = installer.split('File /r "${HELPER_DIR}', 1)[1].split('!insertmacro InstallerStartup "extract.end"', 1)[0]
+        self.assertLess(extracted.index("${If} ${Errors}"), extracted.index('"SETUP_EXTRACT_FAILED"'))
+        self.assertLess(extracted.index('"SETUP_EXTRACT_FAILED"'), extracted.index("!insertmacro InstallerDiagnosticAbort"))
+        self.assertNotIn("RecoverInterruptedTransaction", extracted)
+        stop_failure = installer.split("Function WaitForEngineStopped\n", 1)[1].split("FunctionEnd", 1)[0]
+        self.assertLess(stop_failure.index("Call DescribeProgramState"), stop_failure.index("$ProgramStateHint"))
+        # Every path that brings the previous version back retries a brief lock.
+        self.assertEqual(installer.count('!insertmacro MoveProgramFolder "$RollbackDir" "$INSTDIR"'), 5)
+        self.assertNotIn('Rename "$RollbackDir" "$INSTDIR"', installer)
         first_stage_validation = installer.index(
             'Call ValidateCompleteStage',
             installer.index('WriteUninstaller'),
@@ -417,6 +474,19 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         self.assertNotIn("'--stop'", stop)
         self.assertLess(stop.index('--probe-stopped-engine'), stop.index('--stop-if-idle'))
         self.assertRegex(stop, r'\$0 == 0\n    StrCpy \$PreviousStopped 1\n    Call WaitForEngineStopped')
+        self.assertIn('!define ENGINE_STOP_CHILD_TIMEOUT_MS 120000', installer)
+        check, recheck = (next(line for line in stop.splitlines() if f'"{stage}"' in line)
+                          for stage in ('engine.stop.check', 'engine.stop.recheck'))
+        self.assertIn("'--probe-stopped-engine' ${ENGINE_STOP_CHILD_TIMEOUT_MS} $0", check)
+        self.assertIn("'--probe-stopped-engine --wait-for-stop' ${ENGINE_STOP_CHILD_TIMEOUT_MS} $0", recheck)
+        self.assertLess(stop.index(check), stop.index("'--stop-if-idle'"))
+        after_recheck = stop.split(recheck, 1)[1].split('defer_stop:', 1)[0]
+        self.assertRegex(after_recheck, r'\$0 == 0\n(?:    ;[^\n]+\n)*    Return\n  \$\{EndIf\}')
+        self.assertNotIn('StrCpy $PreviousStopped', after_recheck)
+        wait = installer.split('Function WaitForEngineStopped\n', 1)[1].split('FunctionEnd', 1)[0]
+        self.assertEqual(wait.count('RunInstallerChild'), 1)
+        self.assertIn("'--probe-stopped-engine --wait-for-stop' ${ENGINE_STOP_CHILD_TIMEOUT_MS}", wait)
+        self.assertIn('ENGINE_STOP_TIMEOUT', wait)
 
         swap = installer.split('create_stage:\n', 1)[1].split('Rename "$INSTDIR" "$RollbackDir"', 1)[0]
         self.assertLess(swap.index('Call ValidateCompleteStage'), swap.index('Call StopInstalledEngine'))
@@ -424,6 +494,118 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
         rollback = installer.split('\nengine_rollback:\n', 1)[1].split('Call CleanupOwnedTree', 1)[0]
         self.assertIn('Call StopInstalledEngine', rollback)
         self.assertIn('Call AbortDeferredEngineStop', rollback)
+
+    def test_unattended_setup_never_waits_on_a_message(self) -> None:
+        installer = (ROOT / "installer" / "web-local-engine.nsi").read_text(encoding="utf-8")
+        boxes = [line.strip() for line in installer.splitlines() if line.strip().startswith("MessageBox ")]
+        questions = [box for box in boxes if not box.startswith("MessageBox MB_OK|")]
+        for box in boxes:
+            if box not in questions:
+                self.assertTrue(box.endswith(" /SD IDOK"), box)
+        # The only questions are skipped by a silent installation.
+        self.assertEqual(len(questions), 3)
+        first = installer.index(questions[0])
+        self.assertIn("    IfSilent preflight_ready\n", installer[installer.rindex("$PreflightExit == 10", 0, first):first])
+
+    def test_every_installer_helper_call_allows_for_a_slow_helper_start(self) -> None:
+        # The same 5 s limit was fixed for one caller at a time and came back
+        # in the next one, so check all helper calls together.
+        sources = {path.name: path.read_text(encoding="utf-8") for path in (ROOT / "installer").glob("*.ns?")}
+        joined = "\n".join(sources.values())
+        limits = {name: int(value) for name, value in re.findall(r"!define (\w+_MS) (\d+)", joined)}
+        helper_start = limits["INSTALLER_HELPER_START_MS"]
+        self.assertEqual(helper_start, 120000)
+        calls = [line.strip() for line in joined.splitlines()
+                 if "!insertmacro RunInstallerChild " in line and "barorok-installer-preflight.exe" in line]
+        found = {}
+        for call in calls:
+            stage, limit = re.search(r'RunInstallerChild "([^"]+)".*\' (\S+) \$\w+$', call).groups()
+            found[stage] = limit
+            if stage != "$ReadinessStage":
+                name = re.fullmatch(r"\$\{(\w+)\}", limit)
+                self.assertGreaterEqual(limits[name.group(1)] if name else int(limit), helper_start, call)
+        self.assertEqual(set(found), {
+            "preflight", "engine.stop.check", "engine.stop.recheck", "engine.stop.probe",
+            "program.cleanup", "program.validate", "stage.validate", "recovery.uninstall", "$ReadinessStage",
+        })
+        for stage in ("program.cleanup", "program.validate", "stage.validate", "recovery.uninstall"):
+            self.assertGreaterEqual(int(found[stage]), helper_start + 60000, stage)
+        # The release check must outwait the installer's own limits.
+        ci = (ROOT / "scripts/verify_web_local_engine_installer_ci.ps1").read_text(encoding="utf-8-sig")
+        probes = re.findall(r"'--probe-(?:running|stopped)-engine'.*?\) (\d+) '", ci)
+        self.assertEqual(probes, ["120000"] * 4)
+        self.assertEqual(re.findall(r"\$first\.WaitForExit\((\d+)\) -or|@\('/S'\) (\d+) \$Operation -Allow", ci),
+                         [("900000", ""), ("", "900000")])
+        # Readiness: one helper start plus the wait that the helper performs itself.
+        self.assertEqual(found["$ReadinessStage"], "$ReadinessBudget")
+        helper = (ROOT / "backend/web_local_engine_installer_preflight.py").read_text(encoding="utf-8")
+        wait_seconds = int(re.search(r"^ENGINE_READY_WAIT_SECONDS = (\d+)$", helper, re.M).group(1))
+        self.assertEqual(wait_seconds, 90)
+        self.assertEqual(limits["ENGINE_READY_TIMEOUT_MS"], helper_start + wait_seconds * 1000)
+        wait = sources["process-observer.nsh"].split("Function WaitForInstallerEngine\n", 1)[1].split("FunctionEnd", 1)[0]
+        self.assertEqual(re.findall(r"IntOp \$ReadinessBudget (\S+) - \$ReadinessBudget", wait), ["${ENGINE_READY_TIMEOUT_MS}"] * 2)
+        self.assertNotRegex(wait, r"StrCpy \$ReadinessBudget \d")
+
+    def test_installer_registers_owned_on_demand_web_protocol(self) -> None:
+        installer = (ROOT / "installer" / "web-local-engine.nsi").read_text(encoding="utf-8")
+        register = installer.split('Function RegisterWebProtocol\n', 1)[1].split('FunctionEnd', 1)[0]
+        unregister = installer.split('Function un.RemoveWebProtocol\n', 1)[1].split('FunctionEnd', 1)[0]
+        install_shortcuts = installer.split('\nshortcuts:\n', 1)[1].split('\nfinalize_failed:\n', 1)[0]
+        uninstall = installer.split('Section "Uninstall"', 1)[1]
+        self.assertIn('!define WEB_PROTOCOL_SCHEME "lmo-meeting"', installer)
+        self.assertIn('!define WEB_PROTOCOL_KEY "Software\\Classes\\${WEB_PROTOCOL_SCHEME}"', installer)
+        command = '"$EngineExe" --web-start "%1"'
+        self.assertIn(command, register)
+        self.assertIn(command, unregister)
+        self.assertIn('LMOInstallerOwner', register)
+        self.assertIn('LMOInstallerOwner', unregister)
+        self.assertIn('${If} $0 == "${WEB_PROTOCOL_OWNER}"', unregister)
+        self.assertIn('${AndIf} $1 != ""\n      Return', unregister)
+        self.assertIn('EnumRegValue $0 HKCR', register)
+        self.assertIn('EnumRegKey $0 HKCR', register)
+        self.assertNotIn('WriteRegStr HKLM', register)
+        self.assertNotIn('DeleteRegKey HKCU "${WEB_PROTOCOL_KEY}"', unregister)
+        self.assertLess(install_shortcuts.index('WriteRegDWORD HKCU "${PRODUCT_KEY}" "NoRepair"'), install_shortcuts.index('Call RegisterWebProtocol'))
+        self.assertLess(uninstall.index('RMDir "$INSTDIR"'), uninstall.index('Call un.RemoveWebProtocol'))
+        verifier = (ROOT / "scripts" / "verify_web_local_engine_installer_ci.ps1").read_text(encoding="utf-8")
+        self.assertIn("Start-Process -FilePath 'lmo-meeting://start'", verifier)
+        self.assertIn("Invoke-TestUninstall 'Uninstall with partial owned web protocol'", verifier)
+        self.assertIn("Invoke-TestUninstall 'Uninstall with changed foreign web protocol command' -PreserveProtocol", verifier)
+
+    def test_installer_rollback_hint_uses_existing_shortcut_names(self) -> None:
+        installer = (ROOT / "installer" / "web-local-engine.nsi").read_text(encoding="utf-8")
+        restore = installer.split('Function StartRestoredInstallerEngine\n', 1)[1].split('FunctionEnd', 1)[0]
+        self.assertNotIn('${BRAND_NAME}', restore)
+        self.assertIn('${If} ${FileExists} "$SMPROGRAMS\\${START_MENU_DIR}\\음성 분석 시작.lnk"', restore)
+        self.assertIn('Windows 시작 메뉴에서 ‘음성 분석 시작’을 실행해 주세요.', restore)
+        self.assertIn('${ElseIf} ${FileExists} "$SMPROGRAMS\\${LEGACY_START_MENU_DIR}\\로컬 엔진 시작.lnk"', restore)
+        self.assertIn('Windows 시작 메뉴에서 ‘로컬 엔진 시작’을 실행해 주세요.', restore)
+        self.assertIn('Windows 시작 메뉴에서 기존 연결 프로그램을 실행해 주세요.', restore)
+
+    def test_settings_removal_guide_matches_installer_names_and_data_folder(self) -> None:
+        guide = (ROOT / "desktop-app" / "src" / "localEngineRemoval.ts").read_text(encoding="utf-8")
+        installer = (ROOT / "installer" / "web-local-engine.nsi").read_text(encoding="utf-8")
+
+        def shown(name: str) -> str:
+            match = re.search(rf"export const {name} = (?:String[.]raw)?['`]([^'`]+)['`];", guide)
+            self.assertIsNotNone(match, name)
+            return match.group(1)
+
+        def defined(name: str) -> str:
+            match = re.search(rf'^!define {name} "([^"]+)"$', installer, re.MULTILINE)
+            self.assertIsNotNone(match, name)
+            return match.group(1)
+
+        self.assertEqual(shown("LOCAL_ENGINE_APP_NAME"), defined("PRODUCT_NAME"))
+        folder = shown("LOCAL_ENGINE_DATA_FOLDER")
+        for script in ("build_web_local_engine_poc.ps1", "build_web_local_engine_installer_poc.ps1"):
+            source = (ROOT / "scripts" / script).read_text(encoding="utf-8-sig")
+            self.assertIn(f'userDataRoot = "{folder}"', source)
+        runtime = (ROOT / "backend" / "web_local_engine_runtime.py").read_text(encoding="utf-8")
+        _, product, engine = folder.split("\\")
+        self.assertIn(f'PRODUCT_DIR_NAME = "{product}"', runtime)
+        self.assertIn(f'ENGINE_DIR_NAME = "{engine}"', runtime)
+        self.assertIn(f'models_dir=resolved_data_root / "{shown("LOCAL_ENGINE_MODELS_FOLDER")}"', runtime)
 
     def test_web_nsis_installer_uses_unbranded_name_and_keeps_upgrade_identity(self) -> None:
         installer = (ROOT / "installer" / "web-local-engine.nsi").read_text(encoding="utf-8")
@@ -470,6 +652,8 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
                 '!define LEGACY_START_MENU_DIR "바로록 로컬 엔진"',
                 'Delete "$SMPROGRAMS\\${LEGACY_START_MENU_DIR}\\로컬 엔진 시작.lnk"',
                 'Delete "$SMPROGRAMS\\${LEGACY_START_MENU_DIR}\\로컬 엔진 종료.lnk"',
+                '${ElseIf} ${FileExists} "$SMPROGRAMS\\${LEGACY_START_MENU_DIR}\\로컬 엔진 시작.lnk"',
+                'StrCpy $PreviousEngineHint "$\\r$\\n이전 엔진이 다시 연결되지 않으면 Windows 시작 메뉴에서 ‘로컬 엔진 시작’을 실행해 주세요."',
             ],
         )
 

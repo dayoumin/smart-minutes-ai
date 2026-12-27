@@ -94,7 +94,7 @@ export const LocalEngineCodeDialog: React.FC<{ onClose: (force?: boolean) => voi
     };
 
     return (
-        <div className="local-engine-pairing-backdrop" onMouseDown={event => {
+        <div className="local-engine-pairing-backdrop" data-no-engine-resume="" onMouseDown={event => {
             if (event.target === event.currentTarget) onClose();
         }}>
             <div

@@ -52,13 +52,14 @@ async function readRange(release, from, to) {
     return bytes;
 }
 
-async function checkDownload(release, signature) {
+async function checkDownload(release, signature, expectedFilename) {
     if (release === null) return;
     const head = await request(release.downloadPath, { method: 'HEAD' });
     assert.equal(head.status, 200, release.downloadPath);
     assert.equal(Number(head.headers.get('content-length')), release.bytes);
     assert.equal(head.headers.get('etag'), `"sha256-${release.sha256}"`);
-    const filename = release.type === 'portable-install' ? `LMO_PC_${release.commit.slice(0, 8)}.zip` : release.downloadPath.split('/').at(-1);
+    const filename = expectedFilename ?? (release.type === 'portable-install'
+        ? `LMO_PC_${release.commit.slice(0, 8)}.zip` : release.downloadPath.split('/').at(-1));
     assert.equal(head.headers.get('content-disposition'), `attachment; filename="${filename}"`);
     const first = await readRange(release, 0, signature.length - 1);
     assert.deepEqual(first, signature, release.downloadPath);
@@ -146,12 +147,23 @@ async function checkBrowser() {
         await page.getByRole('button', { name: 'PC 버전 받기', exact: true }).click();
         const dialog = page.getByRole('dialog', { name: 'PC 버전 받기' });
         if (install) {
-            const link = dialog.getByRole('link', { name: '회의록 데스크톱 앱 ZIP 다운로드', exact: true });
-            await link.waitFor();
-            assert.equal(await link.getAttribute('href'), origin + install.downloadPath);
+            // A rollback or engine-only handoff may still use the prior web assets.
+            const zipName = /^회의록 (?:PC앱|데스크톱 앱) ZIP 다운로드$/;
+            const link = dialog.getByRole('link', { name: zipName });
+            const button = dialog.getByRole('button', { name: zipName });
+            await link.or(button.and(page.locator(':enabled'))).waitFor();
+            if (await link.isVisible()) {
+                assert.equal(await link.getAttribute('href'), origin + install.downloadPath);
+            } else {
+                // The popup's streamed transfer must target the expected ZIP; the route above aborts the body.
+                const request = page.waitForRequest(origin + install.downloadPath);
+                await button.click();
+                assert.equal((await request).method(), 'GET');
+                await button.and(page.locator(':enabled')).waitFor();
+            }
             if (reviewAvailable) {
                 assert.equal(await dialog.getByText('시험용', { exact: true }).count(), 0);
-                await dialog.getByRole('button', { name: 'LMO 심사 지원 시스템 다운로드', exact: true }).click();
+                await dialog.getByRole('button', { name: /^LMO (?:심사지원 PC앱|심사 지원 시스템) 다운로드$/ }).click();
                 await dialog.getByLabel('다운로드 비밀번호', { exact: true }).fill('fixture');
                 await dialog.locator('form button[type="submit"]').click();
                 await dialog.getByText('비밀번호가 맞지 않습니다.', { exact: true }).waitFor();
@@ -175,7 +187,11 @@ await Promise.all([
     checkFeed('/downloads/desktop-install-beta.json', install),
     checkFeed('/downloads/desktop-beta.json', update),
 ]);
-await Promise.all([checkDownload(engine, Buffer.from('MZ')), checkDownload(install, zip), checkDownload(update, zip)]);
+await Promise.all([
+    checkDownload(engine, Buffer.from('MZ'), `LMO-Audio-Connection-Setup-${engine.engineVersion}.exe`),
+    checkDownload(install, zip),
+    checkDownload(update, zip),
+]);
 const diarization = install ? await checkBundledDiarization(install) : null;
 const web = await checkBrowser();
 console.log(JSON.stringify({

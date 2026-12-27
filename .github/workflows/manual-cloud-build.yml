@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Build target
+        description: Build or verification target
         type: choice
         default: web
         options:
@@ -12,6 +12,7 @@ on:
           - engine
           - both
           - desktop
+          - release-check
 
 permissions:
   contents: read
@@ -22,6 +23,43 @@ concurrency:
 
 jobs:
   build:
+    if: inputs.target != 'release-check'
     uses: ./.github/workflows/cloud-build-jobs.yml
     with:
       target: ${{ inputs.target }}
+
+  release-check:
+    if: inputs.target == 'release-check'
+    name: Windows Shell, engine installer and transfer recovery
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Prepare verified Windows Python
+        run: ./scripts/prepare_ci_python.ps1
+      - name: Verify Windows Shell launch before packaging
+        run: ./scripts/verify_web_engine_shell_ci.ps1 -Python $env:LMO_BUILD_PYTHON
+      - name: Check the public upgrade baseline
+        shell: pwsh
+        run: ./scripts/engine_baseline_installer.ps1 -Descriptor deploy/cloudflare/release.json -EngineVersion 0.0.0-ci
+      - name: Prepare NSIS
+        shell: pwsh
+        run: |
+          choco install nsis.install --version=3.11.0 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Could not install NSIS.' }
+      - name: Check the installer with inert programs
+        shell: pwsh
+        run: ./scripts/check_engine_installer.ps1 -Python $env:LMO_BUILD_PYTHON -Makensis (Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe')
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Install transfer test dependencies
+        shell: cmd
+        run: |
+          call corepack install --global pnpm@10.33.2 || exit /b 1
+          call corepack pnpm --dir deploy/cloudflare install --frozen-lockfile --prod
+      - name: Verify transfer recovery with injected failures
+        run: node --experimental-strip-types --test deploy/cloudflare/handoff/handoff.test.mjs

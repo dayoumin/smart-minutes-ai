@@ -5,10 +5,14 @@ import type {
 import type { LocalEngineInstallCheck, LocalEnginePairingState } from './localEngineConnectionCoordinator';
 import type { LocalEnginePairingStart } from './localEngineSession';
 import type { LocalEngineRelease } from './localEngineRelease';
+import type { LocalEngineLaunchState } from './useLocalEngineLaunch';
 
 export interface LocalEngineConnectionContextValue {
     snapshot: LocalEngineConnectionSnapshot;
     rememberedBrowser?: boolean;
+    launchState?: LocalEngineLaunchState;
+    /** Request the fixed Windows launch protocol; the subsequent probe confirms whether it opened. */
+    launchLocalEngine?: () => void;
     latestRelease: LocalEngineRelease | null;
     /** The installer's address could not be loaded. */
     installerLookupFailed: boolean;

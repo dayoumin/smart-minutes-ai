@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { BRAND_NAME } from '../src/brand.ts';
 import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
 
@@ -51,7 +52,7 @@ try {
     return route.fulfill(json({ ok: true, statuses: [], active: false }));
   });
   await page.goto(url, { waitUntil: 'domcontentloaded' });
-  assert.equal(await page.title(), 'LMO 회의록');
+  assert.equal(await page.title(), BRAND_NAME);
   await page.getByRole('button', { name: '새 회의록', exact: true }).first().waitFor();
   await page.evaluate(async completed => {
     const request = indexedDB.open('MeetingHistoryDB', 2);

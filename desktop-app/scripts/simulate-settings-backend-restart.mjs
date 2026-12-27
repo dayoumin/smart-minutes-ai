@@ -481,6 +481,8 @@ const run = async () => {
     await page.getByRole('complementary').getByRole('button', { name: '설정' }).click();
     const settingsDialog = page.getByRole('dialog', { name: '설정' });
     await settingsDialog.waitFor({ state: 'visible', timeout: 10000 });
+    await settingsDialog.locator('#settings-storage-title').waitFor();
+    assert.equal(await settingsDialog.getByText('연결 프로그램 제거 방법').count(), 0, 'the desktop app has no separate connection program to remove');
     // Model download, search and selection live in simulate-settings-model-management.mjs; this scene covers restart and general saves.
     assert.equal(await settingsDialog.getByText(DIARIZATION_MODEL_LABEL, { exact: true }).count(), 0, 'diarization model should not be a separate user-facing model card');
 

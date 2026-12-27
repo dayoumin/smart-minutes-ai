@@ -11,7 +11,7 @@ import { getDistributionUrl } from './localEngineDistribution';
 import { getRuntimeEnvironment, getTauriInvoke } from './runtimeEnvironment';
 import { rememberFirstInstallRequest, wasFirstInstallRequested } from './firstInstallRequest';
 import { openExternalUrl } from './apiBase';
-import { LOCAL_ENGINE_NAME } from './brand';
+import { BRAND_NAME, LOCAL_ENGINE_NAME } from './brand';
 import { localEngineClient } from './localEngineClient';
 import { checkBackendUpdateActivity, type BackendUpdateActivity } from './updateActivity';
 import {
@@ -421,7 +421,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
     return <UpdateContext.Provider value={controls}>
         {toast && !settingsOpen && createPortal(<AppToast message={toast.message} tone={toast.tone} closeLabel="알림 닫기" onClose={() => setToast(null)} />, getAppToastHost())}
         <div className="contents" inert={open || undefined}>{children}</div>
-        {open && createPortal(<div className="local-engine-pairing-backdrop" onMouseDown={event => {
+        {open && createPortal(<div className="local-engine-pairing-backdrop" data-no-engine-resume="" onMouseDown={event => {
             if (event.target === event.currentTarget) close();
         }}>
             <div ref={dialogRef} className={`local-engine-pairing-dialog max-h-[85vh] ${purpose === 'update' ? 'flex flex-col' : firstEngineInstall ? 'h-72 flex flex-col' : 'overflow-y-auto'}`} role="dialog" aria-modal="true"
@@ -444,7 +444,7 @@ export const UpdateProvider: React.FC<Props> = ({ children, busy, isBusy }) => {
                     {desktop && available && <>
                         <ol className="list-decimal space-y-1 pl-5">
                             <li>업데이트 패키지(ZIP)를 받고 별도 폴더에 압축을 풉니다.</li>
-                            <li>작업을 저장하고 이 PC의 모든 LMO 회의록 창을 종료합니다.</li>
+                            <li>작업을 저장하고 이 PC의 모든 {BRAND_NAME} 창을 종료합니다.</li>
                             <li>패키지의 안내에 따라 기존 설치 폴더에 적용한 뒤 다시 실행합니다.</li>
                         </ol>
                     </>}

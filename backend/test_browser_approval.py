@@ -1,4 +1,5 @@
 import json
+from contextlib import contextmanager
 from pathlib import Path
 import stat
 import tempfile
@@ -95,6 +96,86 @@ class BrowserApprovalTest(unittest.TestCase):
             with self.assertRaises(PairingRejectedError):
                 operation()
         self.assertIn("session_token", self.coordinator.restore(result["browser_token"], ORIGIN))
+
+    def test_alias_grants_are_independent_and_primary_file_remains_rollback_compatible(self):
+        primary = self.approve()
+        primary_bytes = self.path.read_bytes()
+        alias = "https://nifs-lmo.pages.dev"
+        self.coordinator.configure(self.path, f"{ORIGIN},{alias}", lambda _origin: True)
+        with self.assertRaises(PairingRejectedError):
+            self.coordinator.restore(self.browser_token, alias)
+        self.assertFalse(self.coordinator.revoke(self.browser_token, alias))
+        self.assertIsNotNone(self.sessions.validate(primary["session_token"], origin=ORIGIN))
+        challenge = self.coordinator.start(alias, self.browser_token)
+        with self.assertRaises(PairingRejectedError):
+            self.coordinator.complete(challenge["pairing_id"], ORIGIN)
+        for _ in range(100):
+            result = self.coordinator.complete(challenge["pairing_id"], alias)
+            if result:
+                break
+            time.sleep(.001)
+        else:
+            self.fail("Alias approval did not complete")
+        self.assertEqual(self.path.read_bytes(), primary_bytes)
+        self.assertIsNone(self.sessions.validate(result["session_token"], origin=ORIGIN))
+        old = BrowserApprovalCoordinator(LocalEngineSessionStore())
+        old.configure(self.path, ORIGIN, lambda _origin: True)
+        self.assertIn("session_token", old.restore(self.browser_token, ORIGIN))
+        restarted = BrowserApprovalCoordinator(LocalEngineSessionStore())
+        restarted.configure(self.path, f"{ORIGIN},{alias}", lambda _origin: True)
+        restored_primary = restarted.restore(self.browser_token, ORIGIN)
+        restored_alias = restarted.restore(self.browser_token, alias)
+        self.assertTrue(restarted.revoke(self.browser_token, alias))
+        self.assertIsNone(restarted.sessions.validate(restored_alias["session_token"], origin=alias))
+        self.assertIsNotNone(restarted.sessions.validate(restored_primary["session_token"], origin=ORIGIN))
+        self.assertEqual(self.path.read_bytes(), primary_bytes)
+
+    def test_damaged_alias_file_does_not_block_primary_or_rename_its_grants(self):
+        self.approve()
+        primary_bytes = self.path.read_bytes()
+        alias = "https://nifs-lmo.pages.dev"
+        configuration = f"{ORIGIN},{alias}"
+        self.coordinator.configure(self.path, configuration, lambda _origin: True)
+        alias_path = self.coordinator._paths[alias]
+        alias_path.write_text("broken")
+        self.coordinator.configure(self.path, configuration, lambda _origin: True, recovery_prompt=lambda _origin: False)
+        self.assertIn("session_token", self.coordinator.restore(self.browser_token, ORIGIN))
+        with self.assertRaises(PairingRejectedError):
+            self.coordinator.start(alias, self.browser_token)
+        self.assertEqual(alias_path.read_text(), "broken")
+        self.assertEqual(self.path.read_bytes(), primary_bytes)
+        accepted = Mock(return_value=True)
+        self.coordinator.configure(self.path, configuration, lambda _origin: True, recovery_prompt=accepted)
+        accepted.assert_called_once_with(alias)
+        self.assertFalse(alias_path.exists())
+        self.assertEqual(self.path.read_bytes(), primary_bytes)
+
+    def test_recovering_two_damaged_origin_files_acquires_fresh_guards(self):
+        alias = "https://nifs-lmo.pages.dev"
+        configuration = f"{ORIGIN},{alias}"
+        self.coordinator.configure(self.path, configuration, lambda _origin: True)
+        alias_path = self.coordinator._paths[alias]
+        self.path.write_text("primary damaged")
+        alias_path.write_text("alias damaged")
+        guard_entries = []
+
+        @contextmanager
+        def recovery_guard():
+            guard_entries.append("enter")
+            yield
+            guard_entries.append("exit")
+
+        consent = Mock(return_value=True)
+        self.coordinator.configure(
+            self.path, configuration, lambda _origin: True,
+            recovery_prompt=consent, recovery_guard=recovery_guard,
+        )
+        self.assertEqual(guard_entries, ["enter", "exit", "enter", "exit"])
+        self.assertEqual([call.args[0] for call in consent.call_args_list], [ORIGIN, alias])
+        self.assertFalse(self.path.exists())
+        self.assertFalse(alias_path.exists())
+        self.assertEqual({item.read_text() for item in self.path.parent.glob("*.damaged-*")},
+                         {"primary damaged", "alias damaged"})
 
     def test_expired_approval_cannot_issue_a_credential(self):
         challenge = self.coordinator.start(ORIGIN, self.browser_token)

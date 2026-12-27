@@ -42,7 +42,8 @@ export const getWriterVisibleActions = (row: WriterStatusRow): WriterStatusActio
         return [...row.actions].sort((a, b) => Number(b.kind === 'download') - Number(a.kind === 'download'));
     }
     if (row.state === 'intro' || row.state === 'unreachable') {
-        return [...row.actions].sort((a, b) => Number(b.kind === 'probe') - Number(a.kind === 'probe'));
+        const priority = (action: WriterStatusAction) => Number(action.kind === 'probe' || action.kind === 'launch');
+        return [...row.actions].sort((a, b) => priority(b) - priority(a));
     }
     if (isWriterSetupRow(row)) return row.actions;
     const speechSetup = row.actions.find(candidate => candidate.kind === 'speech-model');
@@ -74,6 +75,7 @@ export interface WriterStatusRow {
     promptClosed?: boolean;
     /** The permission was refused; the row says where to allow it. */
     permissionDenied?: boolean;
+    offerManualLaunch?: boolean;
     help: string | null;
     /** In visual order; the last one sits right beside 분석 시작. */
     actions: WriterStatusAction[];
@@ -174,6 +176,7 @@ const connectionRow = (connection: LocalEngineConnectionViewModel): WriterStatus
         ...(connection.needsPermission ? { needsPermission: true } : {}),
         ...(connection.promptClosed ? { promptClosed: true } : {}),
         ...(connection.permissionDenied ? { permissionDenied: true } : {}),
+        ...(connection.offerManualLaunch ? { offerManualLaunch: true } : {}),
     };
 };
 
@@ -254,7 +257,7 @@ const selectReadinessRow = (input: SelectWriterStatusRowInput): WriterStatusRow 
             state: 'models-missing',
             tone: 'info',
             title: input.canOpenModelSettings ? '음성 인식 모델 받기' : '음성 인식 모델 필요',
-            message: input.canOpenModelSettings ? '처음 한 번만 받습니다.' : null,
+            message: input.canOpenModelSettings ? '음성을 텍스트로 바꿉니다.' : null,
             actions: input.canOpenModelSettings ? [{ kind: 'speech-model', label: '음성 인식 모델 받기' }] : [],
         });
     }
@@ -486,7 +489,7 @@ export const selectWriterStatusRow = (input: SelectWriterStatusRowInput): Writer
             ...row,
             help: null,
             actions: [
-                ...row.actions.filter(action => action.kind === 'probe'),
+                ...row.actions.filter(action => action.kind === 'probe' || action.kind === 'launch'),
                 { kind: 'download', label: '다시 받기' },
             ],
             offerFirstInstallHelp: true,
@@ -504,7 +507,7 @@ export const selectWriterStatusRow = (input: SelectWriterStatusRowInput): Writer
             help: null,
             actions: [
                 { kind: 'troubleshoot', label: '연결 문제 해결' },
-                ...(row.state === 'unreachable' ? row.actions.filter(action => action.kind === 'probe') : []),
+                ...(row.state === 'unreachable' ? row.actions.filter(action => action.kind === 'probe' || action.kind === 'launch') : []),
             ],
         };
     }

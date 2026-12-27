@@ -51,8 +51,10 @@ export const isNewerEngineVersion = (latest: string, installed: string): boolean
 export const parseLocalEngineRelease = (value: unknown, origin: string): LocalEngineRelease | null => {
     if (!value || typeof value !== 'object') return null;
     const payload = value as Record<string, unknown>;
+    const publicationOrigin = origin === 'https://nifs-lmo.pages.dev'
+        ? 'https://barorok.ecomarin.workers.dev' : origin;
     if (typeof payload.engineVersion !== 'string' || !parseVersion(payload.engineVersion)
-        || payload.origin !== origin
+        || payload.origin !== publicationOrigin
         || typeof payload.downloadPath !== 'string'
         || !/^\/downloads\/[A-Za-z0-9][A-Za-z0-9._-]*\.exe$/.test(payload.downloadPath)
         || !Number.isSafeInteger(payload.bytes) || Number(payload.bytes) <= 0

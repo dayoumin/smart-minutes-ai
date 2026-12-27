@@ -4,6 +4,7 @@ import { fetchLocalEngineRelease, getLocalEngineInstallerNotice, isNewerEngineVe
 import { applyLocalEngineProbe, createInitialLocalEngineConnection } from '../src/localEngineConnection.ts';
 import { getLocalEngineConnectionView } from '../src/localEngineConnectionView.ts';
 import { selectWriterStatusRow } from '../src/writerStatusRow.ts';
+import { LOCAL_ENGINE_NAME, withJosa } from '../src/brand.ts';
 
 const origin = 'https://barorok.ecomarin.workers.dev';
 const manifest = {
@@ -38,6 +39,16 @@ test('only a prepared installer on this website can become an update link', () =
     { downloadPath: 'https://other.example/setup.exe' }, { downloadPath: '//other.example/setup.exe' },
     { downloadPath: '/downloads/../setup.exe' }, { downloadPath: '/downloads/setup.exe?token=x' },
   ]) assert.equal(parseLocalEngineRelease({ ...manifest, ...change }, origin), null);
+});
+
+test('the exact Pages alias accepts only the canonical publication and downloads locally', () => {
+  const alias = 'https://nifs-lmo.pages.dev';
+  assert.deepEqual(parseLocalEngineRelease(manifest, alias), {
+    version: manifest.engineVersion, downloadUrl: alias + manifest.downloadPath,
+  });
+  assert.equal(parseLocalEngineRelease(manifest, 'https://preview.nifs-lmo.pages.dev'), null);
+  assert.equal(parseLocalEngineRelease({ ...manifest, origin: alias }, origin), null);
+  assert.equal(parseLocalEngineRelease({ ...manifest, origin: 'https://evil.example' }, alias), null);
 });
 
 test('installer warnings use the actual file metadata and fall back to the configured test flag', () => {
@@ -109,7 +120,7 @@ test('old compatible installs get an advisory while connection, model and input 
 
   // A downloaded update replaces the running engine: its silence reads as installing, not as a fault.
   const silent = { ...rowInput, readinessState: 'checking', readinessNoResponse: true, canOpenTroubleshooting: true };
-  assert.equal(selectWriterStatusRow(silent).title, `${'LMO 회의록 연결'}이 응답하지 않습니다`);
+  assert.equal(selectWriterStatusRow(silent).title, `${withJosa(LOCAL_ENGINE_NAME, '이/가')} 응답하지 않습니다`);
   const installing = selectWriterStatusRow({ ...silent, updateInstalling: true });
   assert.equal(installing.title, '업데이트 설치를 기다리고 있습니다');
   assert.equal(installing.message, '설치가 끝나면 자동으로 다시 연결합니다.');

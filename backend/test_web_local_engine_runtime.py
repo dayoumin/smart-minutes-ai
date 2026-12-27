@@ -28,6 +28,7 @@ from web_local_engine_runtime import (
     pairing_helper_is_armed,
     pairing_mutex_name,
     prepare_web_local_engine_data,
+    production_web_origins,
     request_installer_stop,
     resolve_web_local_engine_layout,
     signal_windows_named_event,
@@ -38,6 +39,53 @@ from web_local_engine_runtime import (
 
 
 class WebLocalEngineRuntimeTest(unittest.TestCase):
+    def test_web_protocol_accepts_only_fixed_start_and_respects_installer_lock(self):
+        from web_local_engine_launch import WEB_START_URI
+        from web_local_engine_server import INSTALLER_MUTEX_NAME, main
+
+        with (
+            patch("web_local_engine_server.WindowsNamedMutex") as mutex,
+            patch("web_local_engine_server._run_engine", return_value=0) as run_engine,
+            patch("web_local_engine_server._STARTUP_LOG") as startup_log,
+        ):
+            rejected = (
+                ["--web-start"],
+                ["--web-start", "lmo-meeting://stop"],
+                ["--web-start", WEB_START_URI + "?path=anything"],
+                ["--web-start", WEB_START_URI + "/?path=anything"],
+                ["--web-start", WEB_START_URI + "#private"],
+                ["--web-start", WEB_START_URI + "/#private"],
+                ["--web-start", WEB_START_URI + "//"],
+                ["--web-start", WEB_START_URI + "/other"],
+                ["--web-start", "lmo-meeting://user:private@start/"],
+                ["--web-start", "lmo-meeting://start:42/"],
+                ["--web-start", "lmo-meeting://START/"],
+                ["--web-start", WEB_START_URI, "--stop"],
+                ["--web-start", WEB_START_URI, "--download-model"],
+                ["--download-model", "--web-start", WEB_START_URI],
+                ["--origin", "https://other.example", "--web-start", WEB_START_URI],
+            )
+            for argv in rejected:
+                with self.subTest(argv=argv):
+                    self.assertEqual(main(argv), 2)
+            mutex.assert_not_called()
+            run_engine.assert_not_called()
+            self.assertEqual(startup_log.write.call_args_list, [call("web-start rejected: invalid launch arguments")] * len(rejected))
+
+            guard = mutex.return_value
+            guard.acquire.return_value = False
+            self.assertEqual(main(["--web-start", WEB_START_URI]), 4)
+            self.assertEqual(main(["--web-start", WEB_START_URI + "/"]), 4)
+            mutex.assert_called_with(INSTALLER_MUTEX_NAME)
+            run_engine.assert_not_called()
+            self.assertEqual(startup_log.write.call_args_list[-2:], [call("web-start rejected: installer active")] * 2)
+
+            guard.acquire.return_value = True
+            self.assertEqual(main(["--web-start", WEB_START_URI]), 0)
+            self.assertEqual(main(["--web-start", WEB_START_URI + "/"]), 0)
+            self.assertEqual(run_engine.call_args_list, [call([], launch_guard=guard)] * 2)
+            self.assertEqual(guard.release.call_count, 2)
+
     def test_browser_approval_recovery_requires_explicit_yes_and_defaults_to_no(self):
         for answer in (6, 7, 0):
             with self.subTest(answer=answer), patch('web_local_engine_runtime.ctypes.WinDLL', create=True) as library:
@@ -292,6 +340,7 @@ class WebLocalEngineRuntimeTest(unittest.TestCase):
             self.assertEqual(environment["LMO_API_AUTH_ENFORCEMENT"], "enabled")
             self.assertEqual(environment["LMO_WEB_ALLOWED_ORIGINS"], "https://minutes.example")
             self.assertEqual(environment["LMO_ENGINE_VERSION"], "1.2.3")
+            self.assertEqual(environment["LMO_BUNDLED_DIARIZATION_MODEL_DIR"], str(layout.defaults_dir / "models" / "speaker-diarization-community-1"))
             self.assertEqual(environment["LMO_LOCAL_OLLAMA_RUNTIME_DIR"], str(layout.runtime_dir / "ollama"))
             self.assertEqual(environment["LMO_LOCAL_OLLAMA_MODELS_DIR"], str(layout.models_dir / "ollama"))
             target_environment = {"LMO_DESKTOP_ACTION_TOKEN": "must-not-survive", "UNCHANGED": "yes"}
@@ -367,6 +416,17 @@ class WebLocalEngineRuntimeTest(unittest.TestCase):
             with self.subTest(origin=invalid):
                 with self.assertRaises(ValueError):
                     validate_production_web_origin(invalid)
+
+    def test_public_engine_allows_only_the_canonical_site_and_exact_pages_alias(self) -> None:
+        canonical = "https://barorok.ecomarin.workers.dev"
+        alias = "https://nifs-lmo.pages.dev"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            layout = self._layout(Path(temp_dir))
+            environment = build_web_local_engine_environment(layout, origin=canonical, engine_version="1.2.3")
+            self.assertEqual(environment["LMO_WEB_ALLOWED_ORIGINS"], f"{canonical},{alias}")
+        self.assertEqual(production_web_origins("https://qa.example"), "https://qa.example")
+        with self.assertRaises(ValueError):
+            production_web_origins(f"{canonical},https://evil.example")
 
     def test_pairing_arm_is_short_lived_origin_bound_and_one_time(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -549,6 +609,8 @@ class WebLocalEngineRuntimeTest(unittest.TestCase):
                 mutex.return_value.release.side_effect = lambda: cleanup_order.append("mutex")
                 self.assertEqual(main([]), 0)
                 self.assertTrue(backend.LOCAL_ENGINE_PAIRING.availability_check())
+                self.assertTrue(backend.UPDATE_REQUEST_ACTIVITY.browser_presence_enabled())
+                self.assertFalse(backend.UPDATE_REQUEST_ACTIVITY.record_activity())
 
             self.assertEqual(resolve.call_count, 2)
             prepare.assert_called_once_with(initial, default_config_path=str(initial.defaults_dir / "config.json"))
@@ -573,6 +635,42 @@ class WebLocalEngineRuntimeTest(unittest.TestCase):
             self.assertEqual(stop_event.return_value.close.call_count, 2)
             mutex.return_value.release.assert_called_once_with()
             self.assertEqual(cleanup_order, ["server", "ollama", "event", "event", "mutex"])
+
+    def test_protocol_start_arms_idle_timer_before_serving(self) -> None:
+        from web_local_engine_launch import WEB_START_URI
+        from web_local_engine_server import main
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            layout = self._layout(Path(temp_dir))
+            backend = types.ModuleType("main")
+            backend.LOCAL_ENGINE_PAIRING = types.SimpleNamespace()
+            backend.LOCAL_ENGINE_BROWSER_APPROVAL = Mock()
+            backend.UPDATE_REQUEST_ACTIVITY = UpdateRequestActivity()
+            backend.has_background_update_activity = lambda: False
+            backend.app = object()
+            with (
+                patch("web_local_engine_server._resolve_startup_layout", return_value=layout),
+                patch("web_local_engine_server._resolve_startup_settings", return_value=("https://minutes.example", "1.2.3")),
+                patch("web_local_engine_server.prepare_web_local_engine_data"),
+                patch("web_local_engine_server.apply_web_local_engine_environment"),
+                patch("web_local_engine_server._configure_logging"),
+                patch("web_local_engine_server.WindowsNamedMutex") as mutex,
+                patch("web_local_engine_server.WindowsNamedEvent") as event,
+                patch("web_local_engine_server.threading.Thread"),
+                patch("web_local_engine_server.stop_embedded_ollama_server"),
+                patch("web_local_engine_server._create_server") as create_server,
+                patch.dict(sys.modules, {"main": backend}),
+            ):
+                mutex.return_value.acquire.return_value = True
+                event.return_value.wait.return_value = False
+
+                def run():
+                    self.assertTrue(backend.UPDATE_REQUEST_ACTIVITY.browser_presence_enabled())
+                    self.assertTrue(backend.UPDATE_REQUEST_ACTIVITY.record_activity())
+
+                create_server.return_value.run.side_effect = run
+                self.assertEqual(main(["--web-start", WEB_START_URI]), 0)
+                create_server.return_value.run.assert_called_once_with()
 
     @unittest.skipUnless(os.name == "nt", "Windows installer shutdown contract")
     def test_installer_stop_cancels_startup_during_browser_approval_without_serving(self) -> None:

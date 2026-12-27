@@ -48,6 +48,45 @@ class DiarizationModelPathTest(unittest.TestCase):
         self.assertIn("plda/xvec_transform.npz", markers)
         self.assertCountEqual(bundled["requiredMarkers"], markers)
 
+    def test_web_bundle_is_fallback_for_user_and_configured_models(self):
+        with tempfile.TemporaryDirectory() as work_dir:
+            root = Path(work_dir)
+            backend = root / "data" / "config"
+            backend.mkdir(parents=True)
+            bundle = root / "program" / "defaults" / "models" / "speaker-diarization-community-1"
+            user_model = backend.parent / "models" / bundle.name
+            custom = root / "custom"
+            config = {"paths": {"diarization_model": str(custom)}}
+            markers = model_manager.get_model_spec("diarization").marker_files
+
+            def make_model(path):
+                for name in markers:
+                    marker = path / name
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    marker.write_bytes(b"fixture")
+
+            def assert_model(expected):
+                self.assertEqual(model_manager.resolve_diarization_model_path(str(backend), config), str(expected) if expected else None)
+                status = model_manager.get_model_status(str(backend), config, start_ollama=False)
+                row = next(item for item in status["models"] if item["key"] == "diarization")
+                self.assertEqual(row["installed"], expected is not None)
+                if expected:
+                    self.assertEqual(row["path"], str(expected))
+
+            with patch.dict("os.environ", {"LMO_BUNDLED_DIARIZATION_MODEL_DIR": str(bundle)}), patch.object(model_manager, "_summary_model_status", return_value={"required": False}):
+                assert_model(None)
+                make_model(bundle)
+                assert_model(bundle)
+                (bundle / markers[0]).write_bytes(b"")
+                assert_model(None)
+                make_model(bundle)
+                make_model(custom)
+                assert_model(custom)
+                make_model(user_model)
+                assert_model(user_model)
+                self.assertEqual((custom / markers[0]).read_bytes(), b"fixture")
+                self.assertEqual((user_model / markers[0]).read_bytes(), b"fixture")
+
     def test_status_and_runner_resolve_the_bundled_or_configured_complete_model(self):
         with tempfile.TemporaryDirectory() as work_dir:
             portable = Path(work_dir) / "회사 회의록"

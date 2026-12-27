@@ -48,26 +48,53 @@ if (Test-Path -LiteralPath $WorkRoot) {
 if (Test-Path -LiteralPath $ResolvedOutput) {
     Remove-Item -LiteralPath $ResolvedOutput -Force
 }
+# Setup uses the folder build, which does not unpack itself on every start.
+# The program folder keeps the one-file build for the uninstaller.
+$SetupRoot = Join-Path $DistRoot "setup-helper"
+$SetupOutput = Join-Path $SetupRoot "barorok-installer-preflight\barorok-installer-preflight.exe"
+if (Test-Path -LiteralPath $SetupRoot) {
+    Remove-Item -LiteralPath $SetupRoot -Recurse -Force
+}
 New-Item -ItemType Directory -Path $WorkRoot -Force | Out-Null
 New-Item -ItemType Directory -Path $DistRoot -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $WorkRoot "spec") -Force | Out-Null
 
-& $PythonCommand -m PyInstaller `
-    --noconfirm `
-    --clean `
-    --onefile `
-    --noconsole `
-    --name "barorok-installer-preflight" `
-    --paths $BackendDir `
-    --distpath $DistRoot `
-    --workpath (Join-Path $WorkRoot "work") `
-    --specpath (Join-Path $WorkRoot "spec") `
-    (Join-Path $BackendDir "web_local_engine_installer_preflight.py")
-if ($LASTEXITCODE -ne 0) {
-    throw "Installer preflight helper build failed."
+foreach ($Build in @(
+    @{ Mode = "--onefile"; Dist = $DistRoot; Output = $ResolvedOutput },
+    @{ Mode = "--onedir"; Dist = $SetupRoot; Output = $SetupOutput }
+)) {
+    & $PythonCommand -m PyInstaller `
+        --noconfirm `
+        --clean `
+        $Build.Mode `
+        --noconsole `
+        --name "barorok-installer-preflight" `
+        --paths $BackendDir `
+        --distpath $Build.Dist `
+        --workpath (Join-Path $WorkRoot "work") `
+        --specpath (Join-Path $WorkRoot "spec") `
+        (Join-Path $BackendDir "web_local_engine_installer_preflight.py")
+    if ($LASTEXITCODE -ne 0) {
+        throw "Installer preflight helper build failed ($($Build.Mode))."
+    }
+    if (-not (Test-Path -LiteralPath $Build.Output -PathType Leaf)) {
+        throw "Installer preflight helper output is missing ($($Build.Mode))."
+    }
+    # Fail here, not in the installer, if the packaged Python cannot start.
+    $Started = Start-Process -FilePath $Build.Output -ArgumentList "--help" -WindowStyle Hidden -PassThru
+    try {
+        # Read the handle now. Windows PowerShell loses the exit code without it.
+        $null = $Started.Handle
+        if (-not $Started.WaitForExit(120000)) {
+            $Started.Kill()
+            throw "The built installer helper did not start in time ($($Build.Mode))."
+        }
+        if ($Started.ExitCode -ne 0) {
+            throw "The built installer helper did not start ($($Build.Mode), exit $($Started.ExitCode))."
+        }
+    }
+    finally {
+        $Started.Dispose()
+    }
+    Write-Host "Installer preflight helper created: $($Build.Output)"
 }
-if (-not (Test-Path -LiteralPath $ResolvedOutput -PathType Leaf)) {
-    throw "Installer preflight helper output is missing."
-}
-
-Write-Host "Installer preflight helper created: $ResolvedOutput"

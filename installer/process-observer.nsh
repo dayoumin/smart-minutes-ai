@@ -10,6 +10,22 @@
 !endif
 !define /math LMO_COMMAND_BYTES ${NSIS_MAX_STRLEN} * 2
 
+; Starting the helper took over 40 s on a reported PC, when it still unpacked
+; itself on every start. Setup now unpacks it once, but a virus scan can still
+; delay each start. No helper call may allow less, and calls that read or
+; remove the program folder add time for that work.
+!define INSTALLER_HELPER_START_MS 120000
+; Helper start plus ENGINE_READY_WAIT_SECONDS (90) in
+; backend/web_local_engine_installer_preflight.py.
+!ifndef ENGINE_READY_TIMEOUT_MS
+  !define ENGINE_READY_TIMEOUT_MS 210000
+!endif
+; Keep restarting a helper that could not run, for example while it is blocked
+; by a virus scan, for this long.
+!ifndef HELPER_RETRY_WINDOW_MS
+  !define HELPER_RETRY_WINDOW_MS 90000
+!endif
+
 Var ChildExe
 Var ChildStage
 Var ChildCommand
@@ -21,6 +37,7 @@ Var ChildPid
 Var ChildStatus
 Var ChildError
 Var ChildTree
+Var ChildWatch
 Var ObservedEngine
 Var ObservedEnginePid
 Var ObservedEngineStage
@@ -87,7 +104,7 @@ Function CreateInstallerChild
   System::Store L
 FunctionEnd
 
-; A one-file helper can create a second process. Enroll it before resume so
+; A child can create a second process. Enroll it before resume so
 ; a timeout never has to search for a process by name, PID, or port.
 Function WaitForInstallerChild
   System::Store S
@@ -113,12 +130,21 @@ Function WaitForInstallerChild
   System::Call 'kernel32::AssignProcessToJobObject(p r0, p $ChildProcess) i.r1 ?e'
   Pop $ChildError
   StrCmp $1 0 child_job_failed
-  !insertmacro InstallerStartup "process.begin stage=$ChildStage pid=$ChildPid"
+  !insertmacro InstallerStartup "process.begin stage=$ChildStage pid=$ChildPid limit_ms=$ChildTimeout"
   System::Call 'kernel32::ResumeThread(p $ChildThread) i.r1 ?e'
   Pop $ChildError
   StrCmp $1 -1 child_resume_failed
-  System::Call 'kernel32::WaitForSingleObject(p $ChildProcess, i $ChildTimeout) i.r1 ?e'
-  Pop $ChildError
+  ${If} $ChildWatch == ""
+    System::Call 'kernel32::WaitForSingleObject(p $ChildProcess, i $ChildTimeout) i.r1 ?e'
+    Pop $ChildError
+  ${Else}
+    ; Also stop waiting when the watched engine exits. The child is listed
+    ; first, so its own result is read when both have already finished.
+    System::Call '*(p $ChildProcess, p $ChildWatch) p.r4'
+    System::Call 'kernel32::WaitForMultipleObjects(i 2, p r4, i 0, i $ChildTimeout) i.r1 ?e'
+    Pop $ChildError
+    System::Free $4
+  ${EndIf}
   ${If} $1 == 0
     System::Call 'kernel32::GetExitCodeProcess(p $ChildProcess, *i .r2) i.r1 ?e'
     Pop $ChildError
@@ -134,6 +160,11 @@ Function WaitForInstallerChild
     ${EndIf}
   ${ElseIf} $1 == 258
     StrCpy $ChildStatus "timeout"
+    StrCpy $ChildError 0
+    Goto child_terminate_job
+  ${ElseIf} $1 == 1
+  ${AndIf} $ChildWatch != ""
+    StrCpy $ChildStatus "engine_exited"
     StrCpy $ChildError 0
     Goto child_terminate_job
   ${EndIf}
@@ -248,34 +279,48 @@ FunctionEnd
 
 ; Reuse the same probe for a new engine and one restored by rollback. The
 ; expected version comes from the selected engine's own verified manifest.
+; One helper waits for the engine. Restarting it for every check would never
+; answer on a PC where starting the helper alone outlasts a single check.
 Function WaitForInstallerEngine
   StrCpy $ReadinessAttempts 0
+  StrCpy $ReadinessResult "timeout"
   System::Call 'kernel32::GetTickCount() i.s'
   Pop $ReadinessStart
 readiness_retry:
-  Call ObserveInstallerEngineExit
-  System::Call 'kernel32::GetTickCount() i.s'
-  Pop $ReadinessBudget
-  IntOp $ReadinessBudget $ReadinessBudget - $ReadinessStart
-  IntOp $ReadinessBudget 90000 - $ReadinessBudget
-  ${If} $ReadinessBudget <= 0
-    StrCpy $ReadinessResult "timeout"
-    Goto readiness_finish
-  ${EndIf}
-  ${If} $ReadinessBudget > 5000
-    StrCpy $ReadinessBudget 5000
-  ${EndIf}
-  IntOp $ReadinessAttempts $ReadinessAttempts + 1
-  !insertmacro RunInstallerChild "$ReadinessStage" "$PLUGINSDIR\barorok-installer-preflight.exe" '--probe-running-engine --manifest "$ReadinessManifest"' $ReadinessBudget $ReadinessResult
   Call ObserveInstallerEngineExit
   ${If} $ObservedEngineExit != "none"
     StrCpy $ReadinessResult "engine_exited"
     Goto readiness_finish
   ${EndIf}
-  ${If} $ReadinessResult == 0
+  System::Call 'kernel32::GetTickCount() i.s'
+  Pop $ReadinessBudget
+  IntOp $ReadinessBudget $ReadinessBudget - $ReadinessStart
+  IntOp $ReadinessBudget ${ENGINE_READY_TIMEOUT_MS} - $ReadinessBudget
+  ${If} $ReadinessBudget <= 0
     Goto readiness_finish
   ${EndIf}
-  Sleep 500
+  IntOp $ReadinessAttempts $ReadinessAttempts + 1
+  StrCpy $ChildWatch $ObservedEngine
+  !insertmacro RunInstallerChild "$ReadinessStage" "$PLUGINSDIR\barorok-installer-preflight.exe" '--probe-running-engine --wait-for-ready --manifest "$ReadinessManifest"' $ReadinessBudget $ReadinessResult
+  StrCpy $ChildWatch ""
+  Call ObserveInstallerEngineExit
+  ${If} $ObservedEngineExit != "none"
+    StrCpy $ReadinessResult "engine_exited"
+  ${EndIf}
+  ; The helper answered, or used up its time. Only a helper that failed to
+  ; run is worth starting again.
+  ${If} $ReadinessResult == 0
+  ${OrIf} $ReadinessResult == 3
+  ${OrIf} $ReadinessResult == "timeout"
+  ${OrIf} $ReadinessResult == "engine_exited"
+    Goto readiness_finish
+  ${EndIf}
+  ; The budget still holds the time that was left when this attempt began.
+  IntOp $ReadinessBudget ${ENGINE_READY_TIMEOUT_MS} - $ReadinessBudget
+  ${If} $ReadinessBudget >= ${HELPER_RETRY_WINDOW_MS}
+    Goto readiness_finish
+  ${EndIf}
+  Sleep 1000
   Goto readiness_retry
 readiness_finish:
   Call CloseInstallerEngineHandle

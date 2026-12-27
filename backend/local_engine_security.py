@@ -172,9 +172,10 @@ class LocalEngineSessionStore:
         with self._lock:
             self._grants.pop(self._token_digest(token), None)
 
-    def revoke_browser(self, browser_id: str) -> None:
+    def revoke_browser(self, browser_id: str, *, origin: str) -> None:
         with self._lock:
-            self._grants = {key: grant for key, grant in self._grants.items() if grant.browser_id != browser_id}
+            self._grants = {key: grant for key, grant in self._grants.items()
+                            if (grant.browser_id, grant.origin) != (browser_id, origin)}
 
     def revoke_if_valid(
         self,

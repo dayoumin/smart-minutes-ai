@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { LOCAL_ENGINE_NAME } from '../src/brand.ts';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -1002,7 +1003,7 @@ const run = async () => {
       assert.deepEqual(state.searchRequests, ['sample-catalog']);
       state.searchFailure = false;
       await search('unsupported-catalog');
-      await assertPlainModelSearchStatus(searchResults(), '모델 검색을 사용하려면 LMO 회의록 연결 프로그램을 업데이트해 주세요.');
+      await assertPlainModelSearchStatus(searchResults(), `모델 검색을 사용하려면 ${LOCAL_ENGINE_NAME} 프로그램을 업데이트해 주세요.`);
       await search('empty-results');
       await assertPlainModelSearchStatus(searchResults(), '검색 결과가 없습니다.');
       await search('sample-catalog');
@@ -2150,7 +2151,7 @@ const run = async () => {
     await backToSettings();
     state.searchFailure = false;
     await search('unsupported-catalog');
-    await assertPlainModelSearchStatus(searchResults(), '모델 검색을 사용하려면 LMO 회의록 연결 프로그램을 업데이트해 주세요.');
+    await assertPlainModelSearchStatus(searchResults(), `모델 검색을 사용하려면 ${LOCAL_ENGINE_NAME} 프로그램을 업데이트해 주세요.`);
     await search('empty-results');
     await assertPlainModelSearchStatus(searchResults(), '검색 결과가 없습니다.');
     assert.equal(await searchResults().getByRole('button', { name: / 목록에 추가$/ }).count(), 0, 'empty results cannot add a fabricated model');

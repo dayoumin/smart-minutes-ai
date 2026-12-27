@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { LOCAL_ENGINE_NAME } from '../src/brand.ts';
 import { assertNoDialogScroll } from './dialogLayout.mjs';
 import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
@@ -381,7 +382,7 @@ try {
             assert.equal(await page.locator('.operation-toast').count(), 0, 'no toast over Settings');
             await page.evaluate(() => document.getElementById('settings-dialog-title')?.remove());
             await page.locator('.operation-toast')
-                .filter({ hasText: 'LMO 회의록 연결 업데이트가 끝났습니다 (0.1.8 → 0.1.12)' }).waitFor();
+                .filter({ hasText: `${LOCAL_ENGINE_NAME} 업데이트가 끝났습니다 (0.1.8 → 0.1.12)` }).waitFor();
             if (output) await page.screenshot({ path: `${output}/web-update-done-toast.png` });
             backendBusy = false;
             for (const scenario of ['missing', 'installed', 'runtime-missing', 'inventory-unconfirmed']) {

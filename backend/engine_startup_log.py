@@ -37,6 +37,7 @@ _KNOWN_MODES = (
     "--preflight-json",
     "--installer-target-preflight-json",
     "--pair",
+    "--web-start",
 )
 
 

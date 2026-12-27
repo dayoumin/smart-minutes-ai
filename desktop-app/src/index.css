@@ -79,6 +79,7 @@
   --brand-primary-soft: var(--barorok-teal-soft);
   --brand-secondary: var(--color-neutral-700);
   --brand-secondary-hover: var(--color-neutral-800);
+  --brand-wordmark: #102857;
 
   /* Text */
   --text-default: var(--color-neutral-900);
@@ -178,6 +179,7 @@
   --brand-primary-soft: rgba(30, 64, 175, 0.22);
   --brand-secondary: var(--color-teal-400);
   --brand-secondary-hover: var(--color-teal-400);
+  --brand-wordmark: var(--color-blue-200);
 
   /* Text */
   --text-default: var(--color-neutral-50);
@@ -932,6 +934,65 @@
     @apply cursor-pointer text-sm text-foreground;
   }
 
+  .settings-engine-removal { flex-shrink: 0; scroll-margin-bottom: 16px; }
+  /* The connection warning floats over the dialog's bottom; keep the last card usable above it. */
+  .settings-dialog:has(.settings-toast-slot) .settings-engine-removal {
+    margin-bottom: 120px;
+    scroll-margin-bottom: 120px;
+  }
+
+  .settings-engine-removal > summary {
+    @apply flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-muted-foreground;
+    padding-inline: var(--settings-content-inset);
+  }
+
+  .settings-engine-removal > summary::-webkit-details-marker { display: none; }
+  .settings-engine-removal > summary:hover, .settings-engine-removal > summary:hover > .settings-row-title { color: var(--brand-primary); }
+
+  .settings-engine-removal > summary:focus-visible {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: -2px;
+    border-radius: var(--radius-card);
+  }
+
+  .settings-engine-removal[open] > summary > svg { transform: rotate(180deg); }
+
+  .settings-removal-outcome {
+    @apply grid grid-cols-2 border-y border-border/70 text-sm;
+  }
+
+  .settings-removal-outcome > div {
+    @apply grid content-start gap-1 py-3;
+    padding-inline: var(--settings-content-inset);
+  }
+
+  .settings-removal-outcome > div + div { @apply border-l border-border/70; }
+  .settings-removal-outcome dt { @apply flex items-center gap-2 font-semibold text-foreground; }
+  .settings-removal-outcome dt > svg { @apply shrink-0 text-muted-foreground; }
+  .settings-removal-outcome dd { padding-left: 26px; }
+
+  .settings-removal-places {
+    @apply grid gap-x-6 gap-y-2 pt-3 text-sm text-foreground;
+    grid-template-columns: max-content minmax(0, 1fr);
+    padding-inline: var(--settings-content-inset);
+  }
+
+  .settings-removal-places dt { @apply text-muted-foreground; }
+
+  /* One click selects the whole path for pasting into File Explorer. */
+  .settings-removal-places code {
+    @apply select-all;
+    font-family: inherit;
+    overflow-wrap: anywhere;
+  }
+
+  .settings-engine-removal > p {
+    @apply flex items-center gap-2 pb-4 pt-3 text-sm text-foreground;
+    padding-inline: var(--settings-content-inset);
+  }
+
+  .settings-engine-removal > p > svg { @apply shrink-0; color: var(--status-warning-fg); }
+
   .settings-switch {
     @apply relative h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full border border-border-strong transition-colors disabled:cursor-not-allowed disabled:opacity-45;
     background-color: var(--border-strong);
@@ -1170,6 +1231,11 @@
   .sidebar-create-button:hover {
     background: var(--barorok-navigation-hover);
     color: var(--color-foreground);
+  }
+
+  .sidebar-new-meeting-button,
+  .sidebar-new-meeting-button:hover {
+    color: var(--brand-wordmark);
   }
 
   .sidebar-create-button:disabled {
@@ -1465,8 +1531,14 @@
     outline: 2px solid var(--focus-ring-color);
     outline-offset: 2px;
   }
-  .sidebar-rail .sidebar-brand { margin:0 auto 0 0.5rem; padding:0;gap:0.5rem;width:auto; }
-  .sidebar-create-button-active { background:var(--brand-primary-soft);color:var(--brand-primary); }
+  .sidebar-rail .sidebar-brand { margin:0 auto 0 0.5rem; padding:0; width:auto; height:auto; min-height:2.25rem; }
+  .sidebar-create-button-active {
+    background: color-mix(in srgb, var(--brand-wordmark) 10%, var(--barorok-sidebar));
+    color: var(--brand-wordmark);
+  }
+  .sidebar-create-button-active:not(:disabled):hover {
+    background: color-mix(in srgb, var(--brand-wordmark) 15%, var(--barorok-sidebar));
+  }
   .sidebar-rail-analysis { color: var(--brand-primary); }
   .sidebar-rail-dot {
     position: absolute;
@@ -1505,18 +1577,32 @@
     outline-offset: 2px;
   }
 
-  .app-brand-mark {
-    @apply inline-flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] text-white;
-    background: var(--brand-primary);
-  }
-
   .app-brand-copy {
-    @apply flex min-w-0 flex-col;
+    @apply flex min-w-0 flex-col pl-3 leading-tight;
+    border-left: 2px solid var(--border-default);
   }
 
   .app-brand-copy strong {
-    @apply truncate text-[15px] font-bold text-foreground;
-    letter-spacing: -0.01em;
+    @apply text-xl font-bold tracking-tight;
+    color: var(--brand-wordmark);
+  }
+
+  .app-brand-copy > span {
+    @apply text-sm font-semibold text-foreground;
+  }
+
+  .sidebar-rail .app-brand-copy {
+    padding-left: .5rem;
+  }
+
+  .sidebar-rail .app-brand-copy strong {
+    font-size: 1rem;
+    line-height: 1.15;
+  }
+
+  .sidebar-rail .app-brand-copy > span {
+    font-size: .75rem;
+    line-height: 1.15;
   }
 
   .barorok-navigation {
@@ -2896,6 +2982,66 @@
     @apply mt-1 text-sm text-muted-foreground;
   }
 
+  .pc-download-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .75rem;
+    align-items: center;
+  }
+
+  @media (min-width: 640px) {
+    .pc-download-row { grid-template-columns: 2.5rem minmax(0, 1fr); }
+    .pc-download-row > svg { align-self: start; margin-top: .75rem; }
+  }
+
+  .pc-download-content {
+    display: grid;
+    min-width: 0;
+    grid-template-rows: auto 2.5rem minmax(1.25rem, auto);
+    gap: .125rem;
+  }
+
+  .pc-download-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 .5rem;
+  }
+
+  .pc-download-heading > span { white-space: nowrap; }
+
+  .pc-download-controls {
+    display: grid;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: .5rem;
+  }
+
+  .pc-download-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: .5rem;
+  }
+
+  .pc-download-notice { overflow-wrap: anywhere; line-height: 1rem; }
+  .pc-download-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 .25rem;
+  }
+  .pc-download-status > span { min-width: 0; }
+
+  @media (max-width: 479px) {
+    .pc-download-content { grid-template-rows: auto 5.5rem minmax(1.25rem, auto); }
+    .pc-download-controls { grid-template-columns: minmax(0, 1fr); grid-template-rows: 2.5rem 2.5rem; }
+    .pc-download-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+    .pc-download-actions > :last-child { grid-column: 2; grid-row: 1; }
+    .pc-download-actions > :not(:last-child) { grid-column: 1; grid-row: 1; justify-self: end; }
+  }
+
   .local-engine-pairing-form {
     @apply mt-5 flex flex-col gap-2;
   }
@@ -4044,6 +4190,7 @@
   /* Opens under its link, so the setup card keeps its size. */
   .writer-install-help {
     @apply fixed m-0 flex-col items-center gap-2 border bg-background px-4 py-3 text-center text-[13px] leading-5 text-foreground;
+    overflow-y: auto;
     border-color: var(--border-default);
     border-radius: var(--radius-card);
     box-shadow: var(--shadow-overlay);

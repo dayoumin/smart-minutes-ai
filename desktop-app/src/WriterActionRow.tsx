@@ -6,6 +6,7 @@ import {
     Info,
     Link2,
     Loader2,
+    Play,
     RefreshCw,
     Settings,
     Upload,
@@ -54,6 +55,8 @@ const actionIcon = (action: WriterStatusAction, spinning: boolean, problem: bool
         case 'pair':
         case 'open-code':
             return <Link2 size={15} aria-hidden="true" />;
+        case 'launch':
+            return <Play size={15} aria-hidden="true" />;
         case 'device':
         case 'diarization':
         case 'troubleshoot':
@@ -88,10 +91,14 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
         if (!installHelpOpen) return;
         // The popup is placed once, so it must not stay behind when the page moves under it.
         const close = () => installHelp.current?.hidePopover();
-        window.addEventListener('scroll', close, true);
+        const closeOnPageScroll = (event: Event) => {
+            if (event.target instanceof Node && installHelp.current?.contains(event.target)) return;
+            close();
+        };
+        window.addEventListener('scroll', closeOnPageScroll, true);
         window.addEventListener('resize', close);
         return () => {
-            window.removeEventListener('scroll', close, true);
+            window.removeEventListener('scroll', closeOnPageScroll, true);
             window.removeEventListener('resize', close);
         };
     }, [installHelpOpen]);
@@ -143,7 +150,8 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
             : speechDownloadFailed ? '모델 받기 실패' : row.title;
     const firstInstall = row.state === 'intro' && Boolean(installerUrl) && row.actions.some(action => action.kind === 'download');
     const offersInstall = firstInstall || Boolean(row.offerFirstInstallHelp && installerUrl);
-    const installRequested = offersInstall && firstInstallDownloadRequested;
+    const launchRecovery = row.actions.some(action => action.kind === 'launch');
+    const installRequested = offersInstall && firstInstallDownloadRequested && !launchRecovery;
     // Chrome asked when the installer was requested. Until that is answered, only this button may ask again.
     const needsAllow = offersInstall && Boolean(row.needsPermission);
     const allowNext = needsAllow && (Boolean(row.promptClosed)
@@ -184,10 +192,10 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
         : paused ? null : row.message && row.message + modelSize);
     const heading = setup?.title ?? title;
     // Every setup step is centered in the same place, so the card does not shift from one step to the next.
-    const centered = offersInstall || offerDownload || Boolean(row.permissionDenied)
+    const centered = offersInstall || offerDownload || launchRecovery || Boolean(row.permissionDenied)
         || (row.stage === 'connection' && ['intro', 'checking', 'pairing', 'unsupported-platform'].includes(row.state));
-    // A closed prompt means the program already runs, so installing is not the question any more.
-    const offersInstallHelp = installRequested && !row.promptClosed;
+    // Permission can be requested even when the program is stopped. Keep access to the installer.
+    const offersInstallHelp = installRequested;
     // A popup removed while open sends no toggle event.
     if (installHelpOpen && !offersInstallHelp) setInstallHelpOpen(false);
     // The step to take comes first; 다시 받기 follows on its own line.
@@ -208,6 +216,7 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
     });
     const optionalUpdate = row.stage === 'ready' && row.state === 'update-available' && Boolean(updateUrl);
     return <div ref={rowRef} className={`writer-action-row${speechSetup ? ' writer-action-row-model-setup' : ''}`} data-stage={row.stage} data-state={row.state}
+        data-no-engine-resume={row.stage === 'connection' ? '' : undefined}
         data-centered={centered || undefined} data-offer-download={offerDownload || undefined} data-model-downloading={speechDownloadActive || undefined}
         onFocus={event => { lastFocus.current = event.target; }}
         // Leaving for the installer's window keeps the button active in this page.
@@ -250,6 +259,7 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                         return (
                             <Button
                                 key={action.kind}
+                                data-no-engine-resume=""
                                 variant={next ? 'primary' : 'ghost'}
                                 className={next ? undefined : 'writer-hint-action'}
                                 aria-disabled={(installChecking && !awaitingAllow) || undefined}
@@ -266,6 +276,7 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                         return (
                             <Button
                                 key={action.kind}
+                                data-no-engine-resume=""
                                 variant="outline"
                                 className="writer-hint-action"
                                 onClick={() => openGuide(action.kind === 'download' ? 'install' : 'update')}
@@ -288,11 +299,13 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                     const rechecking = action.kind === 'recheck-readiness' && recheckingReadiness;
                     // A repeated 상태 확인 only queues one more check, so it spins without losing focus.
                     const spinning = rechecking || (action.kind === 'refresh-analysis-status' && refreshingAnalysisStatus);
-                    const checkConnection = action.kind === 'probe'
-                        && (row.state === 'intro' || row.state === 'unreachable' || Boolean(row.permissionDenied));
+                    const checkConnection = action.kind === 'launch' || (action.kind === 'probe'
+                        && (row.state === 'intro' || row.state === 'unreachable' || Boolean(row.permissionDenied)));
                     return (
                         <Button
                             key={action.kind}
+                            data-no-engine-resume={row.stage === 'connection'
+                                || ['probe', 'troubleshoot', 'recheck-readiness', 'pair', 'launch', 'open-code'].includes(action.kind) ? '' : undefined}
                             variant={speechSetup || checkConnection ? 'primary' : 'outline'}
                             className={speechSetup || checkConnection ? undefined : 'writer-hint-action'}
                             data-speech-model-action={speechSetup ? '' : undefined}
@@ -307,28 +320,38 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                         </Button>
                     );
                 })}
+                {row.offerManualLaunch && !installRequested && !installChecking && !row.busy && (
+                    <Button data-no-engine-resume="" variant="ghost" className="writer-hint-action" onClick={() => onAction({ kind: 'launch', label: '이미 설치했다면 실행' })}>
+                        이미 설치했다면 실행
+                    </Button>
+                )}
                 {offersInstallHelp && (
-                    <Button variant="ghost" className="writer-hint-action" popoverTarget={installHelpId} aria-haspopup="dialog"
+                    <Button data-no-engine-resume="" variant="ghost" className="writer-hint-action" popoverTarget={installHelpId} aria-haspopup="dialog"
                         onClick={event => {
                             const node = installHelp.current;
                             if (!node) return;
                             const rect = event.currentTarget.getBoundingClientRect();
                             node.style.left = `${Math.round(rect.left + rect.width / 2)}px`;
-                            // On a short window the popup opens above the link, so 다시 받기 is never cut off.
-                            const below = rect.bottom + 128 <= window.innerHeight;
+                            // The two recovery instructions may wrap. Give the popup the larger available
+                            // space on short windows, keeping its download action reachable through scrolling.
+                            const aboveSpace = Math.max(0, rect.top - 12);
+                            const belowSpace = Math.max(0, window.innerHeight - rect.bottom - 12);
+                            const below = belowSpace >= 180 || belowSpace >= aboveSpace;
                             node.style.top = below ? `${Math.round(rect.bottom + 4)}px` : 'auto';
                             node.style.bottom = below ? 'auto' : `${Math.round(window.innerHeight - rect.top + 4)}px`;
+                            node.style.maxHeight = `${below ? belowSpace : aboveSpace}px`;
                         }}>
                         설치가 안 되나요?
                     </Button>
                 )}
             </div>
             {offersInstallHelp && (
-                <div ref={installHelp} id={installHelpId} popover="auto" role="dialog" aria-label="설치 도움말" className="writer-install-help"
+                <div ref={installHelp} id={installHelpId} popover="auto" role="dialog" aria-label="설치 도움말" className="writer-install-help" data-no-engine-resume=""
                     onToggle={event => setInstallHelpOpen(event.currentTarget.matches(':popover-open'))}>
-                    <p>{row.permissionTried ? `설치했다면 시작 메뉴에서 ‘${LOCAL_ENGINE_NAME}’을 여세요.` : '파일은 브라우저 다운로드 목록에 있습니다.'}</p>
+                    <p>파일은 브라우저 다운로드 목록에 있습니다.</p>
+                    {row.permissionTried && <p>설치했다면 시작 메뉴에서 ‘{LOCAL_ENGINE_NAME}’을 여세요.</p>}
                     {installerNotice && <p className="text-xs text-muted-foreground">{installerNotice}</p>}
-                    <Button variant="outline" onClick={() => {
+                    <Button variant="outline" data-no-engine-resume="" onClick={() => {
                         installHelp.current?.hidePopover();
                         startFirstInstall();
                     }}>다시 받기</Button>
@@ -338,6 +361,7 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
         {speechDownloadActive && <ProgressBar size="sm" value={percent ?? 0} indeterminate={!hasProgress} label="음성 인식 모델 받기 진행률" />}
         <div className="writer-action-buttons">
             {optionalUpdate && <TooltipIconButton
+                data-no-engine-resume=""
                 icon={<RefreshCw size={16} aria-hidden="true" className="writer-update-icon" />}
                 aria-label="새 업데이트 안내"
                 tooltip="새 업데이트 안내"

@@ -51,6 +51,8 @@ export const useLocalEngineConnectionControls = ({
     const {
         snapshot,
         rememberedBrowser,
+        launchState,
+        launchLocalEngine,
         latestRelease,
         installerLookupFailed,
         retryInstallerLookup,
@@ -85,6 +87,8 @@ export const useLocalEngineConnectionControls = ({
                 : snapshot,
         pairingPhase: pairingState.phase,
         rememberedBrowser,
+        launchAvailable: Boolean(launchLocalEngine) && snapshot.runtime === 'web-local-engine' && supportedPlatform,
+        launchState,
         connectionStarted: connectionStarted || connectionRequested,
         installerAvailable: Boolean(installerUrl),
         supportedPlatform,
@@ -97,7 +101,7 @@ export const useLocalEngineConnectionControls = ({
         permissionPromptPending: userCheckPending
             && (snapshot.blockedBy === 'permission-prompt' || snapshot.blockedBy === 'permission-pending'),
         pairingErrorReason: pairingState.phase === 'error' ? pairingState.reason : undefined,
-    }), [connectionRequested, connectionStarted, installerLookupFailed, installerUrl, latestRelease, recoveryPage, pairingState.phase, pairingState.reason, rememberedBrowser, settledTransport, snapshot, supportedPlatform, updateUrl, userCheckPending]);
+    }), [connectionRequested, connectionStarted, installerLookupFailed, installerUrl, latestRelease, recoveryPage, pairingState.phase, pairingState.reason, rememberedBrowser, launchLocalEngine, launchState, settledTransport, snapshot, supportedPlatform, updateUrl, userCheckPending]);
 
     useEffect(() => {
         if (pairingState.phase !== 'awaiting-code') return;
@@ -150,6 +154,12 @@ export const useLocalEngineConnectionControls = ({
     }, [pairingState.challenge, pairingState.phase, startPairing]);
 
     const runAction = useCallback(async (action: LocalEngineConnectionAction) => {
+        if (action === 'launch') {
+            setConnectionStarted(true);
+            setShowHelp(false);
+            launchLocalEngine?.();
+            return;
+        }
         if (action === 'probe') {
             await probe();
             return;
@@ -158,7 +168,7 @@ export const useLocalEngineConnectionControls = ({
             await beginPairing();
         }
         // WriterActionRow opens the explicit installation/update guide for these actions.
-    }, [beginPairing, probe]);
+    }, [beginPairing, launchLocalEngine, probe]);
 
     return {
         view,

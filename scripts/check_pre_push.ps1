@@ -152,8 +152,8 @@ function Get-PrePushCheckPlan($Scope) {
         }
         foreach ($path in $Scope.Paths) {
             if (Test-PrePushDocumentationPath $path) { continue }
-            if ($path -match '(^|/)(AGENTS\.md|\.agents/|\.claude/)' `
-                -or $path -match '^\.githooks/' `
+            # Agent guidance does not change the hook, so it falls through to the core checks below.
+            if ($path -match '^\.githooks/' `
                 -or $path -in @("scripts/check_pre_push.ps1", "tests/test_pre_push_hook.py", "scripts/run_release_checks.ps1")) {
                 $frontend = $true; $backend = $true; $hook = $true
             }

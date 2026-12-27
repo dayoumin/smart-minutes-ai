@@ -538,6 +538,15 @@ def verify_manifest(artifact: Path) -> tuple[dict[str, object], dict[str, tuple[
         fail(f"Manifest file set mismatch (missing={missing[:3]}, unlisted={unlisted[:3]})")
     if "engine/ffmpeg.exe" not in listed_paths:
         fail("The frozen payload does not include the required ffmpeg.exe")
+    if manifest.get("bundledDiarization") is True:
+        release = json.loads(Path(__file__).with_name("diarization_model_release.json").read_text(encoding="utf-8"))
+        prefix = "defaults/models/" + release["folder"] + "/"
+        expected = {prefix + name.casefold() for name in release["files"]} | {prefix + "model-source.txt"}
+        if {path for path in listed_paths if path.startswith(prefix)} != expected:
+            fail("Bundled diarization model file set is incomplete or unexpected")
+        for name, checksum in release["files"].items():
+            if sha256(artifact_root / prefix / name) != checksum:
+                fail(f"Bundled diarization model release hash mismatch: {name}")
     return manifest, snapshot
 
 
@@ -765,7 +774,15 @@ def exercise_expired_browser_challenge(origin: str, data_root: Path) -> None:
     scan_secret_leaks(data_root, browser_token)
 
 
-def exercise_browser_restoration(origin: str, data_root: Path, browser_token: str, previous_tokens: tuple[str, ...]) -> None:
+def assert_bundled_diarization(origin: str, token: str, artifact: Path) -> None:
+    status, body = request_json("/api/models/status", origin=origin, token=token, timeout=20)
+    rows = [row for row in body.get("models", []) if row.get("key") == "diarization"]
+    expected = artifact / "defaults" / "models" / "speaker-diarization-community-1"
+    if status != 200 or len(rows) != 1 or rows[0].get("installed") is not True or Path(rows[0].get("path", "")).resolve() != expected.resolve():
+        fail("The web local engine did not recognize bundled diarization")
+
+
+def exercise_browser_restoration(origin: str, data_root: Path, browser_token: str, previous_tokens: tuple[str, ...], artifact: Path | None = None) -> None:
     assert_browser_grants(data_root, origin, browser_token)
     for token in previous_tokens:
         assert_session_health(origin, token, valid=False)
@@ -779,6 +796,8 @@ def exercise_browser_restoration(origin: str, data_root: Path, browser_token: st
             fail("Browser restoration reused a session credential")
         restored_tokens.append(restored_token)
         assert_session_health(origin, restored_token, valid=True)
+        if artifact is not None:
+            assert_bundled_diarization(origin, restored_token, artifact)
     # Foreign attempts must neither use nor erase the live grant.
     for path in ("/api/pair/restore", "/api/pair/forget"):
         status, _ = request_json(path, origin="https://wrong.example", method="POST", payload={"browser_token": browser_token})
@@ -956,6 +975,8 @@ def run() -> None:
         if arguments.verify_challenge_expiry:
             exercise_expired_browser_challenge(origin, data_root)
         browser_token, session_tokens = exercise_browser_connection(origin, data_root)
+        if manifest.get("bundledDiarization") is True:
+            assert_bundled_diarization(origin, session_tokens[0], artifact)
         sentinels = create_preservation_sentinels(data_root)
         stop_engine(executable, environment, engine)
         engine = None
@@ -971,7 +992,8 @@ def run() -> None:
         try:
             engine = start_and_probe(relocated_executable, environment, origin)
             assert_sentinels(sentinels)
-            exercise_browser_restoration(origin, data_root, browser_token, session_tokens)
+            exercise_browser_restoration(origin, data_root, browser_token, session_tokens,
+                                         relocated if manifest.get("bundledDiarization") is True else None)
             stop_engine(relocated_executable, environment, engine)
             engine = None
         finally:

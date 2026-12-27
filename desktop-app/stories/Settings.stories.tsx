@@ -2,6 +2,8 @@ import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fireEvent, userEvent, waitFor, within } from 'storybook/test';
 import { Settings, type SettingsSection } from '../src/Settings';
+import { LOCAL_ENGINE_NAME } from '../src/brand';
+import { LOCAL_ENGINE_DATA_FOLDER } from '../src/localEngineRemoval';
 import { AppDialogProvider, Button } from '../src/components/common';
 
 function SettingsPreview({ initialSection }: { initialSection?: SettingsSection }) {
@@ -119,7 +121,7 @@ export const ModelSearchUnavailable: Story = {
 
 export const ModelSearchNeedsUpdate: Story = {
     name: '요약 모델 검색 · 연결 프로그램 업데이트 필요',
-    play: showModelSearch('unsupported-catalog', '모델 검색을 사용하려면 LMO 회의록 연결 프로그램을 업데이트해 주세요.'),
+    play: showModelSearch('unsupported-catalog', `모델 검색을 사용하려면 ${LOCAL_ENGINE_NAME} 프로그램을 업데이트해 주세요.`),
 };
 
 export const Missing: Story = { name: '처음 받기', parameters: { settingsScenario: 'missing' } };
@@ -173,6 +175,16 @@ export const Loading: Story = {
         await userEvent.click(canvas.getByRole('button', { name: '요약 모델 선택' }));
         await expect(canvas.getByText('gemma4:e2b')).toBeVisible();
         await expect(canvas.getByRole('radio', { name: 'gemma4:e2b 요약 모델로 선택' })).toBeDisabled();
+    },
+};
+export const EngineRemovalGuide: Story = {
+    name: '연결 프로그램 제거 방법 · 펼침',
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        const folder = await canvas.findByText(LOCAL_ENGINE_DATA_FOLDER);
+        await expect(folder).not.toBeVisible();
+        await userEvent.click(canvas.getByText('연결 프로그램 제거 방법'));
+        await expect(folder).toBeVisible();
     },
 };
 export const Paginated: Story = { name: '모델 여러 개 · 목록 스크롤', parameters: { settingsScenario: 'many-models' } };

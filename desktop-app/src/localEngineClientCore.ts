@@ -28,7 +28,7 @@ export interface LocalEngineClient {
     reach: (init?: LocalEngineRequestInit) => Promise<Response>;
     pair: (path: '/api/pair/start' | '/api/pair/complete' | '/api/pair/restore' | '/api/pair/forget', init?: LocalEngineRequestInit) => Promise<Response>;
     session: (
-        path: '/api/session/renew' | '/api/session/revoke',
+        path: '/api/session/renew' | '/api/session/revoke' | '/api/session/presence',
         sessionToken: string,
         init?: LocalEngineRequestInit,
     ) => Promise<Response>;

@@ -41,29 +41,39 @@ function githubSender(env) {
     };
 }
 
-async function check(response, operation) {
-    if (response.ok) return response;
-    await response.body?.cancel();
-    throw new Error(`${operation} failed with HTTP ${response.status}`);
-}
-
-async function sendPart(send, route, body, headers) {
-    for (let attempt = 1; ; attempt++) {
-        try {
-            const response = await send(route, { method: 'PUT', headers, body });
-            if (attempt < 3 && (response.status >= 500 || response.status === 429)) {
-                await response.body?.cancel();
-            } else {
-                return (await check(response, 'Upload part')).json();
-            }
-        } catch (error) {
-            if (attempt === 3 || !(error instanceof TypeError || error.name === 'TimeoutError')) throw error;
-        }
-        await delay(attempt * 1000);
+class HandoffHttpError extends Error {
+    constructor(operation, status) {
+        super(`${operation} failed with HTTP ${status}`);
+        this.status = status;
     }
 }
 
-export async function uploadCandidate(kind, path, send, expected) {
+async function check(response, operation) {
+    if (response.ok) return response;
+    await response.body?.cancel().catch(() => undefined);
+    throw new HandoffHttpError(operation, response.status);
+}
+
+function isTransient(error) {
+    if (error instanceof HandoffHttpError) return error.status === 408 || error.status === 429 || error.status >= 500;
+    return error instanceof TypeError || error?.name === 'TimeoutError';
+}
+
+async function retryTransfer(operation, action, wait, { retryNotFound = false } = {}) {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await action();
+        } catch (error) {
+            const waitingForCompletion = retryNotFound && error instanceof HandoffHttpError && error.status === 404;
+            if (attempt === 3 || (!isTransient(error) && !waitingForCompletion)) throw error;
+            const reason = error instanceof HandoffHttpError ? `HTTP ${error.status}` : error.name;
+            console.warn(`${operation}: ${reason}, retry ${attempt}/2 using the same candidate`);
+        }
+        await wait(attempt * 1000);
+    }
+}
+
+export async function uploadCandidate(kind, path, send, expected, wait = delay) {
     const file = await stat(path);
     if (!limits.has(kind) || !file.isFile() || file.size < 1 || file.size > limits.get(kind)) {
         throw new Error('Invalid handoff candidate type or file size');
@@ -87,6 +97,13 @@ export async function uploadCandidate(kind, path, send, expected) {
     }
     const route = `/v1/${kind}/${session}`;
     const headers = { ...manifest, 'x-upload-id': uploadId };
+    const verifyStoredObject = (retryNotFound = false) => retryTransfer('Read back staged object', async () => {
+        const remote = await check(await send(route), 'Read back staged object');
+        const readBack = await digest(remote.body);
+        if (readBack.size !== size || readBack.sha256 !== sha256 || remote.headers.get('x-release-sha256') !== sha256) {
+            throw new Error('Staged object failed the full size and SHA-256 check');
+        }
+    }, wait, { retryNotFound });
     let completed = false;
     try {
         const parts = [];
@@ -100,25 +117,35 @@ export async function uploadCandidate(kind, path, send, expected) {
                     if (!bytesRead) throw new Error('Candidate file ended during upload');
                     offset += bytesRead;
                 }
-                parts.push(await sendPart(send, `${route}/parts/${parts.length + 1}`, buffer, headers));
+                const partRoute = `${route}/parts/${parts.length + 1}`;
+                parts.push(await retryTransfer('Upload part', async () => (
+                    await check(await send(partRoute, { method: 'PUT', headers, body: buffer }), 'Upload part')
+                ).json(), wait));
             }
         } finally {
             await handle.close();
         }
-        const receipt = await check(await send(`${route}/complete`, {
-            method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(parts),
-        }), 'Complete upload');
-        completed = true;
-        const staged = await receipt.json();
+        let staged;
+        try {
+            const receipt = await check(await send(`${route}/complete`, {
+                method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(parts),
+            }), 'Complete upload');
+            completed = true;
+            staged = await receipt.json();
+        } catch (error) {
+            if (!isTransient(error)) throw error;
+            // A lost response does not prove completion failed. Read back this
+            // session's object before accepting it. Do not replay the POST.
+            console.warn('Completion response unavailable; verifying the existing staged object');
+            await verifyStoredObject(true);
+            completed = true;
+            return { key, size, sha256 };
+        }
         if (staged.key !== key || staged.size !== size || staged.sha256 !== sha256) {
             throw new Error('Cloudflare receipt differs from the transferred candidate');
         }
 
-        const remote = await check(await send(route), 'Read back staged object');
-        const readBack = await digest(remote.body);
-        if (readBack.size !== size || readBack.sha256 !== sha256 || remote.headers.get('x-release-sha256') !== sha256) {
-            throw new Error('Staged object failed the full size and SHA-256 check');
-        }
+        await verifyStoredObject();
         return { key, size, sha256 };
     } finally {
         if (!completed) {

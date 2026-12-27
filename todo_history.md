@@ -6,6 +6,7 @@
 
 날짜는 각 파일에 담긴 기록의 범위다. 기존 기록은 주제별로 묶여 있어 기간이 겹친다.
 
+- [2026-12-17](todo_history-archive-2026-12-17-to-2026-12-17.md)
 - [2026-12-16](todo_history-archive-2026-12-16-to-2026-12-16.md)
 - [2026-12-15](todo_history-archive-2026-12-15-to-2026-12-15.md)
 - [2026-11-19 ~ 2026-12-14](todo_history-archive-2026-11-19-to-2026-12-14.md) · 설정·삭제 보호·설치와 복구
@@ -18,9 +19,37 @@
 - [2026-10-05 ~ 2026-10-20](todo_history-archive-2026-10-05-to-2026-10-20.md) · 엔진·저장 복구와 장시간 분석
 - [2026-05-07 ~ 2026-07-29](todo_history-archive-2026-05-07-to-2026-07-29.md) · 초기 모델 비교·포터블과 화면 구성
 
+## 2026-12-24
+
+- `AGENTS.md`·`.agents`·`.claude`만 바꾼 푸시에서 훅 자체 회귀 23건과 추가 계약 검사를 제외했다. 이 파일들은 훅의 동작을 바꾸지 않는데 `scripts/check_pre_push.ps1`의 `Get-PrePushCheckPlan`이 훅 변경과 같게 취급했다. 프론트·백엔드 기본 검사는 유지하고, 훅·검사 스크립트 변경과 범위 판정 실패는 이전처럼 모두 검사한다. `test_check_plan_uses_owned_paths_and_unions_all_groups`와 `test_regression_contracts_follow_changes_and_combine_once`로 확인한다.
+- 웹 설정에 `연결 프로그램 제거 방법`을 추가했다. 지워지는 것과 남는 것, 제거 방법, 자료 폴더, 모델만 지우는 방법과 복구 불가를 안내하며 제거 프로그램은 바꾸지 않았다. 디자인·사용자 관점의 독립 점검에서 나온 앱 이름 연결, 폴더 통째 삭제 유도, 회의록 보존 문구, 아이콘 색을 고쳤다. 엔진이 꺼졌을 때 연결 경고가 카드를 덮던 문제는 `index.css`의 `.settings-engine-removal` 여백으로 해결했다. `check-storybook`의 `engine-removal-guide`·`engine-removal-above-warning`과 `test_settings_removal_guide_matches_installer_names_and_data_folder`로 확인한다. 실제 엔진 제거는 실행하지 않았다. [화면 기준](docs/design.md#설정-화면-기준).
+- **재발 수정.** 0.1.26 설치가 `ENGINE_START_NOT_READY`와 `ROLLBACK_PREVIOUS_ENGINE_NOT_READY`로 되돌려졌다. 원인은 0.1.25의 `ENGINE_STOP_DEFERRED`와 같다. 기동에만 약 41초 걸리는 점검 도구를 5초마다 끝내는 규칙이 `installer/process-observer.nsh`의 `WaitForInstallerEngine`에 남아 있었고, 새 엔진 시작과 이전 엔진 복원이 모두 이 함수를 쓴다. 도구 한 번이 `--wait-for-ready`로 최대 90초 기다리게 하고 기동 시간 120초를 따로 두었다. 확인 중 엔진이 꺼지면 바로 실패한다. 41.6초가 걸려 여유가 적던 사전점검의 60초도 120초로 늘렸다. 재발 방지: `SlowHelperEngineStartTest`(실제 시작·롤백 분기), `test_every_installer_helper_call_allows_for_a_slow_helper_start`(도구 호출 전체의 제한). 앞의 검사가 든 파일은 빌드 필수 검사에서 빠져 있어 추가했다. 파일 검증의 제한도 120초에서 180초로 늘렸다. [집에서 진행할 실제 PC 확인](todo.md).
+- **재발 방지(소스 반영, 빌드·배포 전).** 설치 중 점검 도구를 한 번만 풀고(`build_web_local_engine_installer_helper.ps1`의 onedir), 각 단계의 제한을 `limit_ms`로 남겨 절반을 넘으면 불합격시킨다(`installer_trace_timing.ps1`). GitHub 업데이트 검사는 도구를 45초 늦게 켜고(`installer_helper_delay.cs`), 모의 설치 검사와 이전 설치 파일 확인은 엔진 빌드 앞에서 실행한다(`check_engine_installer.ps1`, `engine_baseline_installer.ps1`). 엔진 후보의 `activate-production`은 느린 PC의 성공한 설치 기록 없이는 중단한다(`requireSlowPcUpgrade`). 새 버전이 실패하면 정리보다 이전 버전 복원을 먼저 한다(`SetAsideUnfinishedProgram`). `test_installer_release_gate.py`, `test_previous_version_is_restored_before_a_slow_cleanup`, `promotion.test.mjs`로 확인한다. [남은 실제 확인](todo.md).
+- 엔진이 꺼지지 않을 때 제거 프로그램이 느린 점검 도구를 최대 20번 새로 띄우던 것을, 도구 안에서 5초씩 기다리며 최대 6번으로 줄였다. 확인 버튼만 있는 설치 오류창 18곳에 무인 실행 기본 응답을 넣어 `/S` 설치가 창에서 멈추지 않게 했다. `test_removal_waits_in_a_few_helpers_and_never_removes_a_running_engine`, `test_unattended_setup_never_waits_on_a_message` 통과.
+- 설치 실패 제보를 받았을 때 읽을 순서와 사용자 안내를 [엔진 설치 실패 제보 대응](docs/release-checklist.md#engine-install-failure)으로 정리하고 `AGENTS.md`·`todo.md`·배포 후보 확인 절차에서 연결했다.
+- LMO 심사지원 PC앱의 고정된 저장 이름 `LMO_Review_Test_x64.exe`를 `grant.json`의 `version`으로 만드는 `LMO_Review_<version>_x64-setup.exe`로 바꿨다. Worker 응답 헤더와 화면 저장 이름이 같은 값을 쓴다. `version`이 없는 기존 권한 파일은 `LMO_Review_x64-setup.exe`로 계속 받는다. `test-download.mjs`, `test-desktop-release.mjs`, `simulate-review-trial.mjs` 통과. [운영 반영 대기](todo.md#lmo-심사지원-pc앱-다운로드-파일명).
+- 연결 프로그램 0.1.26과 새 저장 이름을 운영에 반영했다. GitHub Windows에서 신규 설치와 0.1.25 업데이트, 자료 보존을 확인한 설치 파일을 R2에서 그대로 재사용했다. 두 공개 주소에서 기존 웹·데스크톱 정보와 이전 링크 16개, 새 저장 이름을 검증했다. [배포 확인](docs/release-checklist.md).
+- 0.1.25 설치 중 `ENGINE_STOP_DEFERRED`를 일으킨 5초짜리 `StopInstalledEngine` 종료 확인을 보완했다. 도우미 시작과 엔진 상태 확인의 시간 한도를 분리하고, 종료 응답이 없어도 뮤텍스·포트가 모두 해제된 경우에만 교체를 허용한다. `test_upgrade_shutdown_requires_positive_stopped_probe`의 6개 NSIS 모의 경로를 포함해 107건 통과. [다음 Windows 후보 실측 조건](docs/release-checklist.md#설치-화면-전-python-기동-오류-조사--2026-10-28).
+- 웹 연결 프로그램의 브라우저 저장 이름을 `LMO-Audio-Connection-Setup-<engineVersion>.exe`로 지정했다. Worker의 엔진 다운로드 `Content-Disposition`에서만 바꿨고, 기존 피드·URL·R2 키와 데스크톱 업데이트 계약을 모의 응답으로 확인했다. 격리 Chromium에서 직접 링크와 Pages의 이전 링크 모두 같은 이름을 제안했다. [다음 배포 확인](todo.md) · [다운로드 계약](deploy/cloudflare/DESKTOP-UPDATES.md).
+- GitHub Actions 사전 검사와 전송 복구를 구현했다. Windows 프로토콜 인자와 설치·브라우저 계약을 패키징 전에 확인하고, 전송 중 일시 오류는 같은 파일과 R2 객체를 재사용해 부분 전송 또는 읽기 검증만 재시도한다. 두 독립 검토와 집중 검사 통과. 실제 호스팅 러너 검증은 대기 중이다. [검사와 재시도 범위](docs/release-checklist.md#github-actions-후보-사전-검사와-전송-복구).
+
+- 웹·엔진 0.1.25와 추가 Pages 주소를 운영에 공개했다. 실제 Windows 설치·URI 실행·업데이트·자료 보존, 두 주소의 HTML·다운로드 HEAD·합성 백업 복원, 미리보기 차단을 확인했다. [릴리스 검사 결과](docs/release-checklist.md). 실제 브라우저 권한창과 유휴 시간 실측은 후속 과제로 둔다.
+
+- PC앱 명칭·완료 표시. [검사](docs/frontend-simulation-testing.md).
+
+- NIFS 생명공학과 표식과 배포 UI 점검 기준을 반영했다. [디자인](docs/design.md)·[릴리스 체크리스트](docs/release-checklist.md).
+
 ## 2026-12-23
 
 - 개발 서버의 기본 화면을 실제 웹의 연결 안내와 같게 바꿨다(`MeetingWriter`의 `DEVELOPMENT_WEB_PREVIEW`). 연결 프로그램이 꺼져 있으면 설치 안내를, 개발 백엔드가 켜져 있으면 바로 분석 화면을 표시하는 것을 앱 내부 브라우저에서 확인했다. [사용 방법](docs/frontend-simulation-testing.md)
+
+- 웹 로컬 엔진 `0.1.24`에 참석자 구분 모델을 기본 포함했다. GitHub 실제 모델 검사·설치·업데이트·보존 검사와 100% 운영 전환을 완료했다. [배포 기록](docs/release-checklist.md).
+
+- 두 PC 앱의 다운로드 행과 진행·중지 동작을 통일했다. 최초 조회·실패·준비·미공개에서도 팝업 크기를 유지하고 좁은 화면의 버튼을 오른쪽으로 맞췄다. 사용자 결정으로 회의록 ZIP도 `publicDesktopArchive`와 공통 `readDownloadFile`을 통해 실제 수신률과 개별 중지를 표시한다. `serveDesktopDownload`의 공개 설치 ZIP CORS 헤더를 추가하고 두 전송의 독립 취소·초점 보존을 확인했다. 공통 `DownloadStopButton`의 기본·호버 스타일을 맞추고 Worker의 심사판 용량 메타데이터로 다운로드 전에 두 파일 용량을 같은 위치에 표시한다. 64비트 표기를 제거했다. [팝업 회귀 검사](docs/frontend-simulation-testing.md#팝업-회귀-검사), 작성 화면 진입 검사, Worker 계약·Node 20건·타입 검사·독립 재검토 통과. 실제 설치 파일과 모델 다운로드는 하지 않았다.
+
+- PC 버전 받기의 비밀번호 입력과 다운로드 진행을 안정된 영역으로 바꿨다. 기존 `ReviewTrialDownload`의 가변 줄바꿈이 기본과 입력 화면의 팝업 높이를 바꾸는 원인이었다. 인증 후 입력을 없애고 `readTrialFile`의 실제 바이트 진행률과 중지로 전환한다. `simulate-review-trial.mjs`로 1280·600·390·360px 배치, 인증 오류·네트워크 오류·길이 불일치·중지·닫기·재시도와 모의 저장을 검사했다. 타입·Node 계약 19건과 독립 리뷰를 통과했다. [팝업 회귀 검사](docs/frontend-simulation-testing.md#팝업-회귀-검사). 운영 설치 파일 수신은 아직 확인하지 않았다.
+
+- 병합 뒤 발견한 네 가지 회귀와 후속 초점·스크롤 문제를 해결했다. `updateLocalEngineTransport`에서 권한 대기만 해제하고 기존 응답 차단 사유는 유지한다. `WriterActionRow`의 설치 도움말은 권한 창을 닫아도 파일 위치·다시 받기를 제공하며 내부 스크롤은 팝업을 닫지 않는다. 필수 첫 설치 검사는 명시 시나리오를 우선하고 오타를 차단한다. `writerStatusRow`의 모델 설명을 기존 요구인 `음성을 텍스트로 바꿉니다.`로 복원했다. [모의 시나리오 5종, 세부 흐름 10건](docs/frontend-simulation-testing.md#첫-연결-회귀-수정-후-재검증--2026-12-23), 타입·계약 검사 및 독립 리뷰 통과. 실제 모델·설치 파일은 받지 않았다. 데스크톱 피드 P1과 실설치 검증은 [이어할 작업](todo.md#2026-12-22--웹-첫-방문과-연결-프로그램-설치-확인-이어할-작업)에 유지한다.
 
 ## 2026-12-22
 
@@ -91,56 +120,3 @@
 
 - [인사와 실제 업무 실모델 비교](docs/prompt-evaluation.md#2026-12-18-인사와-실제-업무의-구분). `summary_prompts.direct`의 어미만으로 원문 인용을 요구하던 경로를 분리하고 `test_polite_endings_require_task_judgment_before_quoting`으로 보호했다. 독립 검토에서 지적된 미정 사항 누락을 교정하고 재검토했다.
 - `summary_evidence.evidence_units`는 12줄씩 자른 끝에 짧은 응답만 남지 않도록 같은 호출 수로 균등 분할한다. `preserve_numbered_items`는 조사가 붙은 번호 표제를 인식한다. `test_dense_turns_fit_note_limit_without_reordering`과 `test_numbered_topics_match_particles_without_losing_similar_labels` 등 45건을 통과했다.
-
-## 2026-12-17
-
-- HWPX의 문서 정보 제목을 생략하고 목록 내어쓰기와 요약·보고서 날짜 및 시각 표시를 정리했다. <code>export_layout.display_time</code>은 원본 대화록에 적용하지 않는다. Word에서 숫자와 한글 사이가 다시 벌어져 <code>_configure_document</code>에 자동 간격 해제를 명시했다. HOP 전체 화면과 긴 목록, Word 인쇄본을 전후 대조하고 <code>test_print_layout_across_scopes</code> 및 <code>test_print_date_spacing_preserves_other_words</code>로 보호한다.
-
-- 회의 요약 등 큰 항목이 앞 문단에 붙어 보여 <code>export_layout.py</code>에서 앞뒤 간격을 16pt·5pt로 통일했다. HOP과 Word 인쇄본에서 개관 준비 예시 한 쪽을 확인하고 <code>test_print_layout_across_scopes</code>에 간격과 다음 문단 유지 설정을 추가했다.
-
-- HWPX에 구역 설정이 없어 본문이 용지 가장자리에 붙었다. <code>export_layout.py</code>와 양쪽 생성기에 [A4 인쇄 기준](docs/report-export-manual-qa.html)을 적용하고 빈 선택 항목, Word 보고 양식 중복과 빈 줄을 정리했다. <code>_hwpx_needs_regeneration</code>은 여백 누락도 검사한다. <code>test_print_layout_across_scopes</code>로 네 범위·160개 발화·여백 누락을 점검했다. HOP에서는 본문 상대 크기를 명시해 글자가 사라지던 현상을 해결했고, 개관 준비 예시를 HOP과 Word에서 각각 한 쪽으로 확인했다. 한컴 한글 직접 검증은 기존 A4 항목에 남겼다.
-
-- [소형 모델 부분 요약 실험](docs/prompt-evaluation.md#2026-12-17-소형-모델-부분-요약-실험-종료)에서 10구간의 기존·간결한 목록·근거 우선 방식을 비교했다. 일부 누락 복구와 함께 근거 없는 확정 및 연도 추가가 발생해 기존 제품 방식을 유지했다.
-
-- [모델 교체 검사와 비교 이력](docs/prompt-evaluation.md#요약-모델을-변경할-때)을 추가했다. Qwen 4B와 LFM3 1.7B의 직접 요약과 장문 분할을 대조했다. 독립 검토 후 불완전한 응답과 잘못된 경계값을 거부하도록 보완했다. 집중 검사 220건과 53개 입력의 요청 115건 동등성 검사를 통과했다. 제품 기본값은 유지했다.
-
-- 아래 두 표현별 보정 실험은 특정 말투에 의존해 제품 적용을 철회했다. `82b7afd`의 요약 동작으로 복귀하고 [안건 분할과 원문 검증 실험](docs/prompt-evaluation.md#안건-분할과-원문-검증-실험-계획)으로 전환했다.
-
-- 의회 원문에서 개관 월 정정, 착수 예정 답변, 짧은 맞장구 다음의 명시적 수락을 요약 주제·할 일에 반영했다. 동일 요청 42건의 로컬 응답 재생과 4개 사례의 Chromium 저장·재열기 및 Markdown·HWPX 출력을 확인했다. 집중 검사 216건. 독립 검토에서 지적한 다른 시설의 개관 월과 연속 질문은 `test_followup_timing_and_explicit_acceptance`에 반영했다.
-
-- `82b7afd` 이후 `retain_source_followups`에서 발언자가 있는 명시적 자료 요청과 월 단위 기한을 포함한 계획을 원문으로 보완했다. 의회 두 구간, 방송, 발췌의 실제 Qwen 응답 42건을 동일 요청으로 재생했다. 의회 앞 구간의 할 일은 0→1건, 후반은 1→3건, 방송은 0건 유지, 발췌는 요청자 이름을 복구했다. 10월 전 개편 계획도 주제에 남았다. 집중 검사 215건, Chromium 재열기와 Markdown·HWPX 4쌍을 확인했다. 독립 검토에서 지적한 무관한 완료 발언과 화자가 다른 동일 요청은 `test_source_followups_preserve_role_deadline_and_withdrawal`에 추가하고 재검토했다.
-
-- [실제 회의와 방송 대담의 세 버전 대조](docs/prompt-evaluation.md#실제-회의와-방송-대담의-세-버전-대조)에서 병합 전·모듈화 직후·수정본의 실생성과 고정 응답 재생을 분리했다. 의회 후반부의 주말 운영 검토 조건과 규제 완화 결과 공유 요청은 복구됐고 정정·업무 누락은 할 일에 남겼다.
-
-- [개요와 장문 누락 대조](docs/prompt-evaluation.md#개요와-장문-누락-대조)에서 병합 전과 모듈화 직후의 동일 누락을 확인했다. `_generate_summary_once`에서 문자열 배열 개요를 복구하고 `evidence_units`와 `preserve_numbered_items`로 근거 추출 한도와 유사 발언 병합에 따른 번호 누락을 보완했다. 합성 사업 번호 37개에서 100개로 개선됐다. 집중 검사 214개와 Chromium 재열기·Markdown·HWPX 본문 대조를 통과했다. 독립 검토가 지적한 호출 한도 문제는 `test_many_short_turns_leave_capacity_for_merging`에서 발언 1,536건으로 확인하고 재검토했다.
-
-- [원문 인용 적용](docs/prompt-evaluation.md#원문-인용-적용-결과). 요약을 압축하며 담당자·기한이 누락되는 문제를 줄이기 위해 summary_prompts.direct에서 업무가 있는 직접 요약의 원문 인용과 출력 위치를 변경했다. 제품 요청 해시와 재시도 원문 보존을 포함한 210개 검사, 기존 문구 115쌍 대조, 단문·장문 모의 교차 재생, 실모델 4개 사례와 저장·내보내기 2개 사례를 확인했다.
-
-- 개관 준비 시험 회의의 동일 대화록으로 [직접 요약 수정안 3종](docs/prompt-evaluation.md#2026-12-17-개관-준비-회의-문구-비교)을 실모델에서 비교했다. 기존·수정 요청과 원응답, 재시도, 앱 후처리를 담은 로컬 비교 화면 12개 조합을 Chromium에서 확인했다.
-
-- [집 PC 프롬프트 실험](todo.md#집-pc-프롬프트-실험) 1~4번을 병합본 `e3c4308`에서 실행했다. [실모델 대조](docs/prompt-evaluation.md#2026-12-17-집-pc-실모델-대조)에서 단문·장문 모두 양방향 재생과 독립 생성 결과가 일치했다. 격리 저장·재열기 5건과 파일 10개를 확인했다. 원본 pairs.json은 로컬에 보관했다.
-
-- 설정의 Ollama 안내가 모델 사이에서 줄바꿈되던 문제를 수정했다. Settings.tsx에서 연결 문제와 준비 상태만 분석 제목 오른쪽에 표시한다. SettingsHint의 keepInDialog로 실행 안내를 설정창 안에 배치했다. 정상 연결 시 별도 행이 없다.
-- Vite 격리 검사 simulate-settings-model-management.mjs에서 실행 실패·재시도·연결 복구·도움말 경계·업데이트 중 다운로드 잠금을 확인했다. 설정 Storybook 46개, 타입 검사, ESLint와 독립 리뷰를 통과했다. 운영 웹과 데스크톱 배포본 검증은 별도다.
-
-- [소수 사용자 시연 준비](todo.md#소수-사용자-시연-준비)를 우선하도록 정리했다. 기본 문구를 유지한 실물 검증과 시연 이후의 문구 실험을 구분하고 [비교기 구현](roadmap.md#프롬프트-실험-비교기-구현-보류)을 로드맵으로 옮겼다. 시연과 설치본 검증은 미완료다.
-
-- [실험 비교기 계획 0.2](docs/prompt-comparison-viewer-plan.html#comparison)에 독립 검토 5건을 반영했다. 첫 차이는 호출 순서와 병합 근거를 함께 대조하며, 형식 버전·합성 검사표·익명 채점 분리 기준을 정했다. 비교 엔진을 먼저 검증하도록 개발 순서를 변경했다. 파일 형식과 실행기 자체는 변경하지 않았다.
-
-- [프롬프트 실험 비교기 계획과 시안](docs/prompt-comparison-viewer-plan.html)을 문서 허브와 실험 설계서에 연결했다. MLflow·Promptfoo 공식 화면과 Langfuse·Phoenix 문서를 참고했다. 독립 검토 후 공유 원문과 두 입력 일치를 구분하고 재생 기록이 없을 때의 판정 한계를 명시했다. 오프라인 Chromium에서 고정 사례 4개와 단계 5개, 문서 탐색과 키보드 조작을 확인했다. 실제 파일 연결은 후속 작업이다.
-
-- [집 PC 실행 순서](todo.md#집-pc-프롬프트-실험)와 [양방향 응답 재생](tests/run_prompt_pairs.py)을 추가했다. 합성 단문·장문 모의 재생, 요청 불일치·잘림·모델 편차·원격 별칭·실행 환경 변경 감지를 확인했다. 독립 검토 후 버전 누락도 거부한다. 프로젝트 Python 3.12.16에서 프롬프트 검사 21건과 이를 포함한 관련 검사 208건이 통과했다. 실모델과 앱 저장 검증은 집 PC에서 진행한다.
-
-- [설계 1.3](docs/prompt-experiment-design.html#quality)에 프롬프트 내용 품질 검토를 분리했다. [수정안 5종](tests/prompt_quality.py)을 합성 요청 115건에 적용해 의도한 42건의 차이와 73건 유지를 확인했다. 독립 검토에서 확인한 장문 발췌 예산 변동과 맥락 누락 검사 문제를 [회귀 검사](tests/test_prompt_quality.py)로 보완했다. 관련 unittest 202건 통과. 오프라인 Chromium에서 설계서와 보고서 두 개의 전문 각 115쌍·탐색·화면 폭을 확인했다. 제품 기본 문구는 유지했다.
-
-- [설계 1.2](docs/prompt-experiment-design.html)에서 구조 동등성, 문구 개선, 공용화 검토를 분리했다. [최종 입력 대조 도구](tests/compare_prompt_inputs.py)로 합성 상황 53개, 전송 직전 요청 115건을 확인했다. 네 가지 의도적 변경을 모두 감지했고, 오프라인 Chromium에서 양쪽 전문 115쌍이 표시 데이터와 일치하는지 확인했다. 실모델로 양쪽 경로를 비교하는 과제는 남겨 두었다.
-
-- [프롬프트 실험 설계 1.1](docs/prompt-experiment-design.html#judge)에 독립 검토 결과를 반영했다. 오류 합계가 같아도 새 중대 오류가 생긴 경우, 모호한 사실 삭제, 최종 생성 실패를 대입해 판정 기준을 확인했다. 비용 비교는 최종 16쌍과 해당 재시도 전체로 고정했다. 설계 검토 단계로 실제 모델은 실행하지 않았다.
-
-- [회의록 프롬프트 실험 설계서](docs/prompt-experiment-design.html)를 문서 허브의 평가/품질에 연결했다. 이전 한국어 축약안과 후속 영어 축약안을 구분하고, 사례 분리·실행 순서·오류 판정·기록 양식을 정리했다. 오프라인 Chromium에서 360·768·1366px 가로 넘침, 목차 6개와 허브 왕복을 확인했다. 새 후보의 실험 결과는 아직 없다.
-
-- [Qwen 3.5 4B 단문 예비 비교](docs/prompt-evaluation.md#2026-12-17-qwen-35-4b-단문-예비-비교)를 설치된 모델로 진행했다. 합성 사례 2개 × 문구 2개 × 시드 3개를 실행하고 원시 응답과 메모리 여유를 확인했다. 기존 문구를 유지하고 시험 서버 종료를 확인했다.
-
-- [조립식 프롬프트](backend/pipeline/summary_prompts.py)로 분리하고 진단 기록에 해당 파일의 해시를 포함했다. 분리 전과 후에 `test_exact_baseline_requests`로 45개 시나리오의 요청 99건을 대조했다. 독립 검토 후 `test_only_final_merge_receives_decision_history`를 추가했다. [관련 unittest 193건](docs/prompt-evaluation.md)이 통과했다. 공용 playbook에는 검토 과제만 등록했다.
-
-- [프롬프트 비교 계획](docs/prompt-evaluation.md)과 [오프라인 검사](tests/test_prompt_comparison.py)를 추가했다. 생성 7경로의 요청·재시도와 표준 보고서 무호출을 확인했다. Windows Python 3.12.16에서 관련 unittest 183건이 통과했다. 모델을 실행하지 않았으며 제품 프롬프트와 공용 playbook은 유지했다.

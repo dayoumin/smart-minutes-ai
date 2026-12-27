@@ -68,6 +68,9 @@ if (
 ) {
     throw "The frozen artifact is not the expected unsigned current-user PoC input."
 }
+if (-not $DiagnosticLogs -and $Manifest.bundledDiarization -ne $true) {
+    throw "The frozen artifact must include the verified speaker separation model."
+}
 $EngineVersion = [string]$Manifest.engineVersion
 if ($EngineVersion -notmatch '^[A-Za-z0-9._-]+$') {
     throw "The engine version cannot be passed safely to the installer compiler."
@@ -116,6 +119,11 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "Installer concurrency and recovery checks failed. Existing output was retained."
     }
+    # Slow helper start, engine readiness and rollback through the real branches.
+    & $PythonCommand -B (Join-Path $RepoRoot "tests\test_installer_process_observer.py") -v
+    if ($LASTEXITCODE -ne 0) {
+        throw "Installer engine readiness checks failed. Existing output was retained."
+    }
 } finally {
     $env:LMO_MAKENSIS = $PreviousMakensis
 }
@@ -130,20 +138,23 @@ if (Test-Path -LiteralPath $ResolvedOutputDir) {
 New-Item -ItemType Directory -Path $ResolvedOutputDir -Force | Out-Null
 
 $HelperPath = Join-Path $ResolvedOutputDir "build-input\barorok-installer-preflight.exe"
+$HelperDir = Join-Path $ResolvedOutputDir "build-input\setup-helper\barorok-installer-preflight"
 if ($DiagnosticLogs) {
     $ReferenceDir = Join-Path $RepoRoot "releases\web-local-engine-installer-poc"
     & $PythonCommand (Join-Path $PSScriptRoot "extract_installer_diagnostic_helper.py") `
         --installer (Join-Path $ReferenceDir "Barorok-Local-Engine-Setup-$EngineVersion.exe") `
         --descriptor (Join-Path $ReferenceDir "installer-poc-manifest.json") `
         --engine-version $EngineVersion `
-        --output $HelperPath
+        --output $HelperPath `
+        --setup-output $HelperDir
 }
 else {
     & (Join-Path $PSScriptRoot "build_web_local_engine_installer_helper.ps1") `
         -Python $Python `
         -OutputPath $HelperPath
 }
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $HelperPath -PathType Leaf)) {
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $HelperPath -PathType Leaf) -or
+    -not (Test-Path -LiteralPath (Join-Path $HelperDir "barorok-installer-preflight.exe") -PathType Leaf)) {
     throw "Installer preflight helper build failed."
 }
 
@@ -168,6 +179,7 @@ if ($DiagnosticLogs) {
     "/OUTPUTCHARSET" "UTF8" `
     "/DARTIFACT_DIR=$ResolvedArtifactDir" `
     "/DHELPER_PATH=$HelperPath" `
+    "/DHELPER_DIR=$HelperDir" `
     "/DOUTPUT_FILE=$InstallerPath" `
     "/DENGINE_EXE_NAME=$EngineExeName" `
     "/DENGINE_VERSION=$EngineVersion" `
@@ -196,6 +208,14 @@ function Get-FileHashValue([string]$Path) {
 }
 
 $InstallerFile = Get-Item -LiteralPath $InstallerPath
+$HelperPrefix = (Get-Item -LiteralPath $HelperDir).FullName.TrimEnd('\') + '\'
+$SetupHelperFiles = @(Get-ChildItem -LiteralPath $HelperDir -Recurse -File | Sort-Object FullName | ForEach-Object {
+    [ordered]@{
+        path = $_.FullName.Substring($HelperPrefix.Length).Replace('\', '/')
+        bytes = $_.Length
+        sha256 = Get-FileHashValue $_.FullName
+    }
+})
 $InstallerManifest = [ordered]@{
     packageFormat = "barorok-web-local-engine-installer-poc-v1"
     engineVersion = $EngineVersion
@@ -209,6 +229,14 @@ $InstallerManifest = [ordered]@{
         file = $InstallerFile.Name
         bytes = $InstallerFile.Length
         sha256 = Get-FileHashValue $InstallerFile.FullName
+    }
+    # The diagnostic build finds these exact files inside this installer.
+    helper = [ordered]@{
+        installed = [ordered]@{
+            bytes = (Get-Item -LiteralPath $HelperPath).Length
+            sha256 = Get-FileHashValue $HelperPath
+        }
+        setup = $SetupHelperFiles
     }
     signed = $false
     distributionReady = $false

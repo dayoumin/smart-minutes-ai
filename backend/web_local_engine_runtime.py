@@ -20,6 +20,8 @@ ENGINE_DIR_NAME = "LocalEngine"
 PAIRING_ARM_TTL_SECONDS = 2 * 60
 PAIRING_ARM_FORMAT = 1
 ENGINE_SETTINGS_FORMAT = 1
+PUBLIC_WEB_ORIGIN = "https://barorok.ecomarin.workers.dev"
+PUBLIC_WEB_ALIAS = "https://nifs-lmo.pages.dev"
 WINDOWS_MUTEX_ALREADY_EXISTS = 183
 WINDOWS_ERROR_FILE_NOT_FOUND = 2
 WINDOWS_EVENT_MODIFY_STATE = 0x0002
@@ -184,13 +186,21 @@ def validate_production_web_origin(origin: str) -> str:
     return normalized[0]
 
 
+def production_web_origins(origin: str) -> str:
+    """Keep the immutable installer origin and add only its known public alias."""
+    primary = validate_production_web_origin(origin)
+    if primary == PUBLIC_WEB_ORIGIN:
+        return f"{primary},{PUBLIC_WEB_ALIAS}"
+    return primary
+
+
 def build_web_local_engine_environment(
     layout: WebLocalEngineLayout,
     *,
     origin: str,
     engine_version: str,
 ) -> dict[str, str]:
-    normalized_origin = validate_production_web_origin(origin)
+    normalized_origin = production_web_origins(origin)
     normalized_version = engine_version.strip()
     if not normalized_version:
         raise ValueError("Engine version is required")
@@ -201,6 +211,7 @@ def build_web_local_engine_environment(
         "LMO_API_AUTH_ENFORCEMENT": "enabled",
         "LMO_WEB_ALLOWED_ORIGINS": normalized_origin,
         "LMO_ENGINE_VERSION": normalized_version,
+        "LMO_BUNDLED_DIARIZATION_MODEL_DIR": str(layout.defaults_dir / "models" / "speaker-diarization-community-1"),
         "LMO_LOCAL_OLLAMA_RUNTIME_DIR": str(layout.runtime_dir / "ollama"),
         "LMO_LOCAL_OLLAMA_MODELS_DIR": str(layout.models_dir / "ollama"),
         "LMO_EMBEDDED_OLLAMA_DIR": str(layout.runtime_dir / "ollama"),

@@ -13,13 +13,35 @@ import { installAppDialogs } from './appDialogHarness.mjs';
 
 let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173/?view=minutes&localEngineConnection=1';
 const shouldStartServer = !process.env.APP_URL;
-const SCENARIO = process.env.LOCAL_ENGINE_UI_SCENARIO ?? process.argv[2];
+const SCENARIO = process.argv[2] ?? process.env.LOCAL_ENGINE_UI_SCENARIO;
+const scenarios = ['whisper-first-visit', 'automatic', 'permission-prompt', 'browser-blocked', 'writer-guidance', 'summary-readiness', 'missing-models', 'no-response', 'intro-dismissal', 'input-stage', 'connection-flow', 'on-demand-launch'];
+assert.ok(SCENARIO === undefined || scenarios.includes(SCENARIO), `Unknown local engine UI scenario: ${SCENARIO}`);
 const PAGE_GOTO_TIMEOUT_MS = 60_000;
 
+// Simulated tests must never open an installed Windows application via the real URI.
+const interceptExternalEngineLaunch = () => {
+  const click = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () {
+    if (this.href === 'lmo-meeting://start') {
+      void window.simulateEngineLaunch?.();
+      return;
+    }
+    return click.call(this);
+  };
+};
 // The development server offers the published installer; a scenario that needs one sets its own answer.
-const withoutInstaller = async page => {
-  await page.route('**/downloads/engine-beta.json', route => route.fulfill({ status: 404, body: '' }));
+const withoutInstaller = target => target.route('**/downloads/engine-beta.json', route => route.fulfill({ status: 404, body: '' }));
+const newTestPage = async (browser, options) => {
+  const page = await browser.newPage(options);
+  await page.addInitScript(interceptExternalEngineLaunch);
+  await withoutInstaller(page);
   return page;
+};
+const newTestContext = async (browser, options) => {
+  const context = await browser.newContext(options);
+  await context.addInitScript(interceptExternalEngineLaunch);
+  await withoutInstaller(context);
+  return context;
 };
 
 const waitForApp = async (url, timeoutMs = 30_000) => {
@@ -165,7 +187,7 @@ const verifyDefaultWriterGuidance = async browser => {
   const url = new URL(APP_URL);
   url.searchParams.delete('localEngineConnection');
   for (const scenario of ['anonymous', 'authorization', 'outage-recovery']) {
-    const page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
+    const page = await newTestPage(browser, { viewport: { width: 1280, height: 900 } });
     const token = 'writer-guidance-test-token';
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -320,7 +342,7 @@ const verifyDefaultWriterGuidance = async browser => {
 };
 
 const verifySummaryReadinessAfterPairing = async browser => {
-  const page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
+  const page = await newTestPage(browser, { viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(15000);
   // The first-visit notice is covered by the main flow; this scenario starts from a returning browser.
   await page.addInitScript(() => window.localStorage.setItem('localProcessingIntroSeen', '1'));
@@ -434,7 +456,7 @@ const verifySummaryReadinessAfterPairing = async browser => {
 
 // A confirmed missing Whisper model offers its setup action in the upload area on a fresh visit.
 const verifyMissingModelsAfterPairing = async browser => {
-  const page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
+  const page = await newTestPage(browser, { viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(15000);
   const sessionToken = 'missing-models-ui-test-session-token';
   const insufficientSpace = '저장 공간이 부족합니다. 모델을 받으려면 약 3.0GB가 필요하고, 현재 여유 공간은 약 1.0GB입니다.';
@@ -504,6 +526,7 @@ const verifyMissingModelsAfterPairing = async browser => {
     await action.waitFor();
     assert.equal(await rowState(page), 'models-missing');
     await upload.getByText('음성 인식 모델 받기', { exact: true }).waitFor();
+    await rail.getByText('음성을 텍스트로 바꿉니다.', { exact: true }).waitFor();
     assert.equal(await action.innerText(), '모델 받기');
     assert.match(await action.getAttribute('class'), /btn-primary/, 'the model is the next step');
     assert.ok(await action.evaluate(button => {
@@ -608,7 +631,7 @@ const waitUntil = async (condition, message, timeoutMs = 10_000) => {
 // Connected, then the engine stops answering the readiness check (design.md 동작 줄 v2 응답 없음):
 // 45s of checking offers recovery while automatic readiness checks continue.
 const verifyReadinessNoResponse = async browser => {
-  const page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
+  const page = await newTestPage(browser, { viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(15000);
   await page.addInitScript(() => {
     window.localStorage.setItem('localProcessingIntroSeen', '1');
@@ -734,7 +757,7 @@ const verifyReadinessNoResponse = async browser => {
 };
 
 const verifyBrowserBlockedConnection = async browser => {
-  const page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
+  const page = await newTestPage(browser, { viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(15000);
   await page.addInitScript(() => {
     window.localStorage.setItem('localProcessingIntroSeen', '1');
@@ -803,7 +826,7 @@ const verifyBrowserBlockedConnection = async browser => {
 // page may reach 127.0.0.1. The prompt itself is stood in for by a permissions/fetch stub.
 const PUBLIC_TEST_ORIGIN = 'https://barorok.test';
 const verifyPermissionPromptWaitsForUser = async browser => {
-  const page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
+  const page = await newTestPage(browser, { viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(15000);
   await page.route(`${PUBLIC_TEST_ORIGIN}/**`, async route => {
     const requested = new URL(route.request().url());
@@ -909,7 +932,7 @@ const verifyPermissionPromptWaitsForUser = async browser => {
 // even when no engine runs (measured on Chrome 159). Once allowed, the page connects by itself; until then
 // only a press may ask again, because repeated prompts would get the site blocked.
 const verifyInstallConnectsAutomatically = async (browser, closePrompt, alreadyRunning = false) => {
-  const page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
+  const page = await newTestPage(browser, { viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(20000);
   const version = '0.1.22-beta-20261215';
   const downloadPath = `/downloads/Barorok-Local-Engine-Setup-${version}.exe`;
@@ -948,7 +971,11 @@ const verifyInstallConnectsAutomatically = async (browser, closePrompt, alreadyR
       window.__prompts += 1;
       return new Promise((resolvePrompt, reject) => {
         window.__closePrompt = () => reject(new TypeError('Failed to fetch'));
-        window.__allowPrompt = () => { window.__permission = 'granted'; resolvePrompt(originalFetch(input, init)); };
+        window.__allowPrompt = () => {
+          window.__permission = 'granted';
+          if (window.__probeReplyMs) setTimeout(() => resolvePrompt(originalFetch(input, init)), window.__probeReplyMs);
+          else resolvePrompt(originalFetch(input, init));
+        };
       });
     };
   });
@@ -975,7 +1002,7 @@ const verifyInstallConnectsAutomatically = async (browser, closePrompt, alreadyR
     await page.goto(`${PUBLIC_TEST_ORIGIN}${url.pathname}${url.search}`, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
     const rail = statusRowOf(page);
     await rail.getByRole('button', { name: '연결 프로그램 받기', exact: true }).waitFor({ timeout: PAGE_GOTO_TIMEOUT_MS });
-    assert.deepEqual((await rail.getByRole('button').allTextContents()).map(text => text.trim()), ['연결 프로그램 받기']);
+    assert.deepEqual((await rail.getByRole('button').allTextContents()).map(text => text.trim()), ['연결 프로그램 받기', '이미 설치했다면 실행']);
     await rail.getByText('이 PC에서 분석하려면 필요합니다.', { exact: true }).waitFor();
     const assertSetupCard = async () => {
       const card = await page.evaluate(() => {
@@ -1075,6 +1102,20 @@ const verifyInstallConnectsAutomatically = async (browser, closePrompt, alreadyR
         await sleep(2700);
         await page.evaluate(() => window.__closePrompt());
         await rail.getByText('연결을 허용해 주세요', { exact: true }).waitFor();
+        await page.setViewportSize({ width: 860, height: 390 });
+        await rail.getByRole('button', { name: '설치가 안 되나요?', exact: true }).click();
+        const installationHelp = rail.getByRole('dialog', { name: '설치 도움말' });
+        await installationHelp.getByText('파일은 브라우저 다운로드 목록에 있습니다.', { exact: true }).waitFor();
+        await installationHelp.evaluate(el => {
+          el.scrollTop = el.scrollHeight;
+          el.dispatchEvent(new Event('scroll'));
+        });
+        assert.equal(await installationHelp.isVisible(), true, 'scrolling inside the short-window help keeps it open');
+        const downloadsBeforeRetry = await page.evaluate(() => window.__downloads);
+        await installationHelp.getByRole('button', { name: '다시 받기', exact: true }).click();
+        await installationHelp.waitFor({ state: 'hidden' });
+        assert.equal(await page.evaluate(() => window.__downloads), downloadsBeforeRetry + 1, 'the closed-prompt help still requests the installer on an explicit retry');
+        await page.setViewportSize({ width: 1280, height: 900 });
         await allow.click();
         await page.waitForFunction(before => window.__prompts === before + 2, promptsBefore);
         await rail.getByText('허용을 기다리고 있습니다', { exact: true }).waitFor({ timeout: 15_000 });
@@ -1085,9 +1126,15 @@ const verifyInstallConnectsAutomatically = async (browser, closePrompt, alreadyR
       await sleep(500);
       assert.equal(await page.evaluate(() => window.__prompts), 1);
     }
-    if (closePrompt || alreadyRunning) await page.evaluate(() => window.__allowPrompt());
+    if (alreadyRunning && !closePrompt) {
+      await page.evaluate(() => { window.__probeReplyMs = 11_000; window.__allowPrompt(); });
+      await rail.getByText('연결을 확인하고 있습니다.', { exact: true }).waitFor();
+      await sleep(10_000);
+      assert.equal(await rail.getByRole('button', { name: '설치 파일 받기', exact: true }).count(), 0, 'the answered prompt cannot offer a download during a slow engine response');
+      assert.equal(await rail.getByText('허용을 기다리고 있습니다', { exact: true }).count(), 0);
+    } else if (closePrompt || alreadyRunning) await page.evaluate(() => window.__allowPrompt());
     await expectQuietReady(page);
-    assert.equal(await page.evaluate(() => window.__downloads), alreadyRunning || reloaded ? 0 : 1, 'a running engine is never downloaded again');
+    assert.equal(await page.evaluate(() => window.__downloads), alreadyRunning || reloaded ? 0 : closePrompt ? 2 : 1, 'only explicit installation requests download the file');
     assert.equal(await page.evaluate(() => localStorage.getItem('localEngineInstallRequest')), null, 'a connected engine ends the installation');
     if (!reloaded) assert.notEqual(await page.evaluate(() => document.activeElement?.tagName), 'BODY', 'connecting by itself keeps the keyboard position');
     console.log(`ok - first install: engine ${alreadyRunning ? 'already running' : 'installed after the download'}, prompt ${closePrompt ? 'closed, then allowed' : 'allowed'}`);
@@ -1099,7 +1146,7 @@ const verifyInstallConnectsAutomatically = async (browser, closePrompt, alreadyR
 
 // The connection program is a Windows build: elsewhere the page says so and offers nothing to download.
 const verifyOtherDevice = async browser => {
-  const page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
+  const page = await newTestPage(browser, { viewport: { width: 1280, height: 900 } });
   await page.addInitScript(() => {
     localStorage.setItem('localProcessingIntroSeen', '1');
     Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
@@ -1120,8 +1167,230 @@ const verifyOtherDevice = async browser => {
   } finally { await page.close(); }
 };
 
+const verifyOnDemandLaunch = async browser => {
+  const context = await newTestContext(browser, { viewport: { width: 1280, height: 900 }, acceptDownloads: false });
+  await context.grantPermissions(['local-network-access'], { origin: new URL(APP_URL).origin });
+  await context.addInitScript(() => {
+    const query = navigator.permissions.query.bind(navigator.permissions);
+    navigator.permissions.query = descriptor => ['local-network-access', 'loopback-network'].includes(descriptor.name)
+      ? Promise.resolve({ state: 'granted' }) : query(descriptor);
+  });
+  const version = '0.1.25-beta-20261224';
+  const origin = new URL(APP_URL).origin;
+  const grant = { session_token: 'on-demand-launch-session-token-long-enough', expires_at: Math.floor(Date.now() / 1000) + 24 * 3600,
+    capabilities: ['analysis', 'model-management', 'meeting-storage', 'export'] };
+  let engineRunning = false;
+  let allowLaunch = false;
+  let launches = 0;
+  let presence = 0;
+  const presenceReports = [];
+  let restored = 0;
+  let downloaded = 0;
+  let rejectPresenceOnce = false;
+  let browserToken;
+  const screenshots = process.env.LOCAL_PROCESSING_SCREENSHOTS;
+  if (screenshots) await mkdir(screenshots, { recursive: true });
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  await page.clock.install();
+  const capture = async name => {
+    if (screenshots) await page.screenshot({ path: join(screenshots, `${name}.png`), animations: 'disabled' });
+  };
+  await page.exposeFunction('simulateEngineLaunch', () => {
+    launches++;
+    if (allowLaunch) setTimeout(() => { engineRunning = true; }, 2000);
+  });
+  await context.route('**/downloads/**', route => {
+    if (new URL(route.request().url()).pathname === '/downloads/engine-beta.json') return route.fulfill({ json: {
+      engineVersion: version, origin, downloadPath: `/downloads/Barorok-Local-Engine-Setup-${version}.exe`, bytes: 500000000, sha256: 'a'.repeat(64),
+    } });
+    downloaded++;
+    return route.abort();
+  });
+  await context.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    if (!engineRunning) return route.abort('connectionrefused');
+    if (path === '/api/probe') return json({ product_id: 'barorok-local-engine', engine_version: version,
+      api_contract_version: 1, capabilities: grant.capabilities, auth_state: 'pairing-required', pairing_available: true,
+      pairing_mode: 'browser-connection', update_required: false });
+    if (path === '/api/pair/start') {
+      browserToken = route.request().postDataJSON().browser_token;
+      return json({ mode: 'browser-connection', pairing_id: 'on-demand-launch-challenge', expires_in_seconds: 120 });
+    }
+    if (path === '/api/pair/complete') return json(grant);
+    if (path === '/api/pair/restore') {
+      assert.equal(route.request().postDataJSON().browser_token, browserToken);
+      restored++;
+      return json(grant);
+    }
+    if (path === '/api/session/presence') {
+      assert.equal(route.request().method(), 'POST');
+      assert.equal(route.request().headers().authorization, `Bearer ${grant.session_token}`);
+      const report = route.request().postDataJSON();
+      assert.match(report.tab_id, /^[A-Za-z0-9_-]{1,64}$/);
+      assert.equal(typeof report.visible, 'boolean');
+      assert.equal(typeof report.playing, 'boolean');
+      assert.ok(Number.isFinite(report.idle_seconds) && report.idle_seconds >= 0 && report.idle_seconds <= 3600);
+      presenceReports.push(report);
+      if (rejectPresenceOnce) {
+        rejectPresenceOnce = false;
+        return json({}, 401);
+      }
+      presence++;
+      return route.fulfill({ status: 204 });
+    }
+    if (path === '/api/session/renew') return json({}, 401);
+    if (path === '/api/models/status') return json({ ready: true, models: [{ key: 'stt_faster_whisper', label: 'faster-whisper', required: true, installed: true, downloadable: true }], errors: [] });
+    if (path === '/api/health') return json({ ok: true });
+    if (path === '/api/settings') return json({});
+    if (path === '/api/analyze/draft-statuses') return json({ drafts: [] });
+    return json({}, 404);
+  });
+  try {
+    const rail = statusRowOf(page);
+    const load = () => page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+    await load();
+    await page.getByRole('dialog', { name: '회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다' }).waitFor();
+    await capture('01-first-visit-notice');
+    await dismissFirstVisitNotice(page);
+    await rail.getByRole('button', { name: '연결 프로그램 받기', exact: true }).waitFor();
+    const alreadyInstalled = rail.getByRole('button', { name: '이미 설치했다면 실행', exact: true });
+    await alreadyInstalled.waitFor();
+    assert.equal(launches, 0, 'a first-time browser never starts an unknown program automatically');
+    const brandColor = await page.locator('.sidebar-brand .app-brand-copy strong').evaluate(el => getComputedStyle(el).color);
+    const newMeeting = page.getByRole('button', { name: '새 회의록', exact: true });
+    assert.equal(await newMeeting.evaluate(el => getComputedStyle(el).color), brandColor);
+    assert.equal(await newMeeting.locator('svg').evaluate(el => getComputedStyle(el).color), brandColor);
+    assert.notEqual(await page.getByRole('button', { name: '폴더 만들기', exact: true }).evaluate(el => getComputedStyle(el).color), brandColor);
+    await capture('02-first-visit-install');
+    allowLaunch = true;
+    await alreadyInstalled.click();
+    await rail.getByText('연결 프로그램 실행 중', { exact: true }).waitFor();
+    await capture('03-manual-launch');
+    await expectQuietReady(page, 30000);
+    await waitUntil(() => presence > 0, 'authenticated visible tab sends presence');
+    await capture('04-connected');
+    assert.equal(launches, 1);
+    const firstTab = presenceReports.at(-1).tab_id;
+    assert.equal(presenceReports.at(-1).visible, true);
+    // A visible tab's periodic report does not reset actual inactivity.
+    const beforeIdle = presenceReports.length;
+    await page.clock.fastForward(59 * 60_000);
+    await waitUntil(() => presenceReports.length > beforeIdle && presenceReports.at(-1).idle_seconds >= 59 * 60 - 2,
+      'visible heartbeat reports 59 minutes without user input');
+    await capture('04a-visible-idle-59m');
+    await page.getByLabel('회의 제목', { exact: true }).click();
+    await page.clock.fastForward(30_000);
+    await waitUntil(() => presenceReports.at(-1).idle_seconds <= 31, 'actual user input resets visible inactivity');
+    // An explicit hidden transition reports the state once. Media playback keeps the engine alive.
+    const beforeHidden = presenceReports.length;
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitUntil(() => presenceReports.length > beforeHidden && !presenceReports.at(-1).visible && !presenceReports.at(-1).playing,
+      'tab switch reports hidden inactivity');
+    const afterHidden = presenceReports.length;
+    await page.clock.fastForward(9 * 60_000);
+    await sleep(300);
+    assert.equal(presenceReports.length, afterHidden, 'passive hidden timers do not prolong the ten-minute limit');
+    await page.evaluate(() => {
+      const media = document.createElement('audio');
+      media.id = 'presence-audio-fixture';
+      Object.defineProperty(media, 'paused', { get: () => false });
+      document.body.append(media);
+      media.dispatchEvent(new Event('play'));
+    });
+    await waitUntil(() => presenceReports.length > afterHidden && presenceReports.at(-1).playing && !presenceReports.at(-1).visible,
+      'hidden tab with active recording playback sends protected presence');
+    await page.evaluate(() => {
+      document.querySelector('#presence-audio-fixture').remove();
+      delete document.visibilityState;
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitUntil(() => presenceReports.at(-1).visible && !presenceReports.at(-1).playing, 'returning to the tab reports visible state');
+    const otherPage = await context.newPage();
+    try {
+      await otherPage.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+      await expectQuietReady(otherPage, 30000);
+      await waitUntil(() => presenceReports.some(report => report.tab_id !== firstTab && report.visible), 'second tab reports independently');
+    } finally {
+      await otherPage.close();
+    }
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expectQuietReady(page, 30000);
+    assert.equal(launches, 1, 'a running engine is not started again');
+    engineRunning = false;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await rail.getByText('연결 프로그램 실행 중', { exact: true }).waitFor();
+    await capture('05-automatic-launch');
+    await expectQuietReady(page, 30000);
+    assert.equal(launches, 2, 'returning browser starts a stopped engine only once');
+    engineRunning = false;
+    allowLaunch = false;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await rail.getByText('연결 프로그램 실행 중', { exact: true }).waitFor();
+    const retry = rail.getByRole('button', { name: '연결 프로그램 실행', exact: true });
+    await retry.waitFor({ timeout: 30000 });
+    await rail.getByText('연결 프로그램 실행 중', { exact: true }).waitFor({ state: 'hidden' });
+    await capture('06-launch-blocked-or-uninstalled');
+    assert.equal(launches, 3);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await sleep(1000);
+    assert.equal(launches, 3, 'failed launch is not retried on focus');
+    await page.setViewportSize({ width: 860, height: 720 });
+    await retry.scrollIntoViewIfNeeded();
+    await capture('07-narrow-recovery');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    allowLaunch = true;
+    await retry.click();
+    await expectQuietReady(page, 30000);
+    assert.equal(launches, 4);
+    // The user returns after simulated hidden idle termination. This is still the original tab.
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitUntil(() => !presenceReports.at(-1).visible && !presenceReports.at(-1).playing, 'idle tab has gone hidden');
+    await page.clock.fastForward(10 * 60_000);
+    engineRunning = false;
+    rejectPresenceOnce = true;
+    const priorRestores = restored;
+    await page.evaluate(() => {
+      delete document.visibilityState;
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await rail.getByText('연결 프로그램 실행 중', { exact: true }).waitFor({ timeout: 30000 });
+    await capture('08-return-after-idle');
+    await expectQuietReady(page, 30000);
+    assert.equal(launches, 5);
+    await waitUntil(() => restored > priorRestores, 'stale session is restored after on-demand restart');
+    await capture('09-reconnected-after-idle');
+    // The visible 60-minute cutoff likewise cannot relaunch from a passive heartbeat.
+    engineRunning = false;
+    await page.clock.fastForward(60 * 60_000);
+    await retry.waitFor({ timeout: 30000 });
+    assert.equal(launches, 5, 'passive polling does not restart a fully idle engine');
+    await page.getByRole('button', { name: '새 회의록', exact: true }).click();
+    await rail.getByText('연결 프로그램 실행 중', { exact: true }).waitFor({ timeout: 30000 });
+    await expectQuietReady(page, 30000);
+    assert.equal(launches, 6, 'ordinary user button after visible inactivity restarts once');
+    await capture('10-return-after-visible-idle');
+    assert.equal(downloaded, 0, 'no installer or model downloads in any launch path');
+    console.log('ok - first visit, manual/automatic launch, denied launch/retry, 59m visible inactivity, interaction, 9/10m hidden, playback, two tabs, 60m visible recovery, narrow viewport');
+  } finally {
+    await context.close();
+  }
+};
+
 const verifyAutomaticEngineConnection = async browser => {
-  const page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
+  const page = await newTestPage(browser, { viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(15000);
   let starts = 0;
   let restores = 0;
@@ -1182,7 +1451,7 @@ const verifyAutomaticEngineConnection = async browser => {
     engineStopped = true;
     await page.reload({ waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
     const returning = statusRowOf(page);
-    await returning.getByText(/시작 메뉴/).waitFor().catch(async error => {
+    await returning.getByText(/시작 메뉴/).waitFor({ timeout: 30000 }).catch(async error => {
       throw new Error(`Expected restart guidance, got: ${await returning.innerText()}`, { cause: error });
     });
     assert.equal(await returning.getByRole('button', { name: '연결 프로그램 설치' }).count(), 0);
@@ -1202,8 +1471,8 @@ const verifyAutomaticEngineConnection = async browser => {
 // Connected and ready: the form's own blocks take the status row in order (design.md 동작 줄 v2 ③) —
 // required fields, file length, another analysis, the same file running, and the resume states.
 const verifyInputStage = async browser => {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  const page = await withoutInstaller(await context.newPage());
+  const context = await newTestContext(browser, { viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
   const appDialogs = await installAppDialogs(page);
   page.setDefaultTimeout(15000);
   const fixtureDir = await mkdtemp(join(tmpdir(), 'lmo-input-stage-'));
@@ -1527,8 +1796,8 @@ const verifyInputStage = async browser => {
 
 const verifyIntroDismissals = async browser => {
   // Escape and a click on the dim area close the first-visit notice like 시작하기 does, and count as read.
-  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
-  const page = await withoutInstaller(await context.newPage());
+  const context = await newTestContext(browser, { viewport: { width: 1280, height: 720 } });
+  const page = await context.newPage();
   page.setDefaultTimeout(15000);
   await page.route('**/api/**', route => route.abort('connectionrefused'));
   const intro = page.getByRole('dialog', { name: '회의 파일과 대화록은 이 PC 밖으로 나가지 않습니다' });
@@ -1629,6 +1898,10 @@ const run = async () => {
   try {
     server = await startServer();
     browser = await chromium.launch({ headless: true });
+    if (SCENARIO === 'on-demand-launch') {
+      await verifyOnDemandLaunch(browser);
+      return;
+    }
     if (SCENARIO === 'whisper-first-visit') {
       await verifyMissingModelsAfterPairing(browser);
       await verifyAutomaticEngineConnection(browser);
@@ -1640,12 +1913,11 @@ const run = async () => {
     }
     if (SCENARIO === 'permission-prompt') {
       await verifyPermissionPromptWaitsForUser(browser);
-      // Two pages at a time: more proxied pages can stall a dev server that has just started.
-      await Promise.all([verifyOtherDevice(browser), verifyInstallConnectsAutomatically(browser, false)]);
-      await Promise.all([
-        verifyInstallConnectsAutomatically(browser, true),
-        verifyInstallConnectsAutomatically(browser, false, true),
-      ]);
+      // The public-origin proxy can overwhelm Vite while two new profiles load modules together.
+      await verifyOtherDevice(browser);
+      await verifyInstallConnectsAutomatically(browser, false);
+      await verifyInstallConnectsAutomatically(browser, true);
+      await verifyInstallConnectsAutomatically(browser, false, true);
       await verifyInstallConnectsAutomatically(browser, true, true);
       return;
     }
@@ -1677,7 +1949,7 @@ const run = async () => {
       await verifyInputStage(browser);
       return;
     }
-    page = await withoutInstaller(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
+    page = await newTestPage(browser, { viewport: { width: 1280, height: 900 } });
     page.setDefaultTimeout(15000);
 
     await page.route('**/api/probe', route => {

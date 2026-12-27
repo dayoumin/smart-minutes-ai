@@ -1,6 +1,10 @@
+param([switch]$DiarizationOnly)
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $modelRoot = Join-Path $repoRoot 'models'
+$diarization = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'diarization_model_release.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$diarizationFiles = [ordered]@{}
+foreach ($file in $diarization.files.PSObject.Properties) { $diarizationFiles[$file.Name] = $file.Value }
 
 # Use explicit revisions and allowlists. The portable packager copies the contents
 # of these folders, so the CI inputs must contain only upstream model files.
@@ -35,23 +39,14 @@ $models = @(
         }
     },
     @{
-        Repository = 'pyannote-community/speaker-diarization-community-1'
-        Revision = '8a527374977391da736e0daaef26855d949d9685'
-        Folder = 'speaker-diarization-community-1'
-        Files = [ordered]@{
-            'README.md' = '2db91f9265bd81f1653ff088b5bff22bf6aebebea03328513af65501643f8a31'
-            'config.yaml' = '5ce2bfa9a938dc132cec1172592d65173cbb8f444ea1e4133f10f9391de155be'
-            'diarization.gif' = '0d925ad38995d89009260e493b0ae2e684c3e1397f495265ed841c45c4f73a35'
-            'embedding/README.md' = 'fa9e5105ae95edb231d841476cdb91eef4be0621c372ed4f7d3421294b5f8ad7'
-            'embedding/pytorch_model.bin' = '6f10ff60898a1d185fa22e1d11e0bfa8a92efec811f11bca48cb8cafebefd929'
-            'plda/README.md' = 'e1316dbbeb3261431478d48ceebbd4bba395c3587e7b80c254dbab00f1209d0a'
-            'plda/plda.npz' = '9b77bcd840692710dd3496f62ecfeed8d8e5f002fd991b785079b244eab7d255'
-            'plda/xvec_transform.npz' = '325f1ce8e48f7e55e9c8aa47e05d2766b7c48c4b25b8de8dd751e7a4cc5fbe8f'
-            'segmentation/pytorch_model.bin' = '7ad24338d844fb95985486eb1a464e32d229f6d7a03c9abe60f978bacf3f816e'
-        }
-        Attribution = 'pyannote.audio Speaker Diarization Community-1, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Model files are unmodified.'
+        Repository = $diarization.repository
+        Revision = $diarization.revision
+        Folder = $diarization.folder
+        Files = $diarizationFiles
+        Attribution = $diarization.attribution
     }
 )
+if ($DiarizationOnly) { $models = @($models | Where-Object Folder -eq $diarization.folder) }
 
 if (Test-Path -LiteralPath $modelRoot) {
     throw 'CI model preparation requires an unused repository models path.'

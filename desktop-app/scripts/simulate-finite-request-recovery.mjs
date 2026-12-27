@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { BRAND_NAME } from '../src/brand.ts';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import './playwrightBrowsers.mjs';
@@ -56,7 +57,7 @@ try {
         };
       }, { scenario, origin: new URL(appUrl).origin });
       await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
-      assert.equal(await page.title(), 'LMO 회의록');
+      assert.equal(await page.title(), BRAND_NAME);
       const row = page.locator('.writer-action-row');
       await row.waitFor();
       if (scenario === 'settings') {

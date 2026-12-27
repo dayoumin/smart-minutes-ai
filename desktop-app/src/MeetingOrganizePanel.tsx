@@ -65,6 +65,8 @@ interface OrganizePanelProps {
     settings: OrganizeSettings;
     topics: TopicNavigation;
     speakers: SpeakerNavigation;
+    /** Only the whole summary has one, so it stands first: the buttons after it keep their place between views. */
+    editButton: ReactNode;
     searchButton: ReactNode;
     actions: ReactNode;
     customTopicInput: ReactNode;
@@ -100,7 +102,7 @@ export function MeetingOrganizePanel({
     meeting, detailLocked, organizeTab, setOrganizeTab, results, summaryOutdated, topicSectionsOutdated, speakerContextOutdated,
     hasGeneratedSummary, hideEmptyNote, isFiltering,
     surfaceHidden, renderSearchText, openSpeakerLabelEditor, settings, topics, speakers,
-    searchButton, actions, customTopicInput, status,
+    editButton, searchButton, actions, customTopicInput, status,
 }: OrganizePanelProps) {
     const {
         visibleTopics, sectionsByTopic, contentQuery, visibleTopicSections, visibleTopicSectionTopics, displayedTopicSections,
@@ -164,6 +166,7 @@ export function MeetingOrganizePanel({
                                     적용 기준 <strong>{activeContextTemplate.name}</strong>
                                 </span>
                             )}
+                            {editButton}
                             {searchButton}
                             <TooltipIconButton
                                 id="context-template-menu-button"

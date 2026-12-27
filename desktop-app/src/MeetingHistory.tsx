@@ -1959,6 +1959,11 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         }
     };
 
+    const closeSpeakerLabelEditor = () => {
+        setIsSpeakerLabelPanelOpen(false);
+        window.requestAnimationFrame(() => document.getElementById('speaker-label-trigger')?.focus());
+    };
+
     const handleSaveSpeakerLabels = async () => {
         if (!selectedMeeting || !hasSpeakerLabelChanges) return;
         const targetMeetingId = selectedMeeting.id;
@@ -1975,6 +1980,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             clearDetailError();
             setNoticeMessage('');
             await updateSelectedMeeting({ speakerLabels: cleanedLabels }, targetMeetingId);
+            if (currentSelectedMeetingIdRef.current === targetMeetingId) closeSpeakerLabelEditor();
             const syncMessage = await syncMeetingOutputRecordSafely(targetMeetingId, targetJobId);
             if (syncMessage && currentSelectedMeetingIdRef.current === targetMeetingId) {
                 showDetailError('script', syncMessage, 'warning');
@@ -1999,8 +2005,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
 
     const handleCancelSpeakerLabelEdit = () => {
         setSpeakerLabelDrafts(selectedMeeting?.speakerLabels ?? {});
-        setIsSpeakerLabelPanelOpen(false);
-        window.requestAnimationFrame(() => document.getElementById('speaker-label-trigger')?.focus());
+        closeSpeakerLabelEditor();
     };
 
     const handleGenerateDiarization = async () => {
@@ -4095,21 +4100,21 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                 onSelect={setSummaryChoiceId} />
                                         )}
                                     </>}
+                                    editButton={organizeTab === 'summary' && hasTranscriptData && (
+                                        <Button variant="outline" aria-label={hasDisplayableSummary ? '전체 요약 편집' : '전체 요약 직접 작성'} aria-haspopup="dialog"
+                                            disabled={detailLocked || isDownloading || organizeOutputIsGenerating || meetingReportIsGenerating || generatingKind !== null}
+                                            onClick={() => {
+                                                if (!ensureNoUnsavedDraftChanges('전체 요약 편집', 'summary')) return;
+                                                clearDetailError();
+                                                setSummarySource(!hasDisplayableSummary ? 'empty' : viewingAi ? 'ai' : 'user');
+                                                setEditorRevision(previewChoice?.revision);
+                                                setSummaryEditor(selectedMeeting);
+                                            }}>
+                                            <Edit3 size={16} />{previewChoice ? '이 버전으로 편집' : hasDisplayableSummary ? '편집' : '직접 작성'}
+                                        </Button>
+                                    )}
                                     searchButton={searchButton}
                                     actions={<>
-                                        {organizeTab === 'summary' && hasTranscriptData && (
-                                            <Button variant="outline" aria-label={hasDisplayableSummary ? '전체 요약 편집' : '전체 요약 직접 작성'} aria-haspopup="dialog"
-                                                disabled={detailLocked || isDownloading || organizeOutputIsGenerating || meetingReportIsGenerating || generatingKind !== null}
-                                                onClick={() => {
-                                                    if (!ensureNoUnsavedDraftChanges('전체 요약 편집', 'summary')) return;
-                                                    clearDetailError();
-                                                    setSummarySource(!hasDisplayableSummary ? 'empty' : viewingAi ? 'ai' : 'user');
-                                                    setEditorRevision(previewChoice?.revision);
-                                                    setSummaryEditor(selectedMeeting);
-                                                }}>
-                                                <Edit3 size={16} />{previewChoice ? '이 버전으로 편집' : hasDisplayableSummary ? '편집' : '직접 작성'}
-                                            </Button>
-                                        )}
                                         {hasOrganizedContent && (
                                             <MeetingDownloadControl key={previewChoice?.id ?? 'current'} meeting={organizeTab === 'summary' ? summaryView ?? selectedMeeting : selectedMeeting} scope="organized" presentation="icon-with-filename"
                                                 label="정리 저장"

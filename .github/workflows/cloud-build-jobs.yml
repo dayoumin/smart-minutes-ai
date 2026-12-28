@@ -179,7 +179,7 @@ jobs:
         run: |
           $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
           ./scripts/build_web_local_engine_installer_poc.ps1 -Makensis $makensis -InstallerChecksPassed
-      - name: Verify Windows installation and public-baseline upgrade
+      - name: Verify Windows installation, upgrade rollback and retry
         env:
           HANDOFF: ${{ inputs.handoff }}
         run: |
@@ -204,7 +204,7 @@ jobs:
             throw 'The installer does not match the test release manifest.'
           }
           $upgrade = if ($env:HANDOFF -eq 'true') {
-            '- With a 45 s helper start delay, upgrading from the verified public installer preserved synthetic user data and the connection shortcut.'
+            '- An injected readiness failure restored the verified public engine, connection shortcut and synthetic user data. A retry with a 45 s helper start delay passed.'
           } else {
             '- The hosted runner performed the first-install check.'
           }

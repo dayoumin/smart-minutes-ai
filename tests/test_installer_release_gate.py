@@ -240,6 +240,28 @@ class InstallerHelperDelayTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertLess(total, 15)
 
+    def test_fault_applies_only_to_the_candidates_readiness_probe(self):
+        fixture = self.folder / "readiness helper.exe"
+        source = fixture.with_suffix(".cs")
+        source.write_text('class Probe { static int Main() { return int.Parse('
+                          'System.Environment.GetEnvironmentVariable("LMO_TEST_PROBE_EXIT")); } }', encoding="ascii")
+        subprocess.run([str(COMPILER), "/nologo", "/target:winexe", f"/out:{fixture}", str(source)],
+                       capture_output=True, check=True, timeout=30)
+        candidate_manifest = self.folder / "fixture manifest.json"
+        restored_manifest = self.folder / "previous install" / "fixture manifest.json"
+        for manifest, wait, helper_code, expected in (
+            (candidate_manifest, " --wait-for-ready", 0, 3),
+            (candidate_manifest, " --wait-for-ready", 3, 97),
+            (restored_manifest, " --wait-for-ready", 0, 0),
+            (candidate_manifest, "", 0, 0),
+        ):
+            with self.subTest(manifest=manifest, wait=wait, helper_code=helper_code):
+                command = (f'"{self.program}" 0 fail-candidate-readiness "{fixture}" '
+                           f'--probe-running-engine{wait} --manifest "{manifest}"')
+                environment = {**os.environ, "LMO_TEST_PROBE_EXIT": str(helper_code)}
+                result = subprocess.run(command, env=environment, timeout=30)
+                self.assertEqual(result.returncode, expected)
+
     def test_invalid_registration_does_not_look_like_a_helper_result(self):
         missing = self.folder / "missing.exe"
         for command in (f'"{self.program}"', f'"{self.program}" soon "{sys.executable}"', f'"{self.program}" 0 "{missing}"'):
@@ -371,8 +393,9 @@ class SlowUpgradeCheckTest(unittest.TestCase):
             "finally { Disable-HelperStartDelay }", "Assert-InstalledEngine")]
         self.assertEqual(order, sorted(order))
         calls = [line for line in source.splitlines() if line.lstrip().startswith(("Invoke-TestInstall ", "$upgradeExit = Invoke-TestInstall "))]
-        self.assertEqual([("$baseline.Path" in line, "@slowUpgrade" in line) for line in calls],
-                         [(False, False), (True, False), (False, True), (False, True)])
+        self.assertEqual([("$baseline.Path" in line, "-RestoreVersion" in line, "@slowUpgrade" in line) for line in calls],
+                         [(False, False, False), (True, False, False), (False, True, False),
+                          (False, False, True), (False, False, True)])
         self.assertIn("$slowHelperStartMs = 45000\n", source)
         # An existing Windows setting is refused, and only our own is removed.
         enable = source.split("function Enable-HelperStartDelay {", 1)[1].split("\n}", 1)[0]
@@ -382,6 +405,36 @@ class SlowUpgradeCheckTest(unittest.TestCase):
         self.assertLess(disable.index("if (!$script:helperDelayEnabled) { return }"), disable.index("Remove-Item"))
         # The registry is used only after the disposable-runner guard.
         self.assertLess(source.index("throw 'Run this installer check on a disposable"), source.index("HKLM:"))
+
+    @unittest.skipUnless(PWSH, "PowerShell 7 required")
+    def test_engine_shutdown_retries_until_the_installed_helper_confirms_it(self):
+        result = run_powershell(PWSH, r"""
+            $tokens = $null; $issues = $null
+            $script = [System.Management.Automation.Language.Parser]::ParseFile($env:VERIFIER, [ref]$tokens, [ref]$issues)
+            if ($issues) { throw $issues }
+            $stop = $script.Find({ param($node)
+                $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+                    $node.Name -eq 'Stop-InstalledTestEngine'
+            }, $false)
+            . ([scriptblock]::Create($stop.Extent.Text))
+            $install = 'C:\fixture'
+            $script:requests = @()
+            $script:remaining = 120001
+            function Invoke-InstallerCheckProcess {
+                param($Executable, $Flags, $Timeout, $Operation, $ExpectedExitCodes)
+                $script:requests += $Flags[0]
+                if ($Flags[0] -eq '--stop') { return }
+                if ($Timeout -le 0 -or $Timeout -ge $script:remaining -or ($ExpectedExitCodes -join ',') -ne '0,3') {
+                    throw 'Shutdown probe retry needs a decreasing timeout and must accept only exit 0 or 3.'
+                }
+                $script:remaining = $Timeout
+                if ($script:requests.Count -eq 2) { return 3 }
+            }
+            Stop-InstalledTestEngine 'C:\fixture\engine.exe'
+            $script:requests -join ','
+        """, VERIFIER=str(VERIFIER))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.strip(), "--stop,--probe-stopped-engine,--probe-stopped-engine")
 
 
 if __name__ == "__main__":

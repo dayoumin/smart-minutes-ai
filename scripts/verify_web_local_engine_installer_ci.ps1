@@ -41,7 +41,7 @@ function Test-EngineListener {
 }
 
 function Invoke-InstallerCheckProcess {
-    param([string]$Executable, [string[]]$Arguments, [int]$TimeoutMs, [string]$Operation, [switch]$AllowDeferredStop)
+    param([string]$Executable, [string[]]$Arguments, [int]$TimeoutMs, [string]$Operation, [int[]]$ExpectedExitCodes = @(0))
     $process = Start-Process -FilePath $Executable -ArgumentList $Arguments -PassThru -WindowStyle Hidden
     try {
         if (!$process.WaitForExit($TimeoutMs)) {
@@ -51,8 +51,10 @@ function Invoke-InstallerCheckProcess {
             [void]$process.WaitForExit(5000)
             throw "$Operation did not exit within $TimeoutMs ms."
         }
-        if ($process.ExitCode -eq 31 -and $AllowDeferredStop) { return 31 }
-        if ($process.ExitCode -ne 0) { throw "$Operation failed with exit code $($process.ExitCode)." }
+        if ($process.ExitCode -notin $ExpectedExitCodes) {
+            throw "$Operation exited with $($process.ExitCode), expected $($ExpectedExitCodes -join ' or ')."
+        }
+        if ($process.ExitCode -ne 0) { return $process.ExitCode }
     } finally {
         $process.Dispose()
     }
@@ -181,14 +183,8 @@ function Write-ProtocolStartupEvidence {
 function Assert-WebProtocolLaunch {
     param([string]$ExpectedVersion)
     $engine = Assert-InstalledEngine $ExpectedVersion -PassThru
-    Invoke-InstallerCheckProcess $engine @('--stop') 30000 'Stop before protocol launch'
-    $deadline = [DateTime]::UtcNow.AddSeconds(30)
-    while (Test-EngineListener) {
-        if ([DateTime]::UtcNow -ge $deadline) { throw 'The engine did not stop before protocol launch.' }
-        Start-Sleep -Milliseconds 500
-    }
+    Stop-InstalledTestEngine $engine
     $helper = Join-Path $install 'installer/barorok-installer-preflight.exe'
-    Invoke-InstallerCheckProcess $helper @('--probe-stopped-engine') 120000 'Stopped engine before protocol launch'
     $shellLaunch = $null
     try {
         $shellLaunch = Start-Process -FilePath 'lmo-meeting://start' -WindowStyle Hidden -PassThru
@@ -260,12 +256,14 @@ function New-HelperDelayProgram {
 # Windows starts the registered "Debugger" in place of every program with the
 # helper's file name. Only this disposable runner's registry is changed.
 function Enable-HelperStartDelay {
-    param([int]$DelayMs)
+    param([int]$DelayMs, [switch]$FailCandidateReadiness)
     if (!$script:helperDelayProgram) { $script:helperDelayProgram = New-HelperDelayProgram }
     if (Test-Path -LiteralPath $helperOptionsKey) { throw 'The helper already has Windows execution options.' }
     [void](New-Item -Path $helperOptionsKey)
     $script:helperDelayEnabled = $true
-    [void](New-ItemProperty -LiteralPath $helperOptionsKey -Name Debugger -PropertyType String -Value ('"{0}" {1}' -f $script:helperDelayProgram, $DelayMs))
+    $command = '"{0}" {1}' -f $script:helperDelayProgram, $DelayMs
+    if ($FailCandidateReadiness) { $command += ' fail-candidate-readiness' }
+    [void](New-ItemProperty -LiteralPath $helperOptionsKey -Name Debugger -PropertyType String -Value $command)
 }
 
 function Disable-HelperStartDelay {
@@ -322,17 +320,19 @@ function Test-ConcurrentInstallation {
 }
 
 function Invoke-TestInstall {
-    param([string]$Path, [string]$Version, [string]$Operation, [switch]$AllowMissingTrace, [string]$RunningPreviousVersion, [switch]$Concurrent, [int]$HelperDelayMs, [string[]]$RequiredStages = $InstallerRequiredStages)
+    param([string]$Path, [string]$Version, [string]$Operation, [switch]$AllowMissingTrace, [string]$RunningPreviousVersion,
+        [switch]$Concurrent, [int]$HelperDelayMs, [string[]]$RequiredStages = $InstallerRequiredStages, [string]$RestoreVersion)
     $before = @(Get-InstallerTraces)
     try {
         if ($Concurrent) {
             $exitCode = 0
             $newTraces = @(Test-ConcurrentInstallation $Path $Version $before)
         } else {
-            # The delay covers the installer only, not the checks that follow it.
+            # Remove the helper override before inspecting the installed engine.
             try {
-                if ($HelperDelayMs) { Enable-HelperStartDelay $HelperDelayMs }
-                $exitCode = Invoke-InstallerCheckProcess $Path @('/S') 900000 $Operation -AllowDeferredStop:([bool]$RunningPreviousVersion)
+                if ($HelperDelayMs -or $RestoreVersion) { Enable-HelperStartDelay $HelperDelayMs -FailCandidateReadiness:([bool]$RestoreVersion) }
+                $expectedExits = if ($RestoreVersion) { 30 } elseif ($RunningPreviousVersion) { 0, 31 } else { 0 }
+                $exitCode = Invoke-InstallerCheckProcess $Path @('/S') 900000 $Operation -ExpectedExitCodes $expectedExits
             } finally { Disable-HelperStartDelay }
             $newTraces = @(Get-InstallerTraces | Where-Object { $_ -notin $before })
         }
@@ -342,6 +342,22 @@ function Invoke-TestInstall {
         }
         if ($newTraces.Count -ne 1) { throw 'Expected one native installer startup trace.' }
         $trace = Get-Content -LiteralPath $newTraces[0]
+        if ($RestoreVersion) {
+            $lastIndex = -1
+            foreach ($entry in @("installer.begin version=$Version", 'stage.activated',
+                'engine.start.not_ready program=barorok-installer-preflight.exe result=3',
+                'rollback.files_restored', 'rollback.previous_engine_ready', 'rollback.files_complete',
+                'installer.aborted exit=30 first_failure=ENGINE_START_NOT_READY')) {
+                $index = [Array]::IndexOf($trace, $entry)
+                if ($index -le $lastIndex) { throw "Failed upgrade trace is missing or out of order at $entry." }
+                $lastIndex = $index
+            }
+            if ($trace -ccontains 'installer.success' -or $trace -ccontains 'engine.start.ready' -or (Test-InstallerLock)) {
+                throw 'The failed upgrade reported success or left the installer lock held.'
+            }
+            Assert-InstalledEngine $RestoreVersion
+            return
+        }
         if ($exitCode -eq 31) {
             if (@($trace -clike 'engine.stop.deferred exit=*').Count -eq 0 -or
                 $trace -ccontains 'stage.activated') {
@@ -425,6 +441,21 @@ function Assert-UpgradeSentinels {
     }
 }
 
+function Stop-InstalledTestEngine {
+    param([string]$Engine)
+    Invoke-InstallerCheckProcess $Engine @('--stop') 30000 'Request installed engine shutdown'
+    $helper = Join-Path $install 'installer/barorok-installer-preflight.exe'
+    # The listener can close while the engine mutex is still held. Poll both
+    # through the installed helper, including versions without --wait-for-stop.
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $remaining = 120000 - [int]$timer.ElapsedMilliseconds
+        if ($remaining -le 0) { throw 'The installed engine did not finish shutting down.' }
+        $probeExit = Invoke-InstallerCheckProcess $helper @('--probe-stopped-engine') $remaining 'Confirm installed engine shutdown' -ExpectedExitCodes @(0, 3)
+        if ($probeExit -eq 3) { Start-Sleep -Milliseconds 500 }
+    } while ($probeExit -eq 3)
+}
+
 function Invoke-TestUninstall {
     param([string]$Operation, [switch]$PreserveProtocol)
     Invoke-InstallerCheckProcess (Join-Path $install 'Uninstall.exe') @('/S') 180000 $Operation
@@ -478,24 +509,22 @@ if ($VerifyUpgradeFrom) {
     $config['user_marker'] = [Guid]::NewGuid().ToString('N')
     [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 100))
     $upgradeSentinels[$configPath] = (Get-FileHash -LiteralPath $configPath -Algorithm SHA256).Hash
+
+    Stop-InstalledTestEngine (Assert-InstalledEngine $baseline.Version -PassThru)
+    Invoke-TestInstall $InstallerPath $EngineVersion 'Failed upgrade and rollback' -RestoreVersion $baseline.Version
+    Assert-UpgradeSentinels $upgradeSentinels
+    Write-Host 'The failed upgrade restored the previous engine, shortcut and synthetic user data.'
+
     # Upgrade as on a reported slow PC. The public baseline was installed at full
     # speed first, because older installers can fail under this delay.
     $slowUpgrade = @{
         HelperDelayMs = $slowHelperStartMs
         RequiredStages = $InstallerRequiredStages + $InstallerUpgradeStages
     }
-    $upgradeExit = Invoke-TestInstall $InstallerPath $EngineVersion 'Upgrade installation with previous engine running and a slow helper' -RunningPreviousVersion $baseline.Version @slowUpgrade
+    $upgradeExit = Invoke-TestInstall $InstallerPath $EngineVersion 'Retry upgrade with previous engine running and a slow helper' -RunningPreviousVersion $baseline.Version @slowUpgrade
     if ($upgradeExit -eq 31) {
         Assert-UpgradeSentinels $upgradeSentinels
-        $previousEngine = Assert-InstalledEngine $baseline.Version -PassThru
-        Invoke-InstallerCheckProcess $previousEngine @('--stop') 30000 'Explicit shutdown of previous engine'
-        $deadline = [DateTime]::UtcNow.AddSeconds(30)
-        while (Test-EngineListener) {
-            if ([DateTime]::UtcNow -ge $deadline) { throw 'The previous engine listener did not stop after explicit shutdown.' }
-            Start-Sleep -Milliseconds 500
-        }
-        $previousHelper = Join-Path $install 'installer/barorok-installer-preflight.exe'
-        Invoke-InstallerCheckProcess $previousHelper @('--probe-stopped-engine') 120000 'Previous engine stopped probe'
+        Stop-InstalledTestEngine (Assert-InstalledEngine $baseline.Version -PassThru)
         Invoke-TestInstall $InstallerPath $EngineVersion 'Upgrade installation after explicit shutdown with a slow helper' @slowUpgrade
     }
     Assert-UpgradeSentinels $upgradeSentinels

@@ -1,9 +1,10 @@
-// Release check only: imitates a PC on which the installer helper starts slowly.
+// Release check only: delays the helper or injects a candidate readiness failure.
 // verify_web_local_engine_installer_ci.ps1 registers this program as the helper's
 // "Debugger" on a disposable runner, so Windows starts
-//   installer_helper_delay.exe <milliseconds> <original command line>
-// instead of the helper. It waits, runs the original and returns its exit code.
+//   installer_helper_delay.exe <milliseconds> [fail-candidate-readiness] <original command line>
+// instead of the helper. The normal path returns the original helper's exit code.
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -59,14 +60,35 @@ static class InstallerHelperDelay
         return token;
     }
 
+    static bool IsCandidateReadinessCheck(string command)
+    {
+        string helperFolder = Path.GetDirectoryName(TakeToken(ref command).Trim('"'));
+        if (TakeToken(ref command) != "--probe-running-engine" ||
+            TakeToken(ref command) != "--wait-for-ready" ||
+            TakeToken(ref command) != "--manifest") return false;
+
+        // The candidate uses the manifest extracted beside the helper. The
+        // rollback probe uses the restored installation's manifest instead.
+        string manifestFolder = Path.GetDirectoryName(TakeToken(ref command).Trim('"'));
+        return !string.IsNullOrEmpty(helperFolder) &&
+            string.Equals(helperFolder, manifestFolder, StringComparison.OrdinalIgnoreCase);
+    }
+
     static int Main()
     {
         string command = Marshal.PtrToStringUni(GetCommandLineW());
         TakeToken(ref command);
         int delay;
         if (!int.TryParse(TakeToken(ref command), out delay) || delay < 0 || command.Length == 0) return Failed;
+        bool nested = Environment.GetEnvironmentVariable(Nested) != null;
+        bool failReadiness = false;
+        if (command.StartsWith("fail-candidate-readiness ", StringComparison.Ordinal))
+        {
+            TakeToken(ref command);
+            failReadiness = !nested && IsCandidateReadinessCheck(command);
+        }
         // A one-file helper starts itself again. Only its first start is slow.
-        if (Environment.GetEnvironmentVariable(Nested) == null) Thread.Sleep(delay);
+        if (!nested) Thread.Sleep(delay);
         Environment.SetEnvironmentVariable(Nested, "1");
         Environment.SetEnvironmentVariable("_NO_DEBUG_HEAP", "1");
 
@@ -85,6 +107,10 @@ static class InstallerHelperDelay
         }
         uint code;
         WaitForSingleObject(child.Process, 0xFFFFFFFF);
-        return GetExitCodeProcess(child.Process, out code) ? unchecked((int)code) : Failed;
+        if (!GetExitCodeProcess(child.Process, out code)) return Failed;
+        // Let the real engine reach the point where it can accept a stop
+        // request. An actual probe failure must not count as an injected one.
+        if (failReadiness) return code == 0 ? 3 : Failed;
+        return unchecked((int)code);
     }
 }

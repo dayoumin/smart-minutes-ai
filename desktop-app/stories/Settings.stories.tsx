@@ -6,11 +6,11 @@ import { LOCAL_ENGINE_NAME } from '../src/brand';
 import { LOCAL_ENGINE_DATA_FOLDER } from '../src/localEngineRemoval';
 import { AppDialogProvider, Button } from '../src/components/common';
 
-function SettingsPreview({ initialSection }: { initialSection?: SettingsSection }) {
+function SettingsPreview({ initialSection, webVersion }: { initialSection?: SettingsSection; webVersion?: string }) {
     const [open, setOpen] = useState(true);
     return <AppDialogProvider>
         <Button onClick={() => setOpen(true)}>설정 열기</Button>
-        {open && <Settings onClose={() => setOpen(false)} initialSection={initialSection} />}
+        {open && <Settings onClose={() => setOpen(false)} initialSection={initialSection} webVersion={webVersion} />}
     </AppDialogProvider>;
 }
 
@@ -31,8 +31,10 @@ type Story = StoryObj<typeof meta>;
 
 export const Ready: Story = {
     name: '준비 완료 · 요약 모델 선택 및 삭제 제한',
+    args: { webVersion: '247.1' },
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
+        await expect(await canvas.findByText('웹 버전 247.1', { exact: true })).toBeVisible();
         const backup = within(await canvas.findByRole('group', { name: '회의록 백업' }));
         await expect(backup.getByRole('button', { name: '회의록 백업 내보내기' })).toBeEnabled();
         await expect(backup.getByRole('button', { name: '회의록 백업 가져오기' })).toBeEnabled();

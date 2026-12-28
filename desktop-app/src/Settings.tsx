@@ -204,6 +204,7 @@ interface SettingsProps {
     initialTab?: SettingsTab;
     /** Scroll a section into view on open (the writer's 문제 해결 button). */
     initialSection?: SettingsSection;
+    webVersion?: string;
 }
 
 export type SettingsTab = 'general' | 'models';
@@ -345,6 +346,7 @@ const fetchWithTimeout = (url: string, init: RequestInit = {}): Promise<Response
 export const Settings: React.FC<SettingsProps> = ({
     onClose, onModelStatusRead, onEngineRestarted = notifyModelAvailabilityUpdated,
     analysisActive = false, initialTab = 'general', initialSection, initialSummaryOptions,
+    webVersion = import.meta.env.VITE_WEB_BUILD?.trim(),
 }) => {
     const summaryDownloadRequested = useRef(initialSection === 'summary-model-download');
     const [settings, setSettings] = useState<SettingsPayload | null>(null);
@@ -2407,14 +2409,15 @@ export const Settings: React.FC<SettingsProps> = ({
                 ref={dialogRef}
                 tabIndex={-1}
             >
-                <div inert={searchView} className="settings-dialog-header flex items-center justify-between px-6 py-2">
-                    <div className="flex items-center gap-3">
+                <div inert={searchView} className="settings-dialog-header flex items-center justify-between gap-2 px-6 py-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-3">
                         <h2 id="settings-dialog-title" className="sr-only">설정</h2>
+                        {webVersion && !isTauriRuntime() && <p className="text-xs text-muted-foreground tabular-nums">웹 버전 {webVersion}</p>}
                         <span className="settings-save-state min-w-10" role="status" aria-live="polite">
                             {saveState === 'saving' ? '저장 중' : ''}
                         </span>
                     </div>
-                    <div className="relative flex items-center gap-2">
+                    <div className="relative flex shrink-0 items-center gap-2">
                         <div className="relative">
                             <TooltipIconButton
                                 onClick={event => {

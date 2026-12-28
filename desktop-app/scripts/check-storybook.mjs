@@ -907,6 +907,11 @@ try {
     for (const [width, height] of [[1360, 900], [860, 720], [860, 540], [560, 720]]) {
         await page.setViewportSize({ width, height });
         await visit('settings-screen--ready');
+        const build = page.getByText('웹 버전 247.1', { exact: true });
+        await build.waitFor();
+        const buildBounds = await build.boundingBox();
+        const contactBounds = await page.getByRole('button', { name: '문의 연락처 보기', exact: true }).boundingBox();
+        assert.ok(buildBounds && contactBounds && buildBounds.x + buildBounds.width <= contactBounds.x, 'web build label fits before contact');
         const guide = page.locator('.settings-engine-removal');
         const summary = guide.locator('summary');
         await summary.waitFor();

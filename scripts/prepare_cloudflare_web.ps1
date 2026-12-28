@@ -26,10 +26,18 @@ foreach ($value in @($InstallerUrl, $UpdateUrl)) {
     }
 }
 
+# Stamp the compiled web assets so an open tab reports the build it loaded.
+$webBuild = " "
+if ($env:GITHUB_ACTIONS -ceq "true" -and $env:GITHUB_RUN_NUMBER -cmatch '^[1-9][0-9]*$' -and
+    $env:GITHUB_RUN_ATTEMPT -cmatch '^[1-9][0-9]*$') {
+    $webBuild = '{0}.{1}' -f $env:GITHUB_RUN_NUMBER, $env:GITHUB_RUN_ATTEMPT
+}
+
 $variables = @{
     VITE_API_BASE_URL = "http://127.0.0.1:17863"
     VITE_LOCAL_ENGINE_CONNECTION_UI = "true"
     VITE_ANALYSIS_MODE = "real"
+    VITE_WEB_BUILD = $webBuild
     VITE_LOCAL_ENGINE_TEST_RELEASE = $(if ($TestRelease) { "true" } else { "false" })
     # Empty environment values are removed by Windows/.NET. A blank sentinel
     # overrides Vite .env files while the frontend treats it as unavailable.

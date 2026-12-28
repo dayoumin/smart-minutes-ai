@@ -79,32 +79,38 @@ export type DesktopInstallLookup =
 
 /** Read public metadata only; the archive is requested by the user's separate download click. */
 export const fetchDesktopInstallRelease = async (signal?: AbortSignal): Promise<DesktopInstallLookup> => {
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    signal?.addEventListener('abort', abort, { once: true });
-    if (signal?.aborted) controller.abort();
-    const timeout = setTimeout(abort, 5000);
-    try {
-        const response = await fetch(`${DESKTOP_RELEASE_ORIGIN}/downloads/desktop-install-beta.json`, {
-            signal: controller.signal, cache: 'no-store', credentials: 'omit', redirect: 'error',
-            referrerPolicy: 'no-referrer',
-        });
-        if (response.status === 404) return { status: 'unpublished' };
-        if (!response.ok) return { status: 'error' };
-        const release = parseDesktopInstallRelease(await response.json());
-        if (release && response.headers?.get('X-Review-Trial') === 'available') {
-            const rawBytes = response.headers.get('X-Review-Trial-Bytes');
-            const bytes = rawBytes && /^[1-9]\d*$/.test(rawBytes) ? Number(rawBytes) : null;
-            return { status: 'available', release, reviewTrial: true,
-                ...(bytes !== null && Number.isSafeInteger(bytes) ? { reviewTrialBytes: bytes } : {}) };
+    const feedOrigin = globalThis.location?.origin === 'https://nifs-lmo.pages.dev'
+        ? 'https://nifs-lmo.pages.dev' : DESKTOP_RELEASE_ORIGIN;
+    for (let attempt = 0; attempt < 2 && !signal?.aborted; attempt += 1) {
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        signal?.addEventListener('abort', abort, { once: true });
+        const timeout = setTimeout(abort, 5000);
+        try {
+            const response = await fetch(`${feedOrigin}/downloads/desktop-install-beta.json`, {
+                signal: controller.signal, cache: 'no-store', credentials: 'omit', redirect: 'error',
+                referrerPolicy: 'no-referrer',
+            });
+            if (response.status >= 500) continue;
+            if (response.status === 404) return { status: 'unpublished' };
+            if (!response.ok) return { status: 'error' };
+            const release = parseDesktopInstallRelease(await response.json());
+            if (release && response.headers?.get('X-Review-Trial') === 'available') {
+                const rawBytes = response.headers.get('X-Review-Trial-Bytes');
+                const bytes = rawBytes && /^[1-9]\d*$/.test(rawBytes) ? Number(rawBytes) : null;
+                return { status: 'available', release, reviewTrial: true,
+                    ...(bytes !== null && Number.isSafeInteger(bytes) ? { reviewTrialBytes: bytes } : {}) };
+            }
+            return release ? { status: 'available', release } : { status: 'error' };
+        } catch (error) {
+            if (!controller.signal.aborted && !(error instanceof TypeError)) return { status: 'error' };
+        } finally {
+            clearTimeout(timeout);
+            signal?.removeEventListener('abort', abort);
+            abort();
         }
-        return release ? { status: 'available', release } : { status: 'error' };
-    } catch {
-        return { status: 'error' };
-    } finally {
-        clearTimeout(timeout);
-        signal?.removeEventListener('abort', abort);
     }
+    return { status: 'error' };
 };
 
 /** Only public release metadata leaves the app. Local credentials and meeting data are never sent. */

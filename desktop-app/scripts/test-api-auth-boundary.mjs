@@ -20,16 +20,23 @@ await test('all frontend HTTP transports stay within explicit engine and public-
     ['localEngineClient.ts', 1], // The native fetch adapter.
     ['localEngineClientCore.ts', 1], // The injected common transport.
     ['localEngineRelease.ts', 1], // Public same-origin release metadata; no engine/session credentials.
-    ['desktopRelease.ts', 2], // Public update/install metadata; fixed origin, no credentials.
+    ['desktopRelease.ts', 2], // Public update/install metadata; approved origins, no credentials.
     ['publicDesktopArchive.ts', 1], // Public verified install ZIP; no session credentials.
     ['reviewTrialDownload.ts', 1], // Same-origin trial password only, never engine credentials.
   ]);
   const found = new Map();
+  let installOriginDeclarations = 0;
   const files = [...sourceFiles(src), new URL('../public/local-audio-worker.js', import.meta.url)];
   for (const file of files) {
     const name = file.href.startsWith(src.href) ? file.href.slice(src.href.length) : 'local-audio-worker.js';
     const tree = ts.createSourceFile(name, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
     const visit = node => {
+      if (name === 'desktopRelease.ts' && ts.isVariableDeclaration(node) && node.name.getText(tree) === 'feedOrigin') {
+        assert.ok((node.parent.flags & ts.NodeFlags.Const) !== 0);
+        assert.equal(node.initializer?.getText(tree).replace(/\s+/g, ' '),
+          "globalThis.location?.origin === 'https://nifs-lmo.pages.dev' ? 'https://nifs-lmo.pages.dev' : DESKTOP_RELEASE_ORIGIN");
+        installOriginDeclarations++;
+      }
       if (ts.isCallExpression(node) && memberName(node.expression) === 'fetch') {
         assert.ok(allowed.has(name), `${name}: direct fetch bypasses common authorization`);
         if (name === 'reviewTrialDownload.ts') {
@@ -65,8 +72,13 @@ await test('all frontend HTTP transports stay within explicit engine and public-
             assert.ok(ts.isTemplateExpression(url));
             assert.equal(url.head.text, '');
             assert.equal(url.templateSpans.length, 1);
-            assert.equal(url.templateSpans[0].expression.getText(tree), 'DESKTOP_RELEASE_ORIGIN');
-            assert.ok(['/downloads/desktop-beta.json', '/downloads/desktop-install-beta.json'].includes(url.templateSpans[0].literal.text));
+            const span = url.templateSpans[0];
+            const expectedOrigin = new Map([
+              ['/downloads/desktop-beta.json', 'DESKTOP_RELEASE_ORIGIN'],
+              ['/downloads/desktop-install-beta.json', 'feedOrigin'],
+            ]).get(span.literal.text);
+            assert.ok(expectedOrigin, 'desktop metadata path must be public and fixed');
+            assert.equal(span.expression.getText(tree), expectedOrigin);
           }
           assert.ok(ts.isObjectLiteralExpression(options));
           for (const prop of options.properties) {
@@ -90,6 +102,7 @@ await test('all frontend HTTP transports stay within explicit engine and public-
     visit(tree);
   }
   assert.deepEqual([...found].sort(), [...allowed].sort());
+  assert.equal(installOriginDeclarations, 1);
 });
 
 const compile = source => ts.transpileModule(source, {

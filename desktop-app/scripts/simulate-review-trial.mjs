@@ -8,6 +8,7 @@ import { assertNoDialogScroll } from './dialogLayout.mjs';
 
 // Bundle the actual component in memory. No server, remote release or executable.
 const entry = resolve('review-fixture.jsx').replaceAll('\\', '/');
+const pagesOrigin = 'https://nifs-lmo.pages.dev';
 const { output } = await build({
   configFile: false, publicDir: false, logLevel: 'error',
   plugins: [tailwind(), {
@@ -43,7 +44,7 @@ const { output } = await build({
           return new Response(body,{headers:{'content-type':'application/octet-stream','content-length':'4','content-disposition':'attachment; filename="fixture.zip"'}});
         };
         createRoot(document.getElementById('root')).render(<DesktopDownloadButton platform="Windows"
-          loadRelease={loadRelease} zipRequest={zipRequest} />);
+          loadRelease={location.origin === ${JSON.stringify(pagesOrigin)} ? undefined : loadRelease} zipRequest={zipRequest} />);
       `;
     },
   }],
@@ -57,11 +58,20 @@ try {
   const origin = 'https://fixture.invalid/';
   let scenario = 'wrong';
   let requests = 0;
+  let pagesLookups = 0;
   let windows = 0;
   context.on('page', () => windows++);
   await context.route('**/*', async route => {
     const req = route.request();
-    if (req.url() === origin) return route.fulfill({ contentType: 'text/html', body: '<title>LMO Review fixture</title><div id="root"></div>' });
+    if (req.url() === origin || req.url() === pagesOrigin + '/') return route.fulfill({ contentType: 'text/html', body: '<title>LMO Review fixture</title><div id="root"></div>' });
+    if (req.url() === pagesOrigin + '/downloads/desktop-install-beta.json') {
+      assert.equal(req.method(), 'GET');
+      pagesLookups++;
+      const commit = 'a'.repeat(40);
+      return route.fulfill({ json: { schemaVersion:1, type:'portable-install', commit, generatedAt:'2026-12-28T00:00:00Z',
+        origin:'https://barorok.ecomarin.workers.dev', downloadPath:`/downloads/lmo_audio_install_${commit}.zip`, bytes:518000000, sha256:'b'.repeat(64) },
+        headers: { 'X-Review-Trial':'available', 'X-Review-Trial-Bytes':'231000000' } });
+    }
     if (req.url() === origin + 'fonts/pretendard/PretendardVariable.woff2') return route.fulfill({
       path: resolve('public/fonts/pretendard/PretendardVariable.woff2'), contentType: 'font/woff2',
     });
@@ -482,7 +492,15 @@ try {
   assert.equal(await dialog.getByText('다운로드 완료', { exact: true }).count(), 0, 'refresh resets page-only completion');
   assert.equal(windows, 0);
   assert.equal(page.url(), origin);
-  console.log('PC app download passed: stable 1280/600/390/360px layout, both completion states, reopening/refresh, inline errors, streamed and indeterminate progress, retry, stop, cancel, close, no popup');
+  // The catch-all fixture route blocks cross-origin Worker requests.
+  await page.goto(pagesOrigin);
+  await mountFixture();
+  await button('PC 버전 받기').click();
+  await open.and(page.locator(':enabled')).waitFor();
+  await open.click();
+  await input.waitFor({ state: 'visible' });
+  assert.equal(pagesLookups, 1);
+  console.log('PC app download passed: stable 1280/600/390/360px layout, both completion states, reopening/refresh, inline errors, streamed and indeterminate progress, retry, stop, cancel, close, no popup, same-origin Pages lookup');
 } finally {
   await browser.close();
 }

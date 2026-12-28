@@ -147,3 +147,63 @@ test('install lookup requests only anonymous metadata and separates unpublished 
     assert.deepEqual(await pending, { status: 'error' });
     assert.deepEqual(await fetchDesktopInstallRelease(controller.signal), { status: 'error' });
 });
+
+test('install lookup recovers review availability after the first request times out', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const mock = t.mock.method(globalThis, 'fetch', async (_url, { signal }) => {
+        if (mock.mock.callCount() === 0) {
+            return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+        }
+        assert.equal(signal.aborted, false);
+        return Response.json(installMetadata, { headers: { 'X-Review-Trial': 'available' } });
+    });
+    const pending = fetchDesktopInstallRelease();
+    t.mock.timers.tick(5000);
+    assert.deepEqual(await pending, { status: 'available', release: parseDesktopInstallRelease(installMetadata), reviewTrial: true });
+    assert.equal(mock.mock.callCount(), 2);
+});
+
+test('install lookup uses the same-origin Pages endpoint when the separate Worker address is unreachable', async t => {
+    const pagesOrigin = 'https://nifs-lmo.pages.dev';
+    const locationDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'location');
+    Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin: pagesOrigin } });
+    t.after(() => {
+        if (locationDescriptor) Object.defineProperty(globalThis, 'location', locationDescriptor);
+        else Reflect.deleteProperty(globalThis, 'location');
+    });
+    const mock = t.mock.method(globalThis, 'fetch', async (url, init) => {
+        if (new URL(url).origin === DESKTOP_RELEASE_ORIGIN) throw new TypeError('fixture blocks the Worker origin');
+        assert.equal(String(url), `${pagesOrigin}/downloads/desktop-install-beta.json`);
+        assert.equal(init.credentials, 'omit');
+        assert.equal(init.redirect, 'error');
+        return Response.json(installMetadata, { headers: { 'X-Review-Trial': 'available', 'X-Review-Trial-Bytes': '234567890' } });
+    });
+    assert.deepEqual(await fetchDesktopInstallRelease(), {
+        status: 'available', release: parseDesktopInstallRelease(installMetadata), reviewTrial: true, reviewTrialBytes: 234567890,
+    });
+    assert.equal(mock.mock.callCount(), 1);
+
+    mock.mock.mockImplementation(async url => {
+        assert.equal(String(url), `${DESKTOP_RELEASE_ORIGIN}/downloads/desktop-install-beta.json`);
+        return Response.json(installMetadata);
+    });
+    for (const origin of ['http://nifs-lmo.pages.dev', 'https://preview.nifs-lmo.pages.dev', 'https://nifs-lmo.pages.dev.example.invalid']) {
+        Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin } });
+        assert.deepEqual(await fetchDesktopInstallRelease(), { status: 'available', release: parseDesktopInstallRelease(installMetadata) });
+    }
+    assert.equal(mock.mock.callCount(), 4);
+});
+
+test('install lookup retries one temporary server error and stops if the caller cancels', async t => {
+    const mock = t.mock.method(globalThis, 'fetch', async () => new Response('unavailable', { status: 503 }));
+    assert.deepEqual(await fetchDesktopInstallRelease(), { status: 'error' });
+    assert.equal(mock.mock.callCount(), 2);
+
+    const controller = new AbortController();
+    mock.mock.mockImplementation(async () => {
+        controller.abort();
+        throw new TypeError('fixture connection failed');
+    });
+    assert.deepEqual(await fetchDesktopInstallRelease(controller.signal), { status: 'error' });
+    assert.equal(mock.mock.callCount(), 3);
+});

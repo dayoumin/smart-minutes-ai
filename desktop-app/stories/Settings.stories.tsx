@@ -167,6 +167,7 @@ export const Paused: Story = {
     },
 };
 export const Failed: Story = { name: '실패 · 복구 안내', parameters: { settingsScenario: 'failed' } };
+export const SettingsRetry: Story = { name: '설정 조회 실패 · 재확인과 해결 방법', parameters: { settingsScenario: 'settings-retry' } };
 export const RuntimeMissing: Story = { name: '실행 도구 준비 필요', parameters: { settingsScenario: 'runtime-missing' } };
 export const Loading: Story = {
     name: '상태 확인 중 · 요약 모델 먼저 표시',

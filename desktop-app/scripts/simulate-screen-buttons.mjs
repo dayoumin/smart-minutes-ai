@@ -280,17 +280,13 @@ const runSettingsNotice = async browser => {
     let broken = true;
     await page.route('**/api/settings', route => broken ? route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }) : route.fallback());
     await press(sidebar, '설정');
-    const notice = page.locator('.settings-toast-slot');
-    await press(notice, '연결 경고 닫기');
-    await notice.waitFor({ state: 'detached' });
-    await press(page.getByRole('dialog', { name: '설정' }), '설정 닫기');
-    await press(sidebar, '설정');
-    await notice.waitFor();
+    const notice = page.locator('.settings-read-retry');
+    await notice.getByText('일부 설정을 불러오지 못했습니다.', { exact: true }).waitFor({ timeout: 10000 });
     broken = false;
     await press(notice, '다시 확인');
     await notice.waitFor({ state: 'detached' });
     assert.deepEqual(seen.errors, []);
-    console.log('ok - an unread setting can be read again or its notice closed');
+    console.log('ok - the inline settings notice clears after a successful manual retry');
   } finally { await context.close(); }
 };
 

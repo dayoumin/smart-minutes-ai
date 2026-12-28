@@ -125,6 +125,20 @@ try {
         assert.equal(await button.locator(`svg.lucide-${icon}`).count(), 1);
     };
     if (includes('settings')) {
+        await visit('settings-screen--settings-retry');
+        await page.getByText('설정을 다시 확인하는 중입니다.', { exact: true }).waitFor();
+        const retrySettings = page.getByRole('button', { name: '다시 확인', exact: true });
+        assert.equal(await retrySettings.count(), 0, 'the first failure waits for the automatic retry');
+        await page.getByText('일부 설정을 불러오지 못했습니다.', { exact: true }).waitFor({ timeout: 10000 });
+        assert.equal(await page.locator('.settings-toast-slot').count(), 0);
+        const recoveryTip = page.getByText('연결 프로그램이 실행 중인지 확인한 뒤 ‘다시 확인’을 눌러 주세요.', { exact: true });
+        assert.equal(await recoveryTip.isVisible(), false);
+        await page.getByText('해결 방법', { exact: true }).click();
+        await recoveryTip.waitFor();
+        await retrySettings.click();
+        await retrySettings.waitFor({ state: 'hidden' });
+        await page.getByRole('checkbox', { name: '음량 자동 보정' }).and(page.locator(':enabled')).waitFor();
+        results.push({ story: 'settings-screen--settings-retry', passed: true });
         await visit('settings-screen--multiple-speech-models');
         await summaryPicker.getByText('gemma4:e2b').waitFor();
         await page.locator('#settings-analysis-title').click();

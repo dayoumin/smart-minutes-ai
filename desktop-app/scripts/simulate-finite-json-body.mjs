@@ -77,7 +77,7 @@ try {
     await page.getByRole('complementary').getByRole('button', { name: '설정', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '설정', exact: true });
     await dialog.waitFor();
-    await page.getByText('설정을 불러오지 못했습니다.', { exact: false }).waitFor({ timeout: 24000 });
+    await dialog.getByText('설정을 다시 확인하는 중입니다.', { exact: true }).waitFor({ timeout: 24000 });
     const first = requests[initialCount];
     assert.ok(first && first.partialBytes > 0);
     const noticeMs = Date.now() - first.started;
@@ -92,7 +92,7 @@ try {
     stalled = false;
     await page.getByRole('complementary').getByRole('button', { name: '설정', exact: true }).click();
     await dialog.getByRole('checkbox').first().waitFor({ timeout: 5000 });
-    assert.equal(await page.getByText('설정을 불러오지 못했습니다.', { exact: false }).count(), 0);
+    assert.equal(await dialog.locator('.settings-read-retry').count(), 0);
     await page.keyboard.press('Escape');
     assert.equal(await title.inputValue(), `body-deadline-${status}`);
     assert.deepEqual(errors, []);

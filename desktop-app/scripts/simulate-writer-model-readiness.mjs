@@ -6,7 +6,7 @@ import { mkdir } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import './playwrightBrowsers.mjs';
 import { chromium } from 'playwright';
-import { LOCAL_ENGINE_NAME, withJosa } from '../src/brand.ts';
+import { LOCAL_ENGINE_NAME } from '../src/brand.ts';
 
 // The development UI's action row: recovery actions while blocked; analysis only after a file is selected.
 const rowOf = page => page.locator('.writer-action-row');
@@ -500,7 +500,7 @@ const verifyWebSettingsRecovery = async (browser) => {
 
     await page.getByRole('complementary').getByRole('button', { name: '설정' }).click();
     const dialog = page.getByRole('dialog', { name: '설정' });
-    const failure = dialog.getByText(`설정을 불러오지 못했습니다. 잠시 후 자동으로 다시 확인합니다. 계속 실패하면 ${withJosa(LOCAL_ENGINE_NAME, '이/가')} 실행 중인지 확인해 주세요.`, { exact: true });
+    const failure = dialog.getByText('설정을 다시 확인하는 중입니다.', { exact: true });
     await failure.waitFor({ state: 'visible', timeout: 10000 });
     assert.equal(await dialog.getByText('재시작', { exact: false }).count(), 0, 'the web app must not point at the desktop-only 재시작');
     const generalPanel = dialog.locator('#settings-general-panel');
@@ -514,9 +514,9 @@ const verifyWebSettingsRecovery = async (browser) => {
     settingsUp = true;
     releaseSettings();
     holdSettings = null;
-    await dialog.getByText('설정을 불러오지 못했습니다.', { exact: false }).waitFor({ state: 'hidden', timeout: 10000 });
+    await failure.waitFor({ state: 'hidden', timeout: 10000 });
     assert.equal(await dialog.getByRole('img', { name: '불러오지 못함', exact: true }).count(), 0, 'settings load after the automatic retry succeeds');
-    console.log(`ok - web settings failure points at ${LOCAL_ENGINE_NAME}, stays stable during retries, and clears after recovery`);
+    console.log('ok - web settings status stays visible during the automatic retry and clears after recovery');
   } finally {
     releaseSettings?.();
     await page.close();

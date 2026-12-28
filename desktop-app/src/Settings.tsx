@@ -336,7 +336,8 @@ const isModelStatusCheckFailure = (message: string): boolean => (
 
 // A timed-out read is still a failure to the user; "불러오는 중" inside an error popup read as endless loading.
 const getSettingsFailureMessage = (): string => (
-    `설정을 불러오지 못했습니다. 잠시 후 자동으로 다시 확인합니다. ${getEngineRecoveryStep()}`
+    `설정을 불러오지 못했습니다. 잠시 후 자동으로 다시 확인합니다. ${isTauriRuntime()
+        ? getEngineRecoveryStep() : '연결 프로그램이 실행 중인지 확인해 주세요.'}`
 );
 
 const fetchWithTimeout = (url: string, init: RequestInit = {}): Promise<Response> => (
@@ -2159,6 +2160,8 @@ export const Settings: React.FC<SettingsProps> = ({
     const connectionRecoveryActive = !isTauriRuntime() && initialSection === 'troubleshooting';
     const connectionRecoveryOnly = connectionRecoveryActive && !settings && !models;
     const settingsReadError = !settings && errorMessage.includes('설정을 불러오') ? errorMessage : '';
+    const showInlineSettingsRetry = Boolean(settingsReadError && !isTauriRuntime() && !connectionRecoveryActive);
+    const settingsRetryFailed = settingsRetryRound > 1;
     // Explain a connection failure once. Unavailable controls keep their place.
     const showGlobalErrorMessage = Boolean(errorMessage && !ollamaInstallNotice && !settingsReadError);
     const modelStatusWarning = modelStatusCanAutoRetry && !isLoading
@@ -2245,7 +2248,7 @@ export const Settings: React.FC<SettingsProps> = ({
         }
     };
     // The troubleshooting page already explains these failures inline.
-    const warningText = connectionRecoveryActive ? '' : settingsReadError || modelStatusWarning;
+    const warningText = connectionRecoveryActive || showInlineSettingsRetry ? '' : settingsReadError || modelStatusWarning;
     const showWarningPopup = Boolean(warningText && warningText !== dismissedWarning && !ollamaInstallNotice);
     useEffect(() => {
         // A warning that cleared and comes back later is new to the user.
@@ -2620,6 +2623,21 @@ export const Settings: React.FC<SettingsProps> = ({
                             />
                         </div>}
                         {!connectionRecoveryOnly && <>
+                        {showInlineSettingsRetry && (
+                            <div className="settings-read-retry space-y-2 text-sm">
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                                    <p role="status" className="text-muted-foreground">
+                                        {isLoading || !settingsRetryFailed ? '설정을 다시 확인하는 중입니다.' : '일부 설정을 불러오지 못했습니다.'}
+                                    </p>
+                                    {settingsRetryFailed && <Button type="button" variant="outline" disabled={isLoading}
+                                        onClick={() => { void loadSettings(); }}>다시 확인</Button>}
+                                </div>
+                                {settingsRetryFailed && <details className="text-muted-foreground">
+                                    <summary className="w-fit cursor-pointer">해결 방법</summary>
+                                    <p className="mt-1">연결 프로그램이 실행 중인지 확인한 뒤 ‘다시 확인’을 눌러 주세요.</p>
+                                </details>}
+                            </div>
+                        )}
                         <section className="settings-group" aria-labelledby="settings-analysis-title">
                             <div className="settings-group-heading settings-analysis-heading">
                                 <h4 id="settings-analysis-title">분석</h4>

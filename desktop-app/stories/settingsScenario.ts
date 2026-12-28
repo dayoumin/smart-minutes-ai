@@ -1,4 +1,4 @@
-export type SettingsScenario = 'ready' | 'missing' | 'downloading' | 'paused' | 'failed' | 'runtime-missing' | 'loading' | 'many-models' | 'nano' | 'multiple-speech' | 'stale-inventory' | 'slow-selection';
+export type SettingsScenario = 'ready' | 'missing' | 'downloading' | 'paused' | 'failed' | 'runtime-missing' | 'loading' | 'many-models' | 'nano' | 'multiple-speech' | 'stale-inventory' | 'slow-selection' | 'settings-retry';
 
 type ApiHandler = (url: URL, init: RequestInit) => Promise<Response>;
 let activeHandler: ApiHandler | undefined;
@@ -123,6 +123,7 @@ export const configureSettingsScenario = (scenario?: SettingsScenario) => {
         key: 'ollama_runtime', available: runtimeAvailable, active: false,
         status: runtimeAvailable ? 'completed' : 'idle', message: '', can_resume: false,
     });
+    let settingsReads = 0;
     const handler: ApiHandler = async (url, init) => {
         const path = url.pathname;
         const method = init.method ?? 'GET';
@@ -131,6 +132,9 @@ export const configureSettingsScenario = (scenario?: SettingsScenario) => {
         if (path === '/api/stored-analyses' && method === 'GET') return json({ analyses: [] });
         if (path === '/api/outputs/storybook-meeting-detail/sync-record' && method === 'POST') return json({});
         if (path === '/api/settings') {
+            if (scenario === 'settings-retry' && method === 'GET' && ++settingsReads <= 2) {
+                return json({ detail: '설정 조회 실패' }, 503);
+            }
             if (scenario === 'loading') {
                 await new Promise((_, reject) => {
                     const abort = () => reject(new DOMException('Aborted', 'AbortError'));

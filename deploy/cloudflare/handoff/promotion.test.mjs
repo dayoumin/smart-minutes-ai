@@ -102,16 +102,18 @@ test('production activation holds the lock when the candidate is not confirmed a
     assert.equal(deployments.length, 1);
 });
 
-test('an engine candidate needs the trace of a successful upgrade on a slow PC', () => {
+test('an optional slow PC trace must prove a successful upgrade of the engine candidate', () => {
     const web = { worker: 'barorok', version: candidateVersion, previousWorkerVersion: previousVersion };
     const engine = { ...web, installer: { key: 'Barorok-Local-Engine-Setup-0.1.27-beta-1.exe', size: 1, sha256: 'a'.repeat(64) } };
     const unexpected = () => assert.fail('No trace may be judged');
     assert.equal(requireSlowPcUpgrade(web, [], unexpected), null);
+    assert.equal(requireSlowPcUpgrade(engine, [], unexpected), null);
     assert.throws(() => requireSlowPcUpgrade(web, ['--slow-pc-trace', 'trace.txt'], unexpected), /only to a candidate with an engine/);
-    for (const options of [[], ['--slow-pc-trace'], ['--slow-pc-trace', ''], ['trace.txt'], ['--slow-pc-trace', 'a.txt', 'b.txt']]) {
-        assert.throws(() => requireSlowPcUpgrade(engine, options, unexpected), /requires --slow-pc-trace/);
+    for (const options of [['--slow-pc-trace'], ['--slow-pc-trace', ''], ['trace.txt'], ['--slow-pc-trace', 'a.txt', 'b.txt']]) {
+        assert.throws(() => requireSlowPcUpgrade(engine, options, unexpected), /Use --slow-pc-trace/);
     }
     for (const broken of [{ ...web, engineSource: 'b'.repeat(40) }, { ...web, installer: {} }, { ...web, installer: { key: 'other.exe' } }]) {
+        assert.throws(() => requireSlowPcUpgrade(broken, [], unexpected), /no valid engine installer name/);
         assert.throws(() => requireSlowPcUpgrade(broken, ['--slow-pc-trace', 'trace.txt'], unexpected), /no valid engine installer name/);
     }
     const judged = [];

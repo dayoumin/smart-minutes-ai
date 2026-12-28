@@ -217,7 +217,7 @@
   ```
 
 - [ ] **오류가 난 단계 구분.** 설치 중인지, 설치 후 연결인지, 분석 중인지 확인한다. 설치 중이면 [엔진 설치 실패 제보 대응](docs/release-checklist.md#engine-install-failure)의 표로 첫 실패 단계를 찾는다. 0.1.26에서 이미 고친 느린 점검 도구 문제와 같은지 판정하면 완료한다.
-- [ ] **다음 버전으로 업데이트.** 후보가 준비된 뒤 진행한다. 설치 파일은 약 505MB이므로 데이터 한도가 없는 곳에서 받아 온다. 기존 프로그램은 제거하지 않고 그 위에 설치한다. [느린 PC의 설치 완료 확인](docs/release-checklist.md#slow-helper-check)의 세 항목을 통과해야 공개할 수 있다.
+- [ ] **0.1.28 사용자 시험.** [0.1.28 후보](docs/release-checklist.md#engine-0128)는 GitHub Windows 신규 설치·실패 후 복구·재시도 및 R2 해시 검증을 통과했다. 사용자는 느린 PC에서 직접 시험 중이라고 알렸다. 이 버전의 결과가 확인되면 남긴다. 느린 PC 실측 의무 적용은 [실제 사용자가 생긴 뒤](#restore-slow-pc-release-check)에 따라 진행한다.
 
 ## 회사 PC에서 이어서 할 일 · 2026-12-14
 
@@ -249,7 +249,7 @@
 - [ ] **웹 엔진 설치 실패 원인과 진단 안내** — 2026-12-14 새 일반 계정에서 운영 설치 파일 0.1.20의 무인 설치, Nano 신규 다운로드, 3분 전사와 기록 재열기는 통과했다. 보고된 설치 실패는 재현하지 못했다. 위 ‘다른 Windows PC에서 첫 회의록 완주’와 함께 실제 마법사·Windows 경고·브라우저 권한을 확인한다. 실패한 PC에서 최초 실패 단계, 종료 코드와 진단 로그를 확보한다. 설치 실패와 실행·연결 실패를 구분하고 해당 단계의 복구 방법과 로그 위치를 안내한다.
   - 2026-12-14 분석(이 PC, 읽기 전용). `%TEMP%\LMO-engine-install-*.txt`는 00:46의 0.1.20 성공 기록 1건뿐이고 실패 기록은 없다. V3 Lite 실시간 감시가 켜진 NVMe 환경에서 점검 도구 1회 실행은 약 0.8초였고 엔진은 두 번째 응답 확인에서 준비됐다. 이 PC로는 느린 PC의 시간 제한(응답 확인 1회 5초, 전체 90초)을 검증하지 못한다. 원인은 미확정이다.
   - 실패 PC에서 받을 자료. 공개 0.1.20은 일반 빌드이므로 다운로드 폴더의 진단 로그가 아니라 실패창의 ‘설치 기록’ 경로(`%TEMP%\LMO-engine-install-*.txt`)와 창 문구를 받는다. 읽는 순서와 원인 구분은 [엔진 설치 실패 제보 대응](docs/release-checklist.md#engine-install-failure)을 따른다.
-  - 2026-12-24 공개 0.1.26의 실패 기록에서 위 `result=timeout` 반복을 확인했다. 점검 도구 기동에 약 41초가 걸려 엔진 상태와 관계없이 5초 확인이 성공할 수 없었다. 0.1.25의 종료 확인과 같은 원인이 시작·롤백 확인에 남은 재발이며 소스에서 고쳤다. **남은 일(집에서 진행 · 2026-12-24 사용자 결정):** 데이터 사용량이 많은 작업은 집에서 한다. ① 완료: 0.1.27 후보(`a33f82a`, [실행 52074409677](https://github.com/dayoumin/smart-minutes-ai/actions/runs/52074409677))가 새 검사까지 통과했다. [후보 정보와 결과](docs/release-checklist.md#engine-0127). 보관 기한은 2027-01-03이다. ② 설치 파일은 2026-12-27 집 PC의 `releases/engine-candidate-0.1.27`에 받아 해시를 확인했다. 집의 다른 느린 PC로 옮겨 [느린 PC의 설치 완료 확인](docs/release-checklist.md#slow-helper-check)을 진행한다. 통과해야 운영으로 전환할 수 있다. ③ 제보 PC에서 같은 확인을 통과하면 닫는다. 실패 당시 엔진이 90초 안에 준비됐는지는 제보 PC의 `engine.log`로만 알 수 있다. [수정 근거](todo_history.md#2026-12-24).
+  - 2026-12-24 공개 0.1.26에서 점검 도구 기동에 약 41초가 걸려 시작·롤백의 5초 확인에 실패했다. 소스에서 확인 제한을 고쳤다. 0.1.27은 GitHub 검사를 통과했고 집 PC의 `releases/engine-candidate-0.1.27`에 받은 파일의 해시도 확인했다. 당시 실패한 엔진이 90초 안에 준비됐는지는 제보 PC의 `engine.log`에서 확인한다. 느린 PC 후속 확인은 [실제 사용자가 생긴 뒤 할 일](#restore-slow-pc-release-check)에서 관리한다. [수정 근거](todo_history.md#2026-12-24).
   - 점검 도구가 41초나 걸린 이유는 미확정이다. 단일 실행 파일(PyInstaller onefile)이 실행할 때마다 임시 폴더에 새로 풀리고 백신이 매번 검사하는 것으로 추정한다. 이번 설치 기록에서 끝까지 실행된 것만 11회였다. 소스에서는 설치 중에 쓰는 도구를 한 번만 풀도록(onedir) 바꿨다. 설치 폴더에 남는 도구와 제거 프로그램은 이전과 같은 단일 파일이다. 제보 PC의 새 설치 기록에서 `program.validate` 시간이 줄었는지로 추정이 맞는지 판단한다.
   - 사용자 보고(2026-12-14). 다른 PC에서 “보통 시작도 안 되고 멈춘다”. 0.1.20은 점검 전에도 압축 해제와 기존 설치 확인이 진행된다. 60초는 환경 점검에만 적용된다. TXT가 없어도 임시 폴더에 기록하지 못했을 수 있다. `INSTALL_ALREADY_RUNNING`은 다른 설치 또는 제거가 실행 중이라는 뜻이다.
   - 2026-12-15 공개 0.1.21의 두 설치가 2초 간격으로 같은 준비 폴더에 압축을 풀었다. `installer/web-local-engine.nsi`에서 설치·제거가 잠금 생성 후 별도 호출로 오류를 읽어 중복 실행을 놓쳤다. `OpenInstallerMutex`가 생성과 동시에 오류를 받도록 변경했다. `tests/test_installer_stage_engine.py`로 중복 실행·재시도·복구를 검증한다. [릴리스 체크리스트](docs/release-checklist.md#웹-화면과-설치형-엔진)의 후보 및 보고 PC 확인 대기.
@@ -935,3 +935,9 @@
   - 순수 WASM/WebGPU BrowserEngine, remote SaaS, portable 로컬 엔진, 모바일·PWA는 첫 웹 MVP와 병행하지 않는다.
   - Tauri 데스크톱 앱과 portable/handoff 검증은 웹 MVP 이후 별도 제품 단계에서 수행한다.
   - 0단계는 현재 호출·환경·회귀 inventory를 고정한다. exact origin과 pairing·세션은 2단계, single instance·helper·서명 업데이트는 3단계, Local Network Access 복구 UX는 4단계에서 검증한다.
+
+<a name="restore-slow-pc-release-check"></a>
+
+## 실제 사용자가 생긴 뒤
+
+- [ ] **느린 PC 설치 확인을 공개 전 필수로 복원한다.** 실제 사용자가 조금 생기면 같은 EXE로 느린 Windows PC의 설치·취소·재시도와 설정·모델·회의록 보존을 확인한다. 설치 성공 TXT의 버전·단계별 소요 시간을 [설치 확인 기준](docs/release-checklist.md#slow-helper-check)과 대조한다. `deploy/cloudflare/handoff/promote.mjs`의 `slowPcTraceRequired`를 켜고, TXT가 없거나 다른 버전이거나 시간 판정에 실패한 후보가 운영 전환 전에 거부되는지 검증한다. 개발 중 이미 수행한 느린 PC 시험 결과가 있으면 같은 EXE의 증거로 남긴다.

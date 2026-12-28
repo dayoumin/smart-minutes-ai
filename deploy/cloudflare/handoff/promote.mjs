@@ -152,8 +152,9 @@ function judgeSlowPcTrace(path, version) {
     return { accepted: result.status === 0, report: `${result.stdout ?? ''}${result.stderr ?? ''}`.trim() };
 }
 
-// 0.1.25 and 0.1.26 passed every check on a fast runner and failed on slow PCs,
-// so a new engine is published only with the trace of an upgrade on such a PC.
+// Re-enable when real users start using the installer, as tracked in todo.md.
+const slowPcTraceRequired = false;
+
 export function requireSlowPcUpgrade(candidate, options, judge = judgeSlowPcTrace) {
     if (!candidate?.installer && !candidate?.engineSource) {
         if (options.length) throw new Error('The --slow-pc-trace option applies only to a candidate with an engine installer');
@@ -162,8 +163,9 @@ export function requireSlowPcUpgrade(candidate, options, judge = judgeSlowPcTrac
     // In production the stored object key is the installer file name.
     const name = candidate.installer?.key;
     if (typeof name !== 'string' || !installerName.test(name)) throw new Error('The candidate receipt has no valid engine installer name');
+    if (!options.length && !slowPcTraceRequired) return null;
     if (options.length !== 2 || options[0] !== '--slow-pc-trace' || !options[1]) {
-        throw new Error('Publishing an engine requires --slow-pc-trace <LMO-engine-install-*.txt> from a successful upgrade on a slow PC');
+        throw new Error('Use --slow-pc-trace <LMO-engine-install-*.txt> from a successful upgrade on a slow PC');
     }
     const version = name.slice('Barorok-Local-Engine-Setup-'.length, -'.exe'.length);
     const { accepted, report } = judge(resolve(options[1]), version);

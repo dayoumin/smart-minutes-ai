@@ -35,6 +35,17 @@ jobs:
           corepack install --global pnpm@10.33.2
           if ($LASTEXITCODE -ne 0) { throw 'Could not activate the pnpm version for the web build.' }
           corepack pnpm --dir desktop-app install --frozen-lockfile
+      - name: Check PC app download metadata
+        if: inputs.handoff
+        run: corepack pnpm --dir desktop-app run test:desktop-release
+      - name: Install Chromium headless shell for the download popup check
+        if: inputs.handoff
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
+        run: corepack pnpm --dir desktop-app exec playwright install --only-shell chromium
+      - name: Check the PC app download popup in Chromium
+        if: inputs.handoff
+        run: corepack pnpm --dir desktop-app run test:review-trial
       - name: Build Cloudflare web assets
         env:
           HANDOFF: ${{ inputs.handoff }}

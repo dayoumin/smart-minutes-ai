@@ -694,7 +694,7 @@
   .settings-summary-panel .settings-model-progress:empty { display: none; }
   .settings-summary-panel .settings-model-row:first-child { padding-top: 3px; }
   .settings-summary-panel .settings-model-actions { gap: 2px; }
-  .settings-summary-panel .settings-model-name { flex: 1; line-height: 20px; padding-block: 6px; white-space: normal; overflow-wrap: anywhere; }
+  .settings-summary-panel .settings-model-name { flex: 1; line-height: 20px; padding-block: 6px; }
   .settings-summary-model-list .settings-model-row:has(input:focus-visible),
   .settings-speech-model-options li:has(.settings-speech-model-option:focus-visible) { background: var(--brand-primary-soft); }
   .settings-analysis-heading { justify-content: space-between; min-height: 28px; margin-block: -3px -4px; }
@@ -805,9 +805,7 @@
   .settings-summary-choice-row > .settings-speech-model-picker { flex: 1; min-width: 0; }
   .settings-storage > .settings-backup { margin-top: 8px; }
 
-  .settings-summary-recovery[data-downloading="true"],
-  .settings-analysis-model-detail[data-downloading="true"],
-  .settings-model-controls[data-downloading="true"] {
+  .settings-summary-recovery[data-downloading="true"] {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
@@ -815,14 +813,16 @@
     height: auto;
     min-width: 0;
   }
-  .settings-summary-recovery[data-downloading="true"] > :first-child,
-  .settings-analysis-model-detail[data-downloading="true"] > :first-child,
-  .settings-model-controls[data-downloading="true"] > :first-child { grid-column: 1 / -1; }
+  .settings-summary-recovery[data-downloading="true"] > :first-child { grid-column: 1 / -1; }
   .settings-summary-recovery[data-downloading="true"] > :last-child { order: 0; }
   .settings-analysis-model-detail[data-downloading="true"] .settings-model-progress,
-  .settings-model-controls[data-downloading="true"] .settings-model-progress { min-width: 0; margin-top: 0; }
+  .settings-model-controls[data-downloading="true"] .settings-model-progress { flex: 0 1 46%; min-width: 0; margin-top: 0; }
   .settings-analysis-model-detail[data-downloading="true"] .settings-model-progress > :first-child,
   .settings-model-controls[data-downloading="true"] .settings-model-progress > :first-child { flex: 1 1 auto; min-width: 1.5rem; }
+  .settings-analysis-model-detail[data-downloading="true"] .settings-speech-model-summary > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .settings-model-unverified { display: inline-flex; min-height: 32px; flex-shrink: 0; align-items: center; font-size: 12px; color: var(--text-muted); }
 
   .settings-row-copy {

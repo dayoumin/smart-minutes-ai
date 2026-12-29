@@ -767,7 +767,10 @@ try {
         if (name === 'paused') await assertModelActionIcon(page.getByRole('button', { name: '음성 인식 모델 이어받기', exact: true }), 'play');
         if (name === 'failed') await page.getByText(/받지 못했습니다/).first().waitFor();
         if (name === 'runtime-missing') {
-            await page.getByRole('button', { name: '요약 프로그램 받기', exact: true }).waitFor();
+            const runtimeDownload = page.locator('.settings-summary-choice-row').getByRole('button', { name: '요약 프로그램 받기', exact: true });
+            await runtimeDownload.waitFor();
+            assert.equal(await page.getByRole('button', { name: /Ollama.*설치 페이지 열기|직접 설치/ }).count(), 0,
+                'the settings screen offers the app-managed installation');
             await openSummary();
             const choices = page.getByRole('radio');
             assert.equal(await choices.count(), 2, 'saved choices remain visible for unknown inventory');
@@ -778,10 +781,6 @@ try {
             assert.deepEqual(rings, [[32, 32, true], [32, 32, false]], 'only the chosen model has a check mark');
             for (const choice of await choices.all()) assert.equal(await choice.isDisabled(), true, 'unknown inventory prevents changing selection');
             assert.equal(await page.getByRole('button', { name: /gemma4:.*AI 모델 받기/ }).count(), 0, 'prepare runtime before model download');
-            const beforeUrl = page.url();
-            await page.getByRole('button', { name: 'Ollama 설치 페이지 열기', exact: true }).click();
-            assert.equal(page.url(), beforeUrl, 'install link keeps catalogue open');
-            assert.equal(context.pages().length, 1, 'install link opens no external popup');
         }
         await page.screenshot({ path: resolve(output, `${name}-1360.png`) });
         results.push({ story: name, width: 1360, passed: true });

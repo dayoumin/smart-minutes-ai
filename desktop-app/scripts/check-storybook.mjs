@@ -940,8 +940,12 @@ try {
         assert.equal(titleSize, cardTitleSize, 'the guide uses the same text size as the settings above it');
         await page.getByRole('checkbox', { name: '음성 파일 자동 저장', exact: true }).or(
             page.getByRole('checkbox', { name: '재생용 음성 보관', exact: true })).last().focus();
+        for (const name of ['회의록 백업 내보내기', '회의록 백업 가져오기']) {
+            await page.keyboard.press('Tab');
+            await page.getByRole('button', { name, exact: true }).and(page.locator(':focus')).waitFor();
+        }
         await page.keyboard.press('Tab');
-        assert.equal(await summary.evaluate(el => el === document.activeElement), true, 'Tab reaches the guide after the storage switches');
+        assert.equal(await summary.evaluate(el => el === document.activeElement), true, 'Tab reaches the guide after the backup cards');
         await page.keyboard.press('Enter');
         await folder.waitFor();
         const text = (await guide.innerText()).replace(/\n+/g, '\n');

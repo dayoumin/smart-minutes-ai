@@ -101,7 +101,7 @@ export function MeetingBackupControls({ actions = meetingBackupActions, onRecove
                     {busy === 'export' ? <Loader2 size={17} className="mt-0.5 shrink-0 animate-spin" aria-hidden="true" /> : <Download size={17} className="mt-0.5 shrink-0" aria-hidden="true" />}
                     <span className="min-w-0 whitespace-normal">
                         <span className="block">백업 내보내기</span>
-                        <span id={exportDescription} className="mt-0.5 block text-xs font-normal leading-4 text-muted-foreground">회의록과 폴더를 저장합니다. 음성 파일은 제외됩니다.</span>
+                        <span id={exportDescription} className="mt-0.5 block text-xs font-normal leading-4 text-muted-foreground">회의록·폴더를 저장합니다(음성 파일 제외).</span>
                     </span>
                 </Button>
                 <Button variant="outline" className="h-auto min-w-0 items-start justify-start py-3 text-left" disabled={Boolean(busy)}
@@ -109,7 +109,7 @@ export function MeetingBackupControls({ actions = meetingBackupActions, onRecove
                     {busy === 'import' ? <Loader2 size={17} className="mt-0.5 shrink-0 animate-spin" aria-hidden="true" /> : <Upload size={17} className="mt-0.5 shrink-0" aria-hidden="true" />}
                     <span className="min-w-0 whitespace-normal">
                         <span className="block">백업 가져오기</span>
-                        <span id={importDescription} className="mt-0.5 block text-xs font-normal leading-4 text-muted-foreground">기존 회의록을 유지하면서 백업 내용을 추가합니다.</span>
+                        <span id={importDescription} className="mt-0.5 block text-xs font-normal leading-4 text-muted-foreground">기존 회의록을 유지하며 백업을 추가합니다.</span>
                     </span>
                 </Button>
                 <input ref={fileInput} type="file" accept=".json,application/json" aria-label="회의록 백업 파일" hidden onChange={event => {

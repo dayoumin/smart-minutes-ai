@@ -1754,20 +1754,25 @@ const run = async () => {
         await page.setViewportSize({ width, height: 900 });
         await page.evaluate(() => document.fonts.ready);
         const cards = await Promise.all([
-          ['회의록 백업 내보내기', '회의록과 폴더를 저장합니다. 음성 파일은 제외됩니다.'],
-          ['회의록 백업 가져오기', '기존 회의록을 유지하면서 백업 내용을 추가합니다.'],
+          ['회의록 백업 내보내기', '회의록·폴더를 저장합니다(음성 파일 제외).'],
+          ['회의록 백업 가져오기', '기존 회의록을 유지하며 백업을 추가합니다.'],
         ].map(async ([label, description]) => {
           const card = backup.getByRole('button', { name: label, exact: true });
           assert.ok(await card.isEnabled());
           const copy = card.getByText(description, { exact: true });
           assert.equal(await copy.getAttribute('id'), await card.getAttribute('aria-describedby'));
-          const copyBounds = await copy.evaluate(node => {
+          const { copyBounds, fallbackLines } = await copy.evaluate(node => {
             const range = document.createRange();
             range.selectNodeContents(node);
-            return [...range.getClientRects()].map(({ left, right }) => ({ left, right }));
+            const copyBounds = [...range.getClientRects()].map(({ left, right }) => ({ left, right }));
+            node.style.fontFamily = 'sans-serif';
+            const fallbackLines = range.getClientRects().length;
+            node.style.removeProperty('font-family');
+            return { copyBounds, fallbackLines };
           });
           const box = await card.boundingBox();
           assert.equal(copyBounds.length, 1, `description fits on one line at ${width}px`);
+          assert.equal(fallbackLines, 1, `description stays on one line while the font loads at ${width}px`);
           assert.ok(copyBounds[0].left > box.x && copyBounds[0].right < box.x + box.width);
           return box;
         }));

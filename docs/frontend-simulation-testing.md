@@ -154,7 +154,13 @@ Windows에서 현재 소스를 Vite로 임시 빌드하고 Playwright Chromium�
 | 이어서 분석 시 기존 모델 유지·미지원·누락 | `simulate-resume-draft-flow.mjs selected-resume-fresh-start unsupported-nano-resume missing-nano-resume` |
 | 용어집 편집 → 삭제 → 돌아가기 또는 삭제 | `simulate-meeting-detail-flow.mjs` |
 
-비지원 운영체제는 [PC 버전 받기 Storybook 예제](../desktop-app/stories/DesktopInstallDownload.stories.tsx)의 `Incompatible`에서 별도로 확인한다. Windows 화면과 비교해 전용 안내와 버튼 비활성화, 팝업 크기를 확인한다.
+비지원 운영체제는 [PC 버전 받기 Storybook 예제](../desktop-app/stories/DesktopInstallDownload.stories.tsx)의 `Incompatible`에서 별도로 확인한다. Windows 화면과 비교해 전용 안내와 버튼 비활성화, 팝업 크기를 확인한다. `test:review-trial`은 회의록 PC앱의 ZIP 피드에 제품 버전이 있을 때 버전과 한국 기준 날짜를, 없을 때 날짜만 표시하는지 확인한다. 조회 실패와 좁은 창에서도 줄과 버튼 위치를 검사한다.
+
+다운로드 UI 검사는 PC 창을 사용한다. `test:review-trial`은 1280·1100·860px에서 진행·중지·다시 받기 흐름을, 1100·860px에서 두 앱의 진행 막대와 중지 버튼이 같은 줄인지, 모션 줄이기가 반영되는지 확인한다. 설정의 `downloads` 시나리오는 음성 인식 모델·요약 모델·요약 프로그램의 모의 중지와 이어받기를 확인한다. 860px에서는 요약 프로그램을 받는 동안 진행 막대와 중지 버튼이 모델 선택란을 대체하고, 중지·완료 뒤 선택란과 키보드 포커스가 복원되는지 검사한다. 전환 전후 선택란, 설정 팝업, 저장 제목의 좌표와 크기도 비교한다.
+
+같은 시나리오에서 중지 후 `이어받기`가 모델 선택란 오른쪽에 있는지 확인한다. 자동 설치가 실패하면 `다시 받기`로 앱 안에서 재시도하며 공식 설치 페이지를 열지 않는지 검사한다. 백업 카드의 키보드 동작은 메모리에서 만든 합성 JSON을 내보내고 파일 선택 모의 응답으로 다시 가져와 확인한다.
+
+`nifs-lmo.pages.dev`의 PC앱 다운로드 정보는 같은 사이트 주소로 조회한다. 모의 팝업은 별도 Worker 주소를 차단한 조건에서 심사지원 버튼과 비밀번호 입력이 열리는지 확인한다. `test-desktop-release.mjs`에서 조회 주소와 익명 요청, 5초 시간 초과 후 복구, 연속 오류의 재시도 상한, 호출자 취소 시 추가 요청 차단을 검증한다. 최종 실패 뒤에는 기존 `다시 확인`으로 조회할 수 있다.
 
 짧은 팝업은 `dialogLayout.mjs`의 `assertNoDialogScroll`로 내부 스크롤을 검사한다. 단계별 창 크기와 버튼 위치, Esc·닫기 후 초점 복귀도 비교한다. 길어지는 목록은 마지막 항목과 하단 버튼까지 접근할 수 있는지 확인한다.
 

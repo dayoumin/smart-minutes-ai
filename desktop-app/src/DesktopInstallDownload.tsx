@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AudioLines, Check, Download, FileSearch, MonitorDown, ShieldCheck, Square, X } from 'lucide-react';
+import { AudioLines, Check, Download, FileSearch, MonitorDown, ShieldCheck, X } from 'lucide-react';
 import type { RuntimeKind } from './runtimeEnvironment';
-import { Button, Input, ProgressBar, TooltipIconButton } from './components/common';
+import { Button, DownloadStopIcon, Input, ProgressBar, TooltipIconButton } from './components/common';
 import { fetchDesktopInstallRelease, type DesktopInstallLookup } from './desktopRelease';
 import { browserPlatform, canRunWindowsPrograms } from './devicePlatform';
 import { LocalProcessingNotice } from './LocalProcessingNotice';
@@ -17,6 +17,9 @@ const iconStyle = "hidden shrink-0 rounded-xl bg-primary/10 p-2 text-primary sm:
 const downloadLabel = <><Download size={16} aria-hidden="true" />다운로드</>;
 const retryDownloadLabel = <><Download size={16} aria-hidden="true" />다시 받기</>;
 const downloadSizeLabel = (bytes: number) => `${Math.ceil(bytes / 1_000_000)} MB`;
+const buildDateFormat = new Intl.DateTimeFormat('ko-KR', {
+    timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric',
+});
 
 // Keep completed transfers during this page visit, including closing/reopening
 // the modal or switching the sidebar layout. A reload starts a fresh visit.
@@ -54,8 +57,8 @@ function DownloadProgressDisplay({ progress, label }: { progress: DownloadProgre
 function DownloadStopButton({ buttonRef, label, onClick }: {
     buttonRef: React.RefObject<HTMLButtonElement | null>; label: string; onClick: () => void;
 }) {
-    return <Button ref={buttonRef} variant="outline" className={downloadStyle} onClick={onClick} aria-label={label}>
-        <Square size={16} aria-hidden="true" />중지
+    return <Button ref={buttonRef} variant="ghost" className="pc-download-stop gap-2 whitespace-nowrap text-foreground" onClick={onClick} aria-label={label}>
+        <DownloadStopIcon />중지
     </Button>;
 }
 
@@ -91,7 +94,8 @@ function DesktopZipDownload({ incompatible, lookup, request, retry }: {
     const [error, setError] = useState('');
     const [completedIdentity, setCompletedIdentity] = useState(completedZipIdentity);
     const downloading = progress !== null;
-    const availableIdentity = lookup?.status === 'available' ? lookup.release.sha256 ?? lookup.release.commit : null;
+    const release = lookup?.status === 'available' ? lookup.release : undefined;
+    const availableIdentity = release ? release.sha256 ?? release.commit : null;
     const completed = !incompatible && !downloading && availableIdentity !== null && completedIdentity === availableIdentity;
     useEffect(() => () => { pending.current?.abort(); pending.current = null; }, []);
     useEffect(() => {
@@ -112,8 +116,7 @@ function DesktopZipDownload({ incompatible, lookup, request, retry }: {
     };
 
     async function start() {
-        if (pending.current || incompatible || lookup?.status !== 'available') return;
-        const release = lookup.release;
+        if (pending.current || incompatible || !release) return;
         const controller = new AbortController();
         pending.current = controller;
         completedZipIdentity = null;
@@ -159,12 +162,22 @@ function DesktopZipDownload({ incompatible, lookup, request, retry }: {
         <div className="pc-download-row">
             <AudioLines size={40} className={iconStyle} aria-hidden="true" />
             <div className="pc-download-content">
-                <DownloadHeading name="회의록 PC앱" format="ZIP" bytes={lookup?.status === 'available' ? lookup.release.bytes : undefined} />
-                <div className="pc-download-controls">
+                <div>
+                    <DownloadHeading name="회의록 PC앱" format="ZIP" bytes={release?.bytes} />
+                    <div className="flex min-h-4 flex-wrap items-baseline gap-x-2 text-xs tabular-nums leading-4 text-muted-foreground">
+                        {release && <>
+                            {release.version && <span className="whitespace-nowrap">버전 {release.version}</span>}
+                            <span className={release.version ? 'whitespace-nowrap border-l border-border pl-2' : 'whitespace-nowrap'}>빌드 날짜{' '}
+                                <time dateTime={release.generatedAt}>{buildDateFormat.format(Date.parse(release.generatedAt))}</time>
+                            </span>
+                        </>}
+                    </div>
+                </div>
+                <div className="pc-download-controls" data-downloading={Boolean(progress)}>
                     {progress ? <DownloadProgressDisplay progress={progress} label="회의록 PC앱 ZIP 다운로드 진행률" />
                         : <div role="status" className="min-w-0 text-xs leading-4 text-muted-foreground">
                             {incompatible ? <p className="text-[13px] leading-5">음성·영상으로 회의록을 작성합니다.</p>
-                                : lookup?.status === 'available' ? <p className="text-[13px] leading-5">압축을 모두 풀고 <strong>lmo_audio.exe</strong>를 실행하세요.</p>
+                                : lookup?.status === 'available' ? <p className="text-[13px] leading-5">압축 해제 후 <strong>lmo_audio.exe</strong>를 실행하세요.</p>
                                     : <p>{!lookup ? '다운로드 정보 확인 중' : lookup.status === 'unpublished'
                                         ? '아직 다운로드가 공개되지 않았습니다' : '다운로드 정보를 확인하지 못했습니다.'}</p>}
                         </div>}
@@ -284,7 +297,7 @@ function ReviewTrialDownload({ incompatible, availability, bytes, request }: { i
                         <TooltipIconButton type="button" variant="ghost" aria-label="취소" tooltip="취소" icon={<X size={16} aria-hidden="true" />} onClick={cancel} />
                         <Button type="submit" disabled={phase === 'verifying'} className={downloadStyle}>{phase === 'verifying' ? '확인 중…' : downloadLabel}</Button>
                     </div>
-                </form> : <div className="pc-download-controls">
+                </form> : <div className="pc-download-controls" data-downloading={downloading}>
                     {downloading ? <DownloadProgressDisplay progress={progress} label="LMO 심사지원 PC앱 다운로드 진행률" />
                         : <div role="status" className="min-w-0 text-xs leading-4 text-muted-foreground">
                             {incompatible ? <p className="text-[13px] leading-5">심사 자료를 검토합니다.</p>

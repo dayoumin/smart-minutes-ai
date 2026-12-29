@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Download, Loader2, RotateCcw, Upload } from 'lucide-react';
-import { TooltipIconButton } from './components/common';
+import { Button, TooltipIconButton } from './components/common';
 import { downloadBlob } from './downloadBlob';
 import { MeetingBackupError, meetingBackupActions, type MeetingBackupActions } from './meetingBackup';
 import { readPcFiles } from './meetingRecovery';
@@ -13,6 +13,8 @@ export function MeetingBackupControls({ actions = meetingBackupActions, onRecove
 }) {
     const recoverRef = useRef<HTMLButtonElement>(null);
     const exportRef = useRef<HTMLButtonElement>(null);
+    const exportDescription = useId();
+    const importDescription = useId();
     const [available, setAvailable] = useState(false);
     const [checking, setChecking] = useState(true);
     const wasOpen = useRef(false);
@@ -87,21 +89,29 @@ export function MeetingBackupControls({ actions = meetingBackupActions, onRecove
     };
 
     return (
-        <div className="settings-backup flex flex-1 flex-wrap items-center justify-end gap-x-2">
-            {available && <div className="flex border-r border-border pr-2">
+        <div className="settings-backup grid gap-2">
+            {available && <div className="flex justify-end">
                 <TooltipIconButton ref={recoverRef} variant="ghost" disabled={Boolean(busy)}
                     aria-label="PC에서 회의록 복구" tooltip="PC에서 회의록 복구" tooltipSide="top" allowEscapeThrough
                     icon={<RotateCcw size={17} aria-hidden="true" />} aria-haspopup="dialog" onClick={onRecover} />
             </div>}
-            <div role="group" aria-label="회의록 백업" aria-busy={checking || Boolean(busy)} className="flex items-center gap-1">
-                <TooltipIconButton ref={exportRef} variant="ghost" disabled={Boolean(busy)}
-                    aria-label="회의록 백업 내보내기" tooltip="회의록 백업 내보내기" tooltipSide="top" allowEscapeThrough
-                    icon={busy === 'export' ? <Loader2 size={17} className="animate-spin" aria-hidden="true" /> : <Download size={17} aria-hidden="true" />}
-                    onClick={() => void exportBackup()} />
-                <TooltipIconButton variant="ghost" disabled={Boolean(busy)}
-                    aria-label="회의록 백업 가져오기" tooltip="회의록 백업 가져오기" tooltipSide="top" allowEscapeThrough
-                    icon={busy === 'import' ? <Loader2 size={17} className="animate-spin" aria-hidden="true" /> : <Upload size={17} aria-hidden="true" />}
-                    onClick={() => fileInput.current?.click()} />
+            <div role="group" aria-label="회의록 백업" aria-busy={checking || Boolean(busy)} className="grid grid-cols-2 gap-2">
+                <Button ref={exportRef} variant="outline" className="h-auto min-w-0 items-start justify-start py-3 text-left" disabled={Boolean(busy)}
+                    aria-label="회의록 백업 내보내기" aria-describedby={exportDescription} onClick={() => void exportBackup()}>
+                    {busy === 'export' ? <Loader2 size={17} className="mt-0.5 shrink-0 animate-spin" aria-hidden="true" /> : <Download size={17} className="mt-0.5 shrink-0" aria-hidden="true" />}
+                    <span className="min-w-0 whitespace-normal">
+                        <span className="block">백업 내보내기</span>
+                        <span id={exportDescription} className="mt-0.5 block text-xs font-normal leading-4 text-muted-foreground">회의록과 폴더를 저장합니다. 음성 파일은 제외됩니다.</span>
+                    </span>
+                </Button>
+                <Button variant="outline" className="h-auto min-w-0 items-start justify-start py-3 text-left" disabled={Boolean(busy)}
+                    aria-label="회의록 백업 가져오기" aria-describedby={importDescription} onClick={() => fileInput.current?.click()}>
+                    {busy === 'import' ? <Loader2 size={17} className="mt-0.5 shrink-0 animate-spin" aria-hidden="true" /> : <Upload size={17} className="mt-0.5 shrink-0" aria-hidden="true" />}
+                    <span className="min-w-0 whitespace-normal">
+                        <span className="block">백업 가져오기</span>
+                        <span id={importDescription} className="mt-0.5 block text-xs font-normal leading-4 text-muted-foreground">기존 회의록을 유지하면서 백업 내용을 추가합니다.</span>
+                    </span>
+                </Button>
                 <input ref={fileInput} type="file" accept=".json,application/json" aria-label="회의록 백업 파일" hidden onChange={event => {
                     const file = event.currentTarget.files?.[0];
                     event.currentTarget.value = '';
@@ -109,7 +119,7 @@ export function MeetingBackupControls({ actions = meetingBackupActions, onRecove
                 }} />
             </div>
             {busy && <span role="status" className="sr-only">{busy === 'export' ? '백업 준비 중' : '백업 가져오는 중'}</span>}
-            {feedback && <p role={feedback.error ? 'alert' : 'status'} className="mt-1 basis-full text-right text-xs">{feedback.message}</p>}
+            {feedback && <p role={feedback.error ? 'alert' : 'status'} className="text-xs">{feedback.message}</p>}
         </div>
     );
 }

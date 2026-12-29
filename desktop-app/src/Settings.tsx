@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MeetingBackupControls } from './MeetingBackupControls';
 import { MeetingCleanupPanel } from './MeetingCleanupPanel';
-import { Plus, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Loader2, Mail, Minus, Play, RefreshCw, Square, Trash2, X } from 'lucide-react';
-import { AppToast, Button, ProgressBar, StatusBanner, TooltipIconButton } from './components/common';
+import { Plus, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Loader2, Mail, Minus, Play, RefreshCw, Trash2, X } from 'lucide-react';
+import { AppToast, Button, DownloadStopIcon, ProgressBar, StatusBanner, TooltipIconButton } from './components/common';
 import {
     DEFAULT_DOWNLOAD_FORMAT,
     DownloadFormat,
@@ -55,17 +55,12 @@ const waitForSettingsSaves = async (base: string): Promise<void> => {
     }
 };
 const OLLAMA_INSTALL_URL = 'https://ollama.com/download/windows';
-const OLLAMA_INSTALL_OPENED_NOTICE = '설치한 뒤 이 화면으로 돌아오면 자동으로 확인합니다.';
 const SUPPORT_EMAIL_WORK = 'ecomarine@korea.kr';
 const SUPPORT_EMAIL_PERSONAL = 'ecomarin@naver.com';
 const SUPPORT_EMAIL_PERSONAL_FROM = new Date(2027, 3, 1);
 
 const getSupportContactEmail = (now = new Date()): string => (
     now < SUPPORT_EMAIL_PERSONAL_FROM ? SUPPORT_EMAIL_WORK : SUPPORT_EMAIL_PERSONAL
-);
-
-const getOllamaInstallFailedNotice = (): string => (
-    '설치 페이지를 열지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.'
 );
 
 const DEFAULT_SUMMARY_MODEL_OPTIONS: SummaryModelOption[] = [
@@ -211,8 +206,9 @@ export type SettingsTab = 'general' | 'models';
 /** Where a writer shortcut lands inside 일반: 문제 해결 (재시작), 분석 장치, or 참석자 구분. */
 export type SettingsSection = 'troubleshooting' | 'device' | 'diarization' | 'speech-model' | 'nano-model' | 'summary-model' | 'summary-model-download';
 
-function modelDownloadIcon(busy: boolean, active: boolean, resumable?: boolean) {
-    const Icon = busy ? Loader2 : active ? Square : resumable ? Play : Download;
+function modelDownloadIcon(busy: boolean, active: boolean, resumable: boolean | undefined, cue: object | undefined) {
+    if (active) return <DownloadStopIcon busy={busy} cue={cue ?? null} />;
+    const Icon = busy ? Loader2 : resumable ? Play : Download;
     return <Icon size={16} aria-hidden="true" className={busy ? 'animate-spin' : undefined} />;
 }
 
@@ -276,24 +272,6 @@ const getDownloadFailureMessage = (detail = ''): string => {
     if (/모델을 찾지|model not found/i.test(detail)) return '모델을 찾지 못했습니다. 다른 모델을 선택해 주세요.';
     if (/업데이트/.test(detail)) return 'AI 모델 사용에 필요한 업데이트가 있습니다.';
     return '받지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.';
-};
-
-const getOllamaRuntimeProgressText = (status?: OllamaRuntimeDownloadStatus | null): string => {
-    if (!status?.active && !status?.can_resume) return '';
-    if (status.status === 'cancelling') return '';
-    if (status.status === 'extracting') return '설치하는 중';
-    const downloaded = formatModelDownloadBytes(status.downloaded_bytes);
-    const expected = formatModelDownloadBytes(status.expected_bytes);
-    const percent = typeof status.progress_percent === 'number' && Number.isFinite(status.progress_percent)
-        ? `${Math.max(0, Math.min(100, Number(status.progress_percent))).toFixed(1)}% 진행`
-        : '';
-    const eta = status.active ? formatModelDownloadEta(status.eta_seconds) : '';
-    const parts = [
-        percent,
-        downloaded && expected ? `${downloaded} / ${expected}` : downloaded,
-        eta,
-    ].filter(Boolean);
-    return parts.length > 0 ? parts.join(' · ') : '계산 중';
 };
 
 const getOllamaRuntimeProgressPercent = (status?: OllamaRuntimeDownloadStatus | null): number => {
@@ -403,6 +381,8 @@ export const Settings: React.FC<SettingsProps> = ({
     const [addingModel, setAddingModel] = useState('');
     const [summaryOpen, setSummaryOpen] = useState(initialSection === 'summary-model' || initialSection === 'summary-model-download');
     const summaryTrigger = useRef<HTMLButtonElement>(null);
+    const summaryRuntimeStop = useRef<HTMLButtonElement>(null);
+    const summaryRuntimeFocusSource = useRef<HTMLButtonElement | null>(null);
     const summaryPicker = useRef<HTMLElement>(null);
     const lastAddedModelRef = useRef('');
     const searchWasVisibleRef = useRef(false);
@@ -444,6 +424,7 @@ export const Settings: React.FC<SettingsProps> = ({
     const ollamaRuntimeRequestIdRef = useRef(0);
     const ollamaRuntimePollingRequestIdRef = useRef<number | null>(null);
     const modelDownloadRequestIdsRef = useRef<Record<string, number>>({});
+    const [downloadStopCues, setDownloadStopCues] = useState<Record<string, object>>({});
     const pendingActions = useRef(new Map<string, symbol>());
     const [busyActions, setBusyActions] = useState<ReadonlySet<string>>(new Set());
     const releaseModelAction = useCallback((key: string) => {
@@ -746,6 +727,7 @@ export const Settings: React.FC<SettingsProps> = ({
             setModelRepairKeys(nextModels.models.filter(model => model.required && !model.installed && !model.downloadable).map(model => model.key));
             if (nextModels.ollama_runtime_status) {
                 setOllamaRuntimeDownload(nextModels.ollama_runtime_status);
+                if (nextModels.ollama_runtime_status.active && !nextModels.ollama_runtime_status.update_required) setSummaryOpen(false);
             }
             const payloadError = nextModels.errors?.find(Boolean) || '';
             setModelStatusErrorMessage(payloadError);
@@ -910,6 +892,7 @@ export const Settings: React.FC<SettingsProps> = ({
             }
             const status = await response.json() as ModelDownloadStatus;
             if (!isCurrentModelDownloadRequest(model.key, requestId)) return;
+            if (status.active) setDownloadStopCues(current => ({ ...current, [`speech:${model.key}`]: {} }));
             updateModelDownloadStatus(status);
             if (status.active) {
                 setMessage('');
@@ -967,6 +950,7 @@ export const Settings: React.FC<SettingsProps> = ({
 
     const updateOllamaRuntimeDownloadStatus = useCallback((status: OllamaRuntimeDownloadStatus) => {
         setOllamaRuntimeDownload(status);
+        if (status.active && !status.update_required) setSummaryOpen(false);
         if (status.status === 'completed' && status.update_required === false) {
             setOllamaPulls(previous => Object.fromEntries(Object.entries(previous)
                 .filter(([, pull]) => pull.error_code !== 'runtime_update_required')));
@@ -1044,6 +1028,7 @@ export const Settings: React.FC<SettingsProps> = ({
             }
             const status = await response.json() as OllamaRuntimeDownloadStatus;
             if (!isCurrentOllamaRuntimeRequest(requestId)) return;
+            if (status.active) setDownloadStopCues(current => ({ ...current, runtime: {} }));
             updateOllamaRuntimeDownloadStatus(status);
             if (status.active) {
                 beginOllamaRuntimePolling(base, requestId);
@@ -1174,6 +1159,7 @@ export const Settings: React.FC<SettingsProps> = ({
             }
             const status = await response.json() as OllamaPullStatus;
             if (!isCurrentPullRequest(targetModel, requestId)) return;
+            if (status.active) setDownloadStopCues(current => ({ ...current, [`summary:${targetModel}`]: {} }));
             updateOllamaPullStatus(status);
             if (!status.active && status.status === 'failed' && isOllamaMissingPullStatus(status)) {
                 setMessage('');
@@ -2102,7 +2088,6 @@ export const Settings: React.FC<SettingsProps> = ({
     const ollamaRuntimeNeedsUpdate = Boolean(ollamaRuntimeStatus?.update_required
         || Object.values(ollamaPulls).some(pull => pull.status === 'failed' && pull.error_code === 'runtime_update_required'));
     const ollamaRuntimeStopping = ollamaRuntimeStatus?.status === 'cancelling';
-    const ollamaRuntimeProgressText = getOllamaRuntimeProgressText(ollamaRuntimeStatus);
     const ollamaRuntimeProgressPercent = getOllamaRuntimeProgressPercent(ollamaRuntimeStatus);
     const ollamaExecutableAvailable = Boolean(
         ollamaConnection?.executable_available
@@ -2121,6 +2106,18 @@ export const Settings: React.FC<SettingsProps> = ({
     const ollamaMissing = Boolean(models) && (ollamaConnection?.status === 'missing' || (!ollamaExecutableAvailable && !ollamaRuntimeAvailable));
     const ollamaModelActionsReady = !ollamaRuntimeActive && (!ollamaRuntimeNeedsUpdate || !ollamaUsingManagedRuntime) && Boolean(ollamaServerReady || ollamaCanAutoStart);
     const showOllamaRuntimeAction = !ollamaRuntimeNeedsUpdate && Boolean(ollamaRuntimeActive || (!ollamaUsingManagedRuntime && ollamaMissing));
+    const summaryRuntimeDownloading = showOllamaRuntimeAction && ollamaRuntimeActive;
+    const summaryRuntimeFailed = showOllamaRuntimeAction && !ollamaRuntimeActive && ollamaRuntimeStatus?.status === 'failed';
+    const summaryRuntimeProgressKnown = Number.isFinite(ollamaRuntimeStatus?.progress_percent);
+    const summaryRuntimeExtracting = ollamaRuntimeStatus?.status === 'extracting';
+    useLayoutEffect(() => {
+        const source = summaryRuntimeFocusSource.current;
+        if (!source || source.isConnected) return;
+        summaryRuntimeFocusSource.current = null;
+        if (document.activeElement !== document.body) return;
+        const destination = summaryRuntimeDownloading ? summaryRuntimeStop : summaryTrigger;
+        destination.current?.focus({ preventScroll: true });
+    }, [summaryRuntimeDownloading]);
     const configuredSummaryModel = normalizeSummaryModelName(settings?.summary?.model);
     const summaryDownloadModel = configuredSummaryModel || normalizeSummaryModelName(summaryModelStatus?.configured_model);
     const canStartRequestedSummaryDownload = isOllamaSummaryModel(summaryDownloadModel) && ollamaModelActionsReady
@@ -2134,7 +2131,7 @@ export const Settings: React.FC<SettingsProps> = ({
     const showCpuChoiceHelp = sttDevice === 'cuda' && models?.stt_device_status?.gpu_usable === false;
     const modelStatusCanAutoRetry = Boolean(modelStatusErrorMessage && isModelStatusCheckFailure(modelStatusErrorMessage));
     const summaryModelOllamaHelp = ollamaRuntimePreparing ? 'AI 모델 사용을 준비하고 있습니다.'
-        : showOllamaRuntimeAction && ollamaRuntimeStatus?.status === 'failed' ? getDownloadFailureMessage(ollamaRuntimeStatus.message)
+        : summaryRuntimeFailed ? getDownloadFailureMessage(ollamaRuntimeStatus?.message)
         : ollamaMissing ? ''
         : inventoryConfirmed ? '' : summaryConnectionError || (!models ? ''
             : ollamaSystemStopped ? '작업 표시줄 오른쪽의 숨겨진 아이콘에서 Ollama를 확인하세요. 아이콘이 없으면 시작 메뉴에서 Ollama를 실행한 뒤 ‘다시 확인’을 누르세요.'
@@ -2152,10 +2149,7 @@ export const Settings: React.FC<SettingsProps> = ({
         }, 5000);
         return () => window.clearTimeout(timeout);
     }, [apiBase, isRestartingBackend, loadModelsStatus, modelStatusErrorMessage, models, ollamaRuntimePreparing]);
-    const ollamaInstallNotice = ollamaInstallPrompted
-        ? (ollamaInstallNoticeMessage || OLLAMA_INSTALL_OPENED_NOTICE)
-        : '';
-    const ollamaInstallNoticeTone: 'info' | 'warning' = ollamaInstallNotice.includes('열지 못했습니다') ? 'warning' : 'info';
+    const ollamaInstallNotice = ollamaInstallPrompted ? ollamaInstallNoticeMessage : '';
     const errorHeading = ollamaMissing && errorMessage.includes('Ollama') ? 'Ollama 설치 필요' : '설정 확인 실패';
     const connectionRecoveryActive = !isTauriRuntime() && initialSection === 'troubleshooting';
     const connectionRecoveryOnly = connectionRecoveryActive && !settings && !models;
@@ -2292,7 +2286,7 @@ export const Settings: React.FC<SettingsProps> = ({
             <TooltipIconButton variant="ghost" className="settings-model-icon" data-model-download-action={model.key}
                 aria-label={`${getUserModelLabel(model)} ${active ? '중지' : downloadLabel}`}
                 tooltip={starting ? '받기 준비 중' : stopping ? '중지 중' : active ? '받기 중지' : downloadLabel}
-                icon={modelDownloadIcon(starting || stopping, active, status?.can_resume)}
+                icon={modelDownloadIcon(starting || stopping, active, status?.can_resume, downloadStopCues[`speech:${model.key}`])}
                 aria-busy={starting || stopping || undefined} aria-disabled={starting || stopping || undefined}
                 onClick={() => {
                     if (starting || stopping) return;
@@ -2661,58 +2655,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                     {summaryModelOllamaHelp && (ollamaRuntimePreparing || summaryConnectionError) &&
                                         <p role="status" className="text-xs text-muted-foreground">{summaryModelOllamaHelp}</p>}
                                 </div>}
-                                {/* Beside the heading, so that nothing below moves when the engine reports that the program is missing. */}
-                                {!showSummaryConnectionNotice && showOllamaRuntimeAction && <div className="settings-summary-setup">
-                                    {ollamaRuntimeActive || ollamaRuntimeStatus?.can_resume ? <>
-                                        <span className="text-xs text-muted-foreground">요약 프로그램{ollamaRuntimeProgressText && ` · ${ollamaRuntimeProgressText}`}</span>
-                                        <ProgressBar value={ollamaRuntimeProgressPercent} size="sm" className="w-24" label="요약 프로그램 받기 진행률" />
-                                    </> : <SettingsHint keepInDialog label="요약 프로그램" text="회의록 요약에 쓰는 Ollama입니다. 요약 모델은 받은 뒤에 고릅니다." />}
-                                    {!ollamaRuntimeActive && ollamaMissing && <button
-                                        type="button"
-                                        className="btn btn-ghost h-7 px-2 text-xs underline"
-                                        aria-label="Ollama 설치 페이지 열기"
-                                        onClick={() => {
-                                            setErrorMessage('');
-                                            setMessage('');
-                                            setOllamaInstallPrompted(false);
-                                            setOllamaInstallNoticeMessage('');
-                                            void openExternalUrl(OLLAMA_INSTALL_URL)
-                                                .then(() => {
-                                                    if (!mountedRef.current) return;
-                                                    setOllamaInstallPrompted(true);
-                                                    setOllamaInstallNoticeMessage(OLLAMA_INSTALL_OPENED_NOTICE);
-                                                })
-                                                .catch(() => {
-                                                    setOllamaInstallPrompted(true);
-                                                    setOllamaInstallNoticeMessage(getOllamaInstallFailedNotice());
-                                                });
-                                        }}
-                                    >
-                                        직접 설치
-                                    </button>}
-                                    <Button
-                                        variant={ollamaRuntimeActive ? 'outline' : 'primary'}
-                                        className="h-7 shrink-0 px-3 text-xs"
-                                        aria-label={ollamaRuntimeActive ? '요약 프로그램 받기 중지' : ollamaRuntimeStatus?.can_resume ? '요약 프로그램 이어받기' : '요약 프로그램 받기'}
-                                        onClick={() => {
-                                            if (ollamaRuntimeActive) {
-                                                void handleStopOllamaRuntimeDownload();
-                                                return;
-                                            }
-                                            void handleDownloadOllamaRuntime();
-                                        }}
-                                        disabled={ollamaRuntimeStopping}
-                                    >
-                                        {ollamaRuntimeActive
-                                            ? (
-                                                <>
-                                                    {ollamaRuntimeStopping ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <X size={13} aria-hidden="true" />}
-                                                    {ollamaRuntimeStopping ? '중지 중' : '중지'}
-                                                </>
-                                            )
-                                            : ollamaRuntimeStatus?.can_resume ? '이어받기' : '요약 프로그램 받기'}
-                                    </Button>
-                                </div>}
+                                {summaryRuntimeFailed && <p role="status" className="my-0 text-xs text-muted-foreground">{summaryModelOllamaHelp}</p>}
                             </div>
                             <div className="settings-list settings-analysis-list">
                                 <div className="settings-analysis-controls">
@@ -2857,7 +2800,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                                 const downloadNote = getModelDownloadStatusMessage(modelDownloadStatus) || (!model.downloadable ? manualNote : '');
                                                 return (
                                                     <li key={model.key}>
-                                                        <div className="settings-analysis-model-detail">
+                                                        <div className="settings-analysis-model-detail" data-downloading={modelDownloadActive}>
                                                             <div className="settings-analysis-model-name">
                                                                 {choice && model.installed && !modelDownloadActive ? (
                                                                     <button type="button" className="settings-speech-model-option" disabled={removing}
@@ -2868,6 +2811,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                                                     </button>
                                                                 ) : <div className="text-sm text-foreground">{summary}</div>}
                                                             </div>
+                                                            {modelDownloadActive && modelDownloadStatus && renderAnalysisModelProgress(model, modelDownloadStatus)}
                                                             {model.installed && !modelDownloadActive
                                                                 ? model.removable && choice && defaultSpeechChoice && choice.id !== defaultSpeechChoice.id && (
                                                                     <TooltipIconButton variant="ghost" className="settings-model-icon settings-model-delete shrink-0"
@@ -2881,7 +2825,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                                                 )
                                                                 : renderAnalysisModelAction(model)}
                                                         </div>
-                                                        {showProgress && modelDownloadStatus && renderAnalysisModelProgress(model, modelDownloadStatus)}
+                                                        {showProgress && !modelDownloadActive && modelDownloadStatus && renderAnalysisModelProgress(model, modelDownloadStatus)}
                                                         {removeKey === model.key && model.installed && model.removable && choice && defaultSpeechChoice && choice.id !== defaultSpeechChoice.id && (
                                                             <div className="p-2 text-xs" role="group" aria-label={name + ' 삭제 확인'}>
                                                                 <p id="speech-model-delete-description">{name} 모델 파일을 이 PC에서 삭제할까요? 회의록은 유지되며 다시 사용하려면 모델을 받아야 합니다.</p>
@@ -2928,8 +2872,28 @@ export const Settings: React.FC<SettingsProps> = ({
                                             <Loader2 size={14} className="animate-spin" aria-hidden="true" />확인 중
                                         </span>}
                                     </div>
+                                    {summaryRuntimeDownloading ? <div className="select-field settings-speech-model-picker settings-summary-runtime-progress">
+                                        <span className="text-xs text-muted-foreground whitespace-nowrap">요약 프로그램</span>
+                                        <ProgressBar value={ollamaRuntimeProgressPercent} size="sm" indeterminate={summaryRuntimeExtracting || !summaryRuntimeProgressKnown}
+                                            label={summaryRuntimeExtracting ? '요약 프로그램 설치 진행률' : '요약 프로그램 받기 진행률'} />
+                                        <span className="text-xs tabular-nums text-primary">
+                                            {summaryRuntimeExtracting ? '설치 중' : summaryRuntimeProgressKnown ? `${Math.floor(ollamaRuntimeProgressPercent)}%` : '계산 중'}
+                                        </span>
+                                        <Button ref={summaryRuntimeStop} variant="ghost" className="h-7 gap-1 px-1.5 text-xs"
+                                            aria-label="요약 프로그램 받기 중지" aria-disabled={ollamaRuntimeStopping || undefined}
+                                            onFocus={event => { summaryRuntimeFocusSource.current = event.currentTarget; }}
+                                            onClick={event => {
+                                                if (ollamaRuntimeStopping) return;
+                                                summaryRuntimeFocusSource.current = document.activeElement === event.currentTarget ? event.currentTarget : null;
+                                                void handleStopOllamaRuntimeDownload();
+                                            }}>
+                                            <DownloadStopIcon size={13} busy={ollamaRuntimeStopping} cue={downloadStopCues.runtime ?? null} />
+                                            {ollamaRuntimeStopping ? '중지 중' : '중지'}
+                                        </Button>
+                                    </div> : <div className="settings-summary-choice-row">
                                     <button type="button" ref={summaryTrigger} className="select-field settings-speech-model-picker"
                                         aria-label="요약 모델 선택" aria-expanded={summaryOpen} aria-controls="settings-summary-options"
+                                        onFocus={event => { summaryRuntimeFocusSource.current = event.currentTarget; }}
                                         aria-describedby="settings-summary-value" onClick={() => {
                                             setSpeechModelPickerOpen(false);
                                             setSummaryOpen(!summaryOpen);
@@ -2937,7 +2901,19 @@ export const Settings: React.FC<SettingsProps> = ({
                                         <span id="settings-summary-value" className="truncate">{configuredSummaryModel || (checkingSummaryModels ? '' : '모델 선택')}</span>
                                         <ChevronDown size={16} aria-hidden="true" className={summaryOpen ? 'rotate-180' : ''} />
                                     </button>
-                                    <div hidden={!summaryOpen} id="settings-summary-options" className="settings-summary-panel">
+                                    {!showSummaryConnectionNotice && showOllamaRuntimeAction && <Button
+                                        className="h-8 shrink-0 px-2 text-xs"
+                                        aria-label={ollamaRuntimeStatus?.can_resume ? '요약 프로그램 이어받기' : summaryRuntimeFailed ? '요약 프로그램 다시 받기' : '요약 프로그램 받기'}
+                                        onClick={event => {
+                                            summaryRuntimeFocusSource.current = document.activeElement === event.currentTarget ? event.currentTarget : null;
+                                            setSummaryOpen(false);
+                                            void handleDownloadOllamaRuntime();
+                                        }}
+                                    >
+                                        {ollamaRuntimeStatus?.can_resume ? '이어받기' : summaryRuntimeFailed ? '다시 받기' : '프로그램 받기'}
+                                    </Button>}
+                                    </div>}
+                                    <div hidden={!summaryOpen || summaryRuntimeDownloading} id="settings-summary-options" className="settings-summary-panel">
                                         <div id="settings-model-search">{renderModelSearch(summaryModelSearchRef)}</div>
                                         <div id="settings-additional-models">
                                             <div className="settings-model-list settings-summary-model-list" role="radiogroup" aria-label="요약 모델 선택" aria-busy={checkingSummaryModels}>
@@ -2960,8 +2936,12 @@ export const Settings: React.FC<SettingsProps> = ({
                                                     const menuId = `summary-model-menu-${index}`;
                                                     const choiceId = !pullActive && (summaryModelInventoryUnknown || installed) ? `summary-choice-${index}` : undefined;
                                                     return <div key={optionModel} className="settings-model-row" tabIndex={-1} data-model-name={optionModel} data-model-selected={selected}>
-                                                        <div className="settings-model-controls">
+                                                        <div className="settings-model-controls" data-downloading={pullActive}>
                                                             <div className="settings-model-label"><label htmlFor={choiceId} className="settings-model-name" title={optionModel}>{optionModel}</label></div>
+                                                            {pullActive && <div className="settings-model-progress" aria-live="polite">
+                                                                <ProgressBar value={getOllamaPullProgressPercent(pullStatus)} size="sm" tone="info" label={`${optionModel} 모델 받기 진행률`} />
+                                                                <span>{getCompactProgressText(pullStatus)}</span>
+                                                            </div>}
                                                             <div className="settings-model-actions">
                                                                 {choiceId ? <label className="settings-model-choice" title={summaryModelInventoryUnknown ? (selected ? '선택한 요약 모델 · 준비 확인 필요' : '준비 상태를 확인한 뒤 선택할 수 있습니다.') : selected ? '현재 사용 중인 요약 모델' : '요약 모델로 선택'}>
                                                                             <input id={choiceId} type="radio" name="settings-summary-model" aria-label={`${optionModel} 요약 모델로 선택`} checked={selected}
@@ -2972,7 +2952,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                                                             : <TooltipIconButton variant="ghost" className="settings-model-icon" data-summary-download-action={optionModel}
                                                                                 aria-label={`${optionModel} ${pullActive ? '중지' : pullStatus?.can_resume ? '이어받기' : 'AI 모델 받기'}`}
                                                                                 tooltip={pullStarting ? '받기 준비 중' : pullActive ? (pullStopping ? '중지 중' : '받기 중지') : pullStatus?.can_resume ? '이어받기' : 'AI 모델 받기'}
-                                                                                icon={modelDownloadIcon(pullStarting || pullStopping, pullActive, pullStatus?.can_resume)}
+                                                                                icon={modelDownloadIcon(pullStarting || pullStopping, pullActive, pullStatus?.can_resume, downloadStopCues[`summary:${optionModel}`])}
                                                                                 disabled={!pullActive && (checkingSummaryModels || !canPull || deleting)}
                                                                                 aria-busy={pullStarting || pullStopping || undefined}
                                                                                 aria-disabled={pullStarting || pullStopping || undefined}
@@ -2997,7 +2977,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                                             </div>
                                                         </div>
                                                         <div className="settings-model-progress" aria-live="polite">
-                                                            {(pullActive || (!installed && pullStatus?.status === 'cancelled' && pullStatus.can_resume)) && <><ProgressBar value={getOllamaPullProgressPercent(pullStatus)} size="sm" tone="info" label={`${optionModel} 모델 받기 진행률`} /><span>{getCompactProgressText(pullStatus)}</span></>}
+                                                            {!installed && pullStatus?.status === 'cancelled' && pullStatus.can_resume && <><ProgressBar value={getOllamaPullProgressPercent(pullStatus)} size="sm" tone="info" label={`${optionModel} 모델 받기 진행률`} /><span>{getCompactProgressText(pullStatus)}</span></>}
                                                             {!pullActive && !installed && pullStatus?.error_code !== 'runtime_update_required' && pullStatus?.status === 'failed' && <span>{getDownloadFailureMessage(pullStatus.message)}</span>}
                                                         </div>
                                                     </div>;
@@ -3008,12 +2988,12 @@ export const Settings: React.FC<SettingsProps> = ({
                                 </section>
                                 </div>
                                 <div className="settings-ollama">
-                                    {!showSummaryConnectionNotice && summaryModelOllamaHelp && <p className="mt-2 text-xs text-muted-foreground">
+                                    {!showSummaryConnectionNotice && !summaryRuntimeFailed && summaryModelOllamaHelp && <p className="mt-2 text-xs text-muted-foreground">
                                         {summaryModelOllamaHelp}
                                     </p>}
                                     {ollamaInstallNotice && (
                                         <StatusBanner
-                                            tone={ollamaInstallNoticeTone}
+                                            tone="info"
                                             className="mt-3 py-2 text-xs shadow-none"
                                             action={renderDismissButton('Ollama 설치 안내 닫기', () => {
                                                 setOllamaInstallPrompted(false);
@@ -3025,14 +3005,15 @@ export const Settings: React.FC<SettingsProps> = ({
                                     )}
                                     <div className="settings-model-footer">
                                         {ollamaRuntimeNeedsUpdate && <div className="w-full">
-                                            <div className="settings-summary-recovery">
+                                            <div className="settings-summary-recovery" data-downloading={ollamaRuntimeActive}>
                                                 <p role="status" className="text-xs text-muted-foreground">
                                                     {ollamaRuntimeActive ? ollamaRuntimeStatus?.message || 'Ollama를 업데이트하고 있습니다.'
                                                         : ollamaRuntimeStatus?.status === 'failed' ? ollamaRuntimeStatus.message
                                                             : ollamaUsingManagedRuntime ? '이 모델을 받으려면 Ollama를 업데이트해 주세요.'
                                                                 : 'Ollama를 업데이트한 뒤 모델 받기를 다시 눌러 주세요.'}
                                                 </p>
-                                                <Button variant="outline" className="h-8 shrink-0 px-3 text-xs"
+                                                {ollamaRuntimeActive && <ProgressBar value={ollamaRuntimeProgressPercent} size="sm" label="Ollama 업데이트 진행률" />}
+                                                <Button variant={ollamaRuntimeActive ? 'ghost' : 'outline'} className="h-8 shrink-0 whitespace-nowrap px-3 text-xs"
                                                     aria-label={ollamaRuntimeActive ? 'Ollama 업데이트 중지' : 'Ollama 업데이트'}
                                                     title={!ollamaUsingManagedRuntime ? 'Ollama 공식 업데이트 설치 화면을 엽니다.' : undefined}
                                                     disabled={ollamaRuntimeStopping || ollamaRuntimeStatus?.status === 'installing'}
@@ -3041,10 +3022,9 @@ export const Settings: React.FC<SettingsProps> = ({
                                                         else if (ollamaUsingManagedRuntime) void handleDownloadOllamaRuntime(true);
                                                         else void openExternalUrl(OLLAMA_INSTALL_URL).catch(() => setErrorMessage('Ollama 업데이트 화면을 열지 못했습니다. 공식 사이트에서 설치 파일을 받아 주세요.'));
                                                     }}>
-                                                    {ollamaRuntimeActive ? <><Loader2 size={13} className="animate-spin" aria-hidden="true" />{ollamaRuntimeStatus?.status === 'installing' ? '적용 중' : ollamaRuntimeStopping ? '중지 중' : '중지'}</> : <><RefreshCw size={13} aria-hidden="true" />Ollama 업데이트</>}
+                                                    {ollamaRuntimeActive ? <><DownloadStopIcon size={13} busy={ollamaRuntimeStopping || ollamaRuntimeStatus?.status === 'installing'} cue={downloadStopCues.runtime ?? null} />{ollamaRuntimeStatus?.status === 'installing' ? '적용 중' : ollamaRuntimeStopping ? '중지 중' : '중지'}</> : <><RefreshCw size={13} aria-hidden="true" />Ollama 업데이트</>}
                                                 </Button>
                                             </div>
-                                            {ollamaRuntimeActive && <ProgressBar value={ollamaRuntimeProgressPercent} size="sm" label="Ollama 업데이트 진행률" />}
                                         </div>}
                                     </div>
                                 </div>
@@ -3053,7 +3033,6 @@ export const Settings: React.FC<SettingsProps> = ({
                         <section className="settings-group settings-storage gap-0" aria-labelledby="settings-storage-title">
                             <div className="settings-group-heading flex-wrap justify-between">
                                 <h4 id="settings-storage-title">저장</h4>
-                                <MeetingBackupControls onRecover={() => setRecovering(true)} recovering={recovering} onBusyChange={setBackupBusy} />
                             </div>
                             <div className="settings-list">
                                 <div className="settings-paired-row">
@@ -3116,6 +3095,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                     </label>
                                 </div>
                             </div>
+                            <MeetingBackupControls onRecover={() => setRecovering(true)} recovering={recovering} onBusyChange={setBackupBusy} />
                         </section>
                         {!isTauriRuntime() && canRunWindowsPrograms() && <LocalEngineRemovalGuide />}
                         </>}

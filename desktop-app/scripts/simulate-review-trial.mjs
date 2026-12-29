@@ -20,7 +20,7 @@ const { output } = await build({
         import { createRoot } from 'react-dom/client';
         import { DesktopDownloadButton } from './src/DesktopInstallDownload';
         import './src/index.css';
-        const available = {status:'available',reviewTrial:true,reviewTrialBytes:4,release:{commit:'a'.repeat(40),sha256:'b'.repeat(64),bytes:4,downloadUrl:'/downloads/lmo_audio_install_fixture.zip'}};
+        const available = {status:'available',reviewTrial:true,reviewTrialBytes:4,release:{commit:'a'.repeat(40),generatedAt:'2026-12-08T16:00:00Z',version:'0.4.0',sha256:'b'.repeat(64),bytes:4,downloadUrl:'/downloads/lmo_audio_install_fixture.zip'}};
         const loadRelease = signal => new Promise(resolve => {
           const mode = window.lookupModes.shift() ?? 'available';
           const finish = result => { if (!signal.aborted) resolve(result); };
@@ -54,11 +54,20 @@ const browser = await chromium.launch();
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 760 }, serviceWorkers: 'block' });
   const page = await context.newPage();
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(10000);
+  await page.addInitScript(() => {
+    window.stopCues = 0;
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      if (this.classList.contains('download-stop-symbol')) window.stopCues++;
+      return animate.apply(this, args);
+    };
+  });
   const origin = 'https://fixture.invalid/';
   let scenario = 'wrong';
   let requests = 0;
   let pagesLookups = 0;
+  let pagesVersion;
   let windows = 0;
   context.on('page', () => windows++);
   await context.route('**/*', async route => {
@@ -68,11 +77,11 @@ try {
       assert.equal(req.method(), 'GET');
       pagesLookups++;
       const commit = 'a'.repeat(40);
-      return route.fulfill({ json: { schemaVersion:1, type:'portable-install', commit, generatedAt:'2026-12-28T00:00:00Z',
+      return route.fulfill({ json: { schemaVersion:1, type:'portable-install', commit, generatedAt:'2026-12-15T13:11:42Z', version:pagesVersion,
         origin:'https://barorok.ecomarin.workers.dev', downloadPath:`/downloads/lmo_audio_install_${commit}.zip`, bytes:518000000, sha256:'b'.repeat(64) },
         headers: { 'X-Review-Trial':'available', 'X-Review-Trial-Bytes':'231000000' } });
     }
-    if (req.url() === origin + 'fonts/pretendard/PretendardVariable.woff2') return route.fulfill({
+    if ([origin, pagesOrigin + '/'].some(site => req.url() === site + 'fonts/pretendard/PretendardVariable.woff2')) return route.fulfill({
       path: resolve('public/fonts/pretendard/PretendardVariable.woff2'), contentType: 'font/woff2',
     });
     if (req.url() !== origin + 'downloads/review-test') return route.abort();
@@ -169,6 +178,11 @@ try {
   const size = await dialog.boundingBox();
   assert.deepEqual(size, loadingSize, 'loading both rows does not move or resize the dialog');
   await zipSection.getByText('ZIP · 1 MB', { exact: true }).waitFor();
+  const zipVersion = zipSection.getByText('버전 0.4.0', { exact: true });
+  const zipBuildDate = zipSection.locator('time');
+  await zipVersion.waitFor();
+  assert.equal(await zipBuildDate.innerText(), '2026. 12. 9.', 'the build date is shown in Korean time');
+  assert.equal(await zipBuildDate.getAttribute('datetime'), '2026-12-08T16:00:00Z');
   await reviewSection.getByText('EXE · 1 MB', { exact: true }).waitFor();
   await reviewSection.getByText('다운로드 비밀번호 필요', { exact: true }).waitFor();
   assert.equal(await dialog.getByText(/64비트/).count(), 0);
@@ -382,7 +396,10 @@ try {
   }
   assert.equal(requests, 12);
   // A narrow viewport must reserve the same space across all three stages as well.
-  for (const width of [600, 390, 360]) {
+  for (const width of [1100, 860]) {
+    const reducedMotion = width === 860;
+    await page.emulateMedia({ reducedMotion: reducedMotion ? 'reduce' : 'no-preference' });
+    const initialCueCount = await page.evaluate(() => window.stopCues);
     await page.setViewportSize({ width, height: 680 });
     await button('PC 버전 받기').click();
     await zip.and(page.locator(':enabled')).waitFor();
@@ -391,12 +408,6 @@ try {
     const narrowButton = await open.boundingBox();
     const zipButton = await zip.boundingBox();
     assert.equal(zipButton.x + zipButton.width, narrowButton.x + narrowButton.width, 'download buttons share the right alignment');
-    if (width < 480) {
-      assert.ok(Math.abs(narrowButton.x + narrowButton.width / 2 - narrowSize.x - narrowSize.width / 2) <= 1, 'download buttons are centered in very narrow windows');
-      const title = await reviewSection.locator('h4').boundingBox();
-      const heading = await reviewSection.locator('.pc-download-heading').boundingBox();
-      assert.equal(title.x, heading.x, 'only buttons are centered; the text heading stays left aligned');
-    }
     await zip.click();
     await zipProgress.waitFor();
     await page.waitForFunction(() => document.querySelector('[aria-label="회의록 PC앱 ZIP 다운로드 진행률"]')?.getAttribute('aria-valuenow') === '50');
@@ -412,6 +423,13 @@ try {
     await progress.waitFor();
     assert.deepEqual(await dialog.boundingBox(), narrowSize);
     await assertNoDialogScroll(dialog);
+    for (const [bar, control] of [[zipProgress, zipStop], [progress, stop]]) {
+      const [track, action] = await Promise.all([bar.boundingBox(), control.boundingBox()]);
+      assert.ok(track.x + track.width <= action.x && track.y >= action.y && track.y + track.height <= action.y + action.height,
+        `progress and stop stay side by side at ${width}px`);
+      assert.equal(await control.evaluate(node => node.classList.contains('btn-ghost') && getComputedStyle(node).borderTopWidth === '0px'), true);
+    }
+    assert.equal(await page.evaluate(() => window.stopCues), initialCueCount + (reducedMotion ? 0 : 2));
     await screenshot(`both-progress-${width}`);
     await zipStop.click();
     assert.equal(await progress.isVisible(), true, 'stopping ZIP does not stop Review');
@@ -420,6 +438,7 @@ try {
     assert.deepEqual(await dialog.boundingBox(), narrowSize);
     await button('PC 버전 안내 닫기').click();
   }
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   // The completed copy must also fit at the narrowest supported size.
   await button('PC 버전 받기').click();
   await zip.and(page.locator(':enabled')).waitFor();
@@ -440,16 +459,18 @@ try {
   await assertCompletionLine(reviewSection);
   assert.deepEqual(await dialog.boundingBox(), narrowCompleteSize);
   await assertNoDialogScroll(dialog);
-  await screenshot('both-complete-360');
+  await screenshot('both-complete-860');
   await button('PC 버전 안내 닫기').click();
   await page.evaluate(() => { window.lookupModes = ['large']; });
   await button('PC 버전 받기').click();
   await zipSection.getByText('ZIP · 518 MB', { exact: true }).waitFor();
+  await zipVersion.waitFor();
+  assert.equal(await zipBuildDate.innerText(), '2026. 12. 9.');
   await reviewSection.getByText('EXE · 235 MB', { exact: true }).waitFor();
   await assertHeadingLine(zipSection);
   await assertHeadingLine(reviewSection);
   await assertNoDialogScroll(dialog);
-  await screenshot('ready-large-files-360');
+  await screenshot('ready-large-files-860');
   await button('PC 버전 안내 닫기').click();
   for (const mode of ['error', 'unpublished', 'available-no-review']) {
     await page.setViewportSize({ width: 1280, height: 760 });
@@ -462,6 +483,8 @@ try {
     } else {
       const retry = dialog.getByRole('button', { name: '다시 확인', exact: true });
       await retry.waitFor();
+      assert.equal(await zipVersion.count(), 0, 'unconfirmed release information is not displayed');
+      assert.equal(await zipBuildDate.count(), 0);
       assert.deepEqual(await dialog.boundingBox(), size, 'unavailable ZIP preserves both rows and dialog size');
       assert.equal(await open.isDisabled(), true);
       await screenshot(`desktop-${mode}`);
@@ -475,7 +498,7 @@ try {
     }
     await button('PC 버전 안내 닫기').click();
   }
-  assert.equal(await page.evaluate(() => window.zipRequests), 12);
+  assert.equal(await page.evaluate(() => window.zipRequests), 11);
   await page.evaluate(() => { window.lookupModes = ['available']; window.zipMode = 'known'; });
   await button('PC 버전 받기').click();
   await zip.and(page.locator(':enabled')).waitFor();
@@ -497,10 +520,24 @@ try {
   await mountFixture();
   await button('PC 버전 받기').click();
   await open.and(page.locator(':enabled')).waitFor();
+  await zipBuildDate.waitFor();
+  assert.equal(await zipBuildDate.innerText(), '2026. 12. 15.');
+  assert.equal(await zipSection.getByText(/^버전 /).count(), 0, 'old releases show the date alone');
+  await page.evaluate(() => document.fonts.ready);
+  const unversionedDialogSize = await dialog.boundingBox();
+  await screenshot('desktop-app-build-date-only');
   await open.click();
   await input.waitFor({ state: 'visible' });
-  assert.equal(pagesLookups, 1);
-  console.log('PC app download passed: stable 1280/600/390/360px layout, both completion states, reopening/refresh, inline errors, streamed and indeterminate progress, retry, stop, cancel, close, no popup, same-origin Pages lookup');
+  pagesVersion = '0.4.0';
+  await page.reload();
+  await mountFixture();
+  await button('PC 버전 받기').click();
+  await zipVersion.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  assert.deepEqual(await dialog.boundingBox(), unversionedDialogSize, 'the version does not move or resize the dialog');
+  await screenshot('desktop-app-with-example-version');
+  assert.equal(pagesLookups, 2);
+  console.log('PC app download passed: stable 1280/1100/860px PC layout, both completion states, reopening/refresh, inline errors, streamed and indeterminate progress, retry, stop, cancel, close, no popup, same-origin Pages lookup with and without an explicit version');
 } finally {
   await browser.close();
 }

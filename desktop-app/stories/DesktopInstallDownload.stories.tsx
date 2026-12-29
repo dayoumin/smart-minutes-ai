@@ -46,11 +46,17 @@ export const WithTrial: Story = {
     args: { trialRequest: async () => new Response(null, { status: 403 }), loadRelease: async () => ({
         status: 'available', reviewTrial: true, reviewTrialBytes: 234567890,
         release: {
-            commit: 'a'.repeat(40), generatedAt: '2026-12-09T00:00:00Z',
+            commit: 'a'.repeat(40), generatedAt: '2026-12-09T00:00:00Z', version: '0.4.0',
             downloadUrl: 'data:application/zip;base64,UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==',
             bytes: 463106588, sha256: 'b'.repeat(64),
         },
     }) },
+    play: async ({ canvasElement }) => {
+        await userEvent.click(within(canvasElement).getByRole('button', { name: 'PC 버전 받기' }));
+        const dialog = within(document.body).getByRole('dialog', { name: 'PC 버전 받기' });
+        await expect(within(dialog).findByText('버전 0.4.0', { exact: true })).resolves.toBeVisible();
+        await expect(within(dialog).getByText('2026. 12. 9.', { exact: true })).toHaveAttribute('datetime', '2026-12-09T00:00:00Z');
+    },
 };
 
 export const ZipDownloadRequested: Story = {

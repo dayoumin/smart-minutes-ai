@@ -610,12 +610,15 @@ try {
         if (id === 'meeting-archive--backup') {
             const backup = page.getByRole('group', { name: '회의록 백업' });
             await backup.and(page.locator('[aria-busy="false"]')).waitFor();
-            for (const name of ['회의록 백업 내보내기', '회의록 백업 가져오기']) {
+            for (const [name, description] of [
+                ['회의록 백업 내보내기', '회의록과 폴더를 저장합니다. 음성 파일은 제외됩니다.'],
+                ['회의록 백업 가져오기', '기존 회의록을 유지하면서 백업 내용을 추가합니다.'],
+            ]) {
                 const action = backup.getByRole('button', { name, exact: true });
                 assert.ok(await action.isEnabled());
-                assert.equal(await action.innerText(), '');
-                await action.focus();
-                await page.getByRole('tooltip', { name, exact: true }).waitFor();
+                const copy = action.getByText(description, { exact: true });
+                assert.ok(await copy.isVisible());
+                assert.equal(await copy.getAttribute('id'), await action.getAttribute('aria-describedby'));
             }
             assert.equal(await page.getByRole('button', { name: 'PC에서 회의록 복구', exact: true }).count(), 0);
         }

@@ -10,8 +10,13 @@ export interface DesktopRelease extends DesktopReleaseIdentity {
     sha256: string;
 }
 
+interface DesktopInstallRelease extends DesktopRelease {
+    version?: string;
+}
+
 export const DESKTOP_RELEASE_ORIGIN = 'https://barorok.ecomarin.workers.dev';
 const commitPattern = /^[a-f0-9]{40}$/;
+const productVersionPattern = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const timestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 const isBuildTimestamp = (value: string): boolean => {
@@ -58,7 +63,7 @@ export const parseDesktopRelease = (value: unknown): DesktopRelease | null => {
 };
 
 /** A new installation is a different artifact from an existing installation's update. */
-export const parseDesktopInstallRelease = (value: unknown): DesktopRelease | null => {
+export const parseDesktopInstallRelease = (value: unknown): DesktopInstallRelease | null => {
     const identity = parseDesktopReleaseIdentity(value);
     if (!identity) return null;
     const payload = value as Record<string, unknown>;
@@ -67,14 +72,18 @@ export const parseDesktopInstallRelease = (value: unknown): DesktopRelease | nul
         || payload.downloadPath !== `/downloads/lmo_audio_install_${identity.commit}.zip`
         || !Number.isSafeInteger(payload.bytes) || Number(payload.bytes) <= 0
         || typeof payload.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(payload.sha256)) return null;
-    return {
+    const release: DesktopInstallRelease = {
         ...identity, downloadUrl: `${DESKTOP_RELEASE_ORIGIN}${payload.downloadPath}`,
         bytes: Number(payload.bytes), sha256: payload.sha256,
     };
+    if (typeof payload.version === 'string' && productVersionPattern.test(payload.version)) {
+        release.version = payload.version;
+    }
+    return release;
 };
 
 export type DesktopInstallLookup =
-    | { status: 'available'; release: DesktopRelease; reviewTrial?: boolean; reviewTrialBytes?: number }
+    | { status: 'available'; release: DesktopInstallRelease; reviewTrial?: boolean; reviewTrialBytes?: number }
     | { status: 'unpublished' | 'error' };
 
 /** Read public metadata only; the archive is requested by the user's separate download click. */

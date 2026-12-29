@@ -103,6 +103,15 @@ test('new-install and update ZIPs stay separate and the frontend matches the pub
     }
 });
 
+test('desktop install displays an explicit product version only when it has a release version format', () => {
+    const release = parseDesktopInstallRelease(installMetadata);
+    assert.equal(release.version, undefined);
+    assert.deepEqual(parseDesktopInstallRelease({ ...installMetadata, version: '0.4.0' }), { ...release, version: '0.4.0' });
+    for (const version of [installMetadata.commit, installMetadata.commit.slice(0, 8), '01.2.3', '1.2', 3, null]) {
+        assert.deepEqual(parseDesktopInstallRelease({ ...installMetadata, version }), release);
+    }
+});
+
 test('review installer is saved under the versioned name sent by the Worker', () => {
     const header = name => `attachment; filename="${name}"`;
     for (const version of ['0.3.3', '0.4.0', '1.0.0-rc.1']) {

@@ -700,7 +700,7 @@
   .settings-analysis-heading { justify-content: space-between; min-height: 28px; margin-block: -3px -4px; }
   .settings-ollama:has(> .settings-model-footer:only-child:empty) { display: none; }
   .settings-ollama { grid-column: 1 / -1; min-width: 0; margin: 0 var(--settings-content-inset) 10px; }
-  .settings-summary-connection, .settings-summary-setup { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; justify-content: flex-end; }
+  .settings-summary-connection { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; justify-content: flex-end; }
   .settings-model-footer { display: flex; align-items: center; gap: 12px; }
   .settings-model-footer:empty { display: none; }
   .settings-model-footer > .settings-model-pagination { flex: 1; }
@@ -788,6 +788,41 @@
   .action-tooltip { pointer-events: auto; }
   .settings-summary-recovery { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
   .settings-summary-recovery > :last-child:not(:only-child) { order: -1; }
+  .settings-summary-runtime-progress {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 8px;
+    padding-inline: 10px;
+  }
+  .settings-summary-choice-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    max-width: var(--settings-field-width);
+  }
+  .settings-summary-choice-row > .settings-speech-model-picker { flex: 1; min-width: 0; }
+  .settings-storage > .settings-backup { margin-top: 8px; }
+
+  .settings-summary-recovery[data-downloading="true"],
+  .settings-analysis-model-detail[data-downloading="true"],
+  .settings-model-controls[data-downloading="true"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px 6px;
+    height: auto;
+    min-width: 0;
+  }
+  .settings-summary-recovery[data-downloading="true"] > :first-child,
+  .settings-analysis-model-detail[data-downloading="true"] > :first-child,
+  .settings-model-controls[data-downloading="true"] > :first-child { grid-column: 1 / -1; }
+  .settings-summary-recovery[data-downloading="true"] > :last-child { order: 0; }
+  .settings-analysis-model-detail[data-downloading="true"] .settings-model-progress,
+  .settings-model-controls[data-downloading="true"] .settings-model-progress { min-width: 0; margin-top: 0; }
+  .settings-analysis-model-detail[data-downloading="true"] .settings-model-progress > :first-child,
+  .settings-model-controls[data-downloading="true"] .settings-model-progress > :first-child { flex: 1 1 auto; min-width: 1.5rem; }
   .settings-model-unverified { display: inline-flex; min-height: 32px; flex-shrink: 0; align-items: center; font-size: 12px; color: var(--text-muted); }
 
   .settings-row-copy {
@@ -3086,6 +3121,8 @@
     gap: .5rem;
   }
 
+  .pc-download-stop { min-width: 7rem; }
+
   .pc-download-notice { overflow-wrap: anywhere; line-height: 1rem; }
   .pc-download-status {
     display: flex;
@@ -3101,6 +3138,9 @@
     .pc-download-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
     .pc-download-actions > :last-child { grid-column: 2; grid-row: 1; }
     .pc-download-actions > :not(:last-child) { grid-column: 1; grid-row: 1; justify-self: end; }
+    .pc-download-controls[data-downloading="true"] { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 1fr; }
+    .pc-download-controls[data-downloading="true"] .pc-download-actions { display: flex; }
+    .pc-download-stop { min-width: 0; }
   }
 
   .local-engine-pairing-form {

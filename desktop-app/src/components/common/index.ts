@@ -1,6 +1,7 @@
 /** 기본 버튼: primary/secondary/outline/ghost 및 반복 실행용 run */
 export { Button } from './Button';
 export type { ButtonProps } from './Button';
+export { DownloadStopIcon } from './DownloadStopIcon';
 
 /** 아이콘만 있는 버튼: aria-label 필수 (파일 제거, 메뉴 열기, 닫기) */
 export { IconButton } from './IconButton';

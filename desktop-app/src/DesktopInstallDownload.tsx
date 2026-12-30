@@ -21,10 +21,11 @@ const buildDateFormat = new Intl.DateTimeFormat('ko-KR', {
     timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric',
 });
 
-// Keep completed transfers during this page visit, including closing/reopening
-// the modal or switching the sidebar layout. A reload starts a fresh visit.
+// Keep download results and the detected installer update for this page visit,
+// including closing/reopening the modal or switching the sidebar layout.
 let completedZipIdentity: string | null = null;
 let completedReview: { bytes?: number; version?: string; generatedAt?: string } | null = null;
+let reviewInstallerUpdated = false;
 
 type TrialRequest = typeof requestTrial;
 type ZipRequest = typeof requestDesktopInstallArchive;
@@ -75,10 +76,14 @@ function DownloadNotice({ appName, completed, notice, error, errorId }: {
     </div>;
 }
 
-function DownloadHeading({ name, format, bytes }: { name: string; format: 'ZIP' | 'EXE'; bytes?: number }) {
+function DownloadHeading({ name, bytes, updated = false }: {
+    name: string; bytes?: number; updated?: boolean;
+}) {
     return <div className="pc-download-heading">
-        <h4 className="text-lg font-semibold">{name}</h4>
-        <span className="text-xs text-muted-foreground tabular-nums">{format}{bytes !== undefined && ` · ${downloadSizeLabel(bytes)}`}</span>
+        <h4 className="text-lg font-semibold">
+            {name}{updated && <sup aria-hidden="true" className="pc-download-new ml-1.5 text-[12px] font-bold">NEW</sup>}
+        </h4>
+        {bytes !== undefined && <span className="text-xs text-muted-foreground tabular-nums">{downloadSizeLabel(bytes)}</span>}
     </div>;
 }
 
@@ -172,7 +177,7 @@ function DesktopZipDownload({ incompatible, lookup, request, retry }: {
             <AudioLines size={40} className={iconStyle} aria-hidden="true" />
             <div className="pc-download-content">
                 <div>
-                    <DownloadHeading name="회의록 PC앱" format="ZIP" bytes={release?.bytes} />
+                    <DownloadHeading name="회의록 PC앱" bytes={release?.bytes} />
                     <DownloadBuildDetails version={release?.version} generatedAt={release?.generatedAt} />
                 </div>
                 <div className="pc-download-controls" data-downloading={Boolean(progress)}>
@@ -208,6 +213,7 @@ function ReviewTrialDownload({ incompatible, availability, bytes, version, gener
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [completion, setCompletion] = useState(completedReview);
+    const [updated, setUpdated] = useState(reviewInstallerUpdated);
     const [progress, setProgress] = useState<{ received: number; total: number | null }>({ received: 0, total: null });
     const input = useRef<HTMLInputElement>(null);
     const trigger = useRef<HTMLButtonElement>(null);
@@ -265,13 +271,14 @@ function ReviewTrialDownload({ incompatible, availability, bytes, version, gener
                 fail('지금은 다운로드할 수 없습니다.');
                 return;
             }
-            if ((version !== undefined && response.headers.get('X-Review-Trial-Version') !== version)
-                || (generatedAt !== undefined && response.headers.get('X-Review-Trial-Built-At') !== generatedAt)) {
+            if (response.headers.get('X-Review-Trial-Version') !== (version ?? null)
+                || response.headers.get('X-Review-Trial-Built-At') !== (generatedAt ?? null)) {
                 await response.body?.cancel();
                 if (pending.current !== controller || controller.signal.aborted) return;
                 focusAfterLookup.current = ownsDownloadFocus(row.current);
+                reviewInstallerUpdated = true;
+                setUpdated(true);
                 setPhase('idle');
-                setError('새 설치 파일이 공개됐습니다. 정보를 확인한 뒤 다시 받아 주세요.');
                 refreshRelease();
                 return;
             }
@@ -291,7 +298,9 @@ function ReviewTrialDownload({ incompatible, availability, bytes, version, gener
             if (!file) { fail('파일을 다시 받아 주세요.'); return; }
             saveDownloadedFile(file, reviewTrialFilename(response.headers.get('content-disposition')));
             completedReview = { bytes, version, generatedAt };
+            reviewInstallerUpdated = false;
             setCompletion(completedReview);
+            setUpdated(false);
             setPhase('idle');
             setNotice('');
             restoreDownloadFocus(row, trigger);
@@ -305,12 +314,15 @@ function ReviewTrialDownload({ incompatible, availability, bytes, version, gener
     const downloading = !disabled && phase === 'downloading';
     const completed = !disabled && phase === 'idle' && completion !== null && completion.bytes === bytes
         && completion.version === version && completion.generatedAt === generatedAt;
+    const showUpdate = updated && !disabled;
     return <section ref={row} className="border-t border-border pt-4">
         <div className="pc-download-row">
             <FileSearch size={40} className={iconStyle} aria-hidden="true" />
             <div className="pc-download-content">
                 <div>
-                    <DownloadHeading name="LMO 심사지원 PC앱" format="EXE" bytes={availability === 'available' ? bytes : undefined} />
+                    <DownloadHeading name="LMO 심사지원 PC앱"
+                        bytes={availability === 'available' ? bytes : undefined} updated={showUpdate} />
+                    <span role="status" className="sr-only">{showUpdate ? '새 심사지원 설치 파일' : ''}</span>
                     <DownloadBuildDetails version={version} generatedAt={generatedAt} />
                 </div>
                 {enteringPassword ? <form autoComplete="off" className="pc-download-controls" onSubmit={submit}>
@@ -327,7 +339,7 @@ function ReviewTrialDownload({ incompatible, availability, bytes, version, gener
                         : <div role="status" className="min-w-0 text-xs leading-4 text-muted-foreground">
                             {incompatible ? <p className="text-[13px] leading-5">심사 자료를 검토합니다.</p>
                                 : availability === 'available' ? <p className="text-[13px] leading-5">
-                                    <span>받은 후 실행하세요</span>{!completed && <span> / 비밀번호 필요</span>}
+                                    <span>받은 설치 파일을 실행하세요</span>{!completed && <span> / 비밀번호 필요</span>}
                                 </p>
                                     : <p>{availability === 'checking' ? '다운로드 정보 확인 중'
                                         : availability === 'unknown' ? '다운로드 정보 미확인' : '현재 다운로드 불가'}</p>}

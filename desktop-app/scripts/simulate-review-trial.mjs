@@ -68,6 +68,7 @@ try {
   let requests = 0;
   let pagesLookups = 0;
   let pagesVersion;
+  let pagesReviewVersion;
   let pagesReviewBuiltAt = '2026-12-28T22:15:00Z';
   let windows = 0;
   context.on('page', () => windows++);
@@ -81,7 +82,7 @@ try {
       return route.fulfill({ json: { schemaVersion:1, type:'portable-install', commit, generatedAt:'2026-12-15T13:11:42Z', version:pagesVersion,
         origin:'https://barorok.ecomarin.workers.dev', downloadPath:`/downloads/lmo_audio_install_${commit}.zip`, bytes:518000000, sha256:'b'.repeat(64) },
         headers: { 'X-Review-Trial':'available', 'X-Review-Trial-Bytes':'231000000',
-          ...(pagesVersion ? { 'X-Review-Trial-Version':'0.3.7', 'X-Review-Trial-Built-At':pagesReviewBuiltAt } : {}) } });
+          ...(pagesReviewVersion ? { 'X-Review-Trial-Version':pagesReviewVersion, 'X-Review-Trial-Built-At':pagesReviewBuiltAt } : {}) } });
     }
     if (req.url() === pagesOrigin + '/downloads/review-test') {
       assert.equal(req.method(), 'POST');
@@ -189,15 +190,15 @@ try {
   assert.equal(await dialog.getByText('다운로드 완료', { exact: true }).count(), 0);
   const size = await dialog.boundingBox();
   assert.deepEqual(size, loadingSize, 'loading both rows does not move or resize the dialog');
-  await zipSection.getByText('ZIP · 1 MB', { exact: true }).waitFor();
+  await zipSection.getByText('1 MB', { exact: true }).waitFor();
   const zipVersion = zipSection.getByText('버전 0.4.0', { exact: true });
   const zipBuildDate = zipSection.locator('time');
   await zipVersion.waitFor();
   assert.equal(await zipBuildDate.innerText(), '2026. 12. 9.', 'the build date is shown in Korean time');
   assert.equal(await zipBuildDate.getAttribute('datetime'), '2026-12-08T16:00:00Z');
-  await reviewSection.getByText('EXE · 1 MB', { exact: true }).waitFor();
+  await reviewSection.getByText('1 MB', { exact: true }).waitFor();
   const reviewHelp = reviewSection.locator('.pc-download-controls p');
-  assert.equal(await reviewHelp.innerText(), '받은 후 실행하세요 / 비밀번호 필요');
+  assert.equal(await reviewHelp.innerText(), '받은 설치 파일을 실행하세요 / 비밀번호 필요');
   assert.equal(await reviewSection.locator('.pc-download-notice').innerText(), '');
   assert.equal(await dialog.getByText(/64비트/).count(), 0);
   assert.equal(await dialog.getByText('시험용', { exact: true }).count(), 0);
@@ -332,7 +333,7 @@ try {
     await finishBody();
     await open.waitFor();
     await reviewSection.getByText('다운로드 완료', { exact: true }).waitFor();
-    await reviewSection.getByText('EXE · 1 MB', { exact: true }).waitFor();
+    await reviewSection.getByText('1 MB', { exact: true }).waitFor();
     assert.equal(await reviewSection.getByText(/비밀번호 필요/).count(), 0, 'installation guidance no longer suggests a password after the transfer');
     assert.equal(await open.innerText(), '다시 받기');
     assert.deepEqual(await page.evaluate(() => window.saves), Array(mode === 'unknown' ? 2 : 1).fill(['LMO_Review_0.3.3_x64-setup.exe','blob:']));
@@ -477,10 +478,10 @@ try {
   await button('PC 버전 안내 닫기').click();
   await page.evaluate(() => { window.lookupModes = ['large']; });
   await button('PC 버전 받기').click();
-  await zipSection.getByText('ZIP · 518 MB', { exact: true }).waitFor();
+  await zipSection.getByText('518 MB', { exact: true }).waitFor();
   await zipVersion.waitFor();
   assert.equal(await zipBuildDate.innerText(), '2026. 12. 9.');
-  await reviewSection.getByText('EXE · 235 MB', { exact: true }).waitFor();
+  await reviewSection.getByText('235 MB', { exact: true }).waitFor();
   await assertHeadingLine(zipSection);
   await assertHeadingLine(reviewSection);
   await assertNoDialogScroll(dialog);
@@ -544,12 +545,63 @@ try {
   await screenshot('desktop-app-build-date-only');
   await open.click();
   await input.waitFor({ state: 'visible' });
+  pagesReviewVersion = '0.3.7';
+  const newInstaller = reviewSection.locator('h4 sup').filter({ hasText: /^NEW$/ });
+  const updateStatus = reviewSection.getByRole('status').filter({ hasText: /^새 심사지원 설치 파일$/ });
+  const reviewComplete = reviewSection.getByText('다운로드 완료', { exact: true });
+  await input.fill('fixture');
+  await submit.click();
+  await newInstaller.waitFor();
+  const pulse = await newInstaller.evaluate(marker => {
+    const animation = marker.getAnimations()[0];
+    const { duration, iterations } = animation.effect.getTiming();
+    animation.pause();
+    animation.currentTime = duration / 2;
+    const dimmed = Number(getComputedStyle(marker).opacity);
+    animation.currentTime = duration * iterations;
+    const settled = Number(getComputedStyle(marker).opacity);
+    return { duration, iterations, dimmed, settled };
+  });
+  assert.deepEqual(pulse, { duration: 1600, iterations: 3, dimmed: 0.82, settled: 1 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.deepEqual(await newInstaller.evaluate(marker => [marker.getAnimations().length, getComputedStyle(marker).opacity]), [0, '1']);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await buildRows.nth(1).getByText('버전 0.3.7', { exact: true }).waitFor();
+  assert.equal(await updateStatus.count(), 1, 'the update has a screen-reader status');
+  assert.equal(await reviewSection.locator('.pc-download-notice').innerText(), '', 'only the superscript announces the update visually');
+  await screenshot('review-legacy-installer-replaced');
+  await open.and(page.locator(':focus')).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.saves), []);
+  const replacementViewport = page.viewportSize();
+  for (const width of [1280, 1100, 860]) {
+    await page.setViewportSize({ ...replacementViewport, width });
+    await assertNoDialogScroll(dialog);
+    assert.equal(await newInstaller.isVisible(), true);
+  }
+  await page.setViewportSize(replacementViewport);
+  await open.click();
+  await input.waitFor();
+  await button('취소').click();
+  await newInstaller.waitFor();
+  await button('PC 버전 안내 닫기').click();
+  await button('PC 버전 받기').click();
+  await newInstaller.waitFor();
+  await open.click();
+  await input.fill('fixture');
+  await submit.click();
+  await reviewComplete.waitFor();
+  assert.equal(await newInstaller.count(), 0, 'a successful download clears the update marker');
+  assert.equal(await updateStatus.count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.saves), [['LMO_Review_0.3.7_x64-setup.exe', 'blob:']]);
+
   pagesVersion = '0.4.0';
+  pagesReviewBuiltAt = '2026-12-28T22:15:00Z';
   await page.reload();
   await mountFixture();
   await button('PC 버전 받기').click();
   await zipVersion.waitFor();
   await buildRows.nth(1).getByText('버전 0.3.7', { exact: true }).waitFor();
+  assert.equal(await newInstaller.count(), 0, 'an ordinary metadata lookup does not mark the installer new');
   const reviewDate = buildRows.nth(1).locator('time');
   assert.equal(await reviewDate.innerText(), '2026. 12. 29.');
   assert.equal(await reviewDate.getAttribute('datetime'), '2026-12-28T22:15:00Z');
@@ -587,11 +639,11 @@ try {
   await open.click();
   await input.fill('fixture');
   await submit.click();
-  await reviewSection.getByText('새 설치 파일이 공개됐습니다. 정보를 확인한 뒤 다시 받아 주세요.', { exact: true }).waitFor();
+  await newInstaller.waitFor();
   await buildRows.nth(1).getByText('2026. 12. 30.', { exact: true }).waitFor();
   await open.and(page.locator(':focus')).waitFor();
   assert.deepEqual(await page.evaluate(() => window.saves), [], 'same-version rebuild refreshes details without saving the replacement');
-  assert.equal(pagesLookups, 3);
+  assert.equal(pagesLookups, 5);
   console.log('PC app download passed: stable 1280/1100/860px PC layout, both completion states, reopening/refresh, inline errors, streamed and indeterminate progress, retry, stop, cancel, close, no popup, both build details and legacy metadata on the same-origin Pages feed');
 } finally {
   await browser.close();

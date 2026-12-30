@@ -3090,6 +3090,16 @@
 
   .pc-download-heading > span { white-space: nowrap; }
 
+  .pc-download-new { color: var(--barorok-teal-deep); }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .pc-download-new { animation: pc-download-new-pulse 1.6s ease-in-out 3; }
+  }
+
+  @keyframes pc-download-new-pulse {
+    50% { opacity: .82; }
+  }
+
   .pc-download-controls {
     display: grid;
     min-width: 0;

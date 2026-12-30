@@ -1,5 +1,5 @@
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react';
-import { ArrowUpRight, ChevronDown, ChevronRight, Edit3, Plus, SlidersHorizontal } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, ChevronRight, Edit3, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { Button, IconButton, TooltipIconButton } from './components/common';
 import type { MeetingRecord, MeetingTopicSection } from './meetingRepository';
 import type { ContextTemplate } from './meetingKnowledge';
@@ -149,7 +149,6 @@ export function MeetingOrganizePanel({
                                     />
                                     {(!!visibleSpeakerSummaries.length || hasCompletedEmptySpeakerContext) && (
                                         <IconButton
-                                            variant="outline"
                                             icon={<Edit3 size={16} />}
                                             className="h-8 w-8"
                                             onClick={openSpeakerLabelEditor}
@@ -212,14 +211,14 @@ export function MeetingOrganizePanel({
                                     </select>
                                 </label>
                                 <div className="detail-organize-settings-actions">
-                                    <Button variant="outline" className="detail-context-button" aria-haspopup="dialog" onClick={handleOpenNewContextTemplate}>
-                                        <Plus size={16} aria-hidden="true" />
-                                        기준 추가
-                                    </Button>
+                                    <TooltipIconButton aria-label="기준 추가" tooltip="기준 추가" aria-haspopup="dialog" allowEscapeThrough
+                                        icon={<Plus size={16} aria-hidden="true" />} onClick={handleOpenNewContextTemplate} />
                                     {canEditActiveContextTemplate && (
                                         <>
-                                            <Button variant="ghost" onClick={handleOpenEditContextTemplate}>기준 변경</Button>
-                                            <Button variant="ghost" onClick={handleDeleteContextTemplate}>기준 삭제</Button>
+                                            <TooltipIconButton aria-label="기준 변경" tooltip="기준 변경" aria-haspopup="dialog" allowEscapeThrough
+                                                icon={<Edit3 size={16} aria-hidden="true" />} onClick={handleOpenEditContextTemplate} />
+                                            <TooltipIconButton aria-label="기준 삭제" tooltip="기준 삭제" aria-haspopup="dialog" allowEscapeThrough
+                                                icon={<Trash2 size={16} aria-hidden="true" />} onClick={handleDeleteContextTemplate} />
                                         </>
                                     )}
                                     <Button

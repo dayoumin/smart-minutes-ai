@@ -1246,7 +1246,37 @@ const verifyModelSetup = async page => {
     await mkdir(process.env.QA_OUTPUT_DIR, { recursive: true });
     await page.screenshot({ path: resolve(process.env.QA_OUTPUT_DIR, 'meeting-summary-model-hint.png') });
   }
-  await summaryModelHint.getByRole('button', { name: '요약 모델 준비', exact: true }).click();
+  assert.equal(await summaryModelHint.locator('.status-warning').count(), 0);
+  const setup = summaryModelHint.getByRole('button', { name: '요약 모델 준비', exact: true });
+  const icons = page.locator('.meeting-detail-frame button.icon-button:visible');
+  const styles = await icons.evaluateAll(buttons => buttons.map(button => ({
+    label: button.getAttribute('aria-label'),
+    ghost: button.classList.contains('btn-ghost'),
+    border: getComputedStyle(button).borderTopWidth,
+  })));
+  for (const label of ['회의 정보 수정', '현재 회의에서 검색', '대화록 복사', '요약 모델 준비']) {
+    assert.ok(styles.some(style => style.label === label), label);
+  }
+  for (const style of styles) {
+    assert.ok(style.ghost, style.label);
+    assert.equal(style.border, '0px', style.label);
+  }
+  assert.equal(await setup.innerText(), '');
+  await setup.locator('svg').waitFor();
+  await page.mouse.move(0, 0);
+  const resting = await setup.evaluate(el => getComputedStyle(el).backgroundColor);
+  assert.equal(resting, 'rgba(0, 0, 0, 0)');
+  await setup.hover();
+  await page.getByRole('tooltip', { name: '요약 모델 준비' }).waitFor({ timeout: 3000 });
+  await page.waitForFunction(([el, color]) => getComputedStyle(el).backgroundColor !== color, [await setup.elementHandle(), resting]);
+  await page.mouse.move(0, 0);
+  await page.getByRole('tooltip', { name: '요약 모델 준비' }).waitFor({ state: 'hidden' });
+  await setup.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  assert.ok(await setup.evaluate(el => el.matches(':focus-visible')));
+  await page.getByRole('tooltip', { name: '요약 모델 준비' }).waitFor({ timeout: 3000 });
+  await setup.press('Enter');
   await page.getByRole('dialog', { name: '설정' }).locator('#settings-summary-models')
     .getByRole('heading', { name: '요약 모델', exact: true }).waitFor({ timeout: 10000 });
   await page.getByRole('button', { name: '설정 닫기' }).click();
@@ -3061,6 +3091,11 @@ const run = async () => {
     await keyTermsButton.click();
     await page.getByRole('button', { name: '주요 용어 편집 (2개)', exact: true }).focus();
     await page.keyboard.press('Escape');
+    await openKeyTermsMenuItem(page, '주요 용어 편집 (2개)');
+    await keyTermsDialog.waitFor();
+    assert.equal(await keyTermChips.count(), 2);
+    await keyTermsDialog.getByRole('button', { name: '취소', exact: true }).click();
+    await keyTermsDialog.waitFor({ state: 'hidden' });
     if (process.env.QA_OUTPUT_DIR) {
       await page.screenshot({ path: resolve(process.env.QA_OUTPUT_DIR, 'meeting-key-terms-saved.png') });
     }

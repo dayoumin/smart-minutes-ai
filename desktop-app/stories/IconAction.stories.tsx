@@ -12,12 +12,15 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const DownloadAction: Story = {
-    name: '모델 받기 · 키보드 설명',
+    name: '모델 받기 · 테두리 없는 기본형과 키보드 설명',
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
         const page = within(canvasElement.ownerDocument.body);
+        const button = canvas.getByRole('button', { name: 'AI 모델 받기' });
+        await expect(button).toHaveClass('btn-ghost');
+        await expect(button).not.toHaveClass('btn-outline');
         await userEvent.tab();
-        await expect(canvas.getByRole('button', { name: 'AI 모델 받기' })).toHaveFocus();
+        await expect(button).toHaveFocus();
         await expect(await page.findByRole('tooltip')).toHaveTextContent('AI 모델 받기');
         await userEvent.keyboard('{Escape}');
         await expect(page.queryByRole('tooltip')).not.toBeInTheDocument();

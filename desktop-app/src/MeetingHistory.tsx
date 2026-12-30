@@ -1,6 +1,6 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, AudioLines, CalendarDays, CheckCircle2, Copy, Edit3, FileAudio, ListChecks, Loader2, Pause, Play, Save, Search, Settings, Square, Tags, Target, Trash2, Users, X } from 'lucide-react';
+import { ArrowRight, AudioLines, CalendarDays, CheckCircle2, Copy, Edit3, FileAudio, FilePlus2, FolderOpen, ListChecks, Loader2, Pause, Play, RefreshCw, RotateCcw, Save, Search, Settings, Square, Tags, Target, Trash2, Users, X } from 'lucide-react';
 import type { LeaveGuard } from './appView';
 import { getMeetingGenerationAvailability, organizeViewLabels, type GenerationBlock, type OrganizeView } from './meetingGenerationAvailability';
 import { Button, IconButton, Input, StatusBanner, ProgressBar, AppToast, AppToastMessage, AppToastTone, getAppToastHost, TooltipIconButton, useAppDialog } from './components/common';
@@ -454,6 +454,11 @@ interface DetailError {
     tone: 'error' | 'warning';
 }
 
+
+const ModelSetupShortcut = ({ label, onClick }: { label: string; onClick: () => void }) => (
+    <TooltipIconButton variant="ghost" className="meeting-model-shortcut"
+        aria-label={label} tooltip={label} icon={<Settings size={16} aria-hidden="true" />} onClick={onClick} />
+);
 
 const MeetingProcessStage = ({ label, elapsedMs, children }: {
     label: string;
@@ -1011,9 +1016,9 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         meetingId: string; kind: GenerationKind; at: number; hadSummary?: boolean;
     } | null>(null);
     const [topicGenerationIntent, setTopicGenerationIntent] = useState<TopicGenerationRequestIntent | null>(null);
-    const [diarizationStopConfirmation, setDiarizationStopConfirmation] = useState<{ jobId: string; attempt: DiarizationAttempt } | null>(null);
+    const [diarizationStopConfirmation, setDiarizationStopConfirmation] = useState<{ jobId: string; attempt: DiarizationAttempt; scrollTop?: number } | null>(null);
     const diarizationProgressRegionRef = useRef<HTMLDivElement>(null);
-    const diarizationFocusIntentRef = useRef<'stop' | 'choice' | null>(null);
+    const diarizationFocusIntentRef = useRef<'stop' | 'choice' | { restoreScrollTop?: number } | null>(null);
     const diarizationPanelVisibleRef = useRef(false);
     const diarizationPanelFocusedRef = useRef(false);
     const meetingDetailTitleRef = useRef<HTMLHeadingElement>(null);
@@ -2096,7 +2101,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
     const handleOpenDiarizationStopConfirm = () => {
         if (!selectedMeeting?.jobId || !diarization.attempt || !diarization.progress?.active) return;
         diarizationFocusIntentRef.current = 'choice';
-        setDiarizationStopConfirmation({ jobId: selectedMeeting.jobId, attempt: diarization.attempt });
+        const scrollTop = diarizationProgressRegionRef.current?.closest('.barorok-workspace')?.scrollTop;
+        setDiarizationStopConfirmation({ jobId: selectedMeeting.jobId, attempt: diarization.attempt, scrollTop });
         setNoticeMessage('');
         clearDetailError();
     };
@@ -3394,7 +3400,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             return <Button variant="outline" className="h-7 px-2 text-xs" onClick={() => {
                 setDetailTab('script');
                 window.requestAnimationFrame(() => document.getElementById('meeting-detail-tab-script')?.focus());
-            }}>대화록 보기</Button>;
+            }}>대화록 보기 <ArrowRight size={14} aria-hidden="true" /></Button>;
         }
         if (status?.action === 'settings' && onOpenSettings && !summaryModelUnavailable) {
             return <Button variant="outline" className="h-7 px-2 text-xs" onClick={onOpenSettings}>
@@ -3469,6 +3475,12 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                 ? '.diarization-stop-panel button'
                 : 'button[aria-label="참석자 구분 중지/취소"]');
             if (target) {
+                // Focusing the expanded choices can scroll the entire meeting.
+                // Restore only on Continue, before normal focus keeps the control in view.
+                if (typeof intent === 'object' && intent.restoreScrollTop !== undefined) {
+                    const workspace = region.closest('.barorok-workspace');
+                    if (workspace) workspace.scrollTop = intent.restoreScrollTop;
+                }
                 target.focus();
                 diarizationFocusIntentRef.current = null;
             }
@@ -3570,10 +3582,13 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                         </Button>
                         <Button
                             variant="primary"
-                            onClick={() => { diarizationFocusIntentRef.current = 'stop'; setDiarizationStopConfirmation(null); }}
+                            onClick={() => {
+                                diarizationFocusIntentRef.current = { restoreScrollTop: diarizationStopConfirmation?.scrollTop };
+                                setDiarizationStopConfirmation(null);
+                            }}
                             disabled={isStoppingDiarization}
                         >
-                            계속
+                            <Play size={13} aria-hidden="true" /> 계속
                         </Button>
                     </div>
                 </div>
@@ -3633,7 +3648,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                     <p>{hasLoadError ? loadErrorMessage : '왼쪽 회의 기록에서 회의록을 선택하거나 새 회의록을 작성하세요.'}</p>
                     {hasLoadError ? (
                         <Button onClick={() => void loadRecords()}>
-                            다시 시도
+                            <RefreshCw size={16} aria-hidden="true" /> 다시 시도
                         </Button>
                     ) : onCreateMeeting ? (
                         <>
@@ -3642,7 +3657,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                 disabled={newMeetingBlocked}
                                 aria-describedby={newMeetingBlocked ? 'meeting-history-create-blocked' : undefined}
                             >
-                                새 회의록 작성
+                                <FilePlus2 size={16} aria-hidden="true" /> 새 회의록 작성
                             </Button>
                             {newMeetingBlocked && (
                                 <p id="meeting-history-create-blocked" className="status-note status-neutral">
@@ -3731,6 +3746,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                             message="저장됨"
                             tone="success"
                             actionLabel={savedFileToast.path && isTauriRuntime() ? '폴더 열기' : undefined}
+                            actionIcon={<FolderOpen size={14} aria-hidden="true" />}
                             onAction={handleOpenSavedFileLocation}
                             closeLabel="저장 알림 닫기"
                             onClose={() => setSavedFileToast(null)}
@@ -3740,6 +3756,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                         <AppToast
                             message={noticeToast.message}
                             actionLabel={noticeToast.reportMeetingId && noticeToast.reportMeetingId === selectedMeeting?.id && detailTab !== 'report' ? '보고서 보기' : undefined}
+                            actionIcon={<ArrowRight size={14} aria-hidden="true" />}
                             onAction={() => {
                                 setDetailTab('report');
                                 setNoticeToast(null);
@@ -3775,6 +3792,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                 message={message}
                                 tone={failed ? 'error' : 'neutral'}
                                 actionLabel={actionLabel}
+                                actionIcon={restoring ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RotateCcw size={14} aria-hidden="true" />}
                                 actionDisabled={restoring}
                                 closeLabel={failed ? '복원 알림 닫기' : '삭제 알림 닫기'}
                                 onAction={() => void handleRestoreDeletedTemplate(toast)}
@@ -3915,7 +3933,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                 ) : audioPlaybackError ? (
                                                     <span className="meeting-audio-error" role="status">
                                                         {audioPlaybackError}
-                                                        <Button variant="ghost" onClick={retryAudioPlayback}>다시 확인</Button>
+                                                        <Button variant="ghost" onClick={retryAudioPlayback}><RefreshCw size={14} aria-hidden="true" />다시 확인</Button>
                                                     </span>
                                                 ) : (
                                                     <span className="text-sm text-muted-foreground">
@@ -3978,7 +3996,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                         )}
                                                         {(canGenerateDiarization || diarizationIsRunning) && (
                                                             <Button
-                                                                variant="outline"
+                                                                variant="ghost"
                                                                 className="meeting-status-run-button"
                                                                 aria-label={diarizationStopRequested ? `참석자 구분 ${diarizationStopLabel}` : diarizationIsRunning ? '참석자 구분 중지/취소' : '참석자 구분 실행'}
                                                                 title={diarizationStopRequested ? `참석자 구분 ${diarizationStopLabel}` : diarizationIsRunning ? '참석자 구분 중지/취소' : '참석자 구분 실행'}
@@ -3998,25 +4016,18 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                             {!analysisRunning && !showDiarizationProgress && diarizationStatusTitle && !(analysisLocked && selectedMeeting.analysisStatus === 'diarization_failed') && (
                                                 <div className="status-note meeting-diarization-guidance" role="status">
                                                     <span id={diarizationRunUnavailable ? diarizationNoticeId : undefined}>{diarizationStatusTitle}</span>
-                                                    {diarizationRunUnavailable && diarizationRecheck !== 'checking' && <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={recheckDiarizationModel}>다시 확인</Button>}
-                                                    {diarizationRunUnavailable && diarizationRecheck !== 'checking' && selectedMeeting.diarizationSkipReason === 'model_not_ready' && onOpenDiarizationSettings && <Button variant="ghost" className="ml-2 h-6 px-2 text-xs" onClick={onOpenDiarizationSettings}>모델 준비</Button>}
+                                                    {diarizationRunUnavailable && diarizationRecheck !== 'checking' && <Button variant="ghost" className="ml-2 h-7 px-2 text-xs" onClick={recheckDiarizationModel}><RefreshCw size={14} aria-hidden="true" />다시 확인</Button>}
+                                                    {diarizationRunUnavailable && diarizationRecheck !== 'checking' && selectedMeeting.diarizationSkipReason === 'model_not_ready' && onOpenDiarizationSettings && <ModelSetupShortcut label="참석자 구분 모델 준비" onClick={onOpenDiarizationSettings} />}
                                                 </div>
                                             )}
                                             {/* Its own row after the 참석자 구분 note, so neither is read as the other's explanation. */}
-                                            {!analysisLocked && !analysisRunning && !showDiarizationProgress && showSummaryModelHint && (
+                                            {!analysisLocked && !analysisRunning && !showDiarizationProgress && showSummaryModelHint && onOpenSettings && (
                                                 <div className="meeting-status-grid meeting-summary-status-grid">
-                                                    <div className="meeting-status-item meeting-summary-model-hint" title="요약하려면 요약 모델을 준비해 주세요.">
+                                                    <div className="meeting-status-item meeting-summary-model-hint">
                                                         <span className="meeting-status-title">요약</span>
                                                         <span className="meeting-status-actions">
-                                                            <span className="status-pill status-warning">모델 필요</span>
-                                                            <Button
-                                                                variant="outline"
-                                                                className="meeting-status-run-button"
-                                                                aria-label="요약 모델 준비"
-                                                                onClick={onOpenSettings}
-                                                            >
-                                                                모델 준비
-                                                            </Button>
+                                                            <span className="text-xs font-normal text-muted-foreground">모델 필요</span>
+                                                            <ModelSetupShortcut label="요약 모델 준비" onClick={onOpenSettings} />
                                                         </span>
                                                     </div>
                                                 </div>
@@ -4250,9 +4261,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                                 <Save size={15} />
                                                                 참석자 이름 저장
                                                             </Button>
-                                                            <Button variant="ghost" onClick={handleCancelSpeakerLabelEdit} disabled={savingSpeakerLabels}>
-                                                                취소
-                                                            </Button>
+                                                            <TooltipIconButton aria-label="취소" tooltip="참석자 이름 변경 취소" icon={<X size={16} aria-hidden="true" />}
+                                                                onClick={handleCancelSpeakerLabelEdit} disabled={savingSpeakerLabels} />
                                                         </>
                                                     ) : (
                                                         <Button id="speaker-label-trigger" variant="ghost" onClick={openSpeakerLabelEditor}>
@@ -4265,7 +4275,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                             <div className="detail-command-actions">
                                                 {!!selectedMeeting.editedDisplaySegments?.length && !isTranscriptEditing && !isSpeakerLabelPanelOpen && !hasSpeakerLabelChanges && (
                                                     <Button variant="outline" onClick={handleRevertTranscript}>
-                                                        원본 복원
+                                                        <RotateCcw size={15} aria-hidden="true" /> 원본 복원
                                                     </Button>
                                                 )}
                                                 {!isTranscriptEditing && searchButton}
@@ -4275,9 +4285,8 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                                             <Save size={15} />
                                                             저장
                                                         </Button>
-                                                        <Button variant="outline" onClick={handleCancelTranscriptEdit}>
-                                                            취소
-                                                        </Button>
+                                                        <TooltipIconButton aria-label="취소" tooltip="대화록 편집 취소" icon={<X size={16} aria-hidden="true" />}
+                                                            onClick={handleCancelTranscriptEdit} />
                                                     </>
                                                 ) : !isSpeakerLabelPanelOpen && !hasSpeakerLabelChanges && (
                                                     <>
@@ -4423,7 +4432,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                 </p>
                             </div>
                             <IconButton
-                                variant="outline"
                                 icon={<X size={18} />}
                                 onClick={handleCloseContextTemplateModal}
                                 aria-label="정리 맥락 창 닫기"
@@ -4457,13 +4465,13 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                         </div>
                         <div className="context-template-modal-actions">
                             <Button variant="outline" onClick={handleCloseContextTemplateModal}>
-                                취소
+                                <X size={16} aria-hidden="true" /> 취소
                             </Button>
                             <Button
                                 onClick={() => void handleSaveContextTemplate()}
                                 disabled={!contextTemplateTitle.trim() || !contextTemplatePrompt.trim() || (!contextTemplateDraftId && !canCreateContextTemplate)}
                             >
-                                저장
+                                <Save size={16} aria-hidden="true" /> 저장
                             </Button>
                         </div>
                     </section>
@@ -4490,7 +4498,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                 </p>
                             </div>
                             <IconButton
-                                variant="outline"
                                 icon={<X size={18} />}
                                 onClick={handleCloseReportTemplateModal}
                                 aria-label="보고 양식 창 닫기"
@@ -4533,13 +4540,13 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                         </div>
                         <div className="context-template-modal-actions">
                             <Button variant="outline" onClick={handleCloseReportTemplateModal}>
-                                취소
+                                <X size={16} aria-hidden="true" /> 취소
                             </Button>
                             <Button
                                 onClick={() => void handleSaveReportTemplate()}
                                 disabled={!reportTemplateTitle.trim() || !reportTemplatePurpose.trim() || !reportTemplateSections.trim() || (!reportTemplateDraftId && !canCreateReportTemplate)}
                             >
-                                저장
+                                <Save size={16} aria-hidden="true" /> 저장
                             </Button>
                         </div>
                     </section>
@@ -4565,7 +4572,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                                 </p>
                             </div>
                             <IconButton
-                                variant="outline"
                                 icon={<X size={18} />}
                                 onClick={handleCloseTemplateDeleteModal}
                                 aria-label="삭제 확인 창 닫기"
@@ -4584,7 +4590,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
                         )}
                         <div className="context-template-modal-actions">
                             <Button variant="outline" onClick={handleCloseTemplateDeleteModal} disabled={isDeletingTemplate}>
-                                취소
+                                <X size={16} aria-hidden="true" /> 취소
                             </Button>
                             <Button
                                 className="context-template-delete-button"

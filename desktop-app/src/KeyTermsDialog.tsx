@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { Copy, Pencil, Plus, Save, X } from 'lucide-react';
 import { Button } from './components/common';
 import { TermGlossaryDialog } from './TermGlossaryDialog';
 import {
@@ -185,13 +185,16 @@ export function KeyTermsDialog({ initialTerms, onClose, onSave }: KeyTermsDialog
                         {glossaries.map(glossary => <option key={glossary.id} value={glossary.id}>{glossary.name}</option>)}
                     </select>
                     <Button type="button" variant="outline" disabled={saving}
-                        onClick={() => setEditingGlossary(null)}>새 용어집</Button>
+                        onClick={() => setEditingGlossary(null)}><Plus size={15} aria-hidden="true" />새 용어집</Button>
                     <Button type="button" variant="outline" disabled={saving || !selectedGlossary}
-                        onClick={() => setEditingGlossary(selectedGlossary)}>{selectedGlossary?.builtIn ? '용어집 복제' : '용어집 편집'}</Button>
+                        onClick={() => setEditingGlossary(selectedGlossary)}>
+                        {selectedGlossary?.builtIn ? <Copy size={15} aria-hidden="true" /> : <Pencil size={15} aria-hidden="true" />}
+                        {selectedGlossary?.builtIn ? '용어집 복제' : '용어집 편집'}
+                    </Button>
                 </div>
                 <div className="app-dialog-actions">
-                    <Button variant="outline" type="button" onClick={onClose} disabled={saving}>취소</Button>
-                    <Button type="submit" disabled={saving}>저장</Button>
+                    <Button variant="outline" type="button" onClick={onClose} disabled={saving}><X size={15} aria-hidden="true" />취소</Button>
+                    <Button type="submit" disabled={saving}><Save size={16} aria-hidden="true" />저장</Button>
                 </div>
             </form>
             {editingGlossary !== undefined && (

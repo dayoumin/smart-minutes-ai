@@ -195,6 +195,20 @@ const run = async browser => {
     assert.equal(await folderDialog.getByLabel('폴더 이름').getAttribute('aria-invalid'), 'true');
     await page.keyboard.press('Escape');
     await folderDialog.waitFor({ state: 'detached' });
+    await folderTrigger.click();
+    await page.getByRole('menuitem', { name: '이름 변경', exact: true }).click();
+    await folderDialog.getByLabel('폴더 이름').fill('취소할 변경');
+    await folderDialog.getByRole('button', { name: '취소', exact: true }).click();
+    await folderDialog.waitFor({ state: 'detached' });
+    assert.equal(await folderTrigger.isVisible(), true);
+    const folders = navigation.getByRole('button', { name: /^(첫|둘째) 폴더$/ });
+    const first = await folders.first().getAttribute('aria-label') || (await folders.first().innerText()).trim();
+    await folders.first().hover();
+    await navigation.getByRole('button', { name: first + ' 폴더 메뉴', exact: true }).click();
+    await page.getByRole('menuitem', { name: '아래로 이동', exact: true }).click();
+    await page.waitForFunction(name => [...document.querySelectorAll('button')]
+      .filter(button => /^(첫|둘째) 폴더 폴더 메뉴$/.test(button.getAttribute('aria-label') || ''))
+      .at(-1)?.getAttribute('aria-label') === name + ' 폴더 메뉴', first);
 
     // 원본 복원 asks first; 취소 keeps the user's edits, confirming restores the original.
     await navigation.getByRole('button', { name: '고친 대화록 회의', exact: true }).click();

@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Plus, Save, Trash2, X } from 'lucide-react';
 import { Button, TooltipIconButton, Input } from './components/common';
 import {
     MAX_MEETING_KEY_TERMS,
@@ -139,8 +139,10 @@ export function TermGlossaryDialog({ glossary, onClose, onSave, onDelete }: Term
                 </div>
                 {error && <p className="app-dialog-error" role="alert">{error}</p>}
                 <div className="app-dialog-actions">
-                    <Button ref={cancelDeleteRef} variant="outline" onClick={() => toggleDeleteConfirmation(false)}>돌아가기</Button>
-                    <Button className="app-dialog-danger" onClick={removeGlossary}>삭제</Button>
+                    <Button ref={cancelDeleteRef} variant="ghost" onClick={() => toggleDeleteConfirmation(false)}>
+                        <ArrowLeft size={16} aria-hidden="true" />돌아가기
+                    </Button>
+                    <Button className="app-dialog-danger" onClick={removeGlossary}><Trash2 size={16} aria-hidden="true" />삭제</Button>
                 </div>
             </div> :
             <form className="app-dialog-form" onSubmit={event => {
@@ -184,8 +186,8 @@ export function TermGlossaryDialog({ glossary, onClose, onSave, onDelete }: Term
                             <Trash2 size={16} aria-hidden="true" />삭제
                         </Button>
                     )}
-                    <Button variant="outline" type="button" onClick={onClose}>취소</Button>
-                    <Button type="submit">저장</Button>
+                    <Button variant="outline" type="button" onClick={onClose}><X size={15} aria-hidden="true" />취소</Button>
+                    <Button type="submit"><Save size={16} aria-hidden="true" />저장</Button>
                 </div>
             </form>}
         </dialog>,

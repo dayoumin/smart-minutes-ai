@@ -318,11 +318,36 @@ const run = async (browser, width) => {
     await panel.getByRole('button', { name: '주제별 정리', exact: true }).click();
     await confirm.getByText(/기존 참석자별 정리가 삭제됩니다/).waitFor();
     await page.keyboard.press('Escape');
+    const regenerate = panel.getByRole('button', { name: '주제별 정리', exact: true });
+    await regenerate.click();
+    await confirm.getByRole('button', { name: '취소', exact: true }).click();
+    assert.deepEqual((await readMeeting(page, speakerExisting.id)).speakerContextSummaries, speakerExisting.speakerContextSummaries);
+    await page.route(`**/api/outputs/${speakerExisting.jobId}/generate-topic-sections`, route => route.fulfill(json({
+      detail: '이 회의록의 정리가 진행 중입니다. 끝난 뒤 다시 시도해 주세요.',
+    }, 409)), { times: 1 });
+    await regenerate.click();
+    await confirm.getByRole('button', { name: '정리', exact: true }).click();
+    await status.getByText(/진행 중인 작업/).waitFor();
+    assert.deepEqual((await readMeeting(page, speakerExisting.id)).topicSections, speakerExisting.topicSections);
     await panel.getByRole('textbox', { name: '추가로 정리할 주제 제목' }).fill('예산 검토');
     await panel.getByRole('button', { name: '주제 추가 정리' }).click();
     await confirm.getByText(/같은 제목의 주제/).waitFor();
     await page.keyboard.press('Escape');
+    const addTopic = panel.getByRole('button', { name: '주제 추가 정리' });
+    await addTopic.click();
+    await confirm.getByRole('button', { name: '취소', exact: true }).click();
     assert.deepEqual((await readMeeting(page, speakerExisting.id)).speakerContextSummaries, speakerExisting.speakerContextSummaries);
+    const revised = speakerExisting.topicSections.map(section => section.topic === '예산 검토'
+      ? { ...section, summary: '예산 수정안을 재검토합니다.' } : section);
+    await page.route(`**/api/outputs/${speakerExisting.jobId}/generate-topic-section`, route => route.fulfill(json({
+      topic_sections: revised, generation_status: { topic_sections: 'completed', speaker_context_summaries: 'not_started' },
+    })), { times: 1 });
+    await addTopic.click();
+    await confirm.getByRole('button', { name: '추가 정리', exact: true }).click();
+    await panel.getByText('예산 수정안을 재검토합니다.', { exact: false }).first().waitFor();
+    const changed = await readMeeting(page, speakerExisting.id);
+    assert.deepEqual(changed.topicSections, revised);
+    assert.deepEqual(changed.speakerContextSummaries, []);
 
     await openOrganize(page, emptyNotes);
     const beforeBusy = await readMeeting(page, emptyNotes.id);

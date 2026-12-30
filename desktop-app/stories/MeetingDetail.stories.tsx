@@ -260,7 +260,7 @@ export const Organized: Story = {
         await expect(canvas.getByRole('combobox', { name: '이번 정리 기준 선택' })).toBeVisible();
         const dialogs = within(canvasElement.ownerDocument.body);
         const addCriterion = canvas.getByRole('button', { name: '기준 추가' });
-        await expect(addCriterion).toHaveClass('btn-outline');
+        await expect(addCriterion).toHaveClass('icon-button', 'btn-ghost');
         await userEvent.click(addCriterion);
         const criterionDialog = dialogs.getByRole('dialog', { name: '정리 맥락 추가' });
         await expect(criterionDialog).toBeVisible();

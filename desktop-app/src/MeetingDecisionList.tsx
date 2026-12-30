@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Move, X } from 'lucide-react';
+import { Move, Search, X } from 'lucide-react';
 import { IconButton } from './components/common';
 
 export interface DecisionExcerpt {
@@ -212,7 +212,7 @@ export function MeetingDecisionList({ decisions, excerpts, renderDecision }: {
                                 }}
                                 onClick={event => setActive(activeExcerpt && active?.index === index
                                     ? null : { index, decision, anchor: event.currentTarget })}>
-                                대화록에서 같은 문구 보기
+                                <Search size={15} aria-hidden="true" />대화록에서 같은 문구 보기
                             </button>
                         )}
                     </li>

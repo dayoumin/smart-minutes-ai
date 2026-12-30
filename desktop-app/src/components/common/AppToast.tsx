@@ -15,6 +15,7 @@ interface AppToastProps {
     message: string;
     tone?: AppToastTone;
     actionLabel?: string;
+    actionIcon?: React.ReactNode;
     actionDisabled?: boolean;
     onAction?: () => void;
     closeLabel?: string;
@@ -27,6 +28,7 @@ export const AppToast: React.FC<AppToastProps> = ({
     message,
     tone = 'neutral',
     actionLabel,
+    actionIcon,
     actionDisabled,
     onAction,
     closeLabel = '알림 닫기',
@@ -70,7 +72,7 @@ export const AppToast: React.FC<AppToastProps> = ({
                     aria-disabled={actionDisabled || undefined}
                     onClick={actionDisabled ? undefined : onAction}
                 >
-                    {actionLabel}
+                    {actionIcon}{actionLabel}
                 </button>
             )}
             {onClose && (

@@ -361,7 +361,7 @@ const run = async () => {
 
     await refreshedContextSelect.focus();
     await page.keyboard.press('Tab');
-    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '기준 추가');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '기준 추가');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.activeElement?.id === 'context-template-menu-button');
     assert.equal(await options.count(), 0);
@@ -848,9 +848,28 @@ const run = async () => {
     await reportTemplateTrigger(page).waitFor();
     assert.equal(await reportSelectionError.count(), 0, 'a failed selection belongs only to the meeting where it occurred');
 
-    // 양식 목록 returns from management to the choices; closing the notice keeps the deletion.
+    // A failed undo can restore the template library before the meeting write fails.
+    // Dismissing that notice must not silently retry or discard the restored template.
     await page.getByText('템플릿 선택 검증 회의록', { exact: true }).first().click();
     await page.getByRole('tab', { name: '보고서', exact: true }).click();
+    await openReportTemplateManagement(page);
+    await reportMenu.getByRole('menuitem', { name: '양식 삭제', exact: true }).click();
+    await reportDeleteDialog.getByText(revisedReportName, { exact: true }).waitFor();
+    await reportDeleteDialog.getByRole('button', { name: '삭제', exact: true }).click();
+    await undo.waitFor({ timeout: 10000 });
+    await failNextMeetingWrite(page);
+    await undo.click();
+    const failedUndo = page.getByRole('alert').filter({ hasText: `“${revisedReportName}” 복원에 실패했습니다.` });
+    await failedUndo.getByRole('button', { name: '다시 시도', exact: true }).waitFor();
+    await failedUndo.getByRole('button', { name: '복원 알림 닫기', exact: true }).click();
+    await failedUndo.waitFor({ state: 'detached' });
+    reportRecord = await readMeeting(page);
+    assert.equal(reportRecord.selectedReportTemplateId, 'standard-minutes');
+    assert.equal(reportRecord.meetingReport?.content, '편집한 보고 양식으로 다시 작성한 보고서');
+    await selectReportTemplate(page, revisedReportName);
+    await page.getByRole('button', { name: `보고 양식 · ${revisedReportName}`, exact: true }).waitFor();
+
+    // 양식 목록 returns from management to the choices; closing the notice keeps the deletion.
     const lastMenu = await openReportTemplateManagement(page);
     await lastMenu.getByRole('menuitem', { name: '양식 목록', exact: true }).click();
     await page.getByRole('menuitem', { name: '양식 관리', exact: true }).click();

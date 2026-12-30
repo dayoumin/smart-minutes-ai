@@ -426,16 +426,16 @@
     background-color: var(--brand-secondary-hover);
   }
 
-  .btn-outline {
-    @apply border border-input bg-transparent hover:bg-accent hover:text-accent-foreground;
-    box-shadow: var(--shadow-control);
-  }
-
+  /* Keep the existing outline variant API for secondary text actions. */
+  .btn-outline,
   .btn-ghost {
-    @apply bg-transparent text-muted-foreground shadow-none hover:text-foreground;
+    @apply border-0 bg-transparent text-muted-foreground shadow-none hover:text-foreground;
   }
 
-  .btn-ghost:hover { background-color: var(--surface-action-hover-bg); }
+  .btn-outline { color: var(--text-default); }
+  :is(.btn-outline, .btn-ghost):hover:where(:not(:disabled, [aria-disabled="true"])) {
+    background-color: var(--surface-action-hover-bg);
+  }
 
   .btn.btn-run {
     @apply border font-medium shadow-none;
@@ -935,7 +935,6 @@
 
   .selection-delete:not(:disabled) {
     color: var(--status-error-fg);
-    border-color: color-mix(in srgb, var(--status-error-fg) 35%, transparent);
   }
 
   .selection-delete:not(:disabled):hover {
@@ -1167,14 +1166,8 @@
   }
 
   .status-action-button {
-    @apply inline-flex h-8 items-center justify-center gap-1 rounded-[var(--radius-btn)] border px-3 text-xs font-medium shadow-sm transition-colors;
-    background-color: var(--status-action-bg);
-    border-color: var(--status-current-border);
+    @apply inline-flex h-8 items-center justify-center gap-1 rounded-[var(--radius-btn)] px-3 text-xs font-medium transition-colors;
     color: var(--status-current-fg);
-  }
-
-  .status-action-button:hover {
-    background-color: var(--status-action-hover-bg);
   }
 
   .inline-status-badge {
@@ -1207,14 +1200,12 @@
   }
 
   .resume-summary-button {
-    @apply flex w-full items-center justify-between gap-2 rounded-[var(--radius-card)] border px-3 py-2 text-left text-xs font-medium transition-colors;
-    background-color: var(--status-current-bg);
-    border-color: var(--status-current-border);
+    @apply flex w-full items-center justify-between gap-2 rounded-[var(--radius-btn)] bg-transparent px-3 py-2 text-left text-xs font-medium transition-colors;
     color: var(--status-current-fg);
   }
 
   .resume-summary-button:hover {
-    background-color: var(--status-action-hover-bg);
+    background-color: var(--surface-action-hover-bg);
   }
 
   .resume-draft-card {
@@ -2016,6 +2007,10 @@
     @apply h-7 px-2 text-xs shadow-none;
   }
 
+  .icon-button.meeting-model-shortcut {
+    @apply h-7 w-7;
+  }
+
   .meeting-detail-body {
     @apply px-0 pb-10 pt-4;
     background-color: transparent;
@@ -2432,17 +2427,6 @@
     box-shadow: none;
   }
 
-  .writer-panel .btn-outline {
-    border-color: var(--border-default);
-    background-color: var(--bg-page);
-    color: var(--text-default);
-  }
-
-  .writer-panel .btn-outline:hover {
-    background-color: var(--surface-action-hover-bg);
-    color: var(--text-default);
-  }
-
   .writer-panel .input-field {
     border-color: var(--border-default);
     background-color: var(--bg-page);
@@ -2672,7 +2656,7 @@
     word-break: keep-all;
   }
   .writer-privacy-button svg { @apply shrink-0; color: var(--brand-primary); }
-  .writer-privacy-button:hover { color: var(--text-default); text-decoration: underline; text-underline-offset: 3px; }
+  .writer-privacy-button:hover { color: var(--text-default); background-color: var(--surface-action-hover-bg); }
   .writer-privacy-button:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 0; }
   .writer-model-heading { @apply text-base font-semibold; }
   .writer-file-panel:has(.file-drop-zone):has(+ .writer-file-support > [data-state="ready"]:only-child) {
@@ -3407,12 +3391,8 @@
   .writer-upload-main .writer-hint-action {
     min-height:2rem;
     padding:0.25rem;
-    border-color:transparent;
-    background:transparent;
     color:var(--brand-primary);
     font-size:13px;
-    text-decoration:underline;
-    text-underline-offset:3px;
   }
 
   .writer-file-panel {
@@ -3567,13 +3547,13 @@
 
   .meeting-analysis-status {
     width: 100%;
-    min-height: 9rem;
+    /* Reserve the completed rows plus both block paddings during analysis. */
+    min-height: 9.25rem;
     padding-block: 0.125rem;
   }
 
   .meeting-analysis-status:has(.analysis-stop-panel, .diarization-stop-panel, .writer-analysis-panel-error) {
     height: auto;
-    min-height: 9rem;
   }
 
   .meeting-analysis-status .writer-analysis-panel {
@@ -3946,7 +3926,11 @@
   }
 
   .detail-excerpt-trigger {
-    @apply mt-1 block w-fit max-w-full rounded-sm text-left text-sm leading-6 text-primary underline-offset-4 hover:underline;
+    @apply mt-1 flex w-fit max-w-full items-center gap-1 rounded-sm text-left text-sm leading-6 text-primary;
+  }
+
+  :is(.detail-excerpt-trigger, .script-review-listen):not(:disabled):hover {
+    background-color: var(--surface-action-hover-bg);
   }
 
   .detail-excerpt-popup {
@@ -4509,7 +4493,7 @@
   }
 
   .operation-toast-action {
-    @apply shrink-0 rounded-md px-2 py-1 text-xs font-semibold transition-colors;
+    @apply inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition-colors;
     color: var(--status-current-fg);
   }
 
@@ -4975,7 +4959,7 @@
   .script-review-list li { @apply grid min-w-0 gap-1; overflow-wrap: anywhere; }
   .script-review-note { @apply m-0 mt-2 rounded-md border border-border bg-background p-2 text-xs leading-5 text-foreground; }
   .script-review-range { @apply font-mono tabular-nums; }
-  .script-review-listen { @apply w-fit rounded px-1 py-0.5 text-xs font-medium underline underline-offset-2; color: var(--brand-primary); }
+  .script-review-listen { @apply inline-flex w-fit items-center gap-1 rounded px-1 py-0.5 text-xs font-medium; color: var(--brand-primary); }
   .script-review-listen:disabled { @apply cursor-not-allowed opacity-50; }
 
   .script-text {

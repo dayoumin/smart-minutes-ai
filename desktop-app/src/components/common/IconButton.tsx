@@ -8,7 +8,7 @@ export interface IconButtonProps extends Omit<ButtonProps, 'children'> {
 export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(({
     icon,
     className = '',
-    variant = 'outline',
+    variant = 'ghost',
     ...props
 }, ref) => {
     return (

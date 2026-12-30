@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { FileAudio, Loader2, RefreshCw, RotateCcw } from 'lucide-react';
+import { FileAudio, Loader2, Play, RefreshCw, RotateCcw } from 'lucide-react';
 import { Button } from './components/common';
 import { isTauriRuntime } from './apiBase';
 import { toUserFacingAnalysisError } from './apiError';
@@ -47,7 +47,7 @@ export const RecentMeetingsPanel: React.FC<RecentMeetingsPanelProps> = ({ onResu
                         disabled={newMeetingBlocked}
                         aria-describedby={newMeetingBlocked ? 'writer-analysis-start-blocked' : undefined}
                     >
-                        이어서 분석
+                        <Play size={15} aria-hidden="true" />이어서 분석
                     </Button>
                 )}
                 {(model.recoveryAction === 'refresh' || model.recoveryAction === 'wait') && (

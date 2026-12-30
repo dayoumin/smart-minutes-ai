@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AudioLines, Check, Download, FileSearch, MonitorDown, ShieldCheck, X } from 'lucide-react';
+import { AudioLines, Check, Download, FileSearch, MonitorDown, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import type { RuntimeKind } from './runtimeEnvironment';
 import { Button, DownloadStopIcon, Input, ProgressBar, TooltipIconButton } from './components/common';
 import { fetchDesktopInstallRelease, type DesktopInstallLookup } from './desktopRelease';
@@ -185,7 +185,7 @@ function DesktopZipDownload({ incompatible, lookup, request, retry }: {
                         </div>}
                     <div className="pc-download-actions">
                         {progress ? <DownloadStopButton buttonRef={stopButton} label="회의록 PC앱 ZIP 다운로드 중지" onClick={stop} />
-                            : !incompatible && lookup && lookup.status !== 'available' ? <Button className={downloadStyle} onClick={retry}>다시 확인</Button>
+                            : !incompatible && lookup && lookup.status !== 'available' ? <Button className={downloadStyle} onClick={retry}><RefreshCw size={16} aria-hidden="true" />다시 확인</Button>
                             : <Button ref={trigger} disabled={incompatible || lookup?.status !== 'available'} className={downloadStyle}
                                 variant={completed ? 'outline' : 'primary'} aria-label={`회의록 PC앱 ZIP ${completed ? '다시 받기' : '다운로드'}`}
                                 onClick={() => void start()}>{completed ? retryDownloadLabel : downloadLabel}</Button>}

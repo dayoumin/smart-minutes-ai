@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Undo2, X } from 'lucide-react';
 import { withJosa } from '../../brand';
 import { Button } from './Button';
 import { Input } from './Input';
@@ -71,6 +72,9 @@ const AppDialogView: React.FC<{ request: DialogRequest; onSettle: (value: boolea
     const { title } = request.options;
     const description = request.kind === 'prompt' ? undefined : request.options.description;
     const cancelLabel = request.options.cancelLabel ?? '취소';
+    const cancelContent = <>{request.options.cancelLabel
+        ? <Undo2 size={16} aria-hidden="true" />
+        : <X size={16} aria-hidden="true" />}{cancelLabel}</>;
     const danger = request.kind === 'confirm' && request.options.tone === 'danger';
 
     const submitPrompt = (event: React.FormEvent) => {
@@ -119,13 +123,13 @@ const AppDialogView: React.FC<{ request: DialogRequest; onSettle: (value: boolea
                         />
                         <p id={errorId} className="app-dialog-error" role={error ? 'alert' : undefined}>{error}</p>
                         <div className="app-dialog-actions">
-                            <Button variant="outline" onClick={cancel}>{cancelLabel}</Button>
+                            <Button variant="outline" onClick={cancel}>{cancelContent}</Button>
                             <Button type="submit">{request.options.confirmLabel}</Button>
                         </div>
                     </form>
                 ) : (
                     <div className="app-dialog-actions">
-                        <Button ref={danger ? initialFocusRef : undefined} variant="outline" onClick={cancel}>{cancelLabel}</Button>
+                        <Button ref={danger ? initialFocusRef : undefined} variant="outline" onClick={cancel}>{cancelContent}</Button>
                         {request.kind === 'choose' ? (
                             <>
                                 <Button variant="outline" onClick={() => onSettle('secondary')}>{request.options.secondaryLabel}</Button>

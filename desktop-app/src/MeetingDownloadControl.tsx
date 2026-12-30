@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Download, Loader2 } from 'lucide-react';
+import { Check, Download, Loader2, Save, X } from 'lucide-react';
 import { Button, Input, TooltipIconButton } from './components/common';
 import { MeetingRecord, MeetingSegment } from './meetingRepository';
 import { getDisplayTopics } from './meetingGeneration';
@@ -586,8 +586,8 @@ export const MeetingDownloadControl: React.FC<MeetingDownloadControlProps> = ({
                         <span className="detail-download-extension">.{extensionByKind[downloadKind]}</span>
                     </div>
                     <div className="detail-download-popover-actions">
-                        <Button variant="outline" onClick={() => closeFileNameEditor(true)}>취소</Button>
-                        <Button onClick={() => { void handleDownload(); }} disabled={!downloadFilename.trim()}>파일 저장</Button>
+                        <Button variant="outline" onClick={() => closeFileNameEditor(true)}><X size={16} aria-hidden="true" />취소</Button>
+                        <Button onClick={() => { void handleDownload(); }} disabled={!downloadFilename.trim()}><Save size={16} aria-hidden="true" />파일 저장</Button>
                     </div>
                 </div>
             )}

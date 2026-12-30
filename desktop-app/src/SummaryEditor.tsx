@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Save, Trash2, X } from 'lucide-react';
 import { Button, IconButton } from './components/common';
 import type { MeetingRecord, SummaryDraft as Draft, SummaryRevision } from './meetingRepository';
 
@@ -100,11 +100,11 @@ export function SummaryEditor({ meeting, source, revision, onCancel, onSave, onD
             {error && <p className="app-dialog-error" role="alert">{error}</p>}
             {discard ? <div className="app-dialog-actions items-center">
                 <span className="mr-auto text-sm" role="alert">저장하지 않은 변경을 버릴까요?</span>
-                <Button variant="outline" ref={node => { node?.focus(); }} onClick={cancel}>계속 편집</Button>
-                <Button onClick={onCancel}>변경 버리기</Button>
+                <Button variant="outline" ref={node => { node?.focus(); }} onClick={cancel}><Pencil size={16} aria-hidden="true" />계속 편집</Button>
+                <Button onClick={onCancel}><Trash2 size={16} aria-hidden="true" />변경 버리기</Button>
             </div> : <div className="app-dialog-actions">
-                <Button variant="outline" disabled={saving} onClick={cancel}>취소</Button>
-                <Button disabled={saving || !canSave} onClick={save}>{saving ? '저장 중…' : revision ? '새 버전 저장' : '저장'}</Button>
+                <Button variant="outline" disabled={saving} onClick={cancel}><X size={16} aria-hidden="true" />취소</Button>
+                <Button disabled={saving || !canSave} onClick={save}><Save size={16} aria-hidden="true" />{saving ? '저장 중…' : revision ? '새 버전 저장' : '저장'}</Button>
             </div>}
         </dialog>
     );

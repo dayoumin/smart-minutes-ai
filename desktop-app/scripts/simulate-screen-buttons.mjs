@@ -436,6 +436,11 @@ const runMeeting = async browser => {
     await page.getByRole('region', { name: '대화록 인용' }).getByText(original[0].text).waitFor();
     await page.keyboard.press('Escape');
     await page.getByRole('region', { name: '대화록 인용' }).waitFor({ state: 'detached' });
+    await press(page, '대화록에서 같은 문구 보기');
+    await press(page, '팝업 닫기');
+    await page.getByRole('region', { name: '대화록 인용' }).waitFor({ state: 'detached' });
+    assert.equal(await page.getByRole('button', { name: '대화록에서 같은 문구 보기', exact: true })
+      .evaluate(button => button === document.activeElement), true);
     await page.locator('details').filter({ hasText: '예산' }).last().locator('summary').click();
     await page.getByRole('button', { name: '주제별 정리에서 열기', exact: true }).first().click();
     await page.getByRole('button', { name: '정리 보기 · 주제별 정리', exact: true, pressed: true }).waitFor();

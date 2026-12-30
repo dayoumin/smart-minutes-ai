@@ -16,7 +16,7 @@ export const OllamaModelSearch: React.FC<OllamaModelSearchProps> = ({ value, inp
         <input ref={inputRef} aria-label="요약 모델 검색" value={value}
             onChange={event => onChange(event.target.value)} placeholder="모델 검색"
             maxLength={128} className="input-field" />
-        <TooltipIconButton type="submit" tooltipSide="left" variant="outline" className="h-9 w-9"
+        <TooltipIconButton type="submit" tooltipSide="left" className="h-9 w-9"
             disabled={!value.trim() || searching} aria-label="검색" tooltip="요약 모델 검색"
             icon={searching ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <Search size={16} aria-hidden="true" />} />
     </form>

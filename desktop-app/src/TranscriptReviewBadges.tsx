@@ -1,3 +1,4 @@
+import { Play } from 'lucide-react';
 import type { TranscriptReviewIssue } from './meetingRepository';
 import { formatReviewTime, isTimingReview, reviewReasonLabels } from './transcriptReview';
 
@@ -22,7 +23,7 @@ export const TranscriptReviewBadges = ({ issues, audioAvailable, onListen }: Pro
                                 <span>{reviewReasonLabels[entry.reason]}</span>
                                 <button type="button" className="script-review-listen" disabled={!audioAvailable || entry.end <= entry.start}
                                     onClick={() => onListen(entry.start, entry.end)}
-                                    aria-label={`${formatReviewTime(entry.start)}부터 ${formatReviewTime(entry.end)}까지 듣기`}>이 구간 듣기</button>
+                                    aria-label={`${formatReviewTime(entry.start)}부터 ${formatReviewTime(entry.end)}까지 듣기`}><Play size={14} aria-hidden="true" />이 구간 듣기</button>
                             </li>
                         ))}
                     </ul>

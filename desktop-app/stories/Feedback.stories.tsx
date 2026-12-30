@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Loader2, RefreshCw, RotateCcw } from 'lucide-react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { fn } from 'storybook/test';
 import { AppToast, StatusBanner, Button } from '../src/components/common';
@@ -39,6 +40,7 @@ export const TemplateRestoreFailure: Story = {
             tone="error"
             message="“이사회 보고” 복원에 실패했습니다."
             actionLabel="다시 시도"
+            actionIcon={<RotateCcw size={14} aria-hidden="true" />}
             onAction={fn()}
             closeLabel="복원 알림 닫기"
             onClose={fn()}
@@ -48,7 +50,7 @@ export const TemplateRestoreFailure: Story = {
 export const TemplateRestoring: Story = {
     name: '양식 복원 중',
     render: () => (
-        <AppToast message="“이사회 보고” 복원 중입니다." actionLabel="복원 중" actionDisabled onAction={fn()} />
+        <AppToast message="“이사회 보고” 복원 중입니다." actionLabel="복원 중" actionIcon={<Loader2 size={14} className="animate-spin" aria-hidden="true" />} actionDisabled onAction={fn()} />
     ),
 };
 export const RepeatedFailure: Story = {
@@ -58,7 +60,7 @@ export const RepeatedFailure: Story = {
 };
 export const Recovery: Story = {
     name: '지속 오류 · 다음 행동',
-    render: () => <StatusBanner tone="error" action={<Button variant="outline" onClick={fn()}>다시 시도</Button>}>받지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.</StatusBanner>,
+    render: () => <StatusBanner tone="error" action={<Button variant="outline" onClick={fn()}><RefreshCw size={16} aria-hidden="true" />다시 시도</Button>}>받지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.</StatusBanner>,
 };
 export const Connection: Story = {
     name: '공통 문제 · 연결 상태',

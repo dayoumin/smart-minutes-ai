@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react';
-import { Check, History, X } from 'lucide-react';
+import { ArrowLeft, Check, History, X } from 'lucide-react';
 import { Button, IconButton, TooltipIconButton } from './components/common';
 import type { SummaryRevision } from './meetingRepository';
 
@@ -41,9 +41,9 @@ export function SummaryHistory({ choices, selected, onSelect, disabled }: {
             {selected.id !== 'current' && <span className="ml-2">미리보기 {savedTime(selected.revision.savedAt)}</span>}
             {selected.ai && <p className="mt-1 text-sm">로컬 AI가 내용을 빠뜨리거나 잘못 요약할 수 있습니다. 대화록과 대조해 주세요.</p>}
         </div>
-        {selected.id !== 'current' && <Button variant="ghost" disabled={disabled} onClick={() => select('current')}>현재로 돌아가기</Button>}
+        {selected.id !== 'current' && <Button variant="ghost" disabled={disabled} onClick={() => select('current')}><ArrowLeft size={16} aria-hidden="true" />현재로 돌아가기</Button>}
         <TooltipIconButton ref={trigger} aria-label="요약 이력" tooltip="요약 이력" icon={<History size={17} />}
-            variant="outline" disabled={disabled} popoverTarget={id} onClick={event => {
+            disabled={disabled} popoverTarget={id} onClick={event => {
                 const node = panel.current;
                 if (!node) return;
                 const rect = event.currentTarget.getBoundingClientRect();

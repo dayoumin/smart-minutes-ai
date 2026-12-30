@@ -17,6 +17,9 @@ interface OpenTooltip<Measured> { anchor: HTMLElement; measured: Measured | unde
 
 const reachedByKeyboard = (anchor: HTMLElement) => anchor.matches(':focus-visible') || anchor.querySelector(':focus-visible') !== null;
 
+// A pointer can reach a new hint while keyboard focus stays on the previous action.
+let dismissActiveTooltip: (() => void) | undefined;
+
 /**
  * When an explanation opens and closes, for one trigger or for a group that shows one at a time.
  * The mouse opens it and takes it away again; keyboard focus, or a click with pinOnClick, holds it open.
@@ -36,15 +39,21 @@ export function useTooltip<Measured = undefined>({
         if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
         hideTimer.current = null;
     }, []);
-    const close = useCallback(() => {
+    const close = useCallback(function dismiss() {
+        if (dismissActiveTooltip === dismiss) dismissActiveTooltip = undefined;
         cancelHide();
         heldBy.current = null;
         openFor.current = null;
         setCurrent(null);
     }, [cancelHide]);
-    useEffect(() => cancelHide, [cancelHide]);
+    useEffect(() => () => {
+        cancelHide();
+        if (dismissActiveTooltip === close) dismissActiveTooltip = undefined;
+    }, [cancelHide, close]);
 
     const show = (anchor: HTMLElement) => {
+        if (dismissActiveTooltip !== close) dismissActiveTooltip?.();
+        dismissActiveTooltip = close;
         cancelHide();
         openFor.current = anchor;
         setCurrent({ anchor, measured: measure?.(anchor), width: window.innerWidth, height: window.innerHeight });
@@ -63,7 +72,8 @@ export function useTooltip<Measured = undefined>({
         const escape = (event: KeyboardEvent) => {
             if (event.key !== 'Escape') return;
             const focusedActionAllowsEscape = event.target instanceof Element && event.target.closest('[data-tooltip-allow-escape]');
-            if (!allowEscapeThrough && !focusedActionAllowsEscape) {
+            // A help explanation takes Escape even when focus is still on a dialog's close button.
+            if (!allowEscapeThrough && (pinOnClick || !focusedActionAllowsEscape)) {
                 event.preventDefault();
                 event.stopPropagation();
             }
@@ -88,7 +98,7 @@ export function useTooltip<Measured = undefined>({
             window.removeEventListener('resize', resize);
             window.removeEventListener('pointerdown', press, true);
         };
-    }, [current, allowEscapeThrough, keepOnScroll, measure, close]);
+    }, [current, allowEscapeThrough, pinOnClick, keepOnScroll, measure, close]);
 
     return {
         /** The element being explained, or null while closed. */

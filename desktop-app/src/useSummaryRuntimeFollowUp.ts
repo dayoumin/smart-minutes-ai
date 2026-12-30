@@ -82,13 +82,13 @@ export const useSummaryRuntimeFollowUp = (
             return !signal.aborted && current?.key === request.key && current.identity === request.identity && current.at === request.at;
         };
         void (async () => {
-            let claimed = false;
+            let confirmedSpeechCompletion = false;
             let failures = 0;
             const completionDeadline = Date.now() + COMPLETION_WAIT_MS;
             try {
                 while (!signal.aborted && failures < MAX_ATTEMPTS) {
                     try {
-                        if (!claimed) {
+                        if (!confirmedSpeechCompletion) {
                             if (!ownsRequest()) return;
                             const reply = await getModelDownloadStatus(request.key, signal);
                             if (reply.status >= 500) throw new Error('engine unavailable');
@@ -100,26 +100,34 @@ export const useSummaryRuntimeFollowUp = (
                                 await new Promise(resolve => window.setTimeout(resolve, RETRY_DELAY_MS));
                                 continue;
                             }
-                            setSummaryRuntimeFollowUpRequest(null);
-                            if (!sameDownload || download.status !== 'completed') return;
-                            claimed = true;
+                            if (!sameDownload || download.status !== 'completed') {
+                                setSummaryRuntimeFollowUpRequest(null);
+                                return;
+                            }
+                            confirmedSpeechCompletion = true;
+                            // Only an engine with a download ID can deduplicate a replay.
+                            if (!speechDownloadId) setSummaryRuntimeFollowUpRequest(null);
                         }
+                        if (speechDownloadId && !ownsRequest()) return;
                         const response = await requestSummaryRuntimeDownload(signal, speechDownloadId);
                         if (response.status >= 500) throw new Error('engine unavailable');
                         const status = response.ok ? await response.json() as { active?: boolean; available?: boolean; status?: string } : null;
+                        if (signal.aborted || (speechDownloadId && !ownsRequest())) return;
+                        if (speechDownloadId) setSummaryRuntimeFollowUpRequest(null);
                         if (status?.status === 'cancelling' || status?.status === 'cancelled') return;
-                        if (!signal.aborted) onResult(Boolean(status?.active || status?.available));
+                        onResult(Boolean(status?.active || status?.available));
                         return;
                     } catch {
                         if (signal.aborted) return;
                         // An older engine cannot recognize a replay after the user has stopped it.
-                        if (claimed && !speechDownloadId) break;
+                        if (confirmedSpeechCompletion && !speechDownloadId) break;
                         failures += 1;
                         if (failures < MAX_ATTEMPTS) await new Promise(resolve => window.setTimeout(resolve, RETRY_DELAY_MS));
                     }
                 }
-                if (ownsRequest()) setSummaryRuntimeFollowUpRequest(null);
-                if (!signal.aborted) onResult(false);
+                const stillOwnsRequest = ownsRequest();
+                if (stillOwnsRequest) setSummaryRuntimeFollowUpRequest(null);
+                if (!signal.aborted && (stillOwnsRequest || (confirmedSpeechCompletion && !speechDownloadId))) onResult(false);
             } finally {
                 if (sending.current === controller) sending.current = null;
             }

@@ -402,6 +402,37 @@ const verifySummaryProgramFollowUp = async browser => {
   const failed = '요약 프로그램을 받지 못했습니다. 설정에서 다시 받아 주세요.';
   const runtimeDownload = response => new URL(response.url()).pathname === '/api/models/ollama/runtime/download';
 
+  await withPage('reopening after a temporary runtime failure retries the same request', 'missing', async run => {
+    const { page, state } = run;
+    state.runtimeReply = 'unavailable';
+    await run.receive();
+    await run.progress();
+    await page.evaluate(() => {
+      // Keep the retry delay open even if the CI runner is slow to navigate away.
+      const schedule = window.setTimeout.bind(window);
+      window.setTimeout = (handler, delay, ...args) => schedule(handler, delay === 1000 ? 30000 : delay, ...args);
+    });
+    const firstReply = page.waitForResponse(response => runtimeDownload(response) && response.status() === 503);
+    await run.finish();
+    await firstReply;
+    await page.goto('about:blank');
+    assert.equal(state.runtimeStarts, 1, 'the user left before the same-page retry');
+
+    state.runtimeReply = 'running';
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+    await waitForRowState(page, 'ready', 30000);
+    const notice = page.getByText(started, { exact: true });
+    const resumed = await notice.waitFor({ timeout: 5000 }).then(() => true, error => {
+      if (error.name !== 'TimeoutError') throw error;
+      return false;
+    });
+    await run.capture('summary-program-reopened-after-503');
+    assert.ok(resumed, 'the reopened page resumes the saved runtime request');
+    assert.deepEqual([...state.runtimeClaims], [state.downloadId]);
+    assert.equal(state.runtimeWorkerStarts, 1);
+    await assertNotRequested(run, 2, 'later status answers do not repeat the resumed request');
+  });
+
   await Promise.all([
     withPage('follows the speech model once', 'missing', async run => {
       const { page, state } = run;

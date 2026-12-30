@@ -5,17 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Shown but not pressed on purpose. Give the reason; remove the line when a check presses it.
-const NOT_PRESSED = new Map([
-  ['설정 › ecomarine@korea.kr', 'opens the mail program'],
-  ['${record.title}, ${dateLabel} 회의록 메뉴 › 폴더 이동', 'opens under the mouse or with the right arrow key; meeting-archive-flow checks both'],
-  ['연결 프로그램 설치 › 작업을 마치고 작성 중인 내용을 저장했습니다.', 'the same box as in the update window, which is pressed'],
-  ['연결 문제 해결', 'the same action as 문제해결, which is pressed'],
-  ['설정 › 연결 프로그램 실행', 'the same action as on the first screen, which is pressed there with a stand-in for the program on this PC'],
-  ['설정 › 업데이트 안내', 'the same button as 설치 안내, which is pressed'],
-  ['복원 알림 닫기', 'the same button as 삭제 알림 닫기, which is pressed'],
-  ['주요 용어 편집 (${termCount}개)', 'the same button as 주요 용어 편집, which is pressed'],
-]);
+// External actions are intercepted in their scenarios, so every shown control needs a press.
 
 const directories = process.argv.slice(2);
 assert.ok(directories.length, 'Pass the directory given to BUTTON_COVERAGE_DIR.');
@@ -29,12 +19,13 @@ const templates = [...new Set([...source.matchAll(/`([^`\n]*\$\{[^`\n]*)`/g)].ma
   .map(text => ({ text, parts: text.split(/\$\{(?:[^{}]|\{[^{}]*\})*\}/) }))
   .filter(({ parts }) => parts.join('').replace(/[^가-힣]/g, '').length >= 3)
   .map(({ text, parts }) => ({ text, pattern: new RegExp(`^${parts.map(escape).join('.+')}$`) }));
-// A file or model name in front of an action is written in too many ways to match, so the action itself counts.
+// Names from test data can still be recognized by their action suffix.
 const action = /^.+ ((?:AI 모델 |음성 인식 모델 )?(?:받기|중지|이어받기)|제거|제거 확인|삭제 확인|변경|더 보기)$/;
+const modelDownload = /^.+ (?:AI 모델 받기|음성 인식 모델 받기|받기|중지|이어받기)$/;
 const known = new Map();
 const controlOf = label => {
   if (!known.has(label)) {
-    const literal = new RegExp(`(^|['"\`>]|\\n)\\s*${escape(label)}\\s*(['"\`<{]|\\r?\\n|$)`).test(source);
+    const literal = source.includes(label) && new RegExp(`(^|['"\`>]|\\n)\\s*${escape(label)}\\s*(['"\`<{]|\\r?\\n|$)`).test(source);
     known.set(label, literal ? label : templates.find(({ pattern }) => pattern.test(label))?.text
       ?? (/ 추가$/.test(label) ? label : action.test(label) ? `… ${label.match(action)[1]}` : null));
   }
@@ -59,16 +50,16 @@ for (const directory of directories) {
     for (const { event, place, label } of entries) {
       const written = controlOf(label);
       if (!written) continue; // A meeting title or other test data.
-      const control = nameOf(place, written);
+      // Two models can show the same action in Settings. A press on one says nothing about the other.
+      const keepModelName = (place === '설정' && modelDownload.test(label)) || label.endsWith(' 음성 인식 모델 받기');
+      const control = nameOf(place, keepModelName ? label : written);
       if (event === 'pressed') pressed.add(control);
       else if (!shown.has(control)) shown.set(control, `${place} (${script})`);
     }
   }
 }
 assert.ok(files > 0 && shown.size > 100, `Only ${shown.size} controls were recorded in ${files} file(s); the checks did not run with BUTTON_COVERAGE_DIR.`);
-const missing = [...shown].filter(([control]) => !pressed.has(control) && !NOT_PRESSED.has(control));
-const settled = [...NOT_PRESSED.keys()].filter(control => pressed.has(control));
-console.log(`Controls shown: ${shown.size}, pressed: ${[...shown.keys()].filter(control => pressed.has(control)).length}, not pressed on purpose: ${NOT_PRESSED.size}`);
+const missing = [...shown].filter(([control]) => !pressed.has(control));
+console.log(`Controls shown: ${shown.size}, pressed: ${shown.size - missing.length}, missing: ${missing.length}`);
 for (const [control, where] of missing) console.log(`NOT PRESSED ${control} - ${where}`);
-for (const control of settled) console.log(`PRESSED NOW, remove from the list: ${control}`);
-if (missing.length || settled.length) process.exitCode = 1;
+if (missing.length) process.exitCode = 1;

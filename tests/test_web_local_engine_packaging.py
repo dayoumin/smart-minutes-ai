@@ -532,9 +532,16 @@ class WebLocalEnginePackagingTest(unittest.TestCase):
             self.assertGreaterEqual(int(found[stage]), helper_start + 60000, stage)
         # The release check must outwait the installer's own limits.
         ci = (ROOT / "scripts/verify_web_local_engine_installer_ci.ps1").read_text(encoding="utf-8-sig")
-        probes = re.findall(r"'--probe-(?:running|stopped)-engine'.*?\) (\d+) '", ci)
-        self.assertEqual(probes, ["120000"] * 4)
-        self.assertEqual(re.findall(r"\$first\.WaitForExit\((\d+)\) -or|@\('/S'\) (\d+) \$Operation -Allow", ci),
+        probes = re.findall(r"'--probe-(running|stopped)-engine'.*?\) (\S+) '", ci)
+        self.assertEqual(probes, [("running", "120000"), ("stopped", "120000"), ("stopped", "$remaining")])
+        # Shutdown shares one deadline across retries, including the first helper start.
+        shutdown = ci.split("function Stop-InstalledTestEngine {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("$remaining = 120000 - [int]$timer.ElapsedMilliseconds", shutdown)
+        self.assertIn("if ($remaining -le 0) { throw", shutdown)
+        self.assertIn("@('--probe-stopped-engine') $remaining", shutdown)
+        self.assertIn("-ExpectedExitCodes @(0, 3)", shutdown)
+        self.assertIn("} while ($probeExit -eq 3)", shutdown)
+        self.assertEqual(re.findall(r"\$first\.WaitForExit\((\d+)\) -or|@\('/S'\) (\d+) \$Operation -ExpectedExitCodes \$expectedExits", ci),
                          [("900000", ""), ("", "900000")])
         # Readiness: one helper start plus the wait that the helper performs itself.
         self.assertEqual(found["$ReadinessStage"], "$ReadinessBudget")

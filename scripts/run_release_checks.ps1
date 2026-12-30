@@ -182,7 +182,7 @@ if (-not $SkipFrontend) {
                 "--test", "--test-concurrency=1", "scripts/test-api-auth-boundary.mjs",
                 "scripts/test-desktop-release.mjs", "scripts/test-update-activity.mjs",
                 "scripts/test-meeting-deletion-policy.mjs", "scripts/test-desktop-startup-read.mjs",
-                "scripts/test-local-engine-browser-access.mjs", "scripts/test-finite-engine-json.mjs"
+                "scripts/test-local-engine-browser-access.mjs", "scripts/test-finite-engine-json.mjs", "scripts/test-button-coverage.mjs"
             )
         }
     }

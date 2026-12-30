@@ -54,6 +54,7 @@ $FrontendSimulationScripts = @(
     "test:resume-draft-flow",
     "test:edit-guard-flow",
     "test:close-guard-flow",
+    "test:app-dialog-flow",
     "test:audio-extract-ui",
     "test:meeting-detail-flow",
     "test:desktop-diarization-readiness",

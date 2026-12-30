@@ -36,6 +36,7 @@
     "test:sidebar-collapse": "node --experimental-strip-types scripts/simulate-sidebar-collapse.mjs",
     "test:edit-guard-flow": "node scripts/simulate-edit-guard-flow.mjs",
     "test:close-guard-flow": "node scripts/simulate-close-guard-flow.mjs",
+    "test:app-dialog-flow": "node scripts/simulate-app-dialog-flow.mjs",
     "test:review-trial": "node scripts/simulate-review-trial.mjs",
     "test:writer-model-readiness": "node scripts/simulate-writer-model-readiness.mjs",
     "test:desktop-diarization-readiness": "node scripts/simulate-writer-model-readiness.mjs --desktop-diarization",

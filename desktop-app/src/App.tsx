@@ -21,7 +21,6 @@ interface AnalysisStatus {
     message: string;
     rawMessage?: string;
     startedAt?: number | null;
-    stalled?: boolean;
     transcriptReady?: boolean;
     etaSeconds?: number | null;
     completionVisible?: boolean;
@@ -167,7 +166,6 @@ export const App: React.FC = () => {
                 message: detail.message || '',
                 rawMessage: detail.rawMessage || detail.message || '',
                 startedAt: detail.startedAt || null,
-                stalled: Boolean(detail.stalled),
                 transcriptReady: Boolean(detail.transcriptReady),
                 etaSeconds: typeof detail.etaSeconds === 'number' ? detail.etaSeconds : null,
                 completionVisible: Boolean(detail.completionVisible),

@@ -341,6 +341,23 @@ class RuntimeUpdateApiTest(unittest.TestCase):
                 self.assertEqual(status["status"], "completed")
                 self.assertFalse(main._ollama_runtime_snapshot()["update_required"])
 
+    def test_pull_keeps_bounded_tail_and_final_error_after_long_progress(self):
+        output = "pulling 0.5%\r" + "progress 12%\r" * 1000 + "x" * 50000 + "\nno space left"
+        process = Mock(stdout=io.StringIO(output, newline=None))
+        process.poll.return_value = process.wait.return_value = 1
+        with (
+            patch.object(main, "ensure_ollama_server_running", return_value=True),
+            patch.object(main, "ollama_subprocess_env", return_value={}),
+            patch.object(main, "find_ollama_executable", return_value="fixture.exe"),
+            patch.object(main.subprocess, "Popen", return_value=process),
+        ):
+            main._run_ollama_pull("fixture:tag")
+        status = main._ollama_pull_snapshot("fixture:tag")
+        self.assertEqual(status["error_code"], "insufficient_space")
+        self.assertLessEqual(len(status["error"]), 4000)
+        self.assertEqual(status["progress_percent"], 12)
+        self.assertTrue(process.stdout.closed)
+
     def test_update_explicitly_starts_worker_even_with_installed_executable(self):
         activity = UpdateRequestActivity()
         with tempfile.TemporaryDirectory() as tmp:

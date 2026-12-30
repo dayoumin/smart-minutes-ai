@@ -3531,10 +3531,6 @@
     background: var(--brand-primary);
   }
 
-  .writer-analysis-status-icon-warning {
-    background: var(--status-warning-progress);
-  }
-
   .writer-analysis-status-icon-error {
     background: var(--status-error-progress);
   }
@@ -3609,16 +3605,8 @@
     color: var(--brand-primary);
   }
 
-  .meeting-analysis-status .writer-analysis-status-icon-warning {
-    color: var(--status-warning-fg);
-  }
-
   .meeting-analysis-status .writer-analysis-status-icon-error {
     color: var(--status-error-fg);
-  }
-
-  .meeting-analysis-status .writer-analysis-state-note:empty {
-    display: none;
   }
 
   .meeting-analysis-status .writer-analysis-bar {
@@ -3670,11 +3658,6 @@
     .writer-analysis-stop-symbol {
       animation: none;
     }
-  }
-
-  .writer-analysis-state-note {
-    @apply mt-1 min-h-4 text-xs leading-4;
-    color: var(--status-warning-fg);
   }
 
   .writer-analysis-percent {

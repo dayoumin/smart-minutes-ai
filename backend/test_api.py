@@ -7,9 +7,11 @@ import stat
 import sys
 import types
 import tempfile
+import threading
 import unittest
 import wave
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from io import BytesIO
 from pathlib import Path
@@ -716,31 +718,60 @@ class AnalyzeApiTest(unittest.TestCase):
         job_id = "unit_diarization_callback_after_request_cancel"
         generation_key = (job_id, "diarization")
 
-        async def scenario():
+        async def scenario(action):
             model_started = asyncio.Event()
+            release = threading.Event()
+            loop = asyncio.get_running_loop()
             report_step = None
 
-            async def wait_for_model(_model, *_args, progress_callback):
+            def wait_for_model(*_args, progress_callback):
                 nonlocal report_step
                 report_step = progress_callback
-                model_started.set()
-                await asyncio.Future()
+                loop.call_soon_threadsafe(model_started.set)
+                self.assertTrue(release.wait(5))
+                return []
 
             result = {"segments": [{"start": 0, "end": 1, "text": "hello"}], "settings": {}}
             with (
                 patch.object(main, "_load_or_rebuild_job_result", return_value=(result, False)),
                 patch.object(main, "load_config", return_value={"diarization": {"enabled": True}}),
-                patch.object(main, "_resolve_job_audio_path", return_value=TEST_AUDIO_PATH),
+                patch.object(main, "_resolve_job_audio_path", return_value=None),
+                patch.object(main, "_restore_recoverable_job_audio", return_value=TEST_AUDIO_PATH),
+                patch.object(main, "_delete_restored_diarization_audio") as cleanup,
+                patch.object(main, "_apply_diarization_stop_to_result", return_value=False) as apply_stop,
                 patch.object(main, "_require_analysis_wav_duration", return_value=1800),
                 patch.object(main, "resolve_diarization_model_path", return_value=TEST_AUDIO_PATH),
-                patch.object(main.asyncio, "to_thread", side_effect=wait_for_model),
+                patch("pipeline.diarize.diarize_audio", side_effect=wait_for_model) as model,
             ):
                 request = asyncio.create_task(main.generate_output_diarization(job_id, {}))
                 await asyncio.wait_for(model_started.wait(), timeout=2)
                 report_step("발화 구간 확인 중", {"completed": 5, "total": 100})
-                request.cancel()
+                try:
+                    if action:
+                        stop = await main.stop_output_generation(job_id, "diarization", {
+                            "action": action, "attempt_id": main.GENERATION_PROGRESS[generation_key]["attempt_id"],
+                        })
+                        self.assertTrue(stop["accepted"])
+                    for _ in range(2):
+                        request.cancel()
+                        await asyncio.sleep(0)
+                    self.assertFalse(request.done())
+                    self.assertIn(generation_key, main.ACTIVE_GENERATIONS)
+                    cleanup.assert_not_called()
+                    with self.assertRaises(HTTPException) as busy:
+                        await main.generate_output_diarization(job_id, {})
+                    self.assertEqual(busy.exception.status_code, 409)
+                    model.assert_called_once()
+                finally:
+                    release.set()
                 with self.assertRaises(asyncio.CancelledError):
-                    await request
+                    await asyncio.wait_for(request, 2)
+                cleanup.assert_called_once()
+                self.assertNotIn(generation_key, main.ACTIVE_GENERATIONS)
+                self.assertEqual(apply_stop.call_count, int(bool(action)))
+                progress = main.GENERATION_PROGRESS[generation_key]
+                self.assertFalse(progress["active"])
+                self.assertEqual(progress["status"], "deferred" if action == "defer" else "cancelled")
 
             with main.GENERATION_STATUS_LOCK:
                 main._begin_generation(job_id, "diarization")
@@ -753,7 +784,83 @@ class AnalyzeApiTest(unittest.TestCase):
                 finally:
                     main._end_generation(generation_key)
 
+        for action in (None, "defer", "cancel"):
+            with self.subTest(action=action):
+                asyncio.run(scenario(action))
+
+    def test_diarization_waiter_can_stop_before_loading_and_next_meeting_runs(self):
+        waiting, cancel, entered = threading.Event(), threading.Event(), threading.Event()
+
+        def check_stop():
+            if cancel.is_set():
+                raise AnalysisCancelledError()
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            with main.DIARIZATION_EXECUTION:
+                pending = executor.submit(main._run_diarization_exclusively, entered.set, check_stop, waiting.set)
+                self.assertTrue(waiting.wait(2))
+                cancel.set()
+                with self.assertRaises(AnalysisCancelledError):
+                    pending.result(timeout=2)
+                self.assertFalse(entered.is_set())
+            cancel.clear()
+            main._run_diarization_exclusively(entered.set, check_stop, self.fail)
+            self.assertTrue(entered.is_set())
+
+    def test_manual_diarization_waits_for_automatic_job_and_cleans_restored_audio(self):
+        async def scenario():
+            waiting, release = asyncio.Event(), threading.Event()
+            entered = threading.Event()
+            loop = asyncio.get_running_loop()
+            job_id = "unit_waiting_manual"
+            result = {"segments": [{"start": 0, "end": 1, "text": "test"}], "settings": {}}
+            report = main._record_generation_progress
+
+            def track_progress(key, value, message, **kwargs):
+                report(key, value, message, **kwargs)
+                if "다른 회의" in message:
+                    loop.call_soon_threadsafe(waiting.set)
+
+            def automatic():
+                entered.set()
+                self.assertTrue(release.wait(5))
+
+            with (
+                patch.object(main, "_load_or_rebuild_job_result", return_value=(result, False)),
+                patch.object(main, "load_config", return_value={"diarization": {"enabled": True}}),
+                patch.object(main, "_resolve_job_audio_path", return_value=None),
+                patch.object(main, "_restore_recoverable_job_audio", return_value=TEST_AUDIO_PATH),
+                patch.object(main, "_delete_restored_diarization_audio") as cleanup,
+                patch.object(main, "_require_analysis_wav_duration", return_value=1800),
+                patch.object(main, "resolve_diarization_model_path", return_value=TEST_AUDIO_PATH),
+                patch.object(main, "_record_generation_progress", side_effect=track_progress),
+                patch("pipeline.diarize.diarize_audio") as model,
+            ):
+                first = loop.run_in_executor(None, main._run_diarization_exclusively, automatic, lambda: None, self.fail)
+                try:
+                    self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+                    request = asyncio.create_task(main.generate_output_diarization(job_id, {}))
+                    await asyncio.wait_for(waiting.wait(), 2)
+                    request.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await asyncio.wait_for(request, 2)
+                    model.assert_not_called()
+                    cleanup.assert_called_once()
+                    self.assertNotIn((job_id, "diarization"), main.ACTIVE_GENERATIONS)
+                finally:
+                    release.set()
+                    await first
+
         asyncio.run(scenario())
+
+    def test_job_state_locks_release_after_concurrent_writers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = build_job_checkpoint_paths(tmp, "mock_concurrent_writers")
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                list(executor.map(lambda i: main._write_job_state(paths, {str(i): i}), range(12)))
+            state = main._load_job_state(paths)
+            self.assertEqual([state[str(i)] for i in range(12)], list(range(12)))
+            self.assertNotIn(os.path.abspath(paths.state_path), main.JOB_STATE_LOCKS)
 
     def test_diarization_retry_starts_with_a_fresh_progress_timestamp(self) -> None:
         key = ("unit_diarization_retry_progress", "diarization")
@@ -6018,8 +6125,20 @@ class AnalyzeApiTest(unittest.TestCase):
                 ]),
                 patch("pipeline.diarize.diarize_audio", side_effect=assert_partial_then_fail),
                 patch("pipeline.export_txt.export_txt"),
+                ThreadPoolExecutor(max_workers=1) as executor,
             ):
-                result = process_audio_pipeline(TEST_AUDIO_PATH, job_id, config)
+                waiting = threading.Event()
+
+                def track_wait(_message, _progress, metadata):
+                    if metadata["stage"] == "diarization_waiting":
+                        waiting.set()
+
+                with main.DIARIZATION_EXECUTION:
+                    pipeline = executor.submit(process_audio_pipeline, TEST_AUDIO_PATH, job_id, config, track_wait)
+                    self.assertTrue(waiting.wait(5))
+                    self.assertTrue(os.path.exists(partial_path))
+                    self.assertFalse(pipeline.done())
+                result = pipeline.result(timeout=5)
 
             self.assertEqual(result["result_data"]["segments"][0]["text"], "saved first")
             self.assertTrue(result["result_data"]["settings"]["diarization_skipped"])
@@ -6602,6 +6721,49 @@ class AnalyzeApiTest(unittest.TestCase):
             self.assertTrue(os.path.exists(paths.source_wav_path))
             self.assertEqual(chunk_payload["segments"][0]["text"], "hello")
             self.assertEqual(merged_payload["segments"][0]["text"], "hello")
+
+    def test_cuda_chunk_retries_once_only_after_releasing_idle_summary_model(self):
+        config = {
+            "paths": {"ffmpeg": "ffmpeg", "stt_model": "faster-whisper-large-v3", "diarization_model": "",
+                      "output_dir": self.output_dir, "temp_dir": self.temp_dir, "llm_model": ""},
+            "stt": {"language": "ko", "device": "cuda", "chunk_seconds": 30},
+            "processing": {"enable_long_audio_chunking": True, "long_audio_chunk_seconds": 30},
+            "preprocessing": {"enabled": False},
+            "diarization": {"enabled": False},
+            "summary": {"enabled": False, "model": "local:2b"},
+            "privacy": {"auto_delete_temp_audio": True},
+        }
+        transcript = [{"start": 0, "end": 1, "text": "ok"}]
+        oom = RuntimeError("CUDA failed with error out of memory")
+        with (
+            patch("main.model_exists", return_value=False),
+            patch("pipeline.audio_preprocess.convert_to_wav", return_value={"preprocessing": {}}),
+            patch("pipeline.chunk_audio.get_wav_duration_seconds", return_value=1.0),
+            patch("pipeline.chunk_audio.split_wav_by_duration", return_value=[
+                {"path": TEST_AUDIO_PATH, "offset": 0.0, "duration": 1.0, "index": 0},
+            ]),
+            patch("pipeline.transcribe.transcribe_audio") as transcribe,
+            patch("main.release_idle_gpu_model", return_value=True) as release,
+            patch("pipeline.export_txt.export_txt"),
+        ):
+            transcribe.side_effect = [oom, transcript]
+            result = process_audio_pipeline(TEST_AUDIO_PATH, "unit_gpu_retry", config)
+            self.assertEqual(result["result_data"]["segments"][0]["text"], "ok")
+            self.assertEqual(transcribe.call_count, 2)
+            release.assert_called_once_with("local:2b", None)
+            for scenario, released, active, expected in (
+                ("retry_fails", True, set(), 2),
+                ("unavailable", False, set(), 1),
+                ("busy", True, {("other", "summary")}, 1),
+            ):
+                release.reset_mock()
+                release.return_value = released
+                transcribe.reset_mock()
+                transcribe.side_effect = oom
+                with patch.object(main, "ACTIVE_GENERATIONS", active), self.assertRaisesRegex(RuntimeError, "out of memory"):
+                    process_audio_pipeline(TEST_AUDIO_PATH, f"unit_gpu_{scenario}", config)
+                self.assertEqual(transcribe.call_count, expected)
+                self.assertEqual(release.call_count, 0 if active else 1)
 
     def test_pipeline_does_not_retry_same_model_as_fallback(self) -> None:
         work_dir = tempfile.TemporaryDirectory()

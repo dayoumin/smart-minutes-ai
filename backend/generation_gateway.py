@@ -6,6 +6,7 @@ import json
 import logging
 import socket
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -18,6 +19,9 @@ from ollama_utils import (
     find_ollama_executable,
     get_ollama_base_url,
     is_cloud_ollama_model,
+    is_embedded_ollama_running,
+    managed_ollama_update_lock,
+    using_embedded_ollama,
     ollama_executable_available,
     ollama_host_is_local,
     ollama_subprocess_env,
@@ -342,6 +346,32 @@ def _same_ollama_model(name: str, model_name: str) -> bool:
     return bool(name) and normalize(name) == normalize(model_name)
 
 
+def _loaded_model_memory(model_name: str) -> tuple[int, int] | None:
+    """Return (0, 0) for a known absence and None for an unreliable snapshot."""
+    try:
+        request = urllib.request.Request(f"{get_ollama_base_url()}/api/ps", method="GET")
+        open_request = _GENERATION_HTTP_TRANSPORT.get() or urllib.request.urlopen
+        with open_request(request, timeout=3) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("models"), list):
+        return None
+    for entry in data["models"]:
+        if not isinstance(entry, dict) or not any(
+            isinstance(entry.get(key), str) and entry[key].strip() for key in ("name", "model")
+        ):
+            return None
+        if not (_same_ollama_model(str(entry.get("name") or ""), model_name)
+                or _same_ollama_model(str(entry.get("model") or ""), model_name)):
+            continue
+        size, size_vram = entry.get("size"), entry.get("size_vram")
+        if type(size) is int and type(size_vram) is int and 0 <= size_vram <= size:
+            return size, size_vram
+        return None
+    return 0, 0
+
+
 def _model_partly_on_cpu(model_name: str) -> bool:
     """True only with evidence: Ollama reports this model loaded with part of it outside GPU memory.
 
@@ -349,27 +379,14 @@ def _model_partly_on_cpu(model_name: str) -> bool:
     between GPU and CPU means the model is too heavy for this PC. No answer, no GPU (size_vram 0) or a model that
     is not loaded yet is not evidence, and the caller keeps the plain timeout.
     """
-    request = urllib.request.Request(f"{get_ollama_base_url()}/api/ps", method="GET")
-    try:
-        open_request = _GENERATION_HTTP_TRANSPORT.get() or urllib.request.urlopen
-        with open_request(request, timeout=3) as response:
-            data = json.loads(response.read().decode("utf-8"))
-    except Exception:
-        return False
-    for entry in (data.get("models") or []) if isinstance(data, dict) else []:
-        if not isinstance(entry, dict):
-            continue
-        if not (_same_ollama_model(str(entry.get("name") or ""), model_name)
-                or _same_ollama_model(str(entry.get("model") or ""), model_name)):
-            continue
-        size, size_vram = entry.get("size"), entry.get("size_vram")
-        if type(size) is int and type(size_vram) is int and 0 < size_vram < size:
-            logging.info("Ollama generation timeout with the model split between GPU and CPU gpu_share=%.2f", size_vram / size)
-            return True
+    size, size_vram = _loaded_model_memory(model_name) or (0, 0)
+    if 0 < size_vram < size:
+        logging.info("Ollama generation timeout with the model split between GPU and CPU gpu_share=%.2f", size_vram / size)
+        return True
     return False
 
 
-def _unload_model(model_name: str) -> None:
+def _unload_model(model_name: str) -> bool:
     """Ask Ollama to drop this model once it is idle, so the next try places it again.
 
     Ollama reuses a loaded model as is for keep_alive (5 minutes by default): after closing other programs, a retry
@@ -385,8 +402,52 @@ def _unload_model(model_name: str) -> None:
         open_request = _GENERATION_HTTP_TRANSPORT.get() or urllib.request.urlopen
         with open_request(request, timeout=3) as response:
             response.read()
+        return True
     except Exception:
-        pass
+        return False
+
+
+_generation_activity_lock = threading.Lock()
+_active_requests = 0
+_last_generated_model = ""
+
+
+def release_idle_gpu_model(model_name: str, cancel_event: threading.Event | None = None) -> bool:
+    """Recover from a speech GPU allocation failure without starting or stopping a server."""
+    cancelled = cancel_event or threading.Event()
+    with _generation_activity_lock:
+        if _active_requests or cancelled.is_set():
+            return False
+        with managed_ollama_update_lock():
+            if not using_embedded_ollama() or not is_embedded_ollama_running() or not ollama_host_is_local():
+                return False
+            # A fallback or a recent settings change can leave the actual last
+            # model loaded. Never evict arbitrary entries from the inventory.
+            for candidate in dict.fromkeys((_last_generated_model, model_name)):
+                if not candidate or is_cloud_ollama_model(candidate):
+                    continue
+                memory = _loaded_model_memory(candidate)
+                if memory is None or cancelled.is_set() or not is_embedded_ollama_running():
+                    return False
+                if not memory[1]:
+                    continue
+                if not _unload_model(candidate):
+                    return False
+                # HTTP acceptance precedes runner removal. Only retry speech
+                # once the managed server reports no GPU allocation.
+                deadline = time.monotonic() + 3
+                while not cancelled.wait(0.15) and time.monotonic() < deadline:
+                    if not is_embedded_ollama_running():
+                        return False
+                    current = _loaded_model_memory(candidate)
+                    if current is None:
+                        return False
+                    if not current[1]:
+                        # Runner removal can precede driver memory reclamation.
+                        # Allow a short grace period without starting a GPU probe.
+                        return not cancelled.wait(1.5)
+                return False
+            return False
 
 
 def _require_on_device_generation(model_name: str) -> None:
@@ -399,8 +460,11 @@ def _require_on_device_generation(model_name: str) -> None:
 
 def generate_ollama_text(model_name: str, prompt: str) -> str:
     """Generate once, using CLI only when HTTP was definitely connection-refused."""
+    global _active_requests, _last_generated_model
     # Checked before any request, HTTP or CLI: both follow OLLAMA_HOST and both send cloud models off the PC.
     _require_on_device_generation(model_name)
+    with _generation_activity_lock:
+        _active_requests += 1
     try:
         try:
             result_text = _generate_with_http(model_name, prompt)
@@ -408,6 +472,8 @@ def generate_ollama_text(model_name: str, prompt: str) -> str:
             if _TITLE_ONLY.get() or not _is_connection_refused(error) or _PREPARED_OLLAMA_MODEL.get() == model_name:
                 raise
             result_text = _generate_with_cli(model_name, prompt)
+        with _generation_activity_lock:
+            _last_generated_model = model_name
         return result_text
     except Exception as error:
         failure = classify_generation_exception(error)
@@ -416,3 +482,6 @@ def generate_ollama_text(model_name: str, prompt: str) -> str:
             failure = failure_for_code("model_too_slow")
             _unload_model(model_name)
         raise failure from error
+    finally:
+        with _generation_activity_lock:
+            _active_requests -= 1

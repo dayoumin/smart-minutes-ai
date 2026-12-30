@@ -3,6 +3,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import unittest
 import urllib.error
 from pathlib import Path
@@ -309,6 +310,69 @@ class GenerationGatewayTest(unittest.TestCase):
             failure, calls = failure_for(models)
             self.assertEqual(failure.code, "request_timeout")
             self.assertEqual([url for url, _ in calls], ["ps"])
+
+    def test_speech_recovery_only_releases_an_idle_owned_gpu_model(self):
+        calls = []
+
+        def transport(request, timeout):
+            calls.append(request.full_url.split("/api/")[-1])
+            if request.data:
+                self.assertEqual(json.loads(request.data), {"model": "local:2b", "keep_alive": 0})
+                return BytesIO(b"{}")
+            if calls.count("generate") and calls[-3:] == ["generate", "ps", "ps"]:
+                return BytesIO(b'{"models":[]}')
+            return BytesIO(b'{"models":[{"name":"local:2b","size":100,"size_vram":70}]}')
+
+        with (
+            patch.object(generation_gateway, "using_embedded_ollama", return_value=True) as embedded,
+            patch.object(generation_gateway, "is_embedded_ollama_running", return_value=True) as owned,
+            patch.object(generation_gateway, "_last_generated_model", ""),
+            generation_gateway.generation_http_transport(transport),
+        ):
+            embedded.return_value = False
+            self.assertFalse(generation_gateway.release_idle_gpu_model("local:2b"))
+            embedded.return_value = True
+            owned.return_value = False
+            self.assertFalse(generation_gateway.release_idle_gpu_model("local:2b"))
+            owned.return_value = True
+            self.assertFalse(generation_gateway.release_idle_gpu_model("other:2b"))
+            self.assertEqual(calls, ["ps"])
+            calls.clear()
+
+            def generate(*args):
+                self.assertFalse(generation_gateway.release_idle_gpu_model("local:2b"))
+                return "ok"
+
+            with patch.object(generation_gateway, "_generate_with_http", side_effect=generate):
+                generation_gateway.generate_ollama_text("local:2b", "mock")
+            self.assertEqual(calls, [])
+            self.assertTrue(generation_gateway.release_idle_gpu_model("changed:2b"))
+            self.assertEqual(calls, ["ps", "generate", "ps", "ps"])
+
+    def test_speech_recovery_requires_confirmed_release_and_respects_cancellation(self):
+        with (
+            patch.object(generation_gateway, "using_embedded_ollama", return_value=True),
+            patch.object(generation_gateway, "is_embedded_ollama_running", return_value=True),
+            patch.object(generation_gateway, "_last_generated_model", ""),
+            patch.object(generation_gateway, "_loaded_model_memory") as probe,
+            patch.object(generation_gateway, "_unload_model", return_value=True) as unload,
+        ):
+            probe.side_effect = [(100, 80), None]
+            self.assertFalse(generation_gateway.release_idle_gpu_model("local:2b"))
+            cancel = threading.Event()
+            probe.side_effect = [(100, 80)]
+            unload.side_effect = lambda name: cancel.set() or True
+            self.assertFalse(generation_gateway.release_idle_gpu_model("local:2b", cancel))
+            self.assertEqual(probe.call_count, 3)
+            unload.side_effect = None
+            cancel.clear()
+            probe.side_effect = [(100, 80), (0, 0)]
+            with patch.object(cancel, "wait", side_effect=[False, True]) as wait:
+                self.assertFalse(generation_gateway.release_idle_gpu_model("local:2b", cancel))
+                wait.assert_called_with(1.5)
+            probe.side_effect = [(100, 80)]
+            with patch.object(generation_gateway.time, "monotonic", side_effect=[0, 4]):
+                self.assertFalse(generation_gateway.release_idle_gpu_model("local:2b"))
 
     def test_timeout_probe_failure_keeps_the_plain_timeout(self) -> None:
         def broken(request, timeout):

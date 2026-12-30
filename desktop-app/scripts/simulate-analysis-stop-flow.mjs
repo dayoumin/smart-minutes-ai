@@ -106,7 +106,16 @@ const startServer = async () => {
       },
     );
 
-  await waitForApp(APP_URL);
+  let diagnostic = '';
+  const capture = chunk => { diagnostic = (diagnostic + chunk).slice(-2000); };
+  child.stderr.on('data', capture);
+  child.stdout.on('data', capture);
+  try {
+    await waitForApp(APP_URL, 60000);
+  } catch (error) {
+    await stopServer(child);
+    throw new Error(`${error.message}\n${diagnostic}`, { cause: error });
+  }
   return child;
 };
 
@@ -124,6 +133,13 @@ const createFixtureFile = async () => {
 };
 
 const installBaseRoutes = async (page, { diarizationInstalled = false } = {}) => {
+  // Scenario routes registered later take precedence. Never forward an
+  // unhandled API call to a running engine or an external download service.
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== new URL(APP_URL).origin || url.pathname.startsWith('/api/')) return route.abort();
+    return route.continue();
+  });
   await page.route('**/api/health', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -1906,6 +1922,7 @@ const runNanoDiarizationStage = async (browser, fixture) => {
     await page.route('**/partial-result', route => route.fulfill({ json: {
       transcript_ready: true, segments: [{ start: '00:00', end: '00:01', speaker: 'SPEAKER_00', text: '저장된 대화록입니다.' }],
     } }));
+    await page.route('**/api/outputs/*/audio', route => route.fulfill({ status: 404 }));
     await page.addInitScript(() => {
       const original = window.fetch.bind(window);
       window.fetch = (input, options) => {
@@ -1936,10 +1953,31 @@ const runNanoDiarizationStage = async (browser, fixture) => {
     assert.equal(await page.getByRole('progressbar', { name: '대화록 생성률' }).count(), 0);
     await page.evaluate(() => window.__publishAnalysis('transcribing', false, 'Transcribing chunk 1/2...'));
     await page.getByRole('progressbar', { name: '대화록 생성률' }).waitFor();
+    const checkLongStage = async (stage, message, ready) => {
+      const elapsed = page.locator('.writer-analysis-elapsed');
+      const previous = await elapsed.innerText();
+      await page.clock.setFixedTime(new Date(await page.evaluate(() => Date.now()) + 185000));
+      await page.evaluate(([stage, message, ready]) => window.__publishAnalysis(stage, ready, message, undefined, true),
+        [stage, message, ready]);
+      await page.waitForFunction(value => document.querySelector('.writer-analysis-elapsed')?.innerText !== value, previous);
+      if (process.env.ANALYSIS_CAPTURE_DIR) {
+        await page.screenshot({ path: join(process.env.ANALYSIS_CAPTURE_DIR, `${stage}.png`) });
+      }
+      assert.equal(await page.getByText(/오래 걸리고 있습니다|진행이 바뀌지 않으면|음성을 확인하지 못했습니다/).count(), 0);
+      assert.equal(await page.locator('.writer-analysis-status-icon-warning').count(), 0);
+    };
+    await checkLongStage('transcribing', 'Transcribing chunk 1/2...', false);
+    const waiting = '다른 회의의 참석자 구분이 끝나면 시작합니다.';
+    await page.evaluate(message => window.__publishAnalysis('diarization_waiting', true, message), waiting);
+    await page.getByText(waiting, { exact: true }).first().waitFor();
+    await checkLongStage('diarization_waiting', waiting, true);
+    assert.equal(await page.locator('.writer-analysis-progress [role="progressbar"]').count(), 0);
+    assert.equal(await page.locator('.writer-analysis-percent').count(), 0);
     await page.evaluate(() => window.__publishAnalysis('diarization', true, 'Speaker Diarization & Alignment...'));
     const progress = page.getByRole('progressbar', { name: '참석자 구분 단계 진행률' });
     await progress.waitFor();
     assert.equal(await progress.getAttribute('aria-valuenow'), null);
+    await checkLongStage('diarization', 'Speaker Diarization & Alignment...', true);
     await page.evaluate(() => window.__publishAnalysis('diarization', true, '참석자 음성 구간 찾는 중', { completed: 24, total: 120 }));
     await page.getByText('단계 20%', { exact: true }).waitFor();
     assert.equal(await progress.getAttribute('aria-valuenow'), '20');
@@ -2133,7 +2171,9 @@ const server = await startServer();
 const fixture = await createFixtureFile();
 const browser = await chromium.launch();
 try {
-  if (process.argv.includes('diarization-progress')) {
+  if (process.argv.includes('long-analysis')) {
+    await runNanoDiarizationStage(browser, fixture);
+  } else if (process.argv.includes('diarization-progress')) {
     await runNanoDiarizationStage(browser, fixture);
     await runDiarizationContinuityScenario(browser, 1280);
     await runDiarizationContinuityScenario(browser, 760);

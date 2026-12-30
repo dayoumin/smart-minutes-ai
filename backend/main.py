@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+import weakref
 import zipfile
 from datetime import datetime, timezone
 from contextvars import copy_context
@@ -61,7 +62,7 @@ from config_normalization import (
     normalize_app_config,
     remove_summary_user_model,
 )
-from generation_gateway import classify_generation_exception, failure_for_code, prepared_ollama_runtime
+from generation_gateway import classify_generation_exception, failure_for_code, prepared_ollama_runtime, release_idle_gpu_model
 from local_engine_security import (
     LocalEngineAuthMiddleware,
     LocalEnginePairingCoordinator,
@@ -111,7 +112,7 @@ from web_local_engine_download_sizes import (
     runtime_archive_bytes,
     runtime_download_peak_bytes,
 )
-from analysis_errors import classify_analysis_failure
+from analysis_errors import INSUFFICIENT_MEMORY, classify_analysis_failure
 from ollama_utils import (
     ensure_ollama_server_running,
     find_embedded_ollama_executable,
@@ -178,7 +179,9 @@ OLLAMA_MAINTENANCE_LOCK = threading.RLock()
 MODEL_DOWNLOAD_STATUS_LOCK = threading.RLock()
 CONFIG_LOCK = threading.RLock()
 JOB_STATE_LOCKS_LOCK = threading.Lock()
-JOB_STATE_LOCKS: dict[str, threading.RLock] = {}
+# Writers and waiters keep the lock alive only while the checkpoint is in use.
+JOB_STATE_LOCKS = weakref.WeakValueDictionary()
+DIARIZATION_EXECUTION = threading.Lock()
 ACTIVE_GENERATIONS: set[tuple[str, str]] = set()
 GENERATION_PROGRESS: dict[tuple[str, str], dict] = {}
 GENERATION_STOP_REQUESTS: dict[tuple[str, str], dict] = {}
@@ -2359,13 +2362,16 @@ def _update_ollama_pull_progress_from_output(model_name: str, text: str) -> None
     )
 
 
-def _read_process_output(pipe, output_queue: "queue.Queue[str]") -> None:
+def _read_process_output(pipe, output_queue: "queue.Queue[str]", stopped: threading.Event) -> None:
     try:
-        while True:
-            chunk = pipe.read(1)
-            if not chunk:
-                break
-            output_queue.put(chunk)
+        # Popen text mode translates both CR progress updates and CRLF to LF.
+        while not stopped.is_set() and (line := pipe.readline(4096)):
+            while not stopped.is_set():
+                try:
+                    output_queue.put(line, timeout=0.2)
+                    break
+                except queue.Full:
+                    continue
     finally:
         try:
             pipe.close()
@@ -2455,6 +2461,7 @@ def _run_ollama_pull(model_name: str) -> None:
         })
         OLLAMA_PULL_STATUS[model_name] = current
     process = None
+    stop_reader = threading.Event()
     try:
         ensure_ollama_server_running(timeout_seconds=15)
         if _ollama_pull_cancel_requested(model_name):
@@ -2484,28 +2491,32 @@ def _run_ollama_pull(model_name: str) -> None:
         with OLLAMA_PULL_STATUS_LOCK:
             OLLAMA_PULL_PROCESSES[model_name] = process
 
-        output_queue: "queue.Queue[str]" = queue.Queue()
+        output_queue: "queue.Queue[str]" = queue.Queue(maxsize=32)
         reader_thread = None
         if process.stdout is not None:
-            reader_thread = threading.Thread(target=_read_process_output, args=(process.stdout, output_queue), daemon=True)
+            reader_thread = threading.Thread(target=_read_process_output, args=(process.stdout, output_queue, stop_reader), daemon=True)
             reader_thread.start()
 
-        output_parts: list[str] = []
-        current_line = ""
+        output = ""
         terminate_requested_at: float | None = None
+        exit_seen_at: float | None = None
         while True:
             try:
-                chunk = output_queue.get(timeout=0.2)
-                output_parts.append(chunk)
-                if chunk in {"\r", "\n"}:
-                    line = current_line.strip()
-                    current_line = ""
-                    if line:
-                        _update_ollama_pull_progress_from_output(model_name, line)
-                else:
-                    current_line += chunk
+                line = output_queue.get(timeout=0.2)
+                output = (output + line)[-4000:]
+                _update_ollama_pull_progress_from_output(model_name, line)
+                exit_seen_at = None
             except queue.Empty:
-                pass
+                # A subprocess can leave its pipe open in a descendant. Drain
+                # pending lines without ever joining a reader blocked on put().
+                if process.poll() is not None:
+                    if reader_thread is None or not reader_thread.is_alive():
+                        if output_queue.empty():
+                            break
+                    elif exit_seen_at is None:
+                        exit_seen_at = time.monotonic()
+                    elif time.monotonic() - exit_seen_at >= 1:
+                        break
 
             if _ollama_pull_cancel_requested(model_name) and process.poll() is None:
                 if terminate_requested_at is None:
@@ -2520,26 +2531,8 @@ def _run_ollama_pull(model_name: str) -> None:
                     except Exception:
                         logging.exception("Failed to kill Ollama pull process for %s", model_name)
 
-            if process.poll() is not None and output_queue.empty():
-                break
-
-        if reader_thread is not None:
-            reader_thread.join(timeout=1)
-            while not output_queue.empty():
-                chunk = output_queue.get_nowait()
-                output_parts.append(chunk)
-                if chunk in {"\r", "\n"}:
-                    line = current_line.strip()
-                    current_line = ""
-                    if line:
-                        _update_ollama_pull_progress_from_output(model_name, line)
-                else:
-                    current_line += chunk
-
-        if current_line.strip():
-            _update_ollama_pull_progress_from_output(model_name, current_line.strip())
         return_code = process.wait()
-        output = "".join(output_parts).strip()
+        output = output.strip()
         if _ollama_pull_cancel_requested(model_name):
             _set_ollama_pull_status(
                 model_name,
@@ -2548,7 +2541,7 @@ def _run_ollama_pull(model_name: str) -> None:
                 message="중지됨",
                 exit_code=return_code,
                 error="",
-                output=output[-4000:],
+                output=output,
                 cancel_requested=False,
             )
         elif return_code == 0:
@@ -2559,7 +2552,7 @@ def _run_ollama_pull(model_name: str) -> None:
                 status="completed",
                 message="받기 완료",
                 exit_code=return_code,
-                output=output[-4000:],
+                output=output,
                 progress_percent=100,
                 eta_seconds=0,
                 cancel_requested=False,
@@ -2573,7 +2566,7 @@ def _run_ollama_pull(model_name: str) -> None:
                 message=message,
                 error_code=error_code,
                 exit_code=return_code,
-                error=output[-4000:],
+                error=output,
                 cancel_requested=False,
             )
     except FileNotFoundError:
@@ -2614,6 +2607,7 @@ def _run_ollama_pull(model_name: str) -> None:
             cancel_requested=False,
         )
     finally:
+        stop_reader.set()
         with OLLAMA_PULL_STATUS_LOCK:
             if OLLAMA_PULL_PROCESSES.get(model_name) is process:
                 OLLAMA_PULL_PROCESSES.pop(model_name, None)
@@ -4609,6 +4603,49 @@ async def get_output_diarization_source(job_id: str, request: Request, payload: 
     return JSONResponse({"available": available}, headers={"Cache-Control": "no-store"})
 
 
+def _finish_diarization_stop(generation_key, action: str) -> None:
+    deferred = action == "defer"
+    _set_generation_progress(
+        generation_key, GENERATION_PROGRESS.get(generation_key, {}).get("progress", 0),
+        "참석자 구분을 멈췄습니다. 원본 음성이 남아 있으면 이 회의록에서 다시 실행할 수 있습니다."
+        if deferred else "참석자 구분을 취소했습니다.",
+        status="deferred" if deferred else "cancelled", active=False,
+    )
+
+
+def _run_diarization_exclusively(run, check_stop, on_wait):
+    """Manual requests and the analysis pipeline share one native model slot."""
+    if not DIARIZATION_EXECUTION.acquire(blocking=False):
+        on_wait()
+        while not DIARIZATION_EXECUTION.acquire(timeout=0.1):
+            check_stop()
+    try:
+        check_stop()
+        return run()
+    finally:
+        DIARIZATION_EXECUTION.release()
+
+
+async def _await_diarization_worker(run, cancelled: threading.Event):
+    # Cancelling the HTTP waiter does not stop a native thread. Keep the job
+    # and its temporary audio reserved until that thread has actually exited.
+    worker = asyncio.get_running_loop().run_in_executor(None, copy_context().run, run)
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        cancelled.set()
+        while not worker.done():
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not worker.cancelled():
+            worker.exception()
+        raise
+
+
 @app.post("/api/outputs/{job_id}/generate-diarization")
 async def generate_output_diarization(job_id: str, payload: dict | None = Body(None)) -> dict:
     from pipeline.align_speakers import align_segments_with_speakers
@@ -4630,6 +4667,19 @@ async def generate_output_diarization(job_id: str, payload: dict | None = Body(N
     restored_source_audio = False
     restored_source_audio_deleted = False
     source_audio_path = None
+    cancelled = threading.Event()
+
+    def check_stop():
+        if cancelled.is_set():
+            raise AnalysisCancelledError("참석자 구분이 취소되었습니다.")
+        _raise_if_generation_stopped(generation_key)
+
+    def restore_audio():
+        nonlocal source_audio_path, restored_source_audio
+        check_stop()
+        source_audio_path = _restore_recoverable_job_audio(config, job_id, payload, result_data, generation_key)
+        restored_source_audio = bool(source_audio_path)
+
     try:
         with GENERATION_STATUS_LOCK:
             result_data, had_saved_result = _load_or_rebuild_job_result(job_id, payload, persist_rebuilt=False)
@@ -4657,10 +4707,7 @@ async def generate_output_diarization(job_id: str, payload: dict | None = Body(N
         if not source_audio_path:
             _record_generation_progress(generation_key, 12, "원본 파일에서 참석자 구분용 음성 파일을 준비하는 중")
             _raise_if_generation_stopped(generation_key)
-            source_audio_path = await asyncio.to_thread(
-                _restore_recoverable_job_audio, config, job_id, payload, result_data, generation_key,
-            )
-            restored_source_audio = bool(source_audio_path)
+            await _await_diarization_worker(restore_audio, cancelled)
             _raise_if_generation_stopped(generation_key)
         if not source_audio_path:
             raise HTTPException(status_code=404, detail="audio_required_for_diarization")
@@ -4692,27 +4739,30 @@ async def generate_output_diarization(job_id: str, payload: dict | None = Body(N
             with GENERATION_STATUS_LOCK:
                 if not reporting_steps:
                     return
-                _raise_if_generation_stopped(generation_key)
+                check_stop()
                 _set_generation_progress(
                     generation_key, 30, message,
                     eta_seconds=_remaining_diarization_eta_seconds(diarization_eta_seconds, model_started_at),
                     diarization_step_progress=step_progress,
                 )
 
-        _record_generation_progress(
-            generation_key,
-            30,
-            "참석자 음성 구간 분석 중",
-            eta_seconds=diarization_eta_seconds,
-        )
-        _raise_if_generation_stopped(generation_key)
-        try:
-            speaker_segments = await asyncio.to_thread(
-                diarize_audio, source_audio_path, diarize_model_path, min_spk, max_spk,
+        def run_model():
+            nonlocal model_started_at
+            model_started_at = time.monotonic()
+            report_diarization_step("참석자 음성 구간 분석 중", None)
+            return diarize_audio(
+                source_audio_path, diarize_model_path, min_spk, max_spk,
                 progress_callback=report_diarization_step,
             )
+
+        def wait_for_slot():
+            _record_generation_progress(generation_key, 22, "다른 회의의 참석자 구분이 끝나면 시작합니다.")
+
+        try:
+            speaker_segments = await _await_diarization_worker(
+                lambda: _run_diarization_exclusively(run_model, check_stop, wait_for_slot), cancelled,
+            )
         finally:
-            # A cancelled request can stop waiting before the model thread exits.
             with GENERATION_STATUS_LOCK:
                 reporting_steps = False
         _raise_if_generation_stopped(generation_key)
@@ -4828,24 +4878,28 @@ async def generate_output_diarization(job_id: str, payload: dict | None = Body(N
             "outputs": outputs,
             "export_error": export_error,
         }
+    except asyncio.CancelledError:
+        with GENERATION_STATUS_LOCK:
+            if generation_key:
+                # The stop endpoint has already persisted an explicit stop.
+                stop = _generation_stop_request(generation_key)
+                _finish_diarization_stop(generation_key, stop["action"] if stop else "cancel")
+                if not stop and had_saved_result:
+                    try:
+                        latest = _load_job_result(job_id)
+                        if latest.get("settings", {}).get("diarization_generation_status") == "generating":
+                            latest["settings"]["diarization_generation_status"] = "cancelled"
+                            _save_job_result(job_id, latest)
+                    except Exception:
+                        logging.exception("Failed to record disconnected diarization request")
+        raise
     except HTTPException as exc:
         if str(exc.detail) in {DETAIL_DIARIZATION_CANCELLED, DETAIL_DIARIZATION_DEFERRED}:
             action = "defer" if str(exc.detail) == DETAIL_DIARIZATION_DEFERRED else "cancel"
-            message = (
-                "참석자 구분을 멈췄습니다. 원본 음성이 남아 있으면 이 회의록에서 다시 실행할 수 있습니다."
-                if action == "defer"
-                else "참석자 구분을 취소했습니다."
-            )
             stop_state_saved = False
             with GENERATION_STATUS_LOCK:
                 try:
-                    _set_generation_progress(
-                        generation_key,
-                        GENERATION_PROGRESS.get(generation_key, {}).get("progress", 0),
-                        message,
-                        status="deferred" if action == "defer" else "cancelled",
-                        active=False,
-                    )
+                    _finish_diarization_stop(generation_key, action)
                     stop_state_saved = _apply_diarization_stop_to_result(
                         job_id,
                         result_data if "result_data" in locals() else {},
@@ -7789,7 +7843,7 @@ async def stream_real_analysis(
                         break
                 else:
                     payload = None
-            if not task.done() and last_progress.get("stage") != "stt_waiting":
+            if not task.done() and last_progress.get("stage") not in {"stt_waiting", "diarization_waiting"}:
                 expired = (
                     time.monotonic() >= diarization_deadline_at
                     if diarization_deadline_at is not None
@@ -8288,6 +8342,37 @@ def process_audio_pipeline(
             and checkpoint_payload.get("stt_execution_fingerprint") == expected["stt_execution_fingerprint"]
         )
 
+    gpu_recovery_attempted = False
+
+    def _transcribe_speech_chunk(path, model_path, allow_internal_fallback):
+        nonlocal gpu_recovery_attempted
+
+        def transcribe():
+            return transcribe_audio(
+                path, model_path, language=stt_language, device=stt_device,
+                chunk_seconds=stt_chunk_seconds,
+                fallback_model_path=fallback_stt_model_path if allow_internal_fallback else None,
+                **({"hotwords": hotwords} if hotwords else {}),
+            )
+
+        try:
+            return transcribe()
+        except Exception as exc:
+            if (gpu_recovery_attempted or stt_device not in {"cuda", "auto"}
+                    or "cuda" not in str(exc).lower() or classify_analysis_failure(exc) != INSUFFICIENT_MEMORY):
+                raise
+            _raise_if_cancelled()
+            gpu_recovery_attempted = True
+            with GENERATION_STATUS_LOCK:
+                if any(kind != "diarization" for _, kind in ACTIVE_GENERATIONS):
+                    raise
+            if not release_idle_gpu_model(_configured_summary_model(config), cancel_event):
+                _raise_if_cancelled()
+                raise
+        # Leave the exception scope before retrying so the old native frames can be freed.
+        _raise_if_cancelled()
+        return transcribe()
+
     def _transcribe_chunks(chunks_to_process, model_path, allow_internal_fallback):
         nonlocal reused_chunk_count
         transcribe_nano = None
@@ -8391,14 +8476,8 @@ def process_audio_pipeline(
                     from pipeline.transcribe_nano import nano_transcriber
                     _clear_faster_whisper_model_cache()
                     transcribe_nano = nano_transcriber(model_path, stt_language)
-                chunk_segments = transcribe_nano(chunk["path"]) if transcribe_nano else transcribe_audio(
-                    chunk["path"],
-                    model_path,
-                    language=stt_language,
-                    device=stt_device,
-                    chunk_seconds=stt_chunk_seconds,
-                    fallback_model_path=fallback_stt_model_path if allow_internal_fallback else None,
-                    **({"hotwords": hotwords} if hotwords else {}),
+                chunk_segments = transcribe_nano(chunk["path"]) if transcribe_nano else _transcribe_speech_chunk(
+                    chunk["path"], model_path, allow_internal_fallback,
                 )
                 _raise_if_cancelled()
                 adjusted_segments = apply_time_offset(
@@ -8603,12 +8682,6 @@ def process_audio_pipeline(
             else:
                 diarization_started_at = time.monotonic()
                 diarization_eta_seconds = _initial_diarization_eta_seconds(source_wav_duration)
-                _report_progress(
-                    "Speaker Diarization & Alignment...",
-                    70,
-                    eta_seconds=diarization_eta_seconds,
-                    total_audio_seconds=source_wav_duration,
-                )
                 _raise_if_cancelled()
                 diarize_model_path = config["paths"]["diarization_model"]
                 if diarize_model_path and diarize_model_path.startswith((".", "..")):
@@ -8623,8 +8696,20 @@ def process_audio_pipeline(
                         diarization_step_progress=step_progress,
                     )
 
-                spk_segments = diarize_audio(
-                    temp_wav_path, diarize_model_path, min_spk, max_spk, progress_callback=report_diarization_step,
+                def run_model():
+                    nonlocal diarization_started_at
+                    diarization_started_at = time.monotonic()
+                    _report_progress(
+                        "Speaker Diarization & Alignment...", 70,
+                        eta_seconds=diarization_eta_seconds, total_audio_seconds=source_wav_duration,
+                    )
+                    return diarize_audio(
+                        temp_wav_path, diarize_model_path, min_spk, max_spk, progress_callback=report_diarization_step,
+                    )
+
+                spk_segments = _run_diarization_exclusively(
+                    run_model, _raise_if_cancelled,
+                    lambda: _report_progress("다른 회의의 참석자 구분이 끝나면 시작합니다.", 70, stage="diarization_waiting"),
                 )
                 atomic_write_json(checkpoint_paths.diarization_segments_path, {
                     "speaker_segments": spk_segments,

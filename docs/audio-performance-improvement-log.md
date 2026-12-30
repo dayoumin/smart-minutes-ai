@@ -1,5 +1,18 @@
 # 오디오 성능 개선 작업 로그
 
+<a name="memory-20261230"></a>
+
+### 2026-12-30 연속 분석 중 모델 중복 실행과 메모리 부족 대응
+
+이전 구현은 요청이 취소되면 참석자 구분 스레드가 실행 중이어도 같은 회의를 재시도할 수 있었다. 가짜 모델의 종료를 지연해 두 번째 진입을 확인했다. 모델이 설치돼 있다는 사실만으로 메모리 누수를 판정할 수는 없다.
+
+- `backend/main.py`의 `_run_diarization_exclusively`에서 한 엔진의 자동·수동 구분을 한 번에 하나로 제한한다. 대기 중에도 중지할 수 있고 대기 시간은 추론 제한 시간에서 제외한다. `_await_diarization_worker`는 요청 취소 뒤에도 복원·추론 스레드가 끝나야 임시 음성과 작업 등록을 정리한다. 중지와 요청 취소가 겹치면 `_finish_diarization_stop`에서 최종 상태를 맞춘다.
+- Whisper 계열 GPU 음성 인식에서 CUDA 메모리 부족이 보고된 경우에만 `generation_gateway.release_idle_gpu_model`이 앱에서 관리하는 Ollama의 직전 사용 모델과 설정 모델을 확인한다. 생성 중이거나 소유 여부가 불명확하면 건드리지 않는다. 서버에서 대상 모델 하나의 GPU 점유가 사라진 후 드라이버가 메모리를 돌려줄 시간을 1.5초 더 둔다. 이때 취소할 수 있으며 실패 구간은 한 번만 다시 시도한다. 일반 요약 완료 시 모델을 매번 내리지 않는다.
+- `_run_ollama_pull`은 최대 32개 출력 조각과 최근 4,000자만 보관한다. `_write_job_state`의 회의별 잠금은 사용 중인 쓰기 작업과 대기자가 모두 사라지면 회수한다.
+- 회귀 검사에는 `test_cancelled_diarization_request_cannot_overwrite_retry_progress`, `test_manual_diarization_waits_for_automatic_job_and_cleans_restored_audio`, `test_diarization_queue_does_not_consume_model_timeout`, `test_cuda_chunk_retries_once_only_after_releasing_idle_summary_model`, `test_speech_recovery_requires_confirmed_release_and_respects_cancellation`, `test_pull_keeps_bounded_tail_and_final_error_after_long_progress`, `test_job_state_locks_release_after_concurrent_writers`를 포함한다.
+
+Windows 소스와 모의 모델로 실행 순서·중지·실패 복구를 확인했다. [화면 검사](frontend-simulation-testing.md)와 [설치본 검증 대기](../todo.md#memory-followup)를 구분한다. 실모델 처리 시간, RAM·VRAM 절감량과 장기 누수 여부는 미측정이다.
+
 <a name="nano-long-video"></a>
 
 ### 2026-12-13 Nano로 긴 영상 처리와 중단 구간 재개

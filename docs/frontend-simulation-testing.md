@@ -1,5 +1,17 @@
 # Frontend Simulation Testing
 
+### 2026-12-30 긴 분석과 참석자 구분 대기
+
+Windows 개발 화면에서 격리한 Vite와 Chromium, 합성 파일과 모의 분석 스트림을 사용했다. 실행 명령은 `corepack pnpm --dir desktop-app exec node --experimental-strip-types scripts/simulate-analysis-stop-flow.mjs` 뒤에 아래 항목을 하나씩 붙인다.
+
+| 검사 | 사용자 행동과 확인한 결과 |
+| --- | --- |
+| `long-analysis` | 파일 선택 후 분석을 시작한다. 음성 인식, 다른 회의의 참석자 구분 대기, 참석자 구분 실행에서 단계마다 가상 시계를 185초 넘긴다. 정상 응답이 이어지면 경고가 없고 대기 중에는 진행률을 숨긴다. 처리량이 오면 단계별 진행률이 다시 보인다. |
+| `diarization-progress` | 자동 진행 뒤 수동 구분, 중지 선택, 완료 후 다시 열기를 1280px와 760px PC 창에서 확인한다. |
+| `stop-actions`, `failure-causes` | 중지·취소와 메모리 부족, 저장 공간, 파일 형식, 연결 끊김, 대화록 저장 후 실패 등 10가지 오류 사례를 구분한다. |
+
+시간 경과 경고를 없애도 엔진의 실제 오류 안내와 저장된 대화록 복구는 유지한다. 가상 시간 검사는 대용량 실파일 처리나 모델 다운로드, 설치본 메모리 실측을 대신하지 않는다.
+
 <a name="tooltip-presence-20261227"></a>
 
 <a name="button-coverage"></a>

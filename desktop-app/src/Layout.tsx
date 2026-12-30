@@ -10,7 +10,6 @@ interface AnalysisStatus {
     message: string;
     rawMessage?: string;
     startedAt?: number | null;
-    stalled?: boolean;
     transcriptReady?: boolean;
     etaSeconds?: number | null;
 }

@@ -83,6 +83,18 @@ class DiarizationWatchdogTest(unittest.IsolatedAsyncioTestCase):
     def result(self, job_id):
         return {"job_id": job_id, "result_data": {"segments": [], "summary": {}}}
 
+    async def test_diarization_queue_does_not_consume_model_timeout(self):
+        def pipeline(upload, job_id, config, report, cancel_event):
+            report("대기 중", 70, {"stage": "diarization_waiting"})
+            time.sleep(.07)
+            self.assertFalse(cancel_event.is_set())
+            report("분석 중", 70, {"stage": "diarization", "total_audio_seconds": 60})
+            return self.result(job_id)
+
+        with patch.object(main, "process_audio_pipeline", side_effect=pipeline):
+            events = await asyncio.wait_for(self.collect("unit_queued_diarization"), 2)
+        self.assertIn("event: result", "\n".join(events))
+
     async def test_slow_diarization_survives_general_inactivity_limit(self):
         def pipeline(upload, job_id, config, report, cancel_event):
             report("Speaker Diarization & Alignment...", 70, {"stage": "diarization", "total_audio_seconds": 1800})

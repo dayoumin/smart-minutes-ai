@@ -106,7 +106,6 @@ const TRANSCRIPT_KEPT_CAUSE_CLAUSES: Partial<Record<UserErrorCause, string>> = {
 };
 // Each request before the analysis stream (settings, readiness, resume check, storage check) gives up after this.
 const PREPARATION_REQUEST_TIMEOUT_MS = 15_000;
-const ANALYSIS_STALL_WARNING_MS = 120_000;
 const LONG_MEDIA_NOTICE_SECONDS = 30 * 60;
 const VERY_LONG_MEDIA_NOTICE_SECONDS = 90 * 60;
 const PARTICIPANT_SEPARATION_CAUTION_SECONDS = 140 * 60;
@@ -613,7 +612,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const [analysisEtaSeconds, setAnalysisEtaSeconds] = useState<number | null>(null);
     const [analysisEtaReceivedAt, setAnalysisEtaReceivedAt] = useState<number | null>(null);
     const transcriptReadyRef = useRef(false);
-    const [lastRealProgressAt, setLastRealProgressAt] = useState(() => Date.now());
     const [storedErrorMessage, setErrorMessage] = useState('');
     // Why the analysis failed and, when the transcript was already saved, which meeting holds it.
     const [analysisFailure, setAnalysisFailure] = useState<{ cause: UserErrorCause; savedMeetingId: string | null; onGpu?: boolean } | null>(null);
@@ -760,8 +758,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             return nextEtaSeconds;
         });
     }, []);
-    const analysisStalled = isAnalyzing && analysisPhase === 'analyzing' && analysisStage !== 'stt_waiting'
-        && analysisNow - lastRealProgressAt >= ANALYSIS_STALL_WARNING_MS;
     const showOperationToast = React.useCallback((message: string, tone: AppToastTone = 'neutral') => {
         setOperationToast({
             id: Date.now(),
@@ -860,13 +856,12 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                 message: statusMessage,
                 rawMessage: rawStatusMessage,
                 startedAt: analysisStartedAt,
-                stalled: analysisStalled,
                 transcriptReady,
                 etaSeconds: adjustedEtaSeconds,
                 completionVisible: Boolean(completionNotice),
             },
         }));
-    }, [analysisEtaReceivedAt, analysisEtaSeconds, analysisNow, analysisStartedAt, analysisStalled, completionNotice, isAnalyzing, progress, rawStatusMessage, statusMessage, transcriptReady]);
+    }, [analysisEtaReceivedAt, analysisEtaSeconds, analysisNow, analysisStartedAt, completionNotice, isAnalyzing, progress, rawStatusMessage, statusMessage, transcriptReady]);
 
     useEffect(() => {
         if (!isAnalyzing) return;
@@ -1945,7 +1940,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         setAnalysisStage(undefined);
         setDiarizationStepPercent(null);
         updateAnalysisEtaSeconds(null);
-        setLastRealProgressAt(getNowMs());
         setIsAnalysisStopConfirmOpen(false);
         setAnalysisStopRequestedAction(null);
         setIsRequestingAnalysisStop(false);
@@ -2199,7 +2193,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             transcriptReadyRef.current = false;
             setTranscriptReady(false);
             updateAnalysisEtaSeconds(null);
-            setLastRealProgressAt(getNowMs());
             setStatusMessage(current => current || '분석을 시작합니다. 음성 추출과 전사를 진행합니다.');
 
             const formData = new FormData();
@@ -2394,9 +2387,6 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                             lastEtaSeconds: parsedEtaSeconds,
                             transcriptReady: nextTranscriptReady,
                         });
-                    }
-                    if (!parsed.heartbeat) {
-                        setLastRealProgressAt(getNowMs());
                     }
                     if (parsed.status === 'error') {
                         // `code` (memory, storage, undecodable file, stage timeout) picks the next step on the failure card.
@@ -3095,7 +3085,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const filePrivacyMessage = getMeetingStorageNotice(storageSettings);
 
     const currentStatusMessage = statusMessage || getFallbackAnalysisMessage(analysisPhase, progressPercent);
-    const waitingForSpeechSlot = analysisPhase === 'analyzing' && analysisStage === 'stt_waiting';
+    const waitingForModel = analysisPhase === 'analyzing'
+        && (analysisStage === 'stt_waiting' || analysisStage === 'diarization_waiting');
     const showingDiarizationProgress = analysisPhase === 'analyzing' && (analysisStage
         ? analysisStage === 'diarization'
         : rawStatusMessage.startsWith('Speaker Diarization') || rawStatusMessage.startsWith('참석자 구간 확인'));
@@ -3571,12 +3562,10 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                     ) : (
                     <>
                     <div className="writer-analysis-progress" aria-live="polite">
-                        <div className={`writer-analysis-status-icon ${analysisStalled ? 'writer-analysis-status-icon-warning' : ''}`}>
-                            {analysisStalled
-                                ? <AlertCircle size={18} aria-hidden="true" />
-                                : progressPercent >= 100
-                                    ? <CheckCircle2 size={18} aria-hidden="true" />
-                                    : <Loader2 size={18} className="animate-spin" aria-hidden="true" />}
+                        <div className="writer-analysis-status-icon">
+                            {progressPercent >= 100
+                                ? <CheckCircle2 size={18} aria-hidden="true" />
+                                : <Loader2 size={18} className="animate-spin" aria-hidden="true" />}
                         </div>
                         <div className="min-w-0">
                             <div className="writer-analysis-status-row">
@@ -3584,22 +3573,17 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                                     {currentStatusMessage}
                                 </div>
                             </div>
-                            <div className="writer-analysis-state-note">
-                                {analysisStalled && (
-                                    <span>현재 단계가 예상보다 오래 걸리고 있습니다. 진행 상태가 바뀌는지 잠시 확인해 주세요.</span>
-                                )}
-                            </div>
                         </div>
                         <div className="writer-analysis-timing" aria-hidden="true">
                             <span className="writer-analysis-elapsed">경과 {elapsedLabel}</span>
-                            {!showingDiarizationProgress && !waitingForSpeechSlot && (
+                            {!showingDiarizationProgress && !waitingForModel && (
                                 <span className="writer-analysis-percent">{Math.round(transcriptProgressPercent)}%</span>
                             )}
                             {showingDiarizationProgress && !analysisStopRequestedAction && diarizationStepPercent !== null && (
                                 <span className="writer-analysis-percent">단계 {diarizationStepPercent}%</span>
                             )}
                         </div>
-                        {waitingForSpeechSlot ? <div className="writer-analysis-bar" aria-hidden="true" /> : <ProgressBar
+                        {waitingForModel ? <div className="writer-analysis-bar" aria-hidden="true" /> : <ProgressBar
                             value={showingDiarizationProgress ? diarizationStepPercent ?? 0 : transcriptProgressPercent}
                             indeterminate={showingDiarizationProgress && (diarizationStepPercent === null || Boolean(analysisStopRequestedAction))}
                             size="sm"

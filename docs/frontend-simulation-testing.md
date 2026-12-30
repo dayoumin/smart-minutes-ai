@@ -1319,7 +1319,7 @@ Passed serially using `corepack pnpm --dir desktop-app`:
 | Command suffix | Verified scope |
 | --- | --- |
 | `test:meeting-archive-flow` (`ARCHIVE_FLOW_SCENARIO=folders`) | 2 folder scenarios, including controlled focus race |
-| `test:resume-flow` | 2 reuse/fallback scenarios |
+| `test:resume-flow` | 이어하기 성공·대체 분석, 등록한 용어 보존, 호환·비호환 옵션에서 취소와 새 분석 |
 | `test:resume-draft-flow -- suppressed-resume-candidate selected-resume-fresh-start` | 2 draft/fresh-start scenarios |
 | `exec node node_modules/typescript/bin/tsc --noEmit` | TypeScript |
 | `exec node node_modules/eslint/bin/eslint.js src/Sidebar.tsx scripts/simulate-meeting-archive-flow.mjs scripts/simulate-resume-flow.mjs scripts/simulate-resume-draft-flow.mjs` | Changed source/scripts |
@@ -1728,7 +1728,7 @@ For the broader user-facing scenario matrix across file length, file type, stop/
 - `corepack pnpm --dir desktop-app test:generation-flow`
 - `corepack pnpm --dir desktop-app test:meeting-detail-flow`
 - `corepack pnpm --dir desktop-app test:analysis-stop-flow`
-- `corepack pnpm --dir desktop-app test:resume-flow`
+- `corepack pnpm --dir desktop-app test:resume-flow` — 호환·비호환 옵션의 대화상자를 Escape와 취소 버튼으로 각각 닫는다. 대화상자와 `분석 환경을 확인하고 있습니다.`가 숨겨지고 `분석 시작`이 다시 보일 때 분석 요청이 0건인지 확인한다. 새 분석을 선택하면 첫 시도의 모의 오류가 화면에 표시될 때까지 요청이 1건인지 확인한다.
 - `corepack pnpm --dir desktop-app test:resume-draft-flow`
 - `corepack pnpm --dir desktop-app test:new-record-home-flow`
 - `corepack pnpm --dir desktop-app test:meeting-archive-flow`

@@ -711,6 +711,7 @@ export const Settings: React.FC<SettingsProps> = ({
 
     const loadModelsStatus = useCallback(async (options: { surfaceErrors?: boolean; showChecking?: boolean } = {}): Promise<ModelsPayload | null> => {
         const requestId = modelStatusRequestIdRef.current + 1;
+        const runtimeRequestId = ollamaRuntimeRequestIdRef.current;
         modelStatusRequestIdRef.current = requestId;
         const showChecking = options.showChecking === true;
         if (showChecking) setIsCheckingModels(true);
@@ -723,6 +724,8 @@ export const Settings: React.FC<SettingsProps> = ({
             if (!mountedRef.current || modelStatusRequestIdRef.current !== requestId) {
                 return null;
             }
+            // A stop or resume can supersede the runtime snapshot while the inventory is in flight.
+            if (runtimeRequestId !== ollamaRuntimeRequestIdRef.current) delete nextModels.ollama_runtime_status;
             setModels(nextModels);
             setModelRepairKeys(nextModels.models.filter(model => model.required && !model.installed && !model.downloadable).map(model => model.key));
             if (nextModels.ollama_runtime_status) {

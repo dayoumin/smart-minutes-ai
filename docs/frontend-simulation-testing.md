@@ -53,6 +53,7 @@ Windows 개발 화면에서 격리한 Vite와 Chromium, 합성 파일과 모의 
 
 <a id="runtime-delay"></a>
 
+- 같은 검사에서 설정 복귀 시의 전체 모델 조회(`/api/models/status`)도 중지와 이어받기 전 각각 보류한다. 늦은 전체 응답에서 이전 다운로드 상태가 중지 버튼을 되살리는 문제를 재현했다. `Settings.loadModelsStatus`는 조회 시작 후 다운로드 요청 번호가 바뀌면 응답에서 `ollama_runtime_status`만 빼고 모델 목록을 갱신한다. 개별 상태 조회와 전체 조회 모두 최신 버튼과 요청 횟수를 유지해야 한다.
 - 2026-12-30 [설정 다운로드 검사](../desktop-app/scripts/simulate-settings-model-management.mjs)의 `downloads`에서 중지 후 이전 활성 응답이 중지 버튼을 되살렸다. `Settings.tsx`의 상태 복원도 요청 번호와 효과 종료를 대조한다. Chromium에서 중지 뒤 활성 응답과 이어받기 뒤 중단 응답을 늦게 보내 버튼 유지, 조작당 요청 한 번, 설치·완료까지 확인했다.
 - Windows의 `simulate-analysis-stop-flow.mjs failure-recovery` 자체 실행은 정상 종료했다. 전용 포트 재사용과 브라우저 실행 실패 후 포트 반환, 실행기가 먼저 끝난 모의 서버 준비 실패 시 `stopServer`의 두 출력 스트림 정리를 확인했다. 과거 종료 지연은 재현되지 않아 원인은 미확정이다.
 

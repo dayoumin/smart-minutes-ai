@@ -463,6 +463,12 @@ const installRoutes = async (page, state) => {
 
   await page.route('**/api/models/status', async route => {
     state.modelStatusRequests.push(Date.now());
+    const delayedRuntime = state.holdRuntimeInInventory;
+    if (delayedRuntime) {
+      state.holdRuntimeInInventory = null;
+      delayedRuntime.arrived.resolve();
+      await delayedRuntime.release.promise;
+    }
     if (state.modelStatusGate) await state.modelStatusGate;
     const configuredModel = state.modelStatusConfiguredOverride || state.settingsState.summary.model;
     // The real backend may report installed=true for an available fallback even
@@ -491,7 +497,7 @@ const installRoutes = async (page, state) => {
           expected_bytes: 1600000000,
           progress_percent: null,
           eta_seconds: null,
-          ...(state.runtimeStatusOverride || {}),
+          ...(delayedRuntime?.snapshot ?? state.runtimeStatusOverride ?? {}),
         },
         ollama_connection: state.ollamaConnection,
         models: [
@@ -1735,6 +1741,18 @@ const run = async () => {
         }
       };
       const releaseActive = await holdStatus(() => resumeButton.press('Enter'));
+      const holdInventory = async () => {
+        const hold = { snapshot: { ...state.runtimeStatusOverride }, arrived: Promise.withResolvers(), release: Promise.withResolvers() };
+        state.holdRuntimeInInventory = hold;
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await waitForHeldRequest(hold.arrived.promise, 'expected a model inventory refresh');
+        return async () => {
+          const done = page.waitForResponse(response => new URL(response.url()).pathname === '/api/models/status');
+          hold.release.resolve();
+          await (await done).finished();
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        };
+      };
       await runtimeStop.waitFor();
       const previousActive = { key: 'ollama_runtime', ...state.runtimeStatusOverride };
       assert.equal(await runtimeStop.evaluate(el => el === document.activeElement), true, 'keyboard focus follows the stop action');
@@ -1752,6 +1770,7 @@ const run = async () => {
         return route.fulfill({ json: { key: 'ollama_runtime', ...pausedRuntime } });
       };
       await page.route('**/api/models/ollama/runtime/stop', stopRuntime);
+      const releaseActiveInventory = await holdInventory();
       const releasePaused = await holdStatus(() => runtimeStop.press('Enter'));
       await resumeButton.waitFor();
       await pickSummary.waitFor();
@@ -1761,12 +1780,17 @@ const run = async () => {
       await captureSettings('settings-runtime-stopped-860');
       await releaseActive(previousActive);
       assert.equal(await runtimeStop.count(), 0, 'a late active status must not undo stop');
+      await releaseActiveInventory();
+      assert.equal(await runtimeStop.count(), 0, 'a late active inventory must not undo stop');
       assert.equal(await resumeButton.count(), 1);
       await page.unroute('**/api/models/ollama/runtime/stop', stopRuntime);
+      const releasePausedInventory = await holdInventory();
       await resumeButton.press('Enter');
       await runtimeStop.waitFor();
       await releasePaused(pausedRuntime);
       assert.equal(await runtimeStop.count(), 1, 'a late paused status must not undo resume');
+      await releasePausedInventory();
+      assert.equal(await runtimeStop.count(), 1, 'a late paused inventory must not undo resume');
       assert.equal(runtimeResumes, 2, 'each start produces one request');
       const completingProgram = page.waitForResponse(response => new URL(response.url()).pathname === '/api/models/status');
       state.runtimeStatusOverride = { ...pausedRuntime, active: true, status: 'extracting', progress_percent: 100 };

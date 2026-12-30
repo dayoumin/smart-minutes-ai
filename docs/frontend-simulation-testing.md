@@ -1,5 +1,32 @@
 # Frontend Simulation Testing
 
+### 2026-12-30 전체 화면 보조 버튼
+
+격리 Vite와 Chromium에서 배포 시나리오와 추가 시나리오의 통과 기록을 대조했다. 화면과 이름으로 구분한 조작 315개 중 315개에 클릭 또는 값 변경 기록이 있다. 외부 메일, 설치 파일과 엔진 실행은 가로챘다. 실제 운영 환경의 설치 결과나 모든 가능한 상태를 이 숫자로 판정하지 않는다.
+
+- `simulate-app-dialog-flow.mjs`에서 중복 폴더 이름을 거절하고 이름 변경 취소와 아래로 이동을 확인한다. `simulate-meeting-archive-flow.mjs`의 `read-recovery`에서는 폴더만 읽힌 경우에도 빈 목록과 조회 실패를 구별하고 재조회 후 원래 기록을 연다.
+- `simulate-screen-buttons.mjs`에서 대화록 인용 팝업을 Esc와 닫기 버튼으로 각각 닫는다. `simulate-settings-model-management.mjs`에서는 키보드로 닫기에 초점을 둔 상태에서 저장 도움말에 마우스를 올리고 Esc로 도움말만 닫는다. 모델 목록을 펼쳤다면 접은 뒤 뒤쪽 중지·다시 받기를 누른다.
+
+소스 점검은 `desktop-app/src`의 공통 버튼과 직접 만든 버튼, 메뉴, 알림, 대화상자의 사용처와 CSS를 대조한다. 시뮬레이션은 합성 자료를 넣고 실제 조작 후 화면, 초점, 저장 결과를 확인한다. 소스에 있는 위치 수와 화면에서 누른 횟수는 별도로 해석한다. 전체 배포 검사에서 표시·클릭 누락을 대조하는 절차는 [화면에 나온 버튼과 눌린 버튼 비교](#화면에-나온-버튼과-눌린-버튼-비교--2026-12-27)를 따른다.
+
+| 확인할 동작 | `desktop-app/scripts`의 모의 검사 |
+| --- | --- |
+| 첫 화면과 사이드바, 검색·삭제와 취소, 설정 재열기, 분석 이어하기, 회의 정보·음성·이름·이력, 설치 파일 받기·중지, 기록 복구 | `simulate-screen-buttons.mjs` |
+| 정리 기준의 추가·편집·삭제, 도움말이 열린 상태에서 Esc로 메뉴 닫기와 초점 복귀 | `simulate-template-selection-flow.mjs` |
+| 검색 결과의 목록 조작, 다음 페이지에 Tab으로 이동한 뒤 Esc 한 번으로 검색 입력 복귀 | `simulate-settings-model-management.mjs`의 `SETTINGS_MODEL_SCENARIO=icon-actions` |
+| 음성 모델 선택란 아래에서 진행 막대가 중지 버튼의 왼쪽에 겹치지 않고 놓이는지 확인 | 같은 검사의 `controls`에서 1360·860·640px 비교 |
+| 폴더 접기·펼치기, 날짜 검색·다중 이동, 파일 저장 범위, 회의 전환 중 참석자 저장 | `simulate-meeting-archive-flow.mjs`의 `folders`·`find`, `simulate-download-scope-flow.mjs`, `simulate-meeting-detail-flow.mjs review-regressions` |
+| 연결 재시도, 분석 중지·취소, 참석자 구분 중지 후 계속 | `simulate-local-engine-connection-ui.mjs launch-recovery`, `simulate-analysis-stop-flow.mjs`의 `stop-actions`·`diarization-continuity` |
+
+### 2026-12-30 회의 상세 모델 설정과 진행 위치
+
+- `model-setup`은 제목 수정·검색·복사·모델 준비의 접근성 이름과 화면에 보이는 공통 아이콘 버튼의 `ghost` 스타일·테두리 0px도 확인한다. 1200×800에서 같은 회의로 비교한 결과 버튼의 위치와 대화록 한 행은 유지되고 테두리와 그림자가 사라졌다. 760×720에서도 한 행이 보이고 도구가 잘리지 않았다.
+- `simulate-analysis-stop-flow.mjs diarization-continuity`는 중지 선택에서 계속으로 돌아올 때 진행 버튼의 초점과 제목·탭·검색·작업 줄의 화면 좌표를 확인한다. 1280px에서 선택 버튼 초점이 작업 영역을 5px 스크롤하던 현상은 계속을 누를 때만 기존 위치를 복원해 해결했다. 760px에서 대화록을 읽는 중에는 완료 시점에도 읽기 위치를 유지한다.
+
+- `simulate-meeting-detail-flow.mjs model-setup`에서 요약의 ‘모델 필요’가 경고 배지 없이 보이고 톱니바퀴는 기본 투명 배경에서 마우스를 올리면 배경과 도움말을 표시하는지 확인한다. Tab으로 돌아와 도움말과 포커스를 확인하고 Enter로 요약 모델 설정을 연다.
+- `WRITER_READINESS_SCENARIO=web-diarization`으로 `simulate-writer-model-readiness.mjs`를 실행한다. 참석자 구분 모델 준비 아이콘의 도움말과 해당 설정 이동, 다시 확인 후 실행 가능 여부를 검사한다.
+- `simulate-analysis-stop-flow.mjs detail-continuity`에서 1280·760px 분석 준비·진행·완료·재열기와 다른 회의를 보는 중 완료를 확인한다. 음성 오류가 있는 760px 사례에서 상태 행이 완료 후 4px 커지던 문제는 `.meeting-analysis-status`의 최소 높이에 상하 여백을 포함해 바로잡았다. 기존 위치 허용 오차 1px를 유지한다.
+
 ### 2026-12-30 긴 분석과 참석자 구분 대기
 
 Windows 개발 화면에서 격리한 Vite와 Chromium, 합성 파일과 모의 분석 스트림을 사용했다. 실행 명령은 `corepack pnpm --dir desktop-app exec node --experimental-strip-types scripts/simulate-analysis-stop-flow.mjs` 뒤에 아래 항목을 하나씩 붙인다.
@@ -16,10 +43,17 @@ Windows 개발 화면에서 격리한 Vite와 Chromium, 합성 파일과 모의 
 
 <a name="button-coverage"></a>
 
+## 모델과 요약 프로그램 받기 시작 검사
+
+- 다운로드 관련 변경을 이 PC에서 확인할 때는 음성·요약 모델과 요약 프로그램(Ollama)의 받기 버튼에서 요청 시작과 초기 진행 상태까지 확인한다. 격리한 브라우저에서 서버 응답을 모의하고, 처음 받은 바이트가 있는 상태와 `0.5%`에서 `1%`로 바뀌는 표시를 사용한다. 실제 모델·설치 파일과 운영 사이트에 요청을 보내지 않는다.
+- `test:writer-model-readiness`는 음성 모델의 초기 진행률을 보고, 같은 받기가 완료된 뒤 시작된 Ollama의 초기 진행률을 설정에서 확인한다. 시작 거절 직후 탭을 닫기, 준비 중→받는 중 전환, 다른 작업으로 교체, 재방문 직후 설치 목록과 받기 상태가 어긋나는 경우, 일시 응답 실패와 재시도 한도도 확인한다. 연결 엔진의 작업 ID로 같은 요청의 완료를 구분한다. 작업 ID가 없는 이전 엔진에서 시작 응답이 `준비 중`이면 설정에서 요약 프로그램을 받도록 안내한다. `test:settings-model-downloads`는 요약 모델의 초기 진행률과 설정의 받기·중지·다시 받기 요청 및 UI를 확인한다.
+- 같은 브라우저 프로필의 두 탭이 완료를 동시에 확인해도 Ollama 받기가 한 번만 시작되는지 확인한다. 엔진이 받기를 수락한 뒤 응답이 끊기고 사용자에게서 `중지`가 오면, 늦은 자동 요청은 중지 상태를 확인하고 종료한다. `test_ollama_follow_up_starts_once_and_cannot_restart_after_stop`은 실제 API에 모의 다운로드 작업을 연결해 이 동작과 설정의 명시적 이어받기를 검사한다.
+
 ## 화면에 나온 버튼과 눌린 버튼 비교 — 2026-12-27
 
-- 배포 검사(`scripts/run_release_checks.ps1`)의 시뮬레이션은 `BUTTON_COVERAGE_DIR`에 화면에 나온 조작과 눌린 조작을 남긴다(`buttonCoverage.mjs`). 마지막 단계인 `report-button-coverage.mjs`가 둘을 비교해, 앱 코드에 있는 버튼이 표시만 되고 눌리지 않았으면 실패한다. 본문, 왼쪽 메뉴, 이름이 있는 창과 메뉴를 따로 센다. Storybook 예제에서 누른 것은 앱의 버튼을 확인한 것이 아니므로 넣지 않는다.
-- 일부러 누르지 않는 버튼은 `NOT_PRESSED`에 이유와 함께 적는다. 검사가 그 버튼을 누르게 되면 목록에서 지우라고 실패한다.
+- 배포 검사(`scripts/run_release_checks.ps1`)의 시뮬레이션은 `BUTTON_COVERAGE_DIR`에 화면에 나온 조작과 눌린 조작을 남긴다(`buttonCoverage.mjs`). 마지막 단계인 `report-button-coverage.mjs`가 둘을 비교해, 앱 코드에 있는 버튼이 표시만 되고 눌리지 않았으면 실패한다. 본문, 왼쪽 메뉴, 이름이 있는 창과 메뉴를 따로 센다. 설정에서 모델을 받거나 중지하는 버튼은 모델 이름까지 대조한다. Storybook 예제에서 누른 것은 앱의 버튼을 확인한 것이 아니므로 넣지 않는다.
+- 다른 화면에서 같은 동작을 눌렀더라도 해당 창에서 직접 누른다. 예외 목록 없이 대조한다. 연락처는 메일 앱을 열기 전에 클릭을 가로채 표시 주소와 대조하고, 설치 파일과 연결 프로그램 실행은 모의 요청으로 확인한다.
+- `simulate-resume-flow.mjs`는 이전 음성 인식 설정이 다른 파일에서 취소와 새 분석을, `simulate-organize-ui.mjs`는 기존 참석자별 정리가 있는 회의에서 주제 정리 취소·거절·같은 제목 교체를 확인한다. `simulate-template-selection-flow.mjs`는 복원 실패 알림을 직접 닫고 보고서 보존을 확인한다.
 - 한계: 어느 검사에서도 화면에 나오지 않은 버튼은 알 수 없다. 새 화면이나 상태를 만들면 그 상태를 여는 검사가 먼저 있어야 한다. 눌렀다는 사실만 비교하므로 결과는 각 시뮬레이션이 확인한다.
 - 한 묶음만 고칠 때는 같은 폴더를 `BUTTON_COVERAGE_DIR`로 지정해 바꾼 검사만 다시 실행하고 `node scripts/report-button-coverage.mjs <폴더>...`로 비교한다.
 - 시험용 화면이 열리기 전에 여러 검사가 함께 시간 초과되면 앱보다 PC 부하를 먼저 본다. 2026-12-27에는 같은 드라이브의 다른 개발 서버가 디스크를 계속 읽고 써서 그랬다.
@@ -171,6 +205,10 @@ Windows에서 현재 소스를 Vite로 임시 빌드하고 Playwright Chromium�
 다운로드 UI 검사는 PC 창을 사용한다. `test:review-trial`은 1280·1100·860px에서 진행·중지·다시 받기 흐름을, 1100·860px에서 두 앱의 진행 막대와 중지 버튼이 같은 줄인지, 모션 줄이기가 반영되는지 확인한다. 설정의 `downloads` 시나리오는 음성 인식 모델·요약 모델·요약 프로그램의 모의 중지와 이어받기를 확인한다. 860px에서는 요약 프로그램을 받는 동안 진행 막대와 중지 버튼이 모델 선택란을 대체하고, 중지·완료 뒤 선택란과 키보드 포커스가 복원되는지 검사한다. 전환 전후 선택란, 설정 팝업, 저장 제목의 좌표와 크기도 비교한다.
 
 같은 시나리오에서 중지 후 `이어받기`가 모델 선택란 오른쪽에 있는지 확인한다. 자동 설치가 실패하면 `다시 받기`로 앱 안에서 재시도하며 공식 설치 페이지를 열지 않는지 검사한다. 백업 카드의 키보드 동작은 메모리에서 만든 합성 JSON을 내보내고 파일 선택 모의 응답으로 다시 가져와 확인한다.
+
+`WRITER_READINESS_SCENARIO=summary-program`은 빈 설치에서 Whisper와 Nano를 모두 받을 수 있으면 Whisper를 제안하고, Whisper를 받을 수 없으면 Nano를 제안하는지 확인한다. 이전 Nano 다운로드의 상태 조회가 잠시 실패하면 다시 조회하며, 진행 중임을 확인하면 해당 다운로드의 진행률과 중지를 표시한다. 화면을 열 때 전송 요청이 없고, 클릭으로 시작한 음성 모델이 완료된 뒤 필요한 요약 프로그램 요청이 이어지는지 검사한다.
+
+Storybook의 `writer-speech-model--both-installed`에서 모델 선택란에 마우스를 올리거나 Tab으로 이동하면 Nano와 Whisper의 짧은 설명이 표시되고, Escape를 눌러도 선택은 유지되는지 확인한다.
 
 `nifs-lmo.pages.dev`의 PC앱 다운로드 정보는 같은 사이트 주소로 조회한다. 모의 팝업은 별도 Worker 주소를 차단한 조건에서 심사지원 버튼과 비밀번호 입력이 열리는지 확인한다. `test-desktop-release.mjs`에서 조회 주소와 익명 요청, 5초 시간 초과 후 복구, 연속 오류의 재시도 상한, 호출자 취소 시 추가 요청 차단을 검증한다. 최종 실패 뒤에는 기존 `다시 확인`으로 조회할 수 있다.
 

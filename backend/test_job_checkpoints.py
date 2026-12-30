@@ -1,5 +1,7 @@
 import os
 import errno
+import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,6 +22,47 @@ from job_checkpoints import (
 
 
 class JobCheckpointTest(unittest.TestCase):
+    def test_process_exit_at_replace_keeps_last_committed_record(self) -> None:
+        # os._exit skips Python cleanup, including atomic_write_json's finally.
+        writer = """
+import json, os, sys
+from unittest.mock import patch
+from job_checkpoints import atomic_write_json
+
+replace = os.replace
+def interrupt(source, target):
+    if sys.argv[2] == 'after':
+        replace(source, target)
+    os._exit(37)
+
+with patch('job_checkpoints.os.replace', interrupt):
+    atomic_write_json(sys.argv[1], json.loads(sys.argv[3]))
+"""
+        reader = """
+import json, sys
+from job_checkpoints import load_json_checkpoint
+print(json.dumps(load_json_checkpoint(sys.argv[1])))
+"""
+        for filename, field in (("meeting_result.json", "summary"), ("job_state.json", "stage")):
+            for boundary in ("before", "after"):
+                with self.subTest(filename=filename, boundary=boundary), tempfile.TemporaryDirectory() as root:
+                    path = Path(root) / filename
+                    previous = {"job_id": "meeting", field: "이전", "revision": 1}
+                    edited = {"job_id": "meeting", field: "수정", "revision": 2}
+                    atomic_write_json(str(path), previous)
+                    command = [sys.executable, "-B", "-c"]
+                    cwd = Path(__file__).resolve().parent
+                    stopped = subprocess.run(
+                        [*command, writer, str(path), boundary, json.dumps(edited)], cwd=cwd, timeout=15,
+                    )
+                    self.assertEqual(stopped.returncode, 37)
+                    reopened = subprocess.check_output([*command, reader, str(path)], cwd=cwd, timeout=15)
+                    self.assertEqual(json.loads(reopened), previous if boundary == "before" else edited)
+                    # A stranded temporary file must not prevent the next save.
+                    retry = {**edited, "revision": 3}
+                    atomic_write_json(str(path), retry)
+                    self.assertEqual(load_json_checkpoint(str(path)), retry)
+
     def test_build_job_checkpoint_paths_scopes_everything_under_job_dir(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             paths = build_job_checkpoint_paths(temp_dir, "job-123")

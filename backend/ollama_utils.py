@@ -7,9 +7,11 @@ import os
 import re
 import subprocess
 import shutil
+import socket
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -238,8 +240,13 @@ def _ollama_api_ready(timeout_seconds: int = 2) -> bool:
 
 
 def probe_ollama_server(timeout_seconds: int = 2) -> bool:
-    """Return whether the Ollama API is reachable without starting a runtime."""
-    return _ollama_api_ready(timeout_seconds)
+    """Probe the selected server without adopting another app's embedded runtime."""
+    if not using_embedded_ollama():
+        return _ollama_api_ready(timeout_seconds)
+    with _EMBEDDED_OLLAMA_LOCK:
+        process = _EMBEDDED_OLLAMA_PROCESS
+    return bool(process is not None and process.poll() is None
+                and _ollama_api_ready(timeout_seconds) and _record_ollama_ready(process))
 
 
 def is_embedded_ollama_running() -> bool:
@@ -306,11 +313,11 @@ def get_embedded_ollama_status() -> dict:
         }
 
 
-def _record_ollama_ready(process: subprocess.Popen | None) -> None:
+def _record_ollama_ready(process: subprocess.Popen | None) -> bool:
     global _EMBEDDED_OLLAMA_READY_AT, _EMBEDDED_OLLAMA_API_READY
     with _EMBEDDED_OLLAMA_LOCK:
         if process is None or process is not _EMBEDDED_OLLAMA_PROCESS or process.poll() is not None:
-            return
+            return False
         _EMBEDDED_OLLAMA_API_READY = True
         if _EMBEDDED_OLLAMA_READY_AT is None:
             _EMBEDDED_OLLAMA_READY_AT = time.monotonic()
@@ -319,6 +326,7 @@ def _record_ollama_ready(process: subprocess.Popen | None) -> None:
                 if _EMBEDDED_OLLAMA_STARTED_AT is not None else 0.0
             )
             _LOGGER.info("Managed Ollama API ready (pid=%s, startup_elapsed_seconds=%.3f)", getattr(process, "pid", None), elapsed)
+        return True
 
 
 def _owned_ollama_exited(process: subprocess.Popen) -> bool:
@@ -335,6 +343,21 @@ def _owned_ollama_exited(process: subprocess.Popen) -> bool:
             )
             _LOGGER.warning("Managed Ollama exited (pid=%s, exit_code=%s, elapsed_seconds=%.3f)", getattr(process, "pid", None), exit_code, elapsed)
     return True
+
+
+def _embedded_port_available() -> bool:
+    """A slow or non-HTTP listener can occupy the port even when /api/tags fails."""
+    try:
+        endpoint = urllib.parse.urlsplit(get_ollama_base_url())
+        if not endpoint.port or not ollama_host_is_local():
+            return False
+        host = endpoint.hostname or "127.0.0.1"
+        family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        with socket.socket(family, socket.SOCK_STREAM) as probe:
+            probe.bind((host, endpoint.port))
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def _wait_for_ollama_server(timeout_seconds: float, cancel_event: threading.Event | None = None) -> bool:
@@ -358,14 +381,15 @@ def _wait_for_ollama_server(timeout_seconds: float, cancel_event: threading.Even
         if cancelled():
             return False
         if _ollama_api_ready():
-            _record_ollama_ready(_EMBEDDED_OLLAMA_PROCESS)
-            return not cancelled()
+            return _record_ollama_ready(_EMBEDDED_OLLAMA_PROCESS) and not cancelled()
         _EMBEDDED_OLLAMA_API_READY = False
         if cancelled():
             return False
 
         if _EMBEDDED_OLLAMA_PROCESS is None or _EMBEDDED_OLLAMA_PROCESS.poll() is not None:
             stop_embedded_ollama_server()
+            if not _embedded_port_available() or cancelled():
+                return False
             _EMBEDDED_OLLAMA_STARTED_AT = time.monotonic()
             try:
                 _EMBEDDED_OLLAMA_PROCESS, _EMBEDDED_OLLAMA_JOB = start_owned_process(
@@ -389,8 +413,7 @@ def _wait_for_ollama_server(timeout_seconds: float, cancel_event: threading.Even
         if _owned_ollama_exited(process):
             return False
         if _ollama_api_ready():
-            _record_ollama_ready(process)
-            return not cancelled()
+            return _record_ollama_ready(process) and not cancelled()
         if _owned_ollama_exited(process):
             return False
         remaining = deadline - time.monotonic()

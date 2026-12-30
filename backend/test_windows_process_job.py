@@ -64,6 +64,7 @@ class WindowsProcessJobTest(unittest.TestCase):
                 with (
                     patch.object(ollama_utils, "using_embedded_ollama", return_value=True),
                     patch.object(ollama_utils, "_ollama_api_ready", side_effect=[False, True]),
+                    patch.object(ollama_utils, "_embedded_port_available", return_value=True),
                     patch.object(ollama_utils, "ollama_subprocess_env", return_value=os.environ.copy()),
                     patch.object(ollama_utils, "find_ollama_executable", return_value=python),
                     patch.object(ollama_utils.subprocess, "Popen", side_effect=launch),

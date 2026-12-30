@@ -473,6 +473,7 @@ class AnalyzeApiTest(unittest.TestCase):
                 with (
                     patch.dict(os.environ, {"MEETING_AI_BACKEND_DIR": str(backend_dir)}, clear=False),
                     patch.object(ollama_utils, "_ollama_api_ready", side_effect=fake_ready),
+                    patch.object(ollama_utils, "_embedded_port_available", return_value=True),
                     patch.object(ollama_utils, "start_owned_process", return_value=(fake_process, None)) as popen_mock,
                 ):
                     os.environ.pop("OLLAMA_EXE", None)
@@ -1864,6 +1865,43 @@ class AnalyzeApiTest(unittest.TestCase):
         self.assertEqual(response.json()["status"], "starting")
         start_download.assert_called_once_with()
 
+    def test_ollama_follow_up_starts_once_and_cannot_restart_after_stop(self) -> None:
+        speech_id = "a" * 32
+        path = "/api/models/ollama/runtime/download"
+        params = {"speech_download_id": speech_id}
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.dict(main.MODEL_DOWNLOAD_STATUS, {"stt_faster_whisper": {
+                "key": "stt_faster_whisper", "status": "completed", "active": False, "download_id": speech_id,
+            }}, clear=True),
+            patch.dict(main.OLLAMA_RUNTIME_DOWNLOAD_STATUS, {}, clear=True),
+            patch.object(main, "find_embedded_ollama_executable", return_value=""),
+            patch.object(main, "_resolve_ollama_runtime_download_target", return_value=(Path(folder), "")),
+            patch.object(main.UPDATE_REQUEST_ACTIVITY, "start_background") as start_worker,
+        ):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                replies = list(executor.map(lambda _: self.client.post(path, params=params), range(2)))
+            for reply in replies:
+                self.assertEqual(reply.status_code, 200, reply.text)
+                self.assertTrue(reply.json()["active"])
+            start_worker.assert_called_once_with(main._run_ollama_runtime_download, Path(folder))
+
+            # The first response could have been lost after admission. The caller retries after Stop.
+            self.assertEqual(self.client.post("/api/models/ollama/runtime/stop").json()["status"], "cancelling")
+            during_stop = self.client.post(path, params=params)
+            self.assertEqual(during_stop.json()["status"], "cancelling")
+            main._mark_ollama_runtime_cancelled(folder)
+            after_stop = self.client.post(path, params=params)
+            self.assertEqual(after_stop.status_code, 200, after_stop.text)
+            self.assertEqual(after_stop.json()["status"], "cancelled")
+            self.assertEqual(start_worker.call_count, 1)
+
+            self.assertEqual(self.client.post(path, params={"speech_download_id": "b" * 32}).status_code, 409)
+            self.assertEqual(start_worker.call_count, 1)
+            # An explicit click in Settings can still resume a cancelled download.
+            self.assertEqual(self.client.post(path).json()["status"], "starting")
+            self.assertEqual(start_worker.call_count, 2)
+
     def test_stop_ollama_runtime_download_marks_cancelling(self) -> None:
         with main.OLLAMA_RUNTIME_DOWNLOAD_STATUS_LOCK:
             main.OLLAMA_RUNTIME_DOWNLOAD_STATUS[main.OLLAMA_RUNTIME_DOWNLOAD_KEY] = {
@@ -2655,6 +2693,9 @@ class AnalyzeApiTest(unittest.TestCase):
 
             def fake_snapshot_download(repo_id: str, target_dir: str) -> None:
                 self.assertEqual(repo_id, "Systran/faster-whisper-large-v3")
+                running = main._model_download_snapshot("stt_faster_whisper")
+                self.assertEqual(running["status"], "running")
+                self.assertEqual(running["download_id"], accepted["download_id"])
                 os.makedirs(target_dir, exist_ok=True)
                 for filename in ("model.bin", "tokenizer.json", "config.json"):
                     with open(os.path.join(target_dir, filename), "wb") as handle:
@@ -2663,17 +2704,30 @@ class AnalyzeApiTest(unittest.TestCase):
             with (
                 patch.object(main, "BASE_DIR", backend_dir),
                 patch.object(main, "_download_huggingface_snapshot", side_effect=fake_snapshot_download),
+                patch.object(main, "_model_download_preflight", return_value=""),
+                patch.object(main.UPDATE_REQUEST_ACTIVITY, "start_background") as start_background,
+                patch.dict(main.MODEL_DOWNLOAD_STATUS, {}, clear=True),
                 patch.dict(MODEL_MARKER_MIN_BYTES["stt_faster_whisper"], {
                     "model.bin": 1,
                     "tokenizer.json": 1,
                     "config.json": 1,
                 }),
             ):
-                with main.MODEL_DOWNLOAD_STATUS_LOCK:
-                    main.MODEL_DOWNLOAD_STATUS.pop("stt_faster_whisper", None)
+                accepted = main._start_model_download("stt_faster_whisper")
+                self.assertEqual(accepted["status"], "starting")
+                self.assertTrue(accepted["download_id"])
+                start_background.assert_called_once_with(main._run_model_download, "stt_faster_whisper")
                 main._run_model_download("stt_faster_whisper")
-
-            status = main._model_download_snapshot("stt_faster_whisper")
+                status = main._model_download_snapshot("stt_faster_whisper")
+                self.assertEqual(status["download_id"], accepted["download_id"])
+                main._claim_ollama_speech_follow_up(accepted["download_id"])
+                replay = main._start_model_download("stt_faster_whisper")
+                self.assertEqual(replay["download_id"], accepted["download_id"])
+                self.assertTrue(replay["ollama_follow_up_claimed"])
+                with patch.object(main, "model_exists", return_value=False):
+                    new_download = main._start_model_download("stt_faster_whisper")
+                self.assertNotEqual(new_download["download_id"], accepted["download_id"])
+                self.assertFalse(new_download.get("ollama_follow_up_claimed"))
             self.assertFalse(status["active"])
             self.assertEqual(status["status"], "completed")
             self.assertTrue(os.path.exists(os.path.join(tmp, "models", "faster-whisper-large-v3", "model.bin")))
@@ -3182,6 +3236,22 @@ class AnalyzeApiTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400)
 
+    def test_unavailable_server_blocks_model_commands(self) -> None:
+        model = "llama3.2:3b"
+        with (
+            patch.dict(main.OLLAMA_PULL_STATUS, {}, clear=True),
+            patch.object(main, "ensure_ollama_server_running", return_value=False),
+            patch.object(main.subprocess, "Popen") as popen,
+            patch.object(main.subprocess, "run") as run,
+        ):
+            main._run_ollama_pull(model)
+            self.assertEqual(main._ollama_pull_snapshot(model)["error_code"], "server_unreachable")
+            with self.assertRaises(main.HTTPException) as failure:
+                main._ollama_model_exists_strict(model)
+            self.assertEqual(failure.exception.status_code, 503)
+            popen.assert_not_called()
+            run.assert_not_called()
+
     def test_ollama_model_status_uses_structured_safe_errors(self) -> None:
         with (
             patch.object(main, "ensure_ollama_server_running", return_value=True),
@@ -3242,6 +3312,7 @@ class AnalyzeApiTest(unittest.TestCase):
             patch("main.load_config", side_effect=lambda: copy.deepcopy(config_ref)),
             patch("main.save_config", side_effect=fake_save_config),
             patch.object(main, "_ollama_model_exists_strict", return_value=True),
+            patch.object(main, "ensure_ollama_server_running", return_value=True),
             patch.object(main.subprocess, "run", return_value=fake_completed) as run_mock,
         ):
             response = self.client.delete(
@@ -3339,8 +3410,14 @@ class AnalyzeApiTest(unittest.TestCase):
             patch("main.load_config", side_effect=lambda: copy.deepcopy(config_ref)),
             patch("main.save_config", side_effect=fake_save_config),
             patch.object(main, "_ollama_model_exists_strict", return_value=True),
+            patch.object(main, "ensure_ollama_server_running", return_value=True),
             patch.object(main.subprocess, "run", return_value=fake_completed) as run_mock,
         ):
+            with patch.object(main, "ensure_ollama_server_running", return_value=False):
+                blocked = self.client.delete("/api/models/ollama/model", params={"model": "llama3.2:3b", "delete_files": "true"})
+                self.assertEqual(blocked.status_code, 503, blocked.text)
+                run_mock.assert_not_called()
+                self.assertIn("llama3.2:3b", {option["model"] for option in config_ref["summary"]["user_models"]})
             response = self.client.delete("/api/models/ollama/model", params={"model": "llama3.2:3b", "delete_files": "true"})
 
         self.assertEqual(response.status_code, 200, response.text)
@@ -3397,6 +3474,7 @@ class AnalyzeApiTest(unittest.TestCase):
             patch("main.load_config", side_effect=lambda: copy.deepcopy(config_ref)),
             patch("main.save_config", side_effect=fake_save_config),
             patch.object(main, "_ollama_model_exists_strict", return_value=True),
+            patch.object(main, "ensure_ollama_server_running", return_value=True),
             patch.object(main.subprocess, "run", return_value=fake_completed) as run_mock,
         ):
             response = self.client.delete(
@@ -3444,6 +3522,7 @@ class AnalyzeApiTest(unittest.TestCase):
             })),
             patch("main.save_config", side_effect=fake_save_config),
             patch.object(main, "_ollama_model_exists_strict", return_value=True),
+            patch.object(main, "ensure_ollama_server_running", return_value=True),
             patch.object(main.subprocess, "run", return_value=types.SimpleNamespace(returncode=0, stdout="deleted", stderr="")) as run_mock,
         ):
             delete_response = self.client.delete(

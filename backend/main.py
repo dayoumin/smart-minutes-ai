@@ -1633,12 +1633,16 @@ def _start_model_download(model_key: str) -> dict:
 
         _discard_abandoned_model_downloads(model_key, target_path)
         installed = model_exists(BASE_DIR, spec)
+        if installed and current.get("status") == "completed" and current.get("download_id"):
+            return _model_download_snapshot(model_key)
         preflight_error = "" if installed else _model_download_preflight(model_key, target_path)
         if installed or preflight_error:
             _set_model_download_status(
                 model_key, active=False, status="completed" if installed else "failed",
                 message="준비됨" if installed else preflight_error,
                 target_path=target_path, started_at=datetime.now().isoformat(),
+                download_id=uuid4().hex,
+                ollama_follow_up_claimed=False,
                 error=preflight_error, cancel_requested=False,
             )
             return _model_download_snapshot(model_key)
@@ -1649,6 +1653,7 @@ def _start_model_download(model_key: str) -> dict:
             "message": "",
             "target_path": target_path,
             "started_at": datetime.now().isoformat(),
+            "download_id": uuid4().hex,
             "updated_at": datetime.now().isoformat(),
             "error": "",
             "cancel_requested": False,
@@ -2193,10 +2198,28 @@ def _run_ollama_runtime_update(target_path: Path) -> None:
                 logging.warning("Could not remove runtime update staging directory %s", work_dir)
 
 
-def _start_ollama_runtime_download(update: bool = False) -> dict:
+def _claim_ollama_speech_follow_up(speech_download_id: str) -> bool:
+    with MODEL_DOWNLOAD_STATUS_LOCK:
+        speech = next((status for status in MODEL_DOWNLOAD_STATUS.values()
+                       if status.get("download_id") == speech_download_id), None)
+        if speech is None or speech.get("status") != "completed":
+            raise HTTPException(status_code=409, detail="완료된 음성 모델 받기 요청을 확인하지 못했습니다.")
+        if speech.get("ollama_follow_up_claimed"):
+            return False
+        # Consume the automatic request even if the caller never sees the reply or later stops it.
+        speech["ollama_follow_up_claimed"] = True
+        return True
+
+
+def _start_ollama_runtime_download(update: bool = False, *, speech_download_id: str | None = None) -> dict:
     # All admissions use the same lock. Generation callers already hold their
     # status lock, so preserve that order here to avoid an inverted acquisition.
     with GENERATION_STATUS_LOCK, OLLAMA_MAINTENANCE_LOCK:
+        if speech_download_id is not None:
+            if update:
+                raise HTTPException(status_code=400, detail="음성 모델 받기 요청으로 요약 프로그램을 업데이트할 수 없습니다.")
+            if not _claim_ollama_speech_follow_up(speech_download_id):
+                return _ollama_runtime_snapshot()
         if update:
             with OLLAMA_PULL_STATUS_LOCK:
                 pulls_active = any(item.get("active") for item in OLLAMA_PULL_STATUS.values())
@@ -2463,7 +2486,7 @@ def _run_ollama_pull(model_name: str) -> None:
     process = None
     stop_reader = threading.Event()
     try:
-        ensure_ollama_server_running(timeout_seconds=15)
+        ready = ensure_ollama_server_running(timeout_seconds=15)
         if _ollama_pull_cancel_requested(model_name):
             _set_ollama_pull_status(
                 model_name,
@@ -2475,6 +2498,13 @@ def _run_ollama_pull(model_name: str) -> None:
                 error="",
                 cancel_requested=False,
                 eta_seconds=None,
+            )
+            return
+        if not ready:
+            failure = failure_for_code("server_unreachable")
+            _set_ollama_pull_status(
+                model_name, active=False, status="failed", error_code=failure.code,
+                message=failure.user_message, error=failure.user_message, exit_code=None,
             )
             return
         process = subprocess.Popen(
@@ -2615,7 +2645,8 @@ def _run_ollama_pull(model_name: str) -> None:
 
 def _ollama_model_exists_strict(model_name: str) -> bool:
     try:
-        ensure_ollama_server_running(timeout_seconds=10)
+        if not ensure_ollama_server_running(timeout_seconds=10):
+            raise failure_for_code("server_unreachable")
         completed = subprocess.run(
             [find_ollama_executable(), "list"],
             capture_output=True,
@@ -2680,7 +2711,8 @@ def _remove_ollama_model(model_name: str, replacement_model: str = "") -> dict:
     output = ""
     if was_installed:
         try:
-            ensure_ollama_server_running(timeout_seconds=10)
+            if not ensure_ollama_server_running(timeout_seconds=10):
+                raise _generation_http_exception(failure_for_code("server_unreachable"), "model_status")
             completed = subprocess.run(
                 [find_ollama_executable(), "rm", model_name],
                 capture_output=True,
@@ -2844,8 +2876,10 @@ async def connect_ollama_models(request: Request) -> dict:
 
 
 @app.post("/api/models/ollama/runtime/download")
-async def start_ollama_runtime_download(request: Request, update: bool = False) -> dict:
+async def start_ollama_runtime_download(request: Request, update: bool = False, speech_download_id: str | None = None) -> dict:
     _require_desktop_action_token(request)
+    if speech_download_id is not None:
+        return _start_ollama_runtime_download(update=update, speech_download_id=speech_download_id)
     return _start_ollama_runtime_download(update=True) if update else _start_ollama_runtime_download()
 
 

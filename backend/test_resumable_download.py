@@ -93,6 +93,23 @@ class ResumableDownloadTest(unittest.TestCase):
                 self.download()
         self.assertEqual(self.part.read_bytes(), self.payload[:8])
 
+    def test_encoded_proxy_response_preserves_partial_and_allows_retry(self):
+        for status in (200, 206):
+            with self.subTest(status=status):
+                self.part.unlink(missing_ok=True)
+                self.stop_after_prefix()
+                remaining = f"bytes 8-{len(self.payload)-1}/{len(self.payload)}"
+                encoded = Response(b"proxy", status, remaining)
+                encoded.headers["Content-Encoding"] = "gzip"
+                with patch("urllib.request.urlopen", return_value=encoded):
+                    with self.assertRaisesRegex(RuntimeError, "encoding"):
+                        self.download()
+                self.assertEqual(self.part.read_bytes(), self.payload[:8])
+                with patch("urllib.request.urlopen", return_value=Response(self.payload[8:], 206, remaining)) as opened:
+                    self.download()
+                self.assertEqual(opened.call_args.args[0].get_header("Range"), "bytes=8-")
+                self.assertEqual(self.part.read_bytes(), self.payload)
+
     def test_oversized_response_cannot_be_installed(self):
         with patch("urllib.request.urlopen", return_value=Response(self.payload + b"extra")):
             with self.assertRaisesRegex(RuntimeError, "exceeded"):

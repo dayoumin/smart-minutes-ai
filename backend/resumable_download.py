@@ -39,6 +39,10 @@ def download_pinned_file(part: Path, *, url: str, sha256: str, expected_bytes: i
         request = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(request, timeout=30) as response:
             code = getattr(response, "status", 200)
+            # Byte offsets and the pinned digest refer to the original archive.
+            # Reject transformed responses before truncating or appending to a valid prefix.
+            if response.headers.get("Content-Encoding", "identity").strip().lower() != "identity":
+                raise RuntimeError("Unexpected download encoding.")
             if code == 206:
                 match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", response.headers.get("Content-Range", ""))
                 if not match or tuple(map(int, match.groups())) != (offset, expected_bytes - 1, expected_bytes):

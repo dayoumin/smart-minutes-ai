@@ -52,6 +52,7 @@ class OllamaReadinessTest(unittest.TestCase):
         self.stack.enter_context(patch.object(ollama_utils.time, "monotonic", self.clock.monotonic))
         self.stack.enter_context(patch.object(ollama_utils.time, "sleep", self.clock.sleep))
         self.stack.enter_context(patch.object(ollama_utils, "using_embedded_ollama", return_value=True))
+        self.port_available = self.stack.enter_context(patch.object(ollama_utils, "_embedded_port_available", return_value=True))
         self.stack.enter_context(patch.object(ollama_utils, "find_ollama_executable", return_value="owned-runtime"))
         self.stack.enter_context(patch.object(ollama_utils, "ollama_subprocess_env", return_value={"TEST": "only"}))
         self.launch = self.stack.enter_context(patch.object(
@@ -193,11 +194,34 @@ class OllamaReadinessTest(unittest.TestCase):
         self.assertEqual(probe.call_count, 1)
         self.assertAlmostEqual(self.clock.now, 1.4)
 
-    def test_existing_api_is_reused_without_creating_owned_process(self):
+    def test_embedded_port_already_served_by_another_process_is_not_reused(self):
         with patch.object(ollama_utils, "_ollama_api_ready", return_value=True):
-            self.assertTrue(ollama_utils.wait_for_ollama_preparation())
+            self.assertFalse(ollama_utils.wait_for_ollama_preparation())
+            self.assertFalse(ollama_utils.probe_ollama_server())
         self.launch.assert_not_called()
         self.assertFalse(ollama_utils.is_embedded_ollama_running())
+
+    def test_slow_listener_blocks_launch_even_when_first_probe_times_out(self):
+        self.port_available.return_value = False
+        with patch.object(ollama_utils, "_ollama_api_ready", side_effect=[False, True]) as probe:
+            self.assertFalse(ollama_utils.ensure_ollama_server_running())
+        self.launch.assert_not_called()
+        probe.assert_called_once_with()
+
+    def test_embedded_port_is_independent_of_system_ollama(self):
+        with patch.dict(ollama_utils.os.environ, {"OLLAMA_HOST": "127.0.0.1:11434", "LMO_EMBEDDED_OLLAMA_HOST": ""}):
+            host = ollama_utils.get_ollama_host()
+            self.assertTrue(host.startswith("127.0.0.1:"))
+            self.assertIn(int(host.split(":")[1]), range(11435, 13435))
+
+    def test_system_server_can_be_reused_without_ownership(self):
+        with (
+            patch.object(ollama_utils, "using_embedded_ollama", return_value=False),
+            patch.object(ollama_utils, "_ollama_api_ready", return_value=True),
+        ):
+            self.assertTrue(ollama_utils.wait_for_ollama_preparation())
+            self.assertTrue(ollama_utils.probe_ollama_server())
+        self.launch.assert_not_called()
 
     def test_external_runtime_remains_probe_only(self):
         with (
@@ -238,6 +262,17 @@ class OllamaReadinessTest(unittest.TestCase):
 
 
 class OllamaLocalOnlyTest(unittest.TestCase):
+    def test_embedded_port_check_rejects_bind_failure(self):
+        with (
+            patch.object(ollama_utils, "get_ollama_host", return_value="127.0.0.1:11435"),
+            patch.object(ollama_utils.socket, "socket") as factory,
+        ):
+            sock = factory.return_value.__enter__.return_value
+            self.assertTrue(ollama_utils._embedded_port_available())
+            sock.bind.assert_called_once_with(("127.0.0.1", 11435))
+            sock.bind.side_effect = OSError("in use")
+            self.assertFalse(ollama_utils._embedded_port_available())
+
     def test_loopback_and_unspecified_hosts_stay_on_this_pc(self):
         for host in ("127.0.0.1:11434", "127.0.0.2:11434", "localhost:11434", "LOCALHOST", "[::1]:11434",
                      "::1", "0.0.0.0", "0.0.0.0:11434", ":11434", "", "HTTP://127.0.0.1:11434/",

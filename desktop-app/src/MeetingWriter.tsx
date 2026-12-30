@@ -36,6 +36,7 @@ import {
     sameSttHotwords,
     unsuppressResumeCandidateKey,
     upsertAnalysisResumeDraft,
+    updateAnalysisResumeDraft,
 } from './analysisResumeDrafts';
 import type { LeaveGuard } from './appView';
 import { Button, TooltipIconButton, Input, ProgressBar, StatusBanner, AppToast, AppToastMessage, AppToastTone, getAppToastHost, useAppDialog } from './components/common';
@@ -1455,8 +1456,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         const jobId = options.jobId || analysisJobIdRef.current;
         if (!jobId) return false;
         const now = new Date().toISOString();
-        const existing = getAnalysisResumeDraft(jobId);
-        return upsertAnalysisResumeDraft({
+        return updateAnalysisResumeDraft(jobId, existing => ({
             jobId,
             title: title.trim(),
             date,
@@ -1485,7 +1485,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             resumeEligible: existing?.resumeEligible,
             resumeUnavailableReason: existing?.resumeUnavailableReason,
             completedChunkCount: existing?.completedChunkCount,
-        });
+        }));
     };
 
     const restoreUnadmittedAnalysis = (jobId: string) => {

@@ -62,12 +62,15 @@ const canUseStorage = (): boolean => {
 type Draft = AnalysisResumeDraft | undefined;
 const pending = new Map<string, { base: Draft; next: Draft }>();
 const sameDraft = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
+let lastStoredDrafts: AnalysisResumeDraft[] | null = null;
 
 const readStored = (): AnalysisResumeDraft[] | null => {
     if (!canUseStorage()) return null;
     try {
         const parsed = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? '[]');
-        return Array.isArray(parsed) && parsed.every(item => typeof item?.jobId === 'string') ? parsed : null;
+        if (!Array.isArray(parsed) || !parsed.every(item => typeof item?.jobId === 'string')) return null;
+        lastStoredDrafts = parsed;
+        return lastStoredDrafts;
     } catch {
         return null;
     }
@@ -84,7 +87,7 @@ const overlay = (stored: AnalysisResumeDraft[] | null) => {
     return [...latest.values()];
 };
 
-const readDrafts = () => overlay(readStored());
+const readDrafts = (useLastStored = false) => overlay(readStored() ?? (useLastStored ? lastStoredDrafts : null));
 export const hasPendingAnalysisResumeDraftPersistence = () => pending.size > 0;
 
 export const flushPendingAnalysisResumeDraftPersistence = (): boolean => {
@@ -95,6 +98,7 @@ export const flushPendingAnalysisResumeDraftPersistence = (): boolean => {
         try {
             if (JSON.stringify(merged) !== JSON.stringify(stored)) {
                 window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+                lastStoredDrafts = merged;
             }
             pending.clear();
         } catch (error) {
@@ -266,16 +270,25 @@ export const removePendingCancelledAnalysisCleanup = (jobId: string): boolean =>
     return writePendingCancelledAnalysisCleanups(current.filter(item => item !== jobId));
 };
 
-export const upsertAnalysisResumeDraft = (draft: AnalysisResumeDraft): boolean => {
-    const drafts = readDrafts();
-    const existing = drafts.find(item => item.jobId === draft.jobId);
-    if (existing && JSON.stringify(existing) === JSON.stringify(draft)) {
+export const updateAnalysisResumeDraft = (
+    jobId: string,
+    update: (existing: AnalysisResumeDraft | undefined) => AnalysisResumeDraft,
+): boolean => {
+    // An unreadable store does not make an existing draft new. The last
+    // readable version is only a comparison base for the next successful read.
+    const drafts = readDrafts(true);
+    const existing = drafts.find(item => item.jobId === jobId);
+    const draft = update(existing);
+    if (sameDraft(existing, draft)) {
         return flushPendingAnalysisResumeDraftPersistence();
     }
-    const next = drafts.filter(item => item.jobId !== draft.jobId);
+    const next = drafts.filter(item => item.jobId !== jobId);
     next.push(draft);
     return writeDrafts(drafts, next);
 };
+
+export const upsertAnalysisResumeDraft = (draft: AnalysisResumeDraft): boolean =>
+    updateAnalysisResumeDraft(draft.jobId, () => draft);
 
 export const removeAnalysisResumeDraft = (jobId: string): boolean => {
     const stored = readStored();

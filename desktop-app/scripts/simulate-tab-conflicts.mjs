@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import './playwrightBrowsers.mjs';
@@ -113,47 +114,91 @@ try {
   assert.equal((await read(b)).title,'복원된 회의');
   console.log('stale revert, delete and restore passed');
 
-  for (const mode of ['focus','interval','same-job']) {
+  for (const mode of ['focus', 'interval', 'same-job', 'read-failure', 'read-failure-edit', 'read-failure-delete']) {
+    const readFailure = mode.startsWith('read-failure');
     await a.evaluate(async mode => {
       const m = await import('/src/analysisResumeDrafts.ts');
-      const seed = id => ({jobId:mode+id, title:'테스트', date:'2026-12-30', participants:'',
+      const seed = id => ({jobId:mode+id, title:mode === 'read-failure' && id === 'X' ? '합성 회의 분석 초안' : '테스트',
+        date:'2026-12-30', participants:'',
         sourceFilename:'test.wav', sourceSize:42, sourceLastModified:1,
         createdAt:new Date().toISOString(), updatedAt:new Date().toISOString(), status:'stopped'});
       m.upsertAnalysisResumeDraft(seed('X'));
       m.upsertAnalysisResumeDraft(seed('Z'));
     }, mode);
-    await a.evaluate(async mode => {
+    await a.evaluate(async ({ mode, readFailure }) => {
       const m = await import('/src/analysisResumeDrafts.ts');
       const original = m.getAnalysisResumeDraft(mode+'X');
-      window.originalSet = Storage.prototype.setItem;
-      Storage.prototype.setItem = function(key, value) {
-        if (key === 'analysisResumeDrafts') throw new Error('simulated quota');
-        return window.originalSet.call(this,key,value);
+      const method = readFailure ? 'getItem' : 'setItem';
+      window.originalStorageMethod = Storage.prototype[method];
+      Storage.prototype[method] = function(key, ...args) {
+        if (key === 'analysisResumeDrafts') throw new Error('simulated storage failure');
+        return window.originalStorageMethod.call(this, key, ...args);
       };
-      if (m.upsertAnalysisResumeDraft({...original,status:'failed'})) throw new Error('expected failure');
-    }, mode);
+      if (m.updateAnalysisResumeDraft(mode+'X', existing => ({...(existing ?? original), status:'failed'}))) {
+        throw new Error('expected failure');
+      }
+    }, { mode, readFailure });
     await b.evaluate(async mode => {
       const m = await import('/src/analysisResumeDrafts.ts');
       m.upsertAnalysisResumeDraft({...m.getAnalysisResumeDraft(mode+'Z'),jobId:mode+'Y'});
       m.removeAnalysisResumeDraft(mode+'Z');
-      if (mode === 'same-job') m.removeAnalysisResumeDraft(mode+'X');
+      if (mode === 'same-job' || mode === 'read-failure-delete') m.removeAnalysisResumeDraft(mode+'X');
+      if (mode === 'read-failure-edit') m.upsertAnalysisResumeDraft({...m.getAnalysisResumeDraft(mode+'X'), status:'completed'});
     }, mode);
-    await a.evaluate(mode => {
-      Storage.prototype.setItem = window.originalSet;
+    await a.evaluate(({ mode, readFailure }) => {
+      Storage.prototype[readFailure ? 'getItem' : 'setItem'] = window.originalStorageMethod;
       if (mode !== 'interval') window.dispatchEvent(new Event('focus'));
-    }, mode);
+    }, { mode, readFailure });
     const until = Date.now()+16000;
     while (await a.evaluate(async () => (await import('/src/analysisResumeDrafts.ts')).hasPendingAnalysisResumeDraftPersistence())) {
       if (Date.now()>until) throw new Error('pending retry: '+mode);
       await new Promise(resolve=>setTimeout(resolve,200));
     }
-    await b.waitForFunction(mode => !JSON.parse(localStorage.analysisResumeDrafts)
-      .some(item=>item.jobId===mode+'X' && item.status==='stopped'),mode);
     const state = await b.evaluate(mode => JSON.parse(localStorage.analysisResumeDrafts)
       .filter(item=>item.jobId.startsWith(mode)).map(item=>item.jobId.slice(-1)+item.status).sort(),mode);
-    assert.deepEqual(state,mode==='same-job'?['Ystopped']:['Xfailed','Ystopped']);
+    if (mode === 'read-failure') {
+      const recovery = a.getByRole('button', { name: /^이어서 할 분석 \d+건$/ });
+      if (await recovery.getAttribute('aria-expanded') === 'false') await recovery.click();
+      const card = a.getByRole('button', { name: /^합성 회의 분석 초안/ });
+      await card.getByText(state.includes('Xfailed') ? '실패' : '중단됨', { exact: true }).waitFor();
+      if (process.env.QA_OUTPUT_DIR) {
+        await card.screenshot({ path: resolve(process.env.QA_OUTPUT_DIR, 'resume-draft-after-read-failure.png'), animations: 'disabled' });
+      }
+    }
+    const expected = mode === 'same-job' || mode === 'read-failure-delete' ? ['Ystopped']
+      : [mode === 'read-failure-edit' ? 'Xcompleted' : 'Xfailed', 'Ystopped'];
+    assert.deepEqual(state, expected, mode);
     console.log(mode,'retry passed');
   }
+  for (const change of ['edit', 'delete']) {
+    const persisted = await a.evaluate(async change => {
+      const m = await import('/src/analysisResumeDrafts.ts');
+      const key = 'analysisResumeDrafts';
+      const base = { ...m.getAnalysisResumeDraft('focusX'), jobId: 'single-read-failure', status: 'stopped' };
+      m.upsertAnalysisResumeDraft(base);
+      // Commit a competing change just before this tab's first read, before it can handle a storage event.
+      const drafts = JSON.parse(localStorage.getItem(key)).filter(draft => draft.jobId !== base.jobId);
+      if (change === 'edit') drafts.push({ ...base, title: '다른 탭에서 완료', status: 'completed' });
+      localStorage.setItem(key, JSON.stringify(drafts));
+      const get = Storage.prototype.getItem;
+      let failed = false;
+      Storage.prototype.getItem = function (requested) {
+        if (requested === key && !failed) {
+          failed = true;
+          throw new Error('first read failed');
+        }
+        return get.call(this, requested);
+      };
+      try {
+        m.updateAnalysisResumeDraft(base.jobId, existing => ({ ...(existing ?? base), status: 'failed' }));
+      } finally {
+        Storage.prototype.getItem = get;
+      }
+      return m.getAnalysisResumeDraft(base.jobId)?.status;
+    }, change);
+    assert.equal(persisted, change === 'edit' ? 'completed' : undefined, 'the first recovered read preserves the competing change');
+  }
+  console.log('single read failure preserves a competing edit or removal');
   const deletes = [];
   a.on('request',r=>{ if(r.method()==='DELETE') deletes.push(r.url()); });
   const guarded = await a.evaluate(async () => {

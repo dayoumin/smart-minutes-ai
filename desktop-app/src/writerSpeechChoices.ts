@@ -17,9 +17,9 @@ type SpeechChoice = Choice<SpeechModel> & {
  * Adding, replacing or removing a model: follow docs/speech-model-change.md.
  */
 export const speechChoices = [
-    { id: 'cohere-transcribe-2.0-nano', engineKey: 'stt_cohere_nano', label: 'Nano', fullName: 'Transcribe 2 Nano', description: '가장 빠름', size: '0.9 GB' },
-    { id: 'faster-whisper-large-v3', engineKey: 'stt_faster_whisper', label: 'Whisper', fullName: 'Whisper large-v3', description: '회의에 가장 정확', size: '3.1 GB' },
-    { id: 'cohere-transcribe-2.0', engineKey: 'stt_cohere_full', label: 'Transcribe 2', fullName: 'Cohere Transcribe 2', description: 'Nano보다 정확, 느림', size: '4.3 GB' },
+    { id: 'cohere-transcribe-2.0-nano', engineKey: 'stt_cohere_nano', label: 'Nano', fullName: 'Transcribe 2 Nano', description: '빠르게 받아쓰기', size: '0.9 GB' },
+    { id: 'faster-whisper-large-v3', engineKey: 'stt_faster_whisper', label: 'Whisper', fullName: 'Whisper large-v3', description: '정확하게 받아쓰기', size: '3.1 GB' },
+    { id: 'cohere-transcribe-2.0', engineKey: 'stt_cohere_full', label: 'Transcribe 2', fullName: 'Cohere Transcribe 2', description: 'Nano보다 느리고 정확함', size: '4.3 GB' },
 ] as const satisfies readonly SpeechChoice[];
 
 export type SpeechModelKey = typeof speechChoices[number]['engineKey'];
@@ -63,16 +63,17 @@ export function saveSpeechModelPreference(model: SpeechModel | null) {
     window.dispatchEvent(new Event(speechModelChangeEvent));
 }
 
-export function getDefaultSpeechModel({ nanoInstalled, whisperInstalled, fullInstalled, nanoDownloadable, preferred }: {
+export function getDefaultSpeechModel({ nanoInstalled, whisperInstalled, fullInstalled, nanoDownloadable, whisperDownloadable, preferred }: {
     nanoInstalled: boolean;
     whisperInstalled: boolean;
     fullInstalled: boolean;
     nanoDownloadable?: boolean;
+    whisperDownloadable?: boolean;
     preferred?: SpeechModel | null;
 }): SpeechModel {
     if ((preferred === 'cohere-transcribe-2.0-nano' && nanoInstalled)
         || (preferred === 'faster-whisper-large-v3' && whisperInstalled)
         || (preferred === 'cohere-transcribe-2.0' && fullInstalled)) return preferred;
-    if (nanoInstalled || (!whisperInstalled && !fullInstalled && nanoDownloadable)) return 'cohere-transcribe-2.0-nano';
+    if (nanoInstalled || (!whisperInstalled && !fullInstalled && !whisperDownloadable && nanoDownloadable)) return 'cohere-transcribe-2.0-nano';
     return fullInstalled ? 'cohere-transcribe-2.0' : 'faster-whisper-large-v3';
 }

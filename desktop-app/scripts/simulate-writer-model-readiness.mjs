@@ -172,11 +172,13 @@ const isolateModelTestPage = async (page) => {
   await page.route('**/api/**', route => route.fulfill({ status: 404, json: { detail: 'Not used by this scenario' } }));
 };
 
-const installRoutes = async (page) => {
+const installRoutes = async (page, state = {
+  ready: false, downloadable: true, downloading: false, paused: false, starts: 0, stops: 0, extraSpeech: false, extraInstalled: false,
+  // The summary program (Ollama): unset means the engine says nothing about it.
+  ollama: undefined, runtimeStarts: 0, runtimeReply: 'running', nano: false, refuseStart: false, speechPercent: 42, runtimePercent: 0.5,
+  runtimeWorkerStarts: 0, runtimeClaims: new Set(),
+}) => {
   await isolateModelTestPage(page);
-  const state = { ready: false, downloadable: true, downloading: false, paused: false, starts: 0, stops: 0, extraSpeech: false,
-    // The summary program (Ollama): unset means the engine says nothing about it.
-    ollama: undefined, runtimeStarts: 0, runtimeReply: 'running', nano: false, refuseStart: false };
   await page.route('**/api/health', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -190,7 +192,7 @@ const installRoutes = async (page) => {
       ready: state.ready,
       ...(state.nano && { nano_stt_ready: state.ready, selected_stt_device: 'cpu', stt_device_status: { gpu_usable: false } }),
       models: [
-        ...(state.nano ? [{ key: 'stt_cohere_nano', label: 'Transcribe 2 Nano', required: false, installed: state.ready, downloadable: true }] : []),
+        ...(state.nano || state.nanoOffered ? [{ key: 'stt_cohere_nano', label: 'Transcribe 2 Nano', required: false, installed: state.nano && state.ready, downloadable: true }] : []),
         {
           key: 'stt_faster_whisper',
           label: 'Faster Whisper Large v3',
@@ -199,39 +201,81 @@ const installRoutes = async (page) => {
           downloadable: state.downloadable,
           manual_note: '설정에서 음성 인식 모델을 받을 수 있습니다.',
         },
-        ...(state.extraSpeech ? [{ key: 'stt_cohere_full', label: 'Cohere Transcribe 2', required: false, installed: false, downloadable: true }] : []),
+        ...(state.extraSpeech ? [{ key: 'stt_cohere_full', label: 'Cohere Transcribe 2', required: false, installed: state.extraInstalled, downloadable: true }] : []),
       ],
       errors: [],
       ...(state.ollama && {
         ollama_connection: { status: state.ollama, executable_available: state.ollama !== 'missing' },
         ollama_runtime_status: { key: 'ollama_runtime', available: false, active: state.ollama === 'missing' && state.runtimeActive === true,
-          status: 'idle', message: '', expected_bytes: 1_600_000_000 },
+          status: state.runtimeActive ? 'running' : 'idle', message: '', expected_bytes: 1_600_000_000, progress_percent: state.runtimePercent },
       }),
     }),
   }));
-  await page.route('**/api/models/ollama/runtime/download', route => {
+  const runtimeStatus = () => ({ key: 'ollama_runtime', available: false, active: Boolean(state.runtimeActive),
+    status: state.runtimeActive ? 'running' : state.runtimeReply, progress_percent: state.runtimePercent, message: '저장 공간이 부족합니다.' });
+  await page.route('**/api/models/ollama/runtime-status', route => route.fulfill({ json: runtimeStatus() }));
+  await page.route('**/api/models/ollama/runtime/download*', async route => {
+    assert.equal(route.request().method(), 'POST');
     state.runtimeStarts += 1;
     if (state.runtimeReply === 'unavailable') return route.fulfill({ status: 503, json: { detail: 'engine restarting' } });
+    const speechId = new URL(route.request().url()).searchParams.get('speech_download_id');
+    if (speechId) {
+      assert.equal(speechId, state.downloadId, 'the retry belongs to the same completed speech download');
+      if (state.runtimeClaims.has(speechId)) return route.fulfill({ json: runtimeStatus() });
+      state.runtimeClaims.add(speechId);
+    }
+    if (state.runtimeReply === 'running' && !state.runtimeActive) state.runtimeWorkerStarts += 1;
     state.runtimeActive = state.runtimeReply === 'running';
-    return route.fulfill({ json: { key: 'ollama_runtime', available: false, active: state.runtimeActive, status: state.runtimeReply, message: '저장 공간이 부족합니다.' } });
+    if (state.runtimeReplyHold) {
+      state.runtimeReplyHold.arrived();
+      await state.runtimeReplyHold.release;
+      return route.fulfill({ status: 503, json: { detail: 'the reply was lost after admission' } });
+    }
+    return route.fulfill({ json: runtimeStatus() });
+  });
+  await page.route('**/api/models/ollama/runtime/stop', route => {
+    assert.equal(route.request().method(), 'POST');
+    state.runtimeActive = false;
+    state.runtimeReply = 'cancelled';
+    return route.fulfill({ json: { ...runtimeStatus(), can_resume: true } });
   });
 
   const speechKey = () => state.nano ? 'stt_cohere_nano' : 'stt_faster_whisper';
+  const speechActive = () => state.downloading && (!state.ready || state.holdSpeechCompletion);
   const downloadStatus = () => ({ key: speechKey(),
-    status: state.downloading ? (state.ready ? 'completed' : 'running') : state.paused ? 'cancelled' : 'idle',
-    active: state.downloading && !state.ready, message: '', progress_percent: state.downloading || state.paused ? 42 : null,
+    status: state.downloading ? (speechActive() ? 'running' : 'completed') : state.paused ? 'cancelled' : 'idle',
+    active: speechActive(), message: '', started_at: state.downloading || state.paused ? state.startedAt : '',
+    ...(state.downloading && !state.legacyEngine && { download_id: state.downloadId }),
+    progress_percent: state.downloading || state.paused ? state.speechPercent : null,
     // The engine restarts a partial speech model, so it never offers 이어받기 for one.
     can_resume: false, ...(state.ollama && { expected_bytes: 3_090_839_274 }) });
-  await page.route('**/api/models/download-status?*', route => route.fulfill({ json: downloadStatus() }));
+  await page.route('**/api/models/download-status?*', route => {
+    if (state.nanoOffered && new URL(route.request().url()).searchParams.get('key') === 'stt_cohere_nano') {
+      state.priorNanoChecks = (state.priorNanoChecks ?? 0) + 1;
+      if (state.priorNanoRunning && state.priorNanoChecks === 1) return route.fulfill({ status: 503, json: {} });
+      return route.fulfill({ json: { key: 'stt_cohere_nano', status: state.priorNanoRunning ? 'running' : 'idle',
+        active: Boolean(state.priorNanoRunning), progress_percent: state.priorNanoRunning ? 35 : null } });
+    }
+    return state.speechStatusUnavailable ? route.abort() : route.fulfill({ json: downloadStatus() });
+  });
   await page.route('**/api/models/download', route => {
     assert.deepEqual(route.request().postDataJSON(), { key: speechKey() });
     if (state.refuseStart) return route.fulfill({ status: 503, json: { detail: 'engine busy' } });
     state.downloading = true;
     state.paused = false;
     state.starts += 1;
+    state.downloadId = 'download-' + state.starts;
+    state.startedAt = new Date(Date.UTC(2026, 11, 28, 0, 0, state.starts)).toISOString();
+    if (state.legacyStartTransition) return route.fulfill({ json: { ...downloadStatus(), status: 'starting', started_at: 'legacy-preparing' } });
     return route.fulfill({ json: downloadStatus() });
   });
   await page.route('**/api/models/download/stop', route => {
+    if (state.priorNanoRunning) {
+      assert.deepEqual(route.request().postDataJSON(), { key: 'stt_cohere_nano' });
+      state.priorNanoRunning = false;
+      state.stops += 1;
+      return route.fulfill({ json: { key: 'stt_cohere_nano', status: 'cancelled', active: false } });
+    }
     assert.deepEqual(route.request().postDataJSON(), { key: speechKey() });
     state.downloading = false;
     state.paused = true;
@@ -289,6 +333,25 @@ const verifySpeechModelButtons = async browser => {
     await dialog.getByRole('button', { name: '설정 닫기', exact: true }).click();
     await dialog.waitFor({ state: 'hidden' });
     assert.equal(await picker.inputValue(), 'faster-whisper-large-v3');
+    await picker.selectOption('settings');
+    await dialog.waitFor();
+    const extraRequests = [];
+    await page.route('**/api/models/download', route => {
+      const body = route.request().postDataJSON();
+      extraRequests.push(body);
+      state.extraInstalled = body.key === 'stt_cohere_full';
+      return route.fulfill({ json: { key: body.key, status: 'completed', installed: state.extraInstalled, active: false } });
+    });
+    const extra = dialog.getByRole('button', { name: 'Cohere Transcribe 2 받기', exact: true });
+    await extra.click();
+    await extra.waitFor({ state: 'hidden' });
+    assert.deepEqual(extraRequests, [{ key: 'stt_cohere_full' }]);
+    await dialog.getByRole('button', { name: 'Cohere Transcribe 2', exact: true }).click();
+    await dialog.getByRole('button', { name: '설정 닫기', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    // The additional model explicitly chosen in Settings is used on return.
+    await picker.locator('option[value="cohere-transcribe-2.0"]').waitFor({ state: 'attached' });
+    assert.equal(await picker.inputValue(), 'cohere-transcribe-2.0');
     assert.equal(state.runtimeStarts, 0, 'an engine that says nothing about Ollama is not asked for it');
     console.log('ok - mocked speech model receive, stop, resume, completion and add-model settings');
   } finally {
@@ -299,7 +362,8 @@ const verifySpeechModelButtons = async browser => {
 // One 모델 받기 on the first screen also receives the summary program (Ollama), once the speech model is in place.
 const verifySummaryProgramFollowUp = async browser => {
   const withPage = async (name, ollama, scenario, setup) => {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const page = await context.newPage();
     try {
       const state = await installRoutes(page);
       state.ollama = ollama;
@@ -321,7 +385,7 @@ const verifySummaryProgramFollowUp = async browser => {
       });
       console.log(`ok - summary program: ${name}`);
     } finally {
-      await page.close();
+      await context.close();
     }
   };
   // A request that must not come gets two more status answers to show itself.
@@ -336,18 +400,30 @@ const verifySummaryProgramFollowUp = async browser => {
   };
   const started = '이어서 요약 프로그램을 받습니다. 요약 모델은 설정에서 받으세요.';
   const failed = '요약 프로그램을 받지 못했습니다. 설정에서 다시 받아 주세요.';
+  const runtimeDownload = response => new URL(response.url()).pathname === '/api/models/ollama/runtime/download';
 
   await Promise.all([
     withPage('follows the speech model once', 'missing', async run => {
       const { page, state } = run;
       await rowOf(page).getByText('요약 프로그램까지 약 4.7GB를 받습니다.', { exact: true }).waitFor();
       await run.capture('summary-program-offer');
+      state.speechPercent = 0.5;
       await run.receive();
-      await run.progress();
+      const speechProgress = rowOf(page).getByRole('progressbar', { name: '음성 인식 모델 받기 진행률' });
+      await speechProgress.and(page.locator('[aria-valuenow="0.5"]')).waitFor();
+      state.speechPercent = 1;
+      await speechProgress.and(page.locator('[aria-valuenow="1"]')).waitFor();
       assert.equal(state.runtimeStarts, 0, 'the speech model is received first');
       await run.finish();
       await page.getByText(started, { exact: true }).waitFor();
       await run.capture('summary-program-started');
+      await page.getByRole('button', { name: '설정', exact: true }).click();
+      const settings = page.getByRole('dialog', { name: '설정' });
+      const runtimeProgress = settings.getByRole('progressbar', { name: '요약 프로그램 받기 진행률' });
+      await runtimeProgress.and(page.locator('[aria-valuenow="0.5"]')).waitFor();
+      state.runtimePercent = 1;
+      await runtimeProgress.and(page.locator('[aria-valuenow="1"]')).waitFor();
+      await settings.getByRole('button', { name: '설정 닫기', exact: true }).click();
       await assertNotRequested(run, 1, 'later status answers do not ask again');
     }),
     withPage('stopping stops both, resuming brings both back', 'missing', async run => {
@@ -371,14 +447,85 @@ const verifySummaryProgramFollowUp = async browser => {
       assert.equal(state.runtimeStarts, 1);
     }),
   ]);
+  await withPage('two tabs share one runtime download', 'missing', async run => {
+    const { page, state } = run;
+    const other = await page.context().newPage();
+    let releaseChecks;
+    const checks = new Promise(resolve => { releaseChecks = resolve; });
+    const checkedTabs = new Set();
+    try {
+      await installRoutes(other, state);
+      await other.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+      await waitForRowState(other, 'models-missing', 30000);
+      await run.receive();
+      await run.progress();
+      await Promise.all([page, other].map(tab => tab.route('**/api/models/download-status?*', async route => {
+        if (state.ready) {
+          checkedTabs.add(tab);
+          if (checkedTabs.size === 2) releaseChecks();
+          await checks;
+        }
+        return route.fallback();
+      })));
+      const received = Promise.any([page, other].map(tab => tab.waitForResponse(runtimeDownload)));
+      state.ready = true;
+      await Promise.all([run.refresh(), other.evaluate(() => window.dispatchEvent(new Event('analysis:settings-updated')))]);
+      await received;
+      await Promise.all([waitForRowState(page, 'ready'), waitForRowState(other, 'ready')]);
+      assert.equal(checkedTabs.size, 2);
+      assert.deepEqual([...state.runtimeClaims], [state.downloadId]);
+      assert.equal(state.runtimeWorkerStarts, 1);
+    } finally {
+      releaseChecks();
+      await other.close();
+    }
+  });
+  await withPage('a lost reply cannot restart Ollama after Stop', 'missing', async run => {
+    const { page, state } = run;
+    let arrived;
+    let release;
+    const accepted = new Promise(resolve => { arrived = resolve; });
+    state.runtimeReplyHold = { arrived, release: new Promise(resolve => { release = resolve; }) };
+    try {
+      await run.receive();
+      await run.progress();
+      const requestSent = page.waitForRequest(request => runtimeDownload(request));
+      await run.finish();
+      await requestSent;
+      await accepted;
+      await page.getByRole('button', { name: '설정', exact: true }).click();
+      const settings = page.getByRole('dialog', { name: '설정' });
+      const stopped = page.waitForResponse(response => response.url().endsWith('/api/models/ollama/runtime/stop'));
+      await settings.getByRole('button', { name: '요약 프로그램 받기 중지', exact: true }).click();
+      assert.equal((await (await stopped).json()).status, 'cancelled');
+      const replayed = page.waitForResponse(async response => runtimeDownload(response) && response.ok()
+        && (await response.json()).status === 'cancelled');
+      release();
+      await replayed;
+      assert.equal(state.runtimeStarts, 2, 'the first reply was lost and the retry observed Stop');
+      assert.equal(state.runtimeWorkerStarts, 1, 'the retry did not restart a worker');
+      await settings.getByRole('button', { name: '설정 닫기' }).click();
+      assert.equal(await page.getByText(started, { exact: true }).count(), 0);
+      await assertNotRequested(run, 2, 'a completed stop ends automatic retries');
+    } finally {
+      release();
+    }
+  });
   await Promise.all([
     withPage('continues after the page was closed', 'missing', async run => {
       const { page, state } = run;
+      state.legacyStartTransition = true;
       await run.receive();
-      await run.progress();
+      await page.waitForFunction(() => JSON.parse(localStorage.getItem('summaryRuntimeAfterSpeechModel'))?.identity === 'job:download-1');
       await page.goto('about:blank');
       state.ready = true;
+      state.holdSpeechCompletion = true;
+      const checked = page.waitForResponse(response => response.url().includes('/api/models/download-status?'));
       await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+      await waitForRowState(page, 'ready', 15000);
+      assert.equal((await (await checked).json()).status, 'running');
+      assert.equal(state.runtimeStarts, 0);
+      state.holdSpeechCompletion = false;
       await page.getByText(started, { exact: true }).waitFor({ timeout: 30000 });
       assert.equal(state.runtimeStarts, 1);
     }),
@@ -415,8 +562,8 @@ const verifySummaryProgramFollowUp = async browser => {
       assert.ok(state.runtimeStarts >= 1);
       assert.equal(await page.getByText(failed, { exact: true }).count(), 0, 'a passing outage is not reported as a failure');
       state.runtimeReply = 'running';
-      await run.refresh();
       await page.getByText(started, { exact: true }).waitFor();
+      assert.equal(state.runtimeStarts, 2, 'no status refresh is needed to retry');
     }),
   ]);
   // A press answers only for its own download. What is installed later must not bring 1.6GB nobody asked for.
@@ -424,11 +571,33 @@ const verifySummaryProgramFollowUp = async browser => {
     withPage('a start the engine refused is over', 'missing', async run => {
       const { page, state } = run;
       state.refuseStart = true;
+      state.speechStatusUnavailable = true;
       await run.receive();
       await rowOf(page).getByText('모델 받기 실패', { exact: true }).waitFor();
-      await page.waitForFunction(() => window.localStorage.getItem('summaryRuntimeAfterSpeechModel') === null);
-      await run.finish();
+      await page.goto('about:blank');
+      Object.assign(state, { ready: true, downloading: true, downloadId: 'other-download', speechStatusUnavailable: false });
+      await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+      await waitForRowState(page, 'ready', 15000);
       await assertNotRequested(run, 0, 'a refused start is not followed by the summary program');
+    }),
+    withPage('a different installation does not use the earlier consent', 'missing', async run => {
+      const { page, state } = run;
+      await run.receive();
+      await run.progress();
+      await page.goto('about:blank');
+      Object.assign(state, { ready: true, downloadId: 'other-download' });
+      await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+      await waitForRowState(page, 'ready', 15000);
+      await assertNotRequested(run, 0, 'installed inventory alone does not prove the authorized download finished');
+    }),
+    withPage('a legacy start without its own identity is not linked to a later download', 'missing', async run => {
+      const { page, state } = run;
+      Object.assign(state, { legacyEngine: true, legacyStartTransition: true });
+      await run.receive();
+      await page.getByText('요약 프로그램은 설정에서 받아 주세요.', { exact: true }).waitFor();
+      Object.assign(state, { ready: true, startedAt: 'other-download' });
+      await run.finish();
+      await assertNotRequested(run, 0, 'a later legacy download cannot inherit the earlier consent');
     }),
     withPage('an engine that restarted has dropped the download', 'missing', async run => {
       const { page, state } = run;
@@ -441,18 +610,39 @@ const verifySummaryProgramFollowUp = async browser => {
     }),
   ]);
   await Promise.all([
-    withPage('the first model may be Nano', 'missing', async run => {
+    withPage('first setup prefers Whisper when both speech downloads are available', 'missing', async run => {
+      const { page, state } = run;
+      assert.equal(state.starts, 0, 'opening the writer does not start a download');
+      await run.action('Whisper 음성 인식 모델 받기').click();
+      await run.progress();
+      await run.finish();
+      await page.getByText(started, { exact: true }).waitFor();
+      assert.equal(state.runtimeStarts, 1);
+    }, ({ state }) => { state.nanoOffered = true; }),
+    withPage('first setup offers Nano when Whisper cannot be downloaded', 'missing', async run => {
       const { page, state } = run;
       await run.action('Nano 음성 인식 모델 받기').click();
       await run.progress();
       await run.finish();
       await page.getByText(started, { exact: true }).waitFor();
       assert.equal(state.runtimeStarts, 1);
-    }, ({ state }) => { state.nano = true; }),
+    }, ({ state }) => { state.nano = true; state.downloadable = false; }),
+    withPage('an ongoing Nano download takes precedence over the new default', 'missing', async run => {
+      const { page, state } = run;
+      await rowOf(page).getByText('이전에 받던 파일이 있는지 확인 중입니다.').waitFor();
+      assert.equal(await run.action('Whisper 음성 인식 모델 받기').getAttribute('aria-disabled'), 'true');
+      await run.progress();
+      assert.equal(await rowOf(page).getByRole('progressbar').getAttribute('aria-valuenow'), '35');
+      await run.action('음성 인식 모델 중지').click();
+      await run.action('Whisper 음성 인식 모델 받기').waitFor();
+      assert.equal(state.stops, 1);
+      assert.ok(state.priorNanoChecks >= 2);
+      assert.equal(state.starts, 0, 'no new model starts while the existing download is shown or stopped');
+    }, ({ state }) => { state.nanoOffered = true; state.priorNanoRunning = true; }),
     withPage('an old request and an engine that stays silent both end', 'missing', async run => {
       const { page, state } = run;
       await page.evaluate(() => window.localStorage.setItem('summaryRuntimeAfterSpeechModel',
-        JSON.stringify({ key: 'stt_faster_whisper', at: Date.now() - 25 * 60 * 60 * 1000 })));
+        JSON.stringify({ key: 'stt_faster_whisper', identity: 'job:old-download', at: Date.now() - 25 * 60 * 60 * 1000 })));
       await run.finish();
       await assertNotRequested(run, 0, 'yesterday\'s press is not acted on');
       state.ready = false;
@@ -462,10 +652,6 @@ const verifySummaryProgramFollowUp = async browser => {
       await run.receive();
       await run.progress();
       await run.finish();
-      for (let turn = 0; turn < 6 && !await page.getByText(failed, { exact: true }).count(); turn += 1) {
-        await run.refresh();
-        await page.waitForTimeout(400);
-      }
       await page.getByText(failed, { exact: true }).waitFor();
       await assertNotRequested(run, 3, 'it stops after three attempts');
     }),
@@ -881,7 +1067,10 @@ const verifyDesktopDiarizationFallback = async browser => {
     assert.equal(await runDiarization.isDisabled(), true);
     const describedBy = await runDiarization.getAttribute('aria-describedby');
     assert.match(await page.locator(`[id="${describedBy}"]`).innerText(), /참석자 구분 모델이 없습니다/);
-    const prepareModel = page.locator('.meeting-diarization-guidance').getByRole('button', { name: '모델 준비' });
+    const prepareModel = page.locator('.meeting-diarization-guidance').getByRole('button', { name: '참석자 구분 모델 준비', exact: true });
+    assert.equal(await prepareModel.innerText(), '');
+    await prepareModel.hover();
+    await page.getByRole('tooltip', { name: '참석자 구분 모델 준비' }).waitFor({ timeout: 3000 });
     await prepareModel.click();
     const modelSettings = page.getByRole('dialog', { name: '설정' });
     await modelSettings.waitFor();
@@ -1180,6 +1369,15 @@ const verifyConnectedReinstall = async browser => {
     await dialog.getByText('문의사항은 아래 이메일로 연락주세요.', { exact: true }).waitFor();
     assert.equal(await dialog.getByRole('button', { name: '문의 연락처 보기', exact: true }).getAttribute('aria-expanded'), 'true', 'repair support opens the existing contact panel');
     assert.equal(await dialog.locator('a[href^="mailto:"]').count(), 1, 'installation support exposes the real contact email action');
+    const mail = dialog.locator('a[href^="mailto:"]');
+    const address = (await mail.innerText()).trim();
+    assert.match(address, /^[^\s@]+@[^\s@]+\.[^\s@]+$/);
+    await mail.evaluate(link => link.addEventListener('click', event => {
+      event.preventDefault();
+      link.dataset.clickedHref = link.href;
+    }, { once: true }));
+    await mail.click();
+    assert.equal(await mail.getAttribute('data-clicked-href'), `mailto:${address}`);
     await dialog.getByRole('button', { name: '문의 연락처 닫기', exact: true }).click();
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '문의 연락처 보기');
     assert.equal(await rowOf(page).locator('.writer-status-message, .writer-status-help-toggle').count(), 0);

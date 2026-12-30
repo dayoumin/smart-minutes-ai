@@ -8,6 +8,7 @@ export interface ModelDownloadStatus {
     message: string;
     target_path?: string;
     started_at?: string;
+    download_id?: string;
     updated_at?: string;
     error?: string;
     downloaded_bytes?: number;
@@ -19,12 +20,14 @@ export interface ModelDownloadStatus {
 }
 
 export interface SpeechModelDownload {
+    checkingPreviousDownload?: boolean;
     status: ModelDownloadStatus | null;
     /** The engine's latest answer, also when it is about a model that is no longer selected. */
     lastStatus: ModelDownloadStatus | null;
+    lastStatusCheckedAt: number;
     pending: boolean;
     error: string;
-    toggle: (stop?: boolean) => Promise<void>;
+    toggle: (stop?: boolean, onStartAccepted?: (status: ModelDownloadStatus) => void) => Promise<void>;
 }
 
 export const isLocalSummaryModel = (model?: string): boolean => {
@@ -54,7 +57,8 @@ export const requestModelDownload = (key: string, stop = false, signal?: AbortSi
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }), signal,
     }, 20_000);
 
-export const requestSummaryRuntimeDownload = () =>
-    requestFiniteEngineJson(localEngineClient, '/api/models/ollama/runtime/download', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+export const requestSummaryRuntimeDownload = (signal: AbortSignal, speechDownloadId?: string) =>
+    requestFiniteEngineJson(localEngineClient, `/api/models/ollama/runtime/download${speechDownloadId
+        ? `?speech_download_id=${encodeURIComponent(speechDownloadId)}` : ''}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
     }, 20_000);

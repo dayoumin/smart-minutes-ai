@@ -44,7 +44,7 @@ export const UnconfirmedSelection: Story = {
     play: async ({ canvasElement }) => {
         const select = await within(canvasElement).findByRole('combobox', { name: '음성 인식 모델' });
         await expect(select).toHaveValue('cohere-transcribe-2.0-nano');
-        await expect(select).toHaveAccessibleDescription('Transcribe 2 Nano · 설치 상태 확인 필요');
+        await expect(select).toHaveAccessibleDescription('Transcribe 2 Nano · 설치 상태 확인 필요 · 빠르게 받아쓰기');
         await expect(canvasElement.querySelector('.writer-model-select-check')).not.toBeInTheDocument();
     },
 };
@@ -79,6 +79,21 @@ export const BothInstalled: Story = {
             args.onChange(model);
             setValue(model);
         }} />;
+    },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        const select = canvas.getByRole('combobox', { name: '음성 인식 모델' });
+        await userEvent.hover(select);
+        const help = await canvas.findByRole('tooltip');
+        await expect(help).toHaveTextContent('Nano · 빠르게 받아쓰기');
+        await expect(help).toHaveTextContent('Whisper · 정확하게 받아쓰기');
+        await userEvent.unhover(select);
+        await userEvent.tab();
+        await expect(select).toHaveFocus();
+        await expect(canvas.getByRole('tooltip')).toBeVisible();
+        await userEvent.keyboard('{Escape}');
+        await expect(canvas.queryByRole('tooltip')).not.toBeInTheDocument();
+        await expect(select).toHaveValue('cohere-transcribe-2.0-nano');
     },
 };
 

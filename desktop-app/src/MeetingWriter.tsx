@@ -10,7 +10,7 @@ import { getDiarizationStepPercent } from './diarizationProgress';
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, CheckCircle2, CircleHelp, FileAudio, FolderOpen, Loader2, Pause, RefreshCw, Settings, ShieldCheck, Square, Trash2, UploadCloud, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, CheckCircle2, CircleHelp, FileAudio, FileText, FolderOpen, Loader2, Pause, Play, Plus, RefreshCw, Settings, ShieldCheck, Square, Trash2, UploadCloud, X } from 'lucide-react';
 import { ReplaceMeetingFileButton } from './ReplaceMeetingFileButton';
 import { WriterSpeechModelPicker } from './WriterSpeechModelPicker';
 import { getDefaultSpeechModel, getSpeechChoice, speechChoices, useSpeechModelPreference } from './writerSpeechChoices';
@@ -83,7 +83,7 @@ import { LocalEngineCodeDialog } from './LocalEngineCodeDialog';
 import { useLocalEngineConnectionControls } from './useLocalEngineConnectionControls';
 import { WriterActionRow } from './WriterActionRow';
 import { useWriterSpeechModelDownload } from './useWriterSpeechModelDownload';
-import { isSummaryRuntimeMissing, useSummaryRuntimeFollowUp } from './useSummaryRuntimeFollowUp';
+import { isSummaryRuntimeMissing, setSummaryRuntimeFollowUpRequest, useSummaryRuntimeFollowUp } from './useSummaryRuntimeFollowUp';
 import { selectWriterStatusRow, WRITER_FILE_FIELD_LABEL, type WriterStatusAction } from './writerStatusRow';
 import { useUpdateControls } from './UpdateContext';
 import { getMeetingStorageNotice, type MeetingStorageSettings } from './meetingStorageNotice';
@@ -1111,7 +1111,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     }, [hasSelectedResumeDraft]);
     const resumeTermsChanged = selectedResumeDraft !== null
         && !sameSttHotwords(submittedKeyTerms, getMeetingKeyTerms(selectedResumeDraft.termGlossaries));
-    const whisperInstalled = Boolean(modelsPayload?.models.some(model => model.key === 'stt_faster_whisper' && model.installed));
+    const whisperStatus = modelsPayload?.models.find(model => model.key === 'stt_faster_whisper');
+    const whisperInstalled = Boolean(whisperStatus?.installed);
     const nanoInstalled = Boolean(nanoModelStatus?.installed);
     const fullStatus = modelsPayload?.models.find(model => model.key === 'stt_cohere_full');
     const fullInstalled = Boolean(fullStatus?.installed);
@@ -1119,6 +1120,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         ? selectedResumeDraft.sttModel ?? 'faster-whisper-large-v3'
         : sttModelChoice ?? getDefaultSpeechModel({
             nanoInstalled, whisperInstalled, fullInstalled, nanoDownloadable: nanoModelStatus?.downloadable,
+            whisperDownloadable: whisperStatus?.downloadable,
             preferred: preferredSpeechModel,
         });
     const isFull = selectedSttModel === 'cohere-transcribe-2.0';
@@ -1204,6 +1206,8 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
     const diarizationModelMissing = modelsPayload?.models?.some(model => model.key === 'diarization' && model.installed === false);
     const nanoReady = isFull ? modelsPayload?.full_stt_ready === true : selectedSttModel === 'cohere-transcribe-2.0-nano' && modelsPayload?.nano_stt_ready === true;
     const selectedReadinessState = nanoReady && readinessState === 'missing-models' ? 'ready' : readinessState;
+    const selectedModelKey = getSpeechChoice(selectedSttModel).engineKey;
+    const selectedSpeechStatus = modelsPayload?.models.find(model => model.key === selectedModelKey);
     const writerStatusRow = selectWriterStatusRow({
         connection: localEngineConnectionRequired ? connectionControls.view : null,
         desktopApp,
@@ -1213,6 +1217,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         readinessState: selectedReadinessState,
         readinessMessage,
         readinessNoResponse,
+        speechModelDownloadAvailable: Boolean(selectedSpeechStatus?.downloadable && !selectedSpeechModelInstalled),
         missingModels: selectedSttModel !== 'faster-whisper-large-v3' && selectedSpeechModelInstalled
             ? missingRequiredModels.filter(model => model.key !== 'stt_faster_whisper')
             : missingRequiredModels,
@@ -1242,12 +1247,14 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
         },
     });
     const speechModelSetup = writerStatusRow.actions.some(action => action.kind === 'speech-model');
-    const selectedModelKey = getSpeechChoice(selectedSttModel).engineKey;
+    const previousDefaultKey = !selectedResumeDraft && !sttModelChoice && selectedModelKey === 'stt_faster_whisper'
+        && !whisperInstalled && !nanoInstalled && !fullInstalled && nanoModelStatus?.downloadable
+        ? 'stt_cohere_nano' : undefined;
     const speechDownload = useWriterSpeechModelDownload(
-        speechModelSetup, notifyModelAvailabilityUpdated, selectedModelKey,
+        speechModelSetup, notifyModelAvailabilityUpdated, selectedModelKey, previousDefaultKey,
     );
     const summaryRuntimeMissing = isSummaryRuntimeMissing(modelsPayload) && !modelsPayload?.ollama_runtime_status?.active;
-    const requestSummaryRuntimeAfter = useSummaryRuntimeFollowUp(modelsPayload, speechDownload.lastStatus, useCallback(started => {
+    useSummaryRuntimeFollowUp(modelsPayload, speechDownload.lastStatus, speechDownload.lastStatusCheckedAt, useCallback(started => {
         setOperationToast({
             id: Date.now(),
             message: started ? '이어서 요약 프로그램을 받습니다. 요약 모델은 설정에서 받으세요.' : '요약 프로그램을 받지 못했습니다. 설정에서 다시 받아 주세요.',
@@ -2840,8 +2847,16 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
             case 'speech-model':
                 // One press receives the speech model and then the summary program. Stopping stops both.
                 // The summary model itself is chosen in Settings.
-                requestSummaryRuntimeAfter(!speechDownload.status?.active && summaryRuntimeMissing ? selectedModelKey : null);
-                void speechDownload.toggle();
+                if (speechDownload.status?.active) {
+                    setSummaryRuntimeFollowUpRequest(null);
+                    void speechDownload.toggle(true);
+                } else {
+                    void speechDownload.toggle(false, summaryRuntimeMissing ? status => {
+                        if (!setSummaryRuntimeFollowUpRequest(status)) {
+                            setOperationToast({ id: Date.now(), message: '요약 프로그램은 설정에서 받아 주세요.', tone: 'neutral' });
+                        }
+                    } : undefined);
+                }
                 return;
             case 'models':
                 onOpenSettings?.();
@@ -3276,6 +3291,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                             <div className="writer-resume-actions">
                                 {!selectedResumeDraftActive && (
                                     <Button variant="outline" className="writer-heading-action" onClick={handleStartFreshFromResume} disabled={isAnalyzing}>
+                                        <Plus size={14} aria-hidden="true" />
                                         새 분석
                                     </Button>
                                 )}
@@ -3466,6 +3482,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                         <StatusBanner tone="neutral" action={(
                             <Button ref={stoppedTranscriptActionRef} variant="outline" className="status-action-button"
                                 onClick={() => handleOpenSavedTranscript(stoppedTranscript.id)}>
+                                <FileText size={14} aria-hidden="true" />
                                 대화록 보기
                             </Button>
                         )}>
@@ -3512,6 +3529,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                                 <div className="writer-analysis-result-actions">
                                     {failureAction === 'open-result' && (
                                         <Button variant="primary" onClick={() => handleOpenSavedTranscript(analysisFailure?.savedMeetingId)}>
+                                            <FileText size={14} aria-hidden="true" />
                                             결과 보기
                                         </Button>
                                     )}
@@ -3553,6 +3571,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                                     )}
                                     {failureAction !== 'open-result' && (
                                         <Button variant="outline" onClick={handleReturnToAnalysisInput}>
+                                            <ArrowLeft size={14} aria-hidden="true" />
                                             입력 확인
                                         </Button>
                                     )}
@@ -3664,6 +3683,7 @@ export const MeetingWriter: React.FC<MeetingWriterProps> = ({ onModelStatusRead,
                                     disabled={isRequestingAnalysisStop}
                                     data-analysis-stop-continue
                                 >
+                                    <Play size={13} aria-hidden="true" />
                                     계속
                                 </Button>
                             </div>

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MeetingBackupControls } from './MeetingBackupControls';
 import { MeetingCleanupPanel } from './MeetingCleanupPanel';
-import { Plus, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Loader2, Mail, Minus, Play, RefreshCw, Trash2, X } from 'lucide-react';
+import { Plus, Check, ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, Loader2, Mail, Minus, Play, RefreshCw, Save, Trash2, X } from 'lucide-react';
 import { AppToast, Button, DownloadStopIcon, ProgressBar, StatusBanner, TooltipIconButton } from './components/common';
 import {
     DEFAULT_DOWNLOAD_FORMAT,
@@ -2294,9 +2294,11 @@ export const Settings: React.FC<SettingsProps> = ({
                 }} />
         );
         const url = model.install_url || model.license_url;
-        return url ? <button type="button" className="btn btn-outline h-8 shrink-0 px-3 text-xs"
+        return url ? <Button variant="ghost" className="h-8 shrink-0 gap-1 px-2 text-xs"
             aria-label={`${getUserModelLabel(model)} 준비 안내 열기`}
-            onClick={() => { void openExternalUrl(url).catch(() => setErrorMessage('모델 페이지를 열지 못했습니다. 잠시 후 다시 시도해 주세요.')); }}>안내</button> : null;
+            onClick={() => { void openExternalUrl(url).catch(() => setErrorMessage('모델 페이지를 열지 못했습니다. 잠시 후 다시 시도해 주세요.')); }}>
+            <ExternalLink size={14} aria-hidden="true" />안내
+        </Button> : null;
     };
     const renderAnalysisModelProgress = (model: ModelStatus, status: ModelDownloadStatus) => {
         const percent = getModelDownloadProgressPercent(status);
@@ -2456,20 +2458,19 @@ export const Settings: React.FC<SettingsProps> = ({
                                 </div>
                             )}
                         </div>
-                        <button
-                            type="button"
+                        <TooltipIconButton
                             onClick={() => {
                                 if (modelDeleteConfirmationRef.current) finishModelDeleteConfirmation(false);
                                 onClose();
                             }}
-                            className="icon-button btn-outline h-8 w-8"
+                            className="h-8 w-8"
                             aria-label="설정 닫기"
                             disabled={backupBusy}
-                            title="닫기"
+                            tooltip="설정 닫기"
+                            allowEscapeThrough
                             ref={closeButtonRef}
-                        >
-                            <X size={16} aria-hidden="true" />
-                        </button>
+                            icon={<X size={16} aria-hidden="true" />}
+                        />
                     </div>
                 </div>
 
@@ -2479,6 +2480,7 @@ export const Settings: React.FC<SettingsProps> = ({
                             message={warningText}
                             tone="warning"
                             actionLabel="다시 확인"
+                            actionIcon={<RefreshCw size={14} aria-hidden="true" />}
                             onAction={() => {
                                 if (settingsReadError) void loadSettings();
                                 else void handleRefreshModelsStatus();
@@ -2539,17 +2541,17 @@ export const Settings: React.FC<SettingsProps> = ({
                                         </div>
                                         {!settings ? <span className="settings-checking shrink-0">
                                             {engineSettingsPending ? <><Loader2 size={14} className="animate-spin" aria-hidden="true" />목록 확인 중</> : '설정 확인 필요'}
-                                        </span> : added ? <TooltipIconButton tooltipSide="left" variant="outline" aria-label={`${name} 목록에서 보기`} disabled={Boolean(addingModel)} onClick={() => {
+                                        </span> : added ? <TooltipIconButton allowEscapeThrough tooltipSide="left" aria-label={`${name} 목록에서 보기`} disabled={Boolean(addingModel)} onClick={() => {
                                             lastAddedModelRef.current = normalizeSummaryModelName(name);
                                             returnFromSearch();
-                                        }} tooltip="목록에서 보기" icon={<Check size={16} />} /> : <TooltipIconButton tooltipSide="left" variant="outline" aria-label={`${name} 목록에 추가`} disabled={Boolean(addingModel)} onClick={() => void addSummaryModel(name)} tooltip="목록에 추가" icon={addingModel === name ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />} />}
+                                        }} tooltip="목록에서 보기" icon={<Check size={16} />} /> : <TooltipIconButton allowEscapeThrough tooltipSide="left" aria-label={`${name} 목록에 추가`} disabled={Boolean(addingModel)} onClick={() => void addSummaryModel(name)} tooltip="목록에 추가" icon={addingModel === name ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />} />}
                                     </div>;
                                 }) : modelSearchPhase === 'finished' && <p role="status" className="settings-model-note">{searchNotice || '검색 결과가 없습니다.'}</p>}
                         </div>
                         {searchResults.length > 4 && <div className="settings-model-pagination">
-                            <button type="button" className="icon-button h-6 w-6" aria-label="이전 검색 결과" disabled={searchPage === 0} onClick={() => setSearchPage(page => page - 1)}><ChevronLeft size={14} /></button>
+                            <TooltipIconButton allowEscapeThrough className="h-6 w-6" aria-label="이전 검색 결과" tooltip="이전 검색 결과" disabled={searchPage === 0} onClick={() => setSearchPage(page => page - 1)} icon={<ChevronLeft size={14} aria-hidden="true" />} />
                             <span>{searchPage + 1}/{Math.ceil(searchResults.length / 4)}</span>
-                            <button type="button" className="icon-button h-6 w-6" aria-label="다음 검색 결과" disabled={(searchPage + 1) * 4 >= searchResults.length} onClick={() => setSearchPage(page => page + 1)}><ChevronRight size={14} /></button>
+                            <TooltipIconButton allowEscapeThrough className="h-6 w-6" aria-label="다음 검색 결과" tooltip="다음 검색 결과" disabled={(searchPage + 1) * 4 >= searchResults.length} onClick={() => setSearchPage(page => page + 1)} icon={<ChevronRight size={14} aria-hidden="true" />} />
                         </div>}
                     </section>
                     </div>
@@ -2567,9 +2569,9 @@ export const Settings: React.FC<SettingsProps> = ({
                         </div>
                         <div className="flex justify-end gap-2">
                             <Button ref={modelDeleteCancelRef} variant="outline" className="h-8 px-3 text-xs"
-                                aria-describedby="settings-model-delete-description" onClick={() => finishModelDeleteConfirmation(false)}>취소</Button>
+                                aria-describedby="settings-model-delete-description" onClick={() => finishModelDeleteConfirmation(false)}><X size={14} aria-hidden="true" />취소</Button>
                             <Button variant="outline" className="h-8 px-3 text-xs"
-                                style={{ color: 'var(--status-error-fg)', borderColor: 'var(--status-error-fg)' }}
+                                style={{ color: 'var(--status-error-fg)' }}
                                 aria-label={`${modelDeleteConfirmation.model} ${modelDeleteConfirmation.deleteFiles ? 'PC에서 삭제 확인' : '목록에서 제거 확인'}`}
                                 onClick={() => finishModelDeleteConfirmation(true)}>
                                 <Trash2 size={14} aria-hidden="true" />{modelDeleteConfirmation.deleteFiles ? 'PC에서 삭제' : '목록에서 제거'}
@@ -2580,7 +2582,7 @@ export const Settings: React.FC<SettingsProps> = ({
                     {failedChanges && settings && (
                         <div className="settings-page sticky top-0 z-10 mb-4">
                             <StatusBanner tone="error" heading="변경 사항을 저장하지 못했습니다"
-                                action={<Button variant="outline" className="h-7 px-2.5 text-xs" disabled={isSaving || isRestartingBackend} onClick={() => void saveGeneralSettings()}>다시 저장</Button>}>
+                                action={<Button variant="ghost" className="h-7 gap-1 px-2 text-xs" disabled={isSaving || isRestartingBackend} onClick={() => void saveGeneralSettings()}><Save size={14} aria-hidden="true" />다시 저장</Button>}>
                                 {Object.keys(failedChanges).map(key => generalSettingNames[key as keyof GeneralSettings]).join(', ')}
                             </StatusBanner>
                         </div>
@@ -2624,7 +2626,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                         {isLoading || !settingsRetryFailed ? '설정을 다시 확인하는 중입니다.' : '일부 설정을 불러오지 못했습니다.'}
                                     </p>
                                     {settingsRetryFailed && <Button type="button" variant="outline" disabled={isLoading}
-                                        onClick={() => { void loadSettings(); }}>다시 확인</Button>}
+                                        onClick={() => { void loadSettings(); }}><RefreshCw size={14} aria-hidden="true" />다시 확인</Button>}
                                 </div>
                                 {settingsRetryFailed && <details className="text-muted-foreground">
                                     <summary className="w-fit cursor-pointer">해결 방법</summary>
@@ -2794,7 +2796,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                                 const noteId = `settings-speech-model-note-${model.key}`;
                                                 const summary = <span className="settings-speech-model-summary">
                                                     <span>{name}</span>
-                                                    {choice && <span id={noteId} className="settings-speech-model-note">{!showProgress && `${choice.size} · `}{choice.description}</span>}
+                                                    {choice && <span id={noteId} className="settings-speech-model-note">{choice.description}</span>}
                                                 </span>;
                                                 const manualNote = model.manual_note || '관리자가 준비한 모델 파일을 실행 폴더의 models 폴더에 넣어 주세요.';
                                                 const downloadNote = getModelDownloadStatusMessage(modelDownloadStatus) || (!model.downloadable ? manualNote : '');
@@ -2831,9 +2833,9 @@ export const Settings: React.FC<SettingsProps> = ({
                                                                 <p id="speech-model-delete-description">{name} 모델 파일을 이 PC에서 삭제할까요? 회의록은 유지되며 다시 사용하려면 모델을 받아야 합니다.</p>
                                                                 <div className="mt-2 flex justify-end gap-2">
                                                                     <Button ref={removeSpeechCancel} variant="outline" aria-describedby="speech-model-delete-description"
-                                                                        disabled={removing} onClick={cancelSpeechRemoval}>취소</Button>
-                                                                    <Button variant="outline" style={{ color: 'var(--status-error-fg)', borderColor: 'var(--status-error-fg)' }}
-                                                                        disabled={removing} onClick={() => void removeSpeechModel(model.key)}>삭제</Button>
+                                                                        disabled={removing} onClick={cancelSpeechRemoval}><X size={14} aria-hidden="true" />취소</Button>
+                                                                    <Button variant="ghost" style={{ color: 'var(--status-error-fg)' }}
+                                                                        disabled={removing} onClick={() => void removeSpeechModel(model.key)}><Trash2 size={14} aria-hidden="true" />삭제</Button>
                                                                 </div>
                                                             </div>
                                                         )}
@@ -2910,6 +2912,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                             void handleDownloadOllamaRuntime();
                                         }}
                                     >
+                                        {ollamaRuntimeStatus?.can_resume ? <Play size={14} aria-hidden="true" /> : <Download size={14} aria-hidden="true" />}
                                         {ollamaRuntimeStatus?.can_resume ? '이어받기' : summaryRuntimeFailed ? '다시 받기' : '프로그램 받기'}
                                     </Button>}
                                     </div>}

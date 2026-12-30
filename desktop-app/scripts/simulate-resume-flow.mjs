@@ -387,13 +387,14 @@ const runDraftHotwordResumeScenario = async (browser, fixturePath) => {
   }
 };
 
-const runStartFreshScenario = async (browser, fixturePath) => {
+const runStartFreshScenario = async (browser, fixturePath, incompatible = false) => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   try {
     await installBaseRoutes(page);
     await page.route('**/api/analyze/resume-candidates', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
       recommended_job_id: 'resume-job-001',
-      candidates: [{ job_id: 'resume-job-001', stage: 'transcribing', updated_at: '2026-05-13T10:10:00', resume_supported: true, active: false, chunk_count: 4, completed_chunk_count: 2 }],
+      candidates: [{ job_id: 'resume-job-001', stage: 'transcribing', updated_at: '2026-05-13T10:10:00', resume_supported: true, active: false, chunk_count: 4, completed_chunk_count: 2,
+        ...(incompatible ? { stt_hotwords_match: false } : {}) }],
     }) }));
     const sent = [];
     await page.route('**/api/analyze', route => {
@@ -406,20 +407,24 @@ const runStartFreshScenario = async (browser, fixturePath) => {
     await page.setInputFiles('#meeting-file-input', fixturePath);
     // Closing the choice starts nothing and keeps the form.
     await page.getByRole('button', { name: '분석 시작' }).click();
-    await page.getByRole('button', { name: '처음부터 분석', exact: true }).waitFor();
+    const startLabel = incompatible ? '새로 분석' : '처음부터 분석';
+    await page.getByRole('button', { name: startLabel, exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: '분석 시작' }).click();
-    const choice = page.getByRole('alertdialog', { name: '같은 파일로 이어서 할 분석이 있습니다' });
+    const choice = page.getByRole('alertdialog', { name: incompatible ? '처음부터 다시 분석할까요?' : '같은 파일로 이어서 할 분석이 있습니다' });
     await choice.getByRole('button', { name: '취소', exact: true }).click();
     await choice.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: '분석 시작' }).waitFor();
+    assert.equal(await page.getByText('분석 환경을 확인하고 있습니다.', { exact: true }).count(), 0, 'cancel clears preparation status');
     await page.getByRole('button', { name: '분석 시작' }).click();
     assert.equal(sent.length, 0);
-    await page.getByRole('button', { name: '처음부터 분석', exact: true }).click();
+    await choice.getByRole('button', { name: startLabel, exact: true }).click();
     for (let attempt = 0; attempt < 100 && !sent.length; attempt += 1) await sleep(50);
     assert.equal(sent.length, 1);
     assert.doesNotMatch(sent[0], /resume-job-001/, 'a fresh analysis does not touch the earlier one');
     assert.doesNotMatch(sent[0], /name="resume_requested"\r\n\r\ntrue/);
     console.log('ok - 처음부터 분석 starts a new analysis');
+    if (incompatible) return;
 
     // The engine drops the connection: 다시 확인 finds it running and returns to the form with its contents.
     await page.route('**/api/analyze', route => route.abort());
@@ -447,6 +452,7 @@ const run = async () => {
     await runResumeFallbackScenario(browser, fixturePath);
     await runDraftHotwordResumeScenario(browser, fixturePath);
     await runStartFreshScenario(browser, fixturePath);
+    await runStartFreshScenario(browser, fixturePath, true);
   } finally {
     await browser.close();
     await stopServer(server);

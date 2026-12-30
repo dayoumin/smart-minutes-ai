@@ -2,6 +2,7 @@ import React from 'react';
 import {
     AlertTriangle,
     CheckCircle2,
+    CircleHelp,
     Download,
     Info,
     Link2,
@@ -32,7 +33,7 @@ interface WriterActionRowProps {
     /** The saved analyses are being checked again (상태 확인 spins the same way). */
     refreshingAnalysisStatus?: boolean;
     speechModelLabel?: string;
-    speechDownload?: Pick<SpeechModelDownload, 'status' | 'pending' | 'error'>;
+    speechDownload?: Pick<SpeechModelDownload, 'status' | 'pending' | 'error' | 'checkingPreviousDownload'>;
     /** Set while the summary program is missing: 모델 받기 receives it after the model. 0 when its size is unknown. */
     summaryProgramBytes?: number;
     /** Start/resume appears last only after file selection and blocking issues are resolved. */
@@ -196,11 +197,13 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
     const offerMessage = offerDownload && summaryProgramBytes !== undefined
         ? modelBytes && summaryProgramBytes ? `요약 프로그램까지 ${sizeOf(modelBytes + summaryProgramBytes)}를 받습니다.` : '요약 프로그램도 함께 받습니다.'
         : row.message && [row.message, sizeOf(modelBytes)].filter(Boolean).join(' ');
-    const speechMessage = (speechSetup && speechDownload?.error) || (speechDownloadActive ? null
+    const checkingPreviousDownload = speechSetup && speechDownload?.checkingPreviousDownload;
+    const speechMessage = checkingPreviousDownload ? '이전에 받던 파일이 있는지 확인 중입니다.'
+        : (speechSetup && speechDownload?.error) || (speechDownloadActive ? null
         : modelStatus?.status === 'failed' ? modelStatus.message?.trim() || '모델을 받지 못했어요. 다시 시도해 주세요.'
         : paused ? null : offerMessage);
     // 다시 받기 after a stop or a failure receives the summary program as well, so it says so too.
-    const alsoReceives = speechSetup && !offerDownload && !speechDownloadActive && summaryProgramBytes !== undefined && '다시 받으면 요약 프로그램도 받습니다.';
+    const alsoReceives = speechSetup && !checkingPreviousDownload && !offerDownload && !speechDownloadActive && summaryProgramBytes !== undefined && '다시 받으면 요약 프로그램도 받습니다.';
     const message = setup ? setup.message : [speechMessage, alsoReceives].filter(Boolean).join(' ') || null;
     const heading = setup?.title ?? title;
     // Every setup step is centered in the same place, so the card does not shift from one step to the next.
@@ -334,7 +337,7 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                 })}
                 {row.offerManualLaunch && !installRequested && !installChecking && !row.busy && (
                     <Button data-no-engine-resume="" variant="ghost" className="writer-hint-action" onClick={() => onAction({ kind: 'launch', label: '이미 설치했다면 실행' })}>
-                        이미 설치했다면 실행
+                        <Play size={14} aria-hidden="true" />이미 설치했다면 실행
                     </Button>
                 )}
                 {offersInstallHelp && (
@@ -353,7 +356,7 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                             node.style.bottom = below ? 'auto' : `${Math.round(window.innerHeight - rect.top + 4)}px`;
                             node.style.maxHeight = `${below ? belowSpace : aboveSpace}px`;
                         }}>
-                        설치가 안 되나요?
+                        <CircleHelp size={14} aria-hidden="true" />설치가 안 되나요?
                     </Button>
                 )}
             </div>
@@ -366,11 +369,11 @@ export const WriterActionRow: React.FC<WriterActionRowProps> = ({
                     {row.offerManualLaunch && <Button variant="outline" data-no-engine-resume="" onClick={() => {
                         installHelp.current?.hidePopover();
                         onAction({ kind: 'launch', label: '설치했다면 실행' });
-                    }}>설치했다면 실행</Button>}
+                    }}><Play size={14} aria-hidden="true" />설치했다면 실행</Button>}
                     <Button variant="outline" data-no-engine-resume="" onClick={() => {
                         installHelp.current?.hidePopover();
                         startFirstInstall();
-                    }}>다시 받기</Button>
+                    }}><Download size={14} aria-hidden="true" />다시 받기</Button>
                 </div>
             )}
         </div>

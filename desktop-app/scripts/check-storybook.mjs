@@ -233,7 +233,11 @@ try {
         await page.getByRole('tooltip', { name: '메뉴 열기', exact: true }).waitFor();
         await page.getByRole('button', { name: '메뉴 닫기', exact: true }).focus();
         await page.getByRole('tooltip', { name: '메뉴 닫기', exact: true }).waitFor();
-        await page.getByRole('tooltip', { name: '메뉴 열기', exact: true }).waitFor();
+        await page.getByRole('tooltip', { name: '메뉴 열기', exact: true }).waitFor({ state: 'hidden' });
+        await page.getByRole('button', { name: '대화록 복사', exact: true }).hover();
+        await page.getByRole('tooltip', { name: '대화록 복사', exact: true }).waitFor();
+        assert.equal(await page.getByRole('tooltip').count(), 1);
+        assert.ok(await page.getByRole('button', { name: '메뉴 닫기', exact: true }).evaluate(button => button === document.activeElement));
         await page.evaluate(() => {
             document.addEventListener('keydown', event => {
                 if (event.key === 'Escape' && !event.defaultPrevented) document.body.dataset.escapeReached = 'true';
@@ -698,12 +702,12 @@ try {
     }
     const beforeHover = await preferredWhisper.boundingBox();
     await preferredWhisper.hover();
-    // Every model shows its size and one short description, on two lines, in the shared order.
+    // Compare the name and short description in the shared order.
     const speechRows = await page.locator('#settings-speech-model-options li').evaluateAll(rows => rows.map(row => ({
         text: row.innerText.split('\n').map(line => line.trim()).filter(Boolean).join(' '),
         height: row.getBoundingClientRect().height,
     })));
-    assert.deepEqual(speechRows.map(row => row.text), speechChoices.map(choice => `${choice.fullName} ${choice.size} · ${choice.description}`));
+    assert.deepEqual(speechRows.map(row => row.text), speechChoices.map(choice => `${choice.fullName} ${choice.description}`));
     assert.equal(new Set(speechRows.map(row => Math.round(row.height))).size, 1, 'model rows have one height');
     assert.deepEqual(await preferredWhisper.boundingBox(), beforeHover, 'hover keeps model rows stable');
     await preferredWhisper.click();

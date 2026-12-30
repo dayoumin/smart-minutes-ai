@@ -1,5 +1,5 @@
-import { useId } from 'react';
-import { Check } from 'lucide-react';
+import { useId, type ReactNode } from 'react';
+import { Check, Settings } from 'lucide-react';
 import { useTooltip } from './components/common';
 import { getSpeechChoice, speechChoices, type Choice, type SpeechModel } from './writerSpeechChoices';
 
@@ -10,13 +10,13 @@ const measureModelHint = (element: HTMLElement) => {
     return below ? { top: grid.bottom - anchor.top } : { bottom: anchor.bottom - grid.top };
 };
 
-/** The full model name above or below the row of choices, one at a time. */
+/** Model help above or below its trigger. */
 function useModelHint() {
     const { anchor, measured, triggerEvents } = useTooltip({ measure: measureModelHint, allowEscapeThrough: true });
     return {
         events: (key: string) => ({ ...triggerEvents, 'data-model-hint': key }),
-        bubble: (choice: Choice<string>) => anchor?.dataset.modelHint === choice.id &&
-            <span role="tooltip" className="action-tooltip writer-model-hint" style={measured}>{choice.fullName}</span>,
+        bubble: (key: string, content: ReactNode) => anchor?.dataset.modelHint === key &&
+            <span role="tooltip" className="action-tooltip writer-model-hint" style={measured}>{content}</span>,
     };
 }
 
@@ -38,7 +38,7 @@ export function SpeechModelOptions<T extends string>({ choices, value, onChange 
                             aria-label={choice.fullName} data-settings-focus-fallback onChange={() => onChange(choice.id)} />
                         <Check size={16} strokeWidth={2.5} aria-hidden="true" />
                         {choice.label}
-                        {hint.bubble(choice)}
+                        {hint.bubble(choice.id, choice.fullName)}
                     </label>
                 ))}
             </div>
@@ -82,11 +82,12 @@ export function WriterSpeechModelPicker({
                         aria-label={selectedInstalled ? selected.fullName + (modelStatusConfirmed ? '' : ' · 설치 확인 필요') : selected.fullName + ' · 미설치'} {...hint.events(value)}>
                         {showSelectedCheck && <Check size={16} strokeWidth={2.5} aria-hidden="true" />}
                         <span>{selected.label}{!selectedInstalled && ' · 미설치'}</span>
-                        {hint.bubble(selected)}
+                        {hint.bubble(selected.id, selected.fullName)}
                     </span>
                     {!selectedInstalled && onOpenModelSettings && (
                         <button type="button" className="writer-model-option" data-settings-focus-fallback
                             onClick={onOpenModelSettings}>
+                            <Settings size={15} aria-hidden="true" />
                             모델 설정
                         </button>
                     )}
@@ -97,11 +98,11 @@ export function WriterSpeechModelPicker({
 
     return <label className="writer-model-select">
         <span className="writer-model-select-label">음성 인식</span>
-        <span className="writer-model-select-value">
+        <span className="writer-model-select-value" {...(choices.length > 0 ? hint.events('speech-choices') : {})}>
             {showSelectedCheck && <Check size={16} aria-hidden="true" className="writer-model-select-check" />}
             <select aria-label="음성 인식 모델" data-settings-focus-fallback data-selected-installed={selectedInstalled}
                 aria-describedby={selectedInstalled ? statusDescriptionId : undefined}
-                value={selectedInstalled ? value : ''} title={selectedInstalled ? selected.fullName : undefined}
+                value={selectedInstalled ? value : ''}
                 onChange={event => {
                     const choice = choices.find(item => item.id === event.target.value);
                     if (choice) onChange(choice.id);
@@ -111,7 +112,12 @@ export function WriterSpeechModelPicker({
                 {choices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
                 {onOpenModelSettings && <option value="settings">모델 추가…</option>}
             </select>
-            {selectedInstalled && <span id={statusDescriptionId} className="sr-only">{selected.fullName} · {modelStatusConfirmed ? '설치된 모델' : '설치 상태 확인 필요'}</span>}
+            {selectedInstalled && <span id={statusDescriptionId} className="sr-only">
+                {selected.fullName} · {modelStatusConfirmed ? '설치된 모델' : '설치 상태 확인 필요'} · {selected.description}
+            </span>}
+            {hint.bubble('speech-choices', choices.map(choice => <span key={choice.id} className="block text-left">
+                {choice.label} · {choice.description}
+            </span>))}
         </span>
     </label>;
 }

@@ -135,6 +135,8 @@ export interface SelectWriterStatusRowInput {
     readinessNoResponse?: boolean;
     /** Required models that are not installed. */
     missingModels: WriterMissingModel[];
+    /** Whether the selected speech model can be received inline, including optional alternatives. */
+    speechModelDownloadAvailable?: boolean;
     /** 참석자 구분까지 이어서 실행 is on. */
     diarizationDuringAnalysis: boolean;
     diarizationModelMissing?: boolean;
@@ -257,7 +259,7 @@ const selectReadinessRow = (input: SelectWriterStatusRowInput): WriterStatusRow 
     }
 
     const missing = input.missingModels;
-    if (missing.some(model => model.key === 'stt_faster_whisper' && model.downloadable)) {
+    if (input.speechModelDownloadAvailable ?? missing.some(model => model.key === 'stt_faster_whisper' && model.downloadable)) {
         return readinessRow({
             state: 'models-missing',
             tone: 'info',

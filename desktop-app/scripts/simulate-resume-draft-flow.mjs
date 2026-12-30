@@ -1964,6 +1964,7 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, nanoA
   const context = await browser.newContext({ viewport: { width: 1280, height: 960 } });
   const page = await context.newPage();
   const appDialogs = await installAppDialogs(page);
+  const downloadChecks = new Set();
   let analyzeRequestSnapshot = null;
   let dialogShown = false;
 
@@ -2009,6 +2010,12 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, nanoA
       ],
     } }));
   } else if (nanoAvailability === 'missing') {
+    // A fresh analysis offers Whisper after checking for a still-running Nano download.
+    await page.route('**/api/models/download-status?*', route => {
+      const key = new URL(route.request().url()).searchParams.get('key');
+      downloadChecks.add(key);
+      return route.fulfill({ json: { key, status: 'idle', active: false, progress_percent: null } });
+    });
     await page.route('**/api/models/status', route => route.fulfill({ json: {
       ready: false,
       models: [
@@ -2094,10 +2101,12 @@ const runSelectedResumeFreshStartScenario = async (browser, fixtureUpload, nanoA
       assert.equal(await page.getByRole('button', { name: '이어하기', exact: true }).count(), 0);
       await page.getByRole('button', { name: '새 분석', exact: true }).press('Enter');
       await page.locator('#meeting-title:focus').waitFor();
-      await page.getByRole('button', { name: 'Nano 음성 인식 모델 받기', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Whisper 음성 인식 모델 받기', exact: true }).waitFor();
+      assert.ok(downloadChecks.has('stt_cohere_nano'), 'the prior Nano download was checked');
+      assert.equal(await page.getByRole('button', { name: 'Nano 음성 인식 모델 받기', exact: true }).count(), 0);
       assert.equal(await page.getByRole('button', { name: '분석 시작', exact: true }).count(), 0);
       assert.equal(analyzeRequestSnapshot, null);
-      console.log('ok - a Nano draft offers Nano settings before the fresh-analysis model download');
+      console.log('ok - a missing Nano draft offers Nano settings, then Whisper for a fresh analysis');
       return;
     }
     if (nanoAvailability === 'unsupported') {

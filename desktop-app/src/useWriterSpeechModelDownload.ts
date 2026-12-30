@@ -12,22 +12,28 @@ interface DownloadCommandError {
     previousUpdate?: string;
 }
 
-export const useWriterSpeechModelDownload = (enabled: boolean, onReady: () => void, preferredKey: SpeechModelKey): SpeechModelDownload => {
-    const [lastStatus, setStatus] = useState<ModelDownloadStatus | null>(null);
+export const useWriterSpeechModelDownload = (
+    enabled: boolean, onReady: () => void, preferredKey: SpeechModelKey, previousDefaultKey?: SpeechModelKey,
+): SpeechModelDownload => {
+    const [{ lastStatus, lastStatusCheckedAt }, setObservation] = useState<{
+        lastStatus: ModelDownloadStatus | null; lastStatusCheckedAt: number;
+    }>({ lastStatus: null, lastStatusCheckedAt: 0 });
     // Keep stop and progress requests on the download already in flight.
     const modelKey = lastStatus?.active ? lastStatus.key : preferredKey;
     const status = lastStatus?.key === modelKey ? lastStatus : null;
     const [pending, setPending] = useState(false);
+    const [checkedPreviousDefaultKey, setCheckedPreviousDefaultKey] = useState<SpeechModelKey>();
     const [commandError, setCommandError] = useState<DownloadCommandError | null>(null);
     const [pollVersion, setPollVersion] = useState(0);
     const mutation = useRef<AbortController | null>(null);
     const readyReported = useRef<string | null>(null);
     const activeDownload = useRef(false);
-    const tracking = enabled || Boolean(status?.active);
+    const checkingPreviousDefault = enabled && Boolean(previousDefaultKey && checkedPreviousDefaultKey !== previousDefaultKey);
+    const tracking = !checkingPreviousDefault && (enabled || Boolean(status?.active));
 
-    const applyStatus = useCallback((next: ModelDownloadStatus) => {
+    const applyStatus = useCallback((next: ModelDownloadStatus, checkedAt: number) => {
         activeDownload.current = next.active;
-        setStatus(next);
+        setObservation({ lastStatus: next, lastStatusCheckedAt: checkedAt });
         setCommandError(current => {
             if (!current) return null;
             const changed = next.status !== current.previousStatus || (Boolean(next.updated_at) && next.updated_at !== current.previousUpdate);
@@ -44,6 +50,33 @@ export const useWriterSpeechModelDownload = (enabled: boolean, onReady: () => vo
     }, [onReady]);
 
     useEffect(() => () => mutation.current?.abort(), []);
+    useEffect(() => {
+        if (!checkingPreviousDefault || !previousDefaultKey) return;
+        const controller = new AbortController();
+        let retryTimer: number | undefined;
+        const checkPreviousDownload = async () => {
+            const checkedAt = Date.now();
+            try {
+                const response = await getModelDownloadStatus(previousDefaultKey, controller.signal);
+                if (response.ok) {
+                    const next = await response.json() as ModelDownloadStatus;
+                    if (!controller.signal.aborted && next.key === previousDefaultKey) {
+                        if (next.active) applyStatus(next, checkedAt);
+                        setCheckedPreviousDefaultKey(previousDefaultKey);
+                        return;
+                    }
+                }
+            } catch {
+                // The previous download may still be running while the status request fails.
+            }
+            if (!controller.signal.aborted) retryTimer = window.setTimeout(() => void checkPreviousDownload(), 2_000);
+        };
+        void checkPreviousDownload();
+        return () => {
+            controller.abort();
+            window.clearTimeout(retryTimer);
+        };
+    }, [applyStatus, checkingPreviousDefault, previousDefaultKey]);
 
     useEffect(() => {
         if (!tracking) {
@@ -56,10 +89,11 @@ export const useWriterSpeechModelDownload = (enabled: boolean, onReady: () => vo
             let interval = activeDownload.current ? 2_000 : 10_000;
             try {
                 if (mutation.current) return;
+                const checkedAt = Date.now();
                 const response = await getModelDownloadStatus(modelKey, controller.signal);
                 if (response.ok) {
                     const next = await response.json() as ModelDownloadStatus;
-                    if (!controller.signal.aborted && !mutation.current) applyStatus(next);
+                    if (!controller.signal.aborted && !mutation.current) applyStatus(next, checkedAt);
                     interval = next.active ? 2_000 : 10_000;
                 }
             } catch {
@@ -75,8 +109,8 @@ export const useWriterSpeechModelDownload = (enabled: boolean, onReady: () => vo
         };
     }, [applyStatus, modelKey, pollVersion, tracking]);
 
-    const toggle = useCallback(async (stop = Boolean(status?.active)) => {
-        if (!(enabled || (stop && status?.active)) || mutation.current || status?.status === 'cancelling') return;
+    const toggle = useCallback<SpeechModelDownload['toggle']>(async (stop = Boolean(status?.active), onStartAccepted) => {
+        if (checkingPreviousDefault || !(enabled || (stop && status?.active)) || mutation.current || status?.status === 'cancelling') return;
         const controller = new AbortController();
         mutation.current = controller;
         const finishUpdateActivity = beginSettingsUpdateActivity();
@@ -88,12 +122,16 @@ export const useWriterSpeechModelDownload = (enabled: boolean, onReady: () => vo
             if (!controller.signal.aborted) setCommandError({ key: modelKey, stop, message, previousStatus: status?.status, previousUpdate: status?.updated_at });
         };
         try {
+            const checkedAt = Date.now();
             const response = await requestModelDownload(modelKey, stop, controller.signal);
             if (!response.ok) {
                 reportError(await readApiErrorMessage(response, fallback));
             } else {
                 const next = await response.json() as ModelDownloadStatus;
-                if (!controller.signal.aborted) applyStatus(next);
+                if (!controller.signal.aborted) {
+                    if (!stop && next.key === modelKey && ['starting', 'running', 'completed'].includes(next.status)) onStartAccepted?.(next);
+                    applyStatus(next, checkedAt);
+                }
             }
         } catch {
             reportError(fallback);
@@ -105,8 +143,11 @@ export const useWriterSpeechModelDownload = (enabled: boolean, onReady: () => vo
                 setPollVersion(version => version + 1);
             }
         }
-    }, [applyStatus, enabled, modelKey, status]);
+    }, [applyStatus, checkingPreviousDefault, enabled, modelKey, status]);
 
     const error = commandError?.key === modelKey ? commandError.message : '';
-    return useMemo(() => ({ status, lastStatus, pending, error, toggle }), [status, lastStatus, pending, error, toggle]);
+    const actionPending = pending || checkingPreviousDefault;
+    return useMemo(() => ({ status, lastStatus, lastStatusCheckedAt, pending: actionPending,
+        checkingPreviousDownload: checkingPreviousDefault, error, toggle }),
+    [status, lastStatus, lastStatusCheckedAt, actionPending, checkingPreviousDefault, error, toggle]);
 };

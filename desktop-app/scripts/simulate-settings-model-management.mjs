@@ -332,6 +332,10 @@ const createRouteState = () => {
   };
 };
 
+const rejectedDownloadFixtures = new Set(['list-only:1b', 'concurrent-added:1b', 'added-during-delete:1b',
+  'late-registration:1b', 'late-registration-victim:1b']);
+const immediateDownloadFixtures = new Set(['gemma4:e4b', 'new-search:1b', 'runtime-needs-update:1b']);
+
 const installRoutes = async (page, state) => {
   const appOrigin = new URL(APP_URL).origin;
   await page.route('**/*', route => new URL(route.request().url()).origin === appOrigin ? route.continue() : route.abort());
@@ -592,6 +596,13 @@ const installRoutes = async (page, state) => {
         error_code: 'runtime_update_required', message: '이 모델을 받으려면 Ollama를 업데이트해 주세요.' }) });
     }
 
+    if (immediateDownloadFixtures.has(model)) {
+      state.installedModels.add(model);
+      return route.fulfill({ json: { model, active: false, status: 'completed' } });
+    }
+    if (rejectedDownloadFixtures.has(model)) {
+      return route.fulfill({ json: { model, active: false, status: 'failed', message: '모의 다운로드 거절' } });
+    }
     if (model === 'broken-model:1b') {
       route.fulfill({
         status: 200,
@@ -629,7 +640,7 @@ const installRoutes = async (page, state) => {
         active: true,
         status: 'running',
         message: `${model} 모델을 받는 중입니다.`,
-        progress_percent: 8.5,
+        progress_percent: state.pullProgressFixture ?? 8.5,
         eta_seconds: 1800,
       }),
     });
@@ -680,6 +691,9 @@ const installRoutes = async (page, state) => {
     }
 
     const pullStarted = state.pullRequests.includes(model);
+    if (rejectedDownloadFixtures.has(model) && pullStarted) {
+      return route.fulfill({ json: { model, active: false, status: 'failed', message: '모의 다운로드 거절' } });
+    }
     if (model === 'broken-model:1b' && pullStarted) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
         model, active: false, status: 'failed', message: '저장 공간이 부족해 broken-model:1b 모델을 받지 못했습니다.',
@@ -690,7 +704,7 @@ const installRoutes = async (page, state) => {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ model, active: false, status: 'failed',
         error_code: 'runtime_update_required', message: '이 모델을 받으려면 Ollama를 업데이트해 주세요.' }) });
     }
-    if (['gemma4:e4b', 'new-search:1b', 'runtime-needs-update:1b'].includes(model) && pullStarted) {
+    if (immediateDownloadFixtures.has(model) && pullStarted) {
       state.installedModels.add(model);
       route.fulfill({
         status: 200,
@@ -714,7 +728,7 @@ const installRoutes = async (page, state) => {
           active: true,
           status: 'running',
           message: `${model} 모델을 받는 중입니다.`,
-          progress_percent: 25,
+          progress_percent: state.pullProgressFixture ?? 25,
           eta_seconds: 900,
         }),
       });
@@ -883,6 +897,13 @@ const run = async () => {
     const selection = model => summaryPanel.getByRole('radio', { name: model + ' 요약 모델로 선택', exact: true });
     const download = model => summaryPanel.getByRole('button', { name: model + ' AI 모델 받기', exact: true })
       .or(summaryPanel.getByRole('button', { name: model + ' 이어받기', exact: true }));
+    const verifyRejectedDownload = async model => {
+      const reply = page.waitForResponse(response => response.url().endsWith('/api/models/ollama/pull')
+        && response.request().method() === 'POST' && response.request().postDataJSON()?.model === model);
+      await download(model).click();
+      assert.equal((await (await reply).json()).status, 'failed');
+      await download(model).and(page.locator(':not([aria-disabled="true"])')).waitFor();
+    };
     const speechModelCell = modelsPanel.locator('#settings-analysis-models');
     const speechChecking = () => speechModelCell.getByRole('status').filter({ hasText: '확인 중' });
     const speechReady = () => speechModelCell.getByRole('status', { name: '음성 인식 모델 있음', exact: true });
@@ -1065,7 +1086,17 @@ const run = async () => {
       }
       await backToSettings();
       await searchInput().and(page.locator(':focus')).waitFor();
-      console.log('ok - quiet search states, obsolete response, retry, and Back focus');
+      await search('many-results');
+      const nextPage = searchResults().getByRole('button', { name: '다음 검색 결과' });
+      await nextPage.waitFor();
+      await searchResults().getByRole('button', { name: / 목록에 추가$/ }).last().focus();
+      await page.keyboard.press('Tab');
+      await nextPage.and(page.locator(':focus')).waitFor();
+      await page.getByRole('tooltip', { name: '다음 검색 결과' }).waitFor();
+      await page.keyboard.press('Escape');
+      await searchResults().waitFor({ state: 'hidden' });
+      await searchInput().and(page.locator(':focus')).waitFor();
+      console.log('ok - quiet search states, obsolete response, retry, Back focus and Escape from pagination');
       return;
     }
 
@@ -1361,6 +1392,12 @@ const run = async () => {
       assert.equal(await offNotice.count(), 0, 'opening settings does not announce normalization');
       await modelsPanel.getByRole('checkbox', { name: '참석자 구분', exact: true }).waitFor();
       await modelsPanel.getByRole('button', { name: '음성 인식 모델 받기', exact: true }).click();
+      const assertProgressBesideStop = (track, stop) => {
+        assert.ok(track.width > 0 && track.height > 0 && stop.width > 0 && stop.height > 0);
+        assert.ok(track.x + track.width <= stop.x, 'progress must not overlap Stop');
+        assert.ok(track.y >= stop.y && track.y + track.height <= stop.y + stop.height,
+          'speech progress and Stop share the row below the model picker');
+      };
       for (const width of [1360, 860]) {
         await page.setViewportSize({ width, height: 900 });
         const device = await page.locator('#settings-analysis-device .settings-row-title').boundingBox();
@@ -1370,7 +1407,7 @@ const run = async () => {
         const trigger = await speechModelCell.locator('.settings-speech-model-picker').boundingBox();
         assert.ok(stop.y >= trigger.y + trigger.height, 'Stop appears below the model picker');
         const progress = await speechModelCell.getByRole('progressbar').boundingBox();
-        assert.ok(progress.y >= stop.y + stop.height, 'speech progress sits below the model and Stop');
+        assertProgressBesideStop(progress, stop);
         assert.ok((await speechModelCell.boundingBox()).height <= 88, 'dropdown does not expand the settings grid');
         const panel = await modelsPanel.locator('.settings-analysis-list').boundingBox();
         const deviceSelect = await page.locator('#settings-analysis-device select').boundingBox();
@@ -1389,7 +1426,7 @@ const run = async () => {
       await page.setViewportSize({ width: 640, height: 720 });
       const narrowProgress = await speechModelCell.getByRole('progressbar').boundingBox();
       const narrowStop = await modelsPanel.getByRole('button', { name: '음성 인식 모델 중지', exact: true }).boundingBox();
-      assert.ok(narrowProgress.y >= narrowStop.y + narrowStop.height, 'narrow settings keep progress below Stop');
+      assertProgressBesideStop(narrowProgress, narrowStop);
       const deviceAt640 = await page.locator('#settings-analysis-device select').boundingBox();
       assert.ok(Math.abs(deviceAt640.y - (await speechModelCell.locator('.settings-analysis-model-status').boundingBox()).y) <= 1, '640px keeps the device and speech model on the same row');
       await captureSettings('settings-download-640');
@@ -1563,6 +1600,7 @@ const run = async () => {
 
       await revealModel(summaryPanel, 'user-running:1b');
       const startModel = download('user-running:1b');
+      state.pullProgressFixture = 0.5;
       let releaseStart;
       const startGate = new Promise(resolve => { releaseStart = resolve; });
       let starts = 0;
@@ -1589,6 +1627,11 @@ const run = async () => {
       } finally {
         releaseStart();
       }
+      const summaryProgress = summaryPanel.getByRole('progressbar', { name: 'user-running:1b 모델 받기 진행률' });
+      await summaryProgress.and(page.locator('[aria-valuenow="0.5"]')).waitFor();
+      state.pullProgressFixture = 1;
+      await summaryProgress.and(page.locator('[aria-valuenow="1"]')).waitFor();
+      delete state.pullProgressFixture;
       await checkSingleRequest(summaryPanel.getByRole('button', { name: 'user-running:1b 중지', exact: true }), '**/api/models/ollama/pull/stop');
       await page.unroute('**/api/models/ollama/pull', holdStart);
       assert.equal(starts, 1, 'repeated activation only starts one download');
@@ -2106,8 +2149,13 @@ const run = async () => {
     const beforeTooltip = await getLayoutMetrics(modelsPanel);
     await settingsDialog.getByRole('img', { name: '음성 파일 자동 저장 도움말', exact: true }).hover();
     await page.getByRole('tooltip').waitFor();
+    assert.match(await page.getByRole('tooltip').innerText(), /WAV/, 'hover replaces the keyboard tooltip without moving focus');
+    assert.equal(await settingsDialog.getByRole('button', { name: '설정 닫기', exact: true })
+      .evaluate(button => document.activeElement === button), true);
     assert.deepEqual(await getLayoutMetrics(modelsPanel), beforeTooltip, 'tooltip does not move or resize the settings work surface');
     await page.keyboard.press('Escape');
+    await page.getByRole('tooltip').waitFor({ state: 'hidden' });
+    assert.equal(await settingsDialog.isVisible(), true, 'Escape closes the hovered explanation even when Settings close has focus');
     await page.mouse.move(0, 0);
 
     assert.equal(await summaryPanel.getByRole('img', { name: / 모델 정보 도움말$/ }).count(), 0);
@@ -2237,14 +2285,14 @@ const run = async () => {
     await waitForSaved(page, () => selection('gemma4:e4b').isChecked(), 'held selection finishes after model registration');
     await revealModel(summaryPanel, 'concurrent-added:1b');
     assert.equal(await download('concurrent-added:1b').isVisible(), true, 'old selection response cannot remove a later registered model');
+    await verifyRejectedDownload('concurrent-added:1b');
 
     // Choosing from a later page changes only the check. Registration order,
     // row coordinates, current page and keyboard focus remain steady.
-    for (const model of ['page-ready-0:1b', 'page-ready-1:1b', 'page-ready-2:1b']) {
-      await addModel(model);
-      state.installedModels.add(model);
-    }
+    const pageReadyModels = ['page-ready-0:1b', 'page-ready-1:1b', 'page-ready-2:1b'];
+    for (const model of pageReadyModels) state.installedModels.add(model);
     await refreshModelsOnFocus(page, state);
+    for (const model of pageReadyModels) await addModel(model);
     for (const [model, keyboard] of [['page-ready-2:1b', true], ['page-ready-1:1b', false]]) {
       await revealModel(summaryPanel, model);
       assert.ok(await summaryPanel.locator('#settings-additional-models').evaluate(el => el.scrollTop > 0));
@@ -2321,6 +2369,8 @@ const run = async () => {
     await searchResults().getByRole('button', { name: '다음 검색 결과', exact: true }).click();
     assert.equal(await searchResults().getByRole('button', { name: / 목록에 추가$/ }).count(), 2);
     assert.equal(await searchResults().getByRole('button', { name: 'search-result-4:1b 목록에 추가', exact: true }).count(), 1);
+    await searchResults().getByRole('button', { name: '이전 검색 결과', exact: true }).click();
+    await searchResults().getByRole('button', { name: 'search-result-0:1b 목록에 추가', exact: true }).waitFor();
     await backToSettings();
     let releaseSearch;
     let notifySearchArrived;
@@ -2463,11 +2513,13 @@ const run = async () => {
     assert.equal(await selection('gemma4:e2b').isChecked(), true, 'old post-delete settings cannot overwrite the newer selected model');
     await revealModel(summaryPanel, 'added-during-delete:1b');
     assert.equal(await download('added-during-delete:1b').isVisible(), true, 'old post-delete settings cannot remove a later registration');
+    await verifyRejectedDownload('added-during-delete:1b');
     assert.equal(state.settingsState.summary.user_models.some(model => model.model === 'user-ready:1b'), false, 'file deletion removes the user registration as on the actual backend');
     await search('user-ready:1b');
     assert.equal(await searchResults().getByRole('button', { name: 'user-ready:1b 목록에 추가', exact: true }).isEnabled(), true, 'deleted user model is absent from the UI list, so it can be added again');
     await backToSettings();
     await revealModel(summaryPanel, 'list-only:1b');
+    await verifyRejectedDownload('list-only:1b');
     const listDeleteTrigger = summaryPanel.getByRole('button', { name: 'list-only:1b 삭제 옵션', exact: true });
     const deleteCount = state.deleteRequests.length;
     const listConfirmation = settingsDialog.getByRole('region', { name: '모델 목록에서 제거', exact: true });
@@ -2503,6 +2555,7 @@ const run = async () => {
     await waitForHeldRequest(registrationArrived, 'held registration response did not arrive');
     await backToSettings();
     await revealModel(summaryPanel, 'late-registration-victim:1b');
+    await verifyRejectedDownload('late-registration-victim:1b');
     await summaryPanel.getByRole('button', { name: 'late-registration-victim:1b 삭제 옵션', exact: true }).click();
     await settingsDialog.getByRole('menuitem', { name: 'late-registration-victim:1b 목록에서 제거', exact: true }).click();
     await listConfirmation.getByRole('button', { name: 'late-registration-victim:1b 목록에서 제거 확인', exact: true }).click();
@@ -2514,6 +2567,7 @@ const run = async () => {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await revealModel(summaryPanel, 'late-registration:1b');
     assert.equal(await download('late-registration:1b').isVisible(), true, 'delayed registration still adds its own model');
+    await verifyRejectedDownload('late-registration:1b');
     await search('late-registration-victim:1b');
     await waitForSaved(page, () => searchResults().getByRole('button', { name: 'late-registration-victim:1b 목록에 추가', exact: true }).isEnabled(), 'a delayed registration cannot resurrect an independently deleted model');
     await backToSettings();
@@ -2543,6 +2597,9 @@ const run = async () => {
     assert.equal(await summaryPanel.locator('[aria-label="gemma4:e4b 삭제 옵션"]:enabled').count(), 0, 'runtime updating blocks file deletion');
     await revealModel(summaryPanel, runtimeModel);
     assert.equal(await download(runtimeModel).isDisabled(), true, 'runtime updating blocks a new model download');
+    // The picker opened to inspect disabled rows covers the runtime action on a narrow screen.
+    await page.keyboard.press('Escape');
+    await summaryPanel.locator('#settings-summary-options').waitFor({ state: 'hidden' });
     await stopRuntimeUpdate.click();
     await updateRuntime.waitFor();
     assert.equal(state.runtimeStopRequests.length, 1, 'stopping the update uses its dedicated endpoint');
@@ -2629,6 +2686,8 @@ const run = async () => {
     assert.deepEqual(state.sttStopRequests, ['stt_faster_whisper']);
 
     // Existing Ollama is reused; a missing runtime is installed only by user action.
+    const speechOptions = modelsPanel.locator('[aria-controls="settings-speech-model-options"]');
+    if (await speechOptions.getAttribute('aria-expanded') === 'true') await speechOptions.click();
     state.ollamaAvailable = false;
     const storedModels = [...state.installedModels];
     state.installedModels.clear();
@@ -2647,6 +2706,16 @@ const run = async () => {
     await installRuntime.waitFor();
     assert.equal(runtimeDownloadRequests, 0, 'opening Settings never downloads a runtime automatically');
     assert.equal(await externalInstall.count(), 0, 'automatic installation is offered first');
+    await page.route('**/api/models/ollama/runtime/download', route => route.fulfill({
+      status: 503, json: { detail: '자동 설치를 완료하지 못했습니다.' },
+    }), { times: 1 });
+    const refused = page.waitForResponse(response => response.url().endsWith('/api/models/ollama/runtime/download') && response.status() === 503);
+    await installRuntime.click();
+    await refused;
+    const dismissRuntimeError = settingsDialog.getByRole('button', { name: '설정 오류 알림 닫기', exact: true });
+    await dismissRuntimeError.click();
+    await dismissRuntimeError.waitFor({ state: 'hidden' });
+    assert.equal(await settingsDialog.isVisible(), true, 'dismissing a download error keeps settings available');
     state.runtimeStatusOverride = { available: false, active: false, status: 'failed', message: '자동 설치를 완료하지 못했습니다.' };
     await refreshModelsOnFocus(page, state);
     assert.equal(await externalInstall.count(), 0, 'failed initial installation offers only the app-managed retry');

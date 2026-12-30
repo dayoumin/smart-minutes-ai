@@ -48,6 +48,7 @@ try {
         let summaryScenario = 'missing';
         const summaryModel = 'gemma4:e4b';
         const summaryPulls = [];
+        const stoppedModels = new Set();
         let unknown = false;
         let unavailable = false;
         let requests = 0;
@@ -88,11 +89,17 @@ try {
             if (url.pathname === '/api/models/ollama/pull') {
                 const { model } = route.request().postDataJSON();
                 summaryPulls.push(model);
+                stoppedModels.delete(model);
                 return json({ model, active: true, status: 'running', progress_percent: 42 });
+            }
+            if (url.pathname === '/api/models/ollama/pull/stop') {
+                const { model } = route.request().postDataJSON();
+                stoppedModels.add(model);
+                return json({ model, active: false, status: 'cancelled' });
             }
             if (url.pathname === '/api/models/ollama/pull-status') {
                 const model = url.searchParams.get('model');
-                const active = summaryScenario === 'missing' && summaryPulls.includes(model);
+                const active = summaryScenario === 'missing' && summaryPulls.includes(model) && !stoppedModels.has(model);
                 return json({ model, active, status: active ? 'running' : 'idle', progress_percent: active ? 42 : 0 });
             }
             if (url.pathname === '/api/models/ollama/runtime-status') return json({ available: runtimeReady, active: false });
@@ -361,6 +368,11 @@ try {
             assert.equal(await receive.isDisabled(), true, 'unknown activity still needs confirmation before repair');
             await dialog.getByText(/작업을 저장하고 이 PC의 모든 .+ 창을 닫습니다\./).waitFor();
             await dialog.getByText(/설치 파일을 실행합니다\. 설치 후 자동으로 다시 연결됩니다\./).waitFor();
+            const repairConsent = dialog.getByRole('checkbox', { name: '작업을 마치고 작성 중인 내용을 저장했습니다.', exact: true });
+            await repairConsent.check();
+            await until(() => receive.isEnabled());
+            await repairConsent.uncheck();
+            assert.equal(await receive.isDisabled(), true, 'withdrawing confirmation prevents repair');
             assert.equal(await countDownloads(), 3);
             await dialog.getByRole('button', { name: '설치 안내 닫기', exact: true }).click();
             await dialog.waitFor({ state: 'hidden' });
@@ -401,6 +413,15 @@ try {
                     await settings.getByRole('button', { name: summaryModel + ' AI 모델 받기', exact: true }).click();
                     await settings.getByRole('button', { name: summaryModel + ' 중지', exact: true }).waitFor();
                     assert.deepEqual(summaryPulls.slice(previousPulls), [summaryModel], 'downloads the selected model once');
+                    await settings.getByRole('button', { name: summaryModel + ' 중지', exact: true }).click();
+                    await settings.getByRole('button', { name: summaryModel + ' 중지', exact: true }).waitFor({ state: 'hidden' });
+                    assert.ok(stoppedModels.has(summaryModel));
+                    const alternative = 'gemma4:e2b';
+                    await settings.getByRole('button', { name: alternative + ' AI 모델 받기', exact: true }).click();
+                    await settings.getByRole('button', { name: alternative + ' 중지', exact: true }).click();
+                    await settings.getByRole('button', { name: alternative + ' 중지', exact: true }).waitFor({ state: 'hidden' });
+                    assert.deepEqual([...stoppedModels], [summaryModel, alternative]);
+                    assert.deepEqual(summaryPulls.slice(previousPulls), [summaryModel, alternative]);
                 } else {
                     if (scenario === 'runtime-missing') await settings.getByRole('button', { name: '요약 프로그램 받기', exact: true }).waitFor();
                     if (scenario === 'inventory-unconfirmed') await settings.getByRole('button', { name: summaryModel + ' AI 모델 받기', exact: true }).waitFor();

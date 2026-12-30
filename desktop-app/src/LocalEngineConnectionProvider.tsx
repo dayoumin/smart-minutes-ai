@@ -28,11 +28,10 @@ import { canRunWindowsPrograms } from './devicePlatform';
 import { useLocalEngineLaunch } from './useLocalEngineLaunch';
 import { BROWSER_PRESENCE_INTERVAL_MS, LocalEnginePresenceTracker, shouldResumeForBrowserInteraction, VISIBLE_ENGINE_IDLE_SECONDS } from './localEnginePresence';
 
-// The Claude app's browser reports every permission as denied, though a page from this PC is never blocked.
-// The development page then shows the website's first visit instead of a block that does not exist.
+// An embedded browser can report a permission even on a development page that cannot show the prompt.
 const readBrowserAccess = async () => {
-    const access = await getLocalEngineBrowserAccessState();
-    return import.meta.env.DEV && access === 'denied' && !pageNeedsLoopbackPermission() && !window.navigator.webdriver ? 'prompt' : access;
+    if (import.meta.env.DEV && !pageNeedsLoopbackPermission() && !window.navigator.webdriver) return 'unsupported';
+    return await getLocalEngineBrowserAccessState();
 };
 
 export const LocalEngineConnectionProvider: React.FC<React.PropsWithChildren> = ({ children }) => {

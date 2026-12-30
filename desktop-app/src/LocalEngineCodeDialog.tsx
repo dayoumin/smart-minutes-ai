@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Loader2, X } from 'lucide-react';
+import { Loader2, Plug, X } from 'lucide-react';
 import { LOCAL_ENGINE_NAME } from './brand';
 import { Button, TooltipIconButton, Input } from './components/common';
 import { useLocalEngineConnection } from './LocalEngineConnectionContext';
@@ -150,7 +150,7 @@ export const LocalEngineCodeDialog: React.FC<{ onClose: (force?: boolean) => voi
                     )}
                     <div className="local-engine-pairing-actions">
                         <Button type="submit" disabled={completing}>
-                            {completing && <Loader2 size={15} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
+                            {completing ? <Loader2 size={15} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Plug size={15} aria-hidden="true" />}
                             {completing ? '확인 중' : '연결'}
                         </Button>
                     </div>

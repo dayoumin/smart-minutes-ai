@@ -1,5 +1,5 @@
 import React from 'react';
-import { RefreshCw, Unplug } from 'lucide-react';
+import { ArrowLeft, BookOpen, KeyRound, Play, Plug, RefreshCw, Settings, Unplug } from 'lucide-react';
 import { Button, TooltipIconButton } from './components/common';
 import { LOCAL_ENGINE_NAME, withJosa } from './brand';
 import { LocalEngineCodeDialog } from './LocalEngineCodeDialog';
@@ -41,7 +41,7 @@ export const LocalEngineConnectionHelp: React.FC<LocalEngineConnectionHelpProps>
                     </span>
                 </span>
                 {repairRequired ? null : view.offerManualLaunch && view.primaryAction === 'download'
-                    ? <Button data-no-engine-resume="" variant="outline" onClick={() => void controls.runAction('launch')}>연결 프로그램 실행</Button>
+                    ? <Button data-no-engine-resume="" variant="ghost" onClick={() => void controls.runAction('launch')}><Play size={15} aria-hidden="true" />연결 프로그램 실행</Button>
                     : loadFailed || (!view.analysisReady && (view.primaryAction === 'probe' || view.primaryAction === 'download'))
                     ? <TooltipIconButton data-no-engine-resume="" aria-label={retryLabel} tooltip={retryLabel} className="h-8 w-8 shrink-0"
                         icon={<RefreshCw size={16} aria-hidden="true" className={retrying ? 'animate-spin' : undefined} />}
@@ -49,11 +49,14 @@ export const LocalEngineConnectionHelp: React.FC<LocalEngineConnectionHelpProps>
                         disabled={retrying || (!loadFailed && view.primaryDisabled)} />
                     : view.analysisReady
                     ? remainingIssue
-                        ? <Button variant="outline" onClick={remainingIssue.onAction}>{remainingIssue.actionLabel}</Button>
-                        : preparationReady ? <Button variant="outline" disabled={!onReturnToWriter} onClick={onReturnToWriter}>작성 화면으로 돌아가기</Button> : null
+                        ? <Button variant="ghost" onClick={remainingIssue.onAction}><Settings size={15} aria-hidden="true" />{remainingIssue.actionLabel}</Button>
+                        : preparationReady ? <Button variant="ghost" disabled={!onReturnToWriter} onClick={onReturnToWriter}><ArrowLeft size={15} aria-hidden="true" />작성 화면으로 돌아가기</Button> : null
                     : view.primaryAction && !['download', 'update'].includes(view.primaryAction)
-                        ? <Button data-no-engine-resume="" variant="outline" disabled={view.primaryDisabled || view.busy}
+                        ? <Button data-no-engine-resume="" variant="ghost" disabled={view.primaryDisabled || view.busy}
                             onClick={() => { if (view.primaryAction) void controls.runAction(view.primaryAction); }}>
+                            {view.primaryAction === 'launch' ? <Play size={15} aria-hidden="true" />
+                                : view.primaryAction === 'open-code' ? <KeyRound size={15} aria-hidden="true" />
+                                : <Plug size={15} aria-hidden="true" />}
                             {view.primaryLabel}
                         </Button>
                         : null}
@@ -62,7 +65,8 @@ export const LocalEngineConnectionHelp: React.FC<LocalEngineConnectionHelpProps>
                     <span className="settings-row-copy">
                         <span className="settings-row-title">{repairRequired ? '연결 프로그램 다시 설치' : updateNeeded ? '업데이트' : '연결 프로그램 설치'}</span>
                     </span>
-                    <Button data-no-engine-resume="" variant="outline" onClick={() => openGuide(updateNeeded && !repairRequired ? 'update' : 'install')}>
+                    <Button data-no-engine-resume="" variant="ghost" onClick={() => openGuide(updateNeeded && !repairRequired ? 'update' : 'install')}>
+                        <BookOpen size={15} aria-hidden="true" />
                         {updateNeeded && !repairRequired ? '업데이트 안내' : '설치 안내'}
                     </Button>
                 </div>}

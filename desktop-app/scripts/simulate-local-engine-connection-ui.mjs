@@ -14,7 +14,7 @@ import { installAppDialogs } from './appDialogHarness.mjs';
 let APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:5173/?view=minutes&localEngineConnection=1';
 const shouldStartServer = !process.env.APP_URL;
 const SCENARIO = process.argv[2] ?? process.env.LOCAL_ENGINE_UI_SCENARIO;
-const scenarios = ['whisper-first-visit', 'automatic', 'permission-prompt', 'browser-blocked', 'writer-guidance', 'summary-readiness', 'missing-models', 'no-response', 'first-visit', 'input-stage', 'connection-flow', 'on-demand-launch', 'launch-recovery'];
+const scenarios = ['whisper-first-visit', 'automatic', 'permission-prompt', 'browser-blocked', 'writer-guidance', 'summary-readiness', 'missing-models', 'no-response', 'development-timeout', 'first-visit', 'input-stage', 'connection-flow', 'on-demand-launch', 'launch-recovery'];
 assert.ok(SCENARIO === undefined || scenarios.includes(SCENARIO), `Unknown local engine UI scenario: ${SCENARIO}`);
 const PAGE_GOTO_TIMEOUT_MS = 60_000;
 
@@ -743,6 +743,29 @@ const verifyReadinessNoResponse = async browser => {
     assert.equal(await rail.getByRole('button', { name: '다시 확인', exact: true }).count(), 0);
     assert.equal(await start.count(), 0, 'a model-status failure exposes only its recovery destination');
     assert.deepEqual(await rail.locator('.writer-hint-action').allInnerTexts(), ['문제해결']);
+    // The general settings page and the troubleshooting entry expose different controls for the same 503.
+    await page.locator('.barorok-navigation').getByRole('button', { name: '설정', exact: true }).click();
+    const settings = page.getByRole('dialog', { name: '설정', exact: true });
+    const warning = settings.locator('.settings-toast-slot').filter({ hasText: '모델 상태를 확인하지 못했습니다' });
+    await warning.getByRole('button', { name: '연결 경고 닫기', exact: true }).click();
+    await warning.waitFor({ state: 'hidden' });
+    assert.equal(await settings.isVisible(), true, 'dismissing the warning keeps Settings open');
+    await settings.getByRole('button', { name: '설정 닫기', exact: true }).click();
+    await settings.waitFor({ state: 'hidden' });
+    await rail.getByRole('button', { name: '문제해결', exact: true }).click();
+    const recovery = settings.locator('#settings-troubleshooting');
+    const retry = recovery.getByRole('button', { name: '설정 다시 불러오기', exact: true });
+    await retry.waitFor();
+    assert.equal(await warning.count(), 0, 'troubleshooting presents the retry inline');
+    await Promise.all([
+      page.waitForRequest(request => new URL(request.url()).pathname === '/api/settings'),
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/models/status' && response.status() === 503),
+      retry.click(),
+    ]);
+    await retry.and(page.locator(':enabled')).waitFor();
+    await recovery.getByText('설정을 확인하지 못했습니다', { exact: true }).waitFor();
+    await settings.getByRole('button', { name: '설정 닫기', exact: true }).click();
+    await settings.waitFor({ state: 'hidden' });
     engine = 'answer';
     await waitUntil(async () => {
       await page.clock.runFor(5_000);
@@ -755,6 +778,42 @@ const verifyReadinessNoResponse = async browser => {
   } catch (error) {
     console.error('no-response body:', (await page.locator('body').innerText()).slice(0, 2000));
     throw error;
+  } finally {
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.close();
+  }
+};
+
+const verifyDevelopmentProbeTimeout = async browser => {
+  const page = await newTestPage(browser, { viewport: { width: 1280, height: 900 } });
+  try {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'webdriver', { value: false });
+      navigator.permissions.query = async () => ({ state: 'denied' });
+    });
+    await page.clock.install();
+    await page.route('**/*', route => new URL(route.request().url()).origin === new URL(APP_URL).origin ? route.continue() : route.abort());
+    await withoutInstaller(page);
+    await page.route('**/api/**', route => route.abort('connectionrefused'));
+    let silent = false;
+    let silentProbes = 0;
+    await page.route('**/api/probe', route => {
+      if (!silent) return route.abort('connectionrefused');
+      silentProbes += 1;
+      return undefined;
+    });
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: PAGE_GOTO_TIMEOUT_MS });
+    const rail = statusRowOf(page);
+    const retry = rail.getByRole('button', { name: '다시 시도', exact: true });
+    await retry.waitFor();
+    silent = true;
+    await retry.click();
+    await waitUntil(() => silentProbes > 0, 'retry starts the silent local probe');
+    await page.clock.runFor(16_000);
+    await retry.waitFor({ timeout: 5000 });
+    await retry.click();
+    await waitUntil(() => silentProbes > 1, 'a timed-out probe no longer holds later retries');
+    console.log('ok - local development retry times out without waiting for a permission prompt');
   } finally {
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await page.close();
@@ -1392,7 +1451,7 @@ const verifyLaunchRecovery = async browser => {
     capabilities: ['analysis', 'model-management', 'meeting-storage', 'export'] };
   const screenshots = process.env.LOCAL_PROCESSING_SCREENSHOTS;
   if (screenshots) await mkdir(screenshots, { recursive: true });
-  const open = async ({ permission, running }) => {
+  const open = async ({ permission, running, installerAvailable = true, incompatible = false }) => {
     const context = await newTestContext(browser, { viewport: { width: 1280, height: 900 }, acceptDownloads: false });
     const page = await context.newPage();
     page.setDefaultTimeout(20000);
@@ -1401,6 +1460,7 @@ const verifyLaunchRecovery = async browser => {
     await page.exposeFunction('simulateEngineLaunch', () => { launches += 1; });
     await page.route(`${PUBLIC_TEST_ORIGIN}/**`, async route => {
       const requested = new URL(route.request().url());
+      if (requested.pathname === '/downloads/engine-beta.json' && !installerAvailable) return route.fulfill({ status: 404, body: '' });
       if (requested.pathname === '/downloads/engine-beta.json') return route.fulfill({ json: { engineVersion: version,
         origin: PUBLIC_TEST_ORIGIN, downloadPath: `/downloads/Barorok-Local-Engine-Setup-${version}.exe`, bytes: 500000000, sha256: 'a'.repeat(64) } });
       if (requested.pathname.startsWith('/downloads/')) return route.abort();
@@ -1427,8 +1487,8 @@ const verifyLaunchRecovery = async browser => {
       const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json',
         headers: { 'Access-Control-Allow-Origin': PUBLIC_TEST_ORIGIN, 'Access-Control-Allow-Headers': '*' }, body: JSON.stringify(body) });
       if (route.request().method() === 'OPTIONS') return json({});
-      if (path === '/api/probe') return json({ product_id: 'barorok-local-engine', engine_version: version,
-        api_contract_version: 1, capabilities: grant.capabilities, auth_state: 'pairing-required',
+      if (path === '/api/probe') return json({ product_id: 'barorok-local-engine', engine_version: incompatible ? '0.1.9-beta-20261020' : version,
+        api_contract_version: incompatible ? 999 : 1, capabilities: grant.capabilities, auth_state: 'pairing-required',
         pairing_available: true, pairing_mode: 'browser-connection', update_required: false });
       if (path === '/api/pair/start') return json({ mode: 'browser-connection', pairing_id: 'launch-recovery', expires_in_seconds: 120 });
       if (path === '/api/pair/complete' || path === '/api/pair/restore') return json(grant);
@@ -1514,6 +1574,70 @@ const verifyLaunchRecovery = async browser => {
     await guide.getByRole('button', { name: '설치 안내 닫기', exact: true }).click();
     await guide.waitFor({ state: 'hidden' });
   } finally { await slow.context.close(); }
+  // Without an installer a returning user can still launch through Settings. The context intercepts the URI.
+  const recovery = await open({ permission: 'granted', running: true, installerAvailable: false });
+  try {
+    await expectQuietReady(recovery.page, PAGE_GOTO_TIMEOUT_MS);
+    await recovery.page.evaluate(() => { window.__running = false; });
+    await recovery.page.clock.fastForward(61 * 60_000);
+    await recovery.rail.getByRole('button', { name: '연결 문제 해결', exact: true }).click();
+    const settings = recovery.page.getByRole('dialog', { name: '설정', exact: true });
+    const launch = settings.getByRole('button', { name: '연결 프로그램 실행', exact: true });
+    await launch.waitFor();
+    assert.equal(recovery.launches(), 0, 'opening recovery alone never launches the program');
+    await launch.click();
+    await waitUntil(() => recovery.launches() === 1, 'Settings requests the intercepted protocol once');
+    await recovery.page.evaluate(() => { window.__running = true; });
+    await recovery.page.clock.fastForward(11_000);
+    await settings.getByRole('button', { name: '설정 닫기', exact: true }).click();
+    await expectQuietReady(recovery.page, 20000);
+    assert.equal(recovery.launches(), 1, 'returning to the writer does not launch twice');
+  } finally { await recovery.context.close(); }
+  const outdated = await open({ permission: 'granted', running: true, incompatible: true });
+  try {
+    await outdated.page.evaluate(() => {
+      window.__installerClicks = [];
+      document.addEventListener('click', event => {
+        if (event.target instanceof HTMLAnchorElement && event.target.hasAttribute('download')) {
+          event.preventDefault();
+          window.__installerClicks.push(event.target.href);
+        }
+      }, true);
+    });
+    const installerClicks = () => outdated.page.evaluate(() => window.__installerClicks);
+    await outdated.rail.getByRole('button', { name: '문제해결', exact: true }).click({ timeout: PAGE_GOTO_TIMEOUT_MS });
+    const settings = outdated.page.getByRole('dialog', { name: '설정', exact: true });
+    const showUpdate = settings.getByRole('button', { name: '업데이트 안내', exact: true });
+    const guide = outdated.page.getByRole('dialog', { name: `${LOCAL_ENGINE_NAME} 업데이트`, exact: true });
+    const receive = guide.getByRole('button', { name: '설치 파일 받기', exact: true });
+    const consent = guide.getByRole('checkbox');
+    await showUpdate.click();
+    await guide.getByText('새 분석을 시작하려면 업데이트가 필요합니다.', { exact: true }).waitFor();
+    await consent.check();
+    await waitUntil(() => receive.isEnabled(), 'manual confirmation enables the update');
+    await guide.getByRole('button', { name: '업데이트 안내 닫기', exact: true }).click();
+    await showUpdate.and(outdated.page.locator(':focus')).waitFor();
+    await showUpdate.click();
+    await consent.waitFor();
+    assert.equal(await consent.isChecked(), false, 'a new guide does not inherit earlier confirmation');
+    assert.equal(await receive.isDisabled(), true);
+    assert.deepEqual(await installerClicks(), [], 'opening, confirming and closing do not download');
+    await consent.check();
+    await receive.click();
+    const expectedInstaller = `${PUBLIC_TEST_ORIGIN}/downloads/Barorok-Local-Engine-Setup-${version}.exe`;
+    const retry = guide.getByRole('button', { name: '다시 받기', exact: true });
+    await retry.waitFor();
+    assert.deepEqual(await installerClicks(), [expectedInstaller]);
+    await retry.click();
+    await waitUntil(async () => (await installerClicks()).length === 2, 'retry requests another installer');
+    assert.deepEqual(await installerClicks(), [expectedInstaller, expectedInstaller]);
+    await outdated.page.keyboard.press('Escape');
+    await guide.waitFor({ state: 'hidden' });
+    await settings.getByRole('button', { name: '설정 닫기', exact: true }).click();
+    await outdated.rail.getByRole('button', { name: '문제해결', exact: true }).waitFor();
+    assert.equal(outdated.launches(), 0);
+  } finally { await outdated.context.close(); }
+  console.log('ok - Settings launches once and the nested update guide resets consent when reopened');
   console.log('ok - an open question keeps the launch waiting, a received installer comes first, and a slow engine connects by itself');
 };
 
@@ -2039,6 +2163,10 @@ const run = async () => {
       await verifyReadinessNoResponse(browser);
       return;
     }
+    if (SCENARIO === 'development-timeout') {
+      await verifyDevelopmentProbeTimeout(browser);
+      return;
+    }
     if (SCENARIO === 'first-visit') {
       await verifyFirstVisit(browser);
       return;
@@ -2302,6 +2430,7 @@ const run = async () => {
     await verifySummaryReadinessAfterPairing(browser);
     await verifyMissingModelsAfterPairing(browser);
     await verifyReadinessNoResponse(browser);
+    await verifyDevelopmentProbeTimeout(browser);
     await verifyAutomaticEngineConnection(browser);
     await verifyFirstVisit(browser);
     await verifyInputStage(browser);

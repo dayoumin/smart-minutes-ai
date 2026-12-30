@@ -41,6 +41,12 @@
 
 ## 최근 배포 기록
 
+<a name="web-20261230-d3735a5"></a>**웹 운영 전환 완료 · 2026-12-30 (UTC).** [Actions 52743746513](https://github.com/dayoumin/smart-minutes-ai/actions/runs/52743746513) 시도 1, 소스 `d3735a5`, 운영 주석 태그 `prod-2026-12-30.1`. 검증한 Worker `b2e3926e-c8e1-4e9e-97b8-a3e7091fc96e`를 배포 `beae33ec-1083-4b57-84e7-28b692be45f6`에서 100%로 전환했다. 복구 기준은 `f4055d72-86e6-4f33-bc0a-03faa0dce63f`(`c78a1f0`, [Actions 52701822819](https://github.com/dayoumin/smart-minutes-ai/actions/runs/52701822819))다.
+
+- Worker와 Pages 두 운영 주소에서 버전 지정 없이 후보 HTML `e60276586331a4c3172e5b4d6d6e8b60`과 JS·CSS 해시를 대조했다. 전환 직후 브라우저 한 번에서 이전 HTML을 받았고 HTTP 대조와 새 Chromium 재검사에서 두 주소 모두 후보 해시와 일치했다. 격리 Chromium에서 합성 이어하기 초안 보존, 다운로드 팝업의 모의 비밀번호 오류·취소·초점 복귀를 확인했다.
+- 두 주소의 연결용 엔진 `0.1.29-beta-20261230`, PC앱 신규 설치·업데이트 `9e09b684`는 공개 정보와 `HEAD 200`·1바이트 `Range 206`을 확인했다. 이전 엔진 링크는 `307`, 심사지원 `0.3.12`의 운영 확인은 파일 존재 `HEAD 204`와 다른 출처 차단 `404`까지다. Pages는 기존 `BAROROK` 서비스 연결을 통해 새 Worker를 제공한다. 전체 ZIP·EXE 설치는 이 웹 전환 검사에 포함하지 않았다.
+- 근거는 `.tmp/web-candidate-d3735a5/`의 `production-final.json`, `production-endpoints.json`, `production-smoke-recheck.log`, `production-browser.json`, `production-tag.log`에 있다.
+
 <a name="web-20261227-2"></a>**웹 운영 전환 완료 · 2026-12-27 (UTC) 두 번째.** `분석 시작`이 눌리지 않던 연결 확인 반복, 말풍선, 설정 화면의 밀림을 고치고 첫 화면에서 Ollama까지 이어 받게 했다. [Actions 52183645254](https://github.com/dayoumin/smart-minutes-ai/actions/runs/52183645254) 시도 1, 소스 `90cf453`, 로컬 태그 `prod-2026-12-27.2`. 배포 `b6d3fab7-6fc4-4e83-a6f9-4337a606406d`, Worker `c40f995c-5a4f-45b0-bbf0-55bdf9069844` 100%, 복구 기준 `1c01a9c6-7350-40fd-9f1b-715b4728e511`. HTML 해시 `3332794550d8cf81e3009858be4dd637`, Worker SHA-256은 이전과 같다. 웹 ZIP SHA-256 `387db633f8983a0e4cdf31644e9092fe966e2512c28385cb49505853bd7e0ee8`. 엔진 0.1.26과 데스크톱 `9e09b684`는 그대로다.
 
 - 가짜 엔진에 연결해 운영 주소에서 5초 동안 쟀다. 이전 화면은 연결 확인 1,455번에 `분석 시작` 한 번으로 분석 요청이 0건이었고, 전환 뒤에는 Chrome 159와 Edge 145에서 0번과 1건이다. 두 운영 주소의 HTML·JS·CSS 이름과 JS·CSS 내용이 같다.

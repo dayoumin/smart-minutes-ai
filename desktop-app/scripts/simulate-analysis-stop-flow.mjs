@@ -37,7 +37,7 @@ const assertProjectPage = async (page) => {
   }
 };
 
-const stopServer = async (child) => {
+const stopLauncher = async (child) => {
   if (!child || child.exitCode !== null) return;
 
   if (process.platform === 'win32') {
@@ -58,6 +58,16 @@ const stopServer = async (child) => {
     new Promise(resolve => child.once('exit', resolve)),
     sleep(2000),
   ]);
+};
+
+const stopServer = async child => {
+  try {
+    await stopLauncher(child);
+  } finally {
+    // Descendants can retain inherited Windows pipes even after a failed startup.
+    child?.stdout?.destroy();
+    child?.stderr?.destroy();
+  }
 };
 
 const getAvailablePort = async (host) => new Promise((resolve, reject) => {
@@ -2167,10 +2177,12 @@ const runDiarizationAttemptScenario = async (browser, fixture, scenario) => {
   }
 };
 
-const server = await startServer();
 const fixture = await createFixtureFile();
-const browser = await chromium.launch();
+let browser;
+let server;
 try {
+  server = await startServer();
+  browser = await chromium.launch();
   if (process.argv.includes('long-analysis')) {
     await runNanoDiarizationStage(browser, fixture);
   } else if (process.argv.includes('diarization-progress')) {
@@ -2244,9 +2256,9 @@ try {
     await runEngineCheckingScenario(browser, fixture);
   }
 } finally {
-  await browser.close();
-  await stopServer(server);
-  // Descendants can retain inherited Windows pipes after the launcher has exited.
-  server?.stdout?.destroy();
-  server?.stderr?.destroy();
+  try {
+    await browser?.close();
+  } finally {
+    await stopServer(server);
+  }
 }

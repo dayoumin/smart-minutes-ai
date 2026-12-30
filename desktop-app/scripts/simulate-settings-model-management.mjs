@@ -1718,8 +1718,25 @@ const run = async () => {
       assert.ok(pickerBox.x + pickerBox.width <= resumeBox.x && pickerBox.y === resumeBox.y, 'resume sits beside the summary model selector');
       assert.equal(await directInstall.count(), 0, 'manual setup is hidden before an automatic failure');
       await captureSettings('settings-runtime-before-860');
-      await resumeButton.press('Enter');
+      const statusPath = '**/api/models/ollama/runtime-status';
+      const holdStatus = async action => {
+        const delayed = Promise.withResolvers();
+        await page.route(statusPath, route => delayed.resolve(route), { times: 1 });
+        const timer = setTimeout(() => delayed.reject(new Error('Missing runtime status refresh')), 10000);
+        try {
+          const [held] = await Promise.all([delayed.promise, action()]);
+          return async snapshot => {
+            await held.fulfill({ json: { key: 'ollama_runtime', ...snapshot } });
+            await (await held.request().response()).finished();
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          };
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+      const releaseActive = await holdStatus(() => resumeButton.press('Enter'));
       await runtimeStop.waitFor();
+      const previousActive = { key: 'ollama_runtime', ...state.runtimeStatusOverride };
       assert.equal(await runtimeStop.evaluate(el => el === document.activeElement), true, 'keyboard focus follows the stop action');
       assert.equal(runtimeResumes, 1, 'one press resumes the summary program');
       assert.equal(await pickSummary.count(), 0);
@@ -1735,16 +1752,21 @@ const run = async () => {
         return route.fulfill({ json: { key: 'ollama_runtime', ...pausedRuntime } });
       };
       await page.route('**/api/models/ollama/runtime/stop', stopRuntime);
-      await runtimeStop.press('Enter');
+      const releasePaused = await holdStatus(() => runtimeStop.press('Enter'));
       await resumeButton.waitFor();
       await pickSummary.waitFor();
       assert.equal(await pickSummary.evaluate(el => el === document.activeElement), true, 'focus returns to the restored selector after stopping');
       assert.deepEqual(await layout(modelChoiceRow), originalLayout, 'stopping restores the original layout');
       assert.equal(await directInstall.count(), 0, 'stopping does not expose manual setup');
       await captureSettings('settings-runtime-stopped-860');
+      await releaseActive(previousActive);
+      assert.equal(await runtimeStop.count(), 0, 'a late active status must not undo stop');
+      assert.equal(await resumeButton.count(), 1);
       await page.unroute('**/api/models/ollama/runtime/stop', stopRuntime);
       await resumeButton.press('Enter');
       await runtimeStop.waitFor();
+      await releasePaused(pausedRuntime);
+      assert.equal(await runtimeStop.count(), 1, 'a late paused status must not undo resume');
       assert.equal(runtimeResumes, 2, 'each start produces one request');
       const completingProgram = page.waitForResponse(response => new URL(response.url()).pathname === '/api/models/status');
       state.runtimeStatusOverride = { ...pausedRuntime, active: true, status: 'extracting', progress_percent: 100 };

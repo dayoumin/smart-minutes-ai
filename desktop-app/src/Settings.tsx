@@ -1470,11 +1470,13 @@ export const Settings: React.FC<SettingsProps> = ({
 
     useEffect(() => {
         if (!apiBase || !engineAnswered) return;
+        const observedRequest = ollamaRuntimeRequestIdRef.current;
+        let disposed = false;
         void (async () => {
             const response = await fetchWithTimeout(`${apiBase}/api/models/ollama/runtime-status`);
             if (!response.ok) return;
             const status = await response.json() as OllamaRuntimeDownloadStatus;
-            if (!mountedRef.current) return;
+            if (disposed || !isCurrentOllamaRuntimeRequest(observedRequest)) return;
             updateOllamaRuntimeDownloadStatus(status);
             if (!status.active) return;
             const requestId = ollamaRuntimeRequestIdRef.current + 1;
@@ -1484,10 +1486,12 @@ export const Settings: React.FC<SettingsProps> = ({
         })().catch(() => {
             // Status refresh is best-effort; the normal model status refresh still runs.
         });
+        return () => { disposed = true; };
     }, [
         apiBase,
         beginOllamaRuntimePolling,
         engineAnswered,
+        isCurrentOllamaRuntimeRequest,
         ollamaRuntimeDownload?.active,
         updateOllamaRuntimeDownloadStatus,
     ]);

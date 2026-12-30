@@ -316,6 +316,8 @@ jobs:
           ./scripts/verify_portable.ps1 -PortableDir $portable -Handoff -AllowMissingEmbeddedOllama
           $manifest = Get-Content -LiteralPath (Join-Path $portable 'release-manifest.json') -Raw | ConvertFrom-Json -DateKind String
           if ($manifest.commit -cne $env:GITHUB_SHA -or $manifest.dirty -ne $false) { throw 'Unexpected desktop build identity.' }
+          $productVersion = (Get-Content -LiteralPath 'desktop-app/portable-release.json' -Raw | ConvertFrom-Json).version
+          if ($manifest.version -cne $productVersion) { throw 'Unexpected desktop product version.' }
           $record = [ordered]@{
             file = $zip.Name
             bytes = $zip.Length
@@ -324,6 +326,7 @@ jobs:
           }
           $record | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'portable-candidate.json') -Encoding utf8NoBOM
           @('## Windows desktop ZIP', "- Source SHA: $env:GITHUB_SHA", "- Archive: $($record.file) ($($record.bytes) bytes)",
+            "- Product version: $productVersion",
             "- SHA-256: $($record.sha256)", "- Generated at: $($record.generatedAt)",
             '- Archive integrity and the extracted portable backend smoke check passed.') |
             Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8NoBOM
@@ -344,6 +347,10 @@ jobs:
             -SampleAudio (Join-Path $env:RUNNER_TEMP 'portable-release-speech.wav')
           $zip = Get-Item -LiteralPath $archivePath
           $manifest = Get-Content -LiteralPath (Join-Path $packagePath 'payload/release-manifest.json') -Raw | ConvertFrom-Json -DateKind String
+          $originalManifest = Get-Content -LiteralPath (Join-Path $portable 'release-manifest.json') -Raw | ConvertFrom-Json -DateKind String
+          foreach ($property in @('commit', 'generatedAt', 'version')) {
+            if ($manifest.$property -cne $originalManifest.$property) { throw "Unexpected desktop update manifest $property." }
+          }
           $record = [ordered]@{
             file = $zip.Name
             bytes = $zip.Length
@@ -352,6 +359,7 @@ jobs:
           }
           $record | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'portable-update-candidate.json') -Encoding utf8NoBOM
           @('## Windows desktop update ZIP', "- Source SHA: $env:GITHUB_SHA", "- Archive: $($record.file) ($($record.bytes) bytes)",
+            "- Product version: $($manifest.version)",
             "- SHA-256: $($record.sha256)", "- Generated at: $($record.generatedAt)",
             '- Updated an extracted public desktop installation and preserved synthetic settings, meeting result, source audio and speech model files.') |
             Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8NoBOM

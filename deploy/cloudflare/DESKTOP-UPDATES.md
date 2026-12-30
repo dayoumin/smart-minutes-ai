@@ -1,6 +1,8 @@
 # 데스크톱 업데이트 공개 절차
 
-데스크톱은 `release-manifest.json`의 `commit`과 `generatedAt`으로 빌드를 구분한다. `tauri.conf.json`의 `0.1.0`이나 웹 연결용 설치 엔진 버전으로 비교하지 않는다. 새 빌드는 기존 빌드보다 생성 시각이 늦고 커밋이 다를 때만 안내한다. 같은 커밋 재빌드는 업데이트로 안내하지 않는다. 개발 실행·dirty 빌드·빌드 정보가 없는 설치본은 자동 비교 대상에서 제외한다.
+데스크톱 업데이트는 `release-manifest.json`의 `commit`과 `generatedAt`으로 빌드를 구분한다. 새 빌드는 기존 빌드보다 생성 시각이 늦고 커밋이 다를 때만 안내한다. 같은 커밋 재빌드는 업데이트로 안내하지 않는다. 개발 실행·dirty 빌드·빌드 정보가 없는 설치본은 자동 비교 대상에서 제외한다.
+
+다운로드 화면에 보여 줄 정식 제품 버전은 [portable-release.json](../../desktop-app/portable-release.json)에서 관리한다. Windows 빌드는 Tauri 버전과의 일치 여부를 확인하고 새로 빌드한 앱의 `release-manifest.json`에 버전을 기록한다. Actions에서 두 ZIP의 매니페스트와 실제 빌드 시각을 확인한 후, 신규 설치 정보에 제품 버전과 빌드 시각을 함께 공개한다. 제품 버전 기록이 없는 기존 ZIP은 당시 확인한 정보만 표시한다.
 
 공개 전에는 `desktop-release.json`의 `release`를 `null`로 둔다. 이는 **데스크톱 업데이트 패키지를 아직 공개하지 않았다**는 뜻이며 `/downloads/desktop-beta.json`은 404를 반환한다. 설치 엔진 EXE나 신규 설치 패키지로 대신 연결하지 않는다. 아래 준비와 공개 승인을 마치기 전에는 값을 채우지 않는다. 날짜별 공개 상태와 증거는 릴리스 체크리스트가 소유한다.
 
@@ -41,10 +43,11 @@
 ### GitHub Actions에서 데스크톱 신규 설치 후보 만들기
 
 1. 여러 세션의 변경이 끝나면 이번에 내보낼 파일과 커밋을 먼저 합의한다. 필요한 검사와 정상 `pre-push`를 거쳐 `main`에 올린다. 빌드에는 작업 파일이 남지 않은 worktree에서 검토한 전체 SHA를 사용한다.
-2. `corepack pnpm --dir deploy/cloudflare run candidate:start <대상> <검토한-전체-SHA> [엔진-버전]`을 실행한다. `web`은 웹만, `desktop`은 웹과 신규 설치 ZIP, `engine`은 연결용 엔진, `both`는 웹과 연결용 엔진을 만든다. `engine`과 `both`에만 엔진 버전을 넘긴다. 명령은 작업 트리와 GitHub `main`을 대조하고 같은 SHA·대상·엔진 버전의 성공 또는 진행 중 실행을 재사용한다. Actions 화면에서 직접 요청할 때도 `expected_sha`에 같은 전체 SHA를 넣는다. 워크플로가 실제 선택한 커밋이 다르면 빌드 전에 실패한다.
+2. `corepack pnpm --dir deploy/cloudflare run candidate:start <대상> <검토한-전체-SHA> [엔진-버전]`을 실행한다. `web`은 웹만, `desktop`은 웹과 신규 설치·업데이트 ZIP, `engine`은 연결용 엔진, `both`는 웹과 연결용 엔진을 만든다. `engine`과 `both`에만 엔진 버전을 넘긴다. 명령은 작업 트리와 GitHub `main`을 대조하고 같은 SHA·대상·엔진 버전의 성공 또는 진행 중 실행을 재사용한다. Actions 화면에서 직접 요청할 때도 `expected_sha`에 같은 전체 SHA를 넣는다. 워크플로가 실제 선택한 커밋이 다르면 빌드 전에 실패한다.
 3. 운영 전환 전에 비공개 R2에서 해당 실행 시도(attempt)의 산출물과 해시를 확인한다. 웹과 ZIP은 같은 시도에 있어야 한다. 일부 작업만 재실행해 시도가 갈렸거나 전송 완료 후 7일이 지났으면 시작 명령이 완전한 후보를 다시 요청한다. 전송 내역이 성공인데 R2 실물이 없으면 해당 커밋의 작업 전체를 다시 실행한다. `production-candidate`의 `webIndexHash`를 사용해 `corepack pnpm --dir deploy/cloudflare run check:public <Worker-버전-ID> <webIndexHash>`로 트래픽 0% 후보를 확인한다. 승인된 버전을 100%로 전환한 뒤에도 `corepack pnpm --dir deploy/cloudflare run check:public live <webIndexHash>`로 같은 HTML을 대조한다. 웹 해시를 생략하면 운영 상태를 조회할 수 있으며 웹 동일성 판정은 `identityVerified: false`로 남는다. 결과 JSON에 웹 자산 이름, 신규 설치 ZIP·업데이트 ZIP 커밋, 연결용 엔진 버전과 파일 해시가 나온다. ZIP 목록은 부분 다운로드로 확인하며, 전체 해시 근거는 Actions와 Cloudflare의 재검증 결과를 사용한다.
 
 - 웹의 위치·문구만 바뀌면 웹 후보만 새로 빌드한다. 기존 데스크톱 ZIP과 조합할 때는 승격 도구에 `--desktop-run <run-id> [attempt]`를 넘긴다. 두 실행의 성공 여부, 각 소스 커밋, ZIP 파일명과 SHA-256을 따로 확인하고 이미 전송된 ZIP을 Cloudflare 안에서 복사한다.
+  - GitHub에서만 배포용 자산을 빌드하는 PC에서는 데스크톱 실행의 `inspect` 결과로 신규 설치·업데이트 정보 JSON을 등록한 뒤 그 커밋에서 웹 전용 후보를 만든다. `production-candidate <웹-실행> <웹-시도> --desktop-run <데스크톱-실행> <데스크톱-시도>`는 웹 전용 실행의 Worker를 사용한다. ZIP 원본과 전체 해시는 GitHub와 Cloudflare에서 확인하고 이 PC에서는 다운로드 정보와 HEAD 응답을 검사한다.
 - 모든 운영 후보는 준비할 때의 운영 버전을 `previousWorkerVersion`에 기록한다. Windows PowerShell에서는 후보 준비 명령 끝에 `| Out-File -Encoding utf8 (Join-Path $env:TEMP 'barorok-candidate.json')`을 붙여 출력 JSON을 보관할 수 있다. 후보 검증과 운영 전환 승인 뒤 `node deploy/cloudflare/handoff/promote.mjs activate-production <후보-결과.json>`으로 전환한다. 엔진 후보의 [느린 PC 설치 TXT](../../docs/release-checklist.md#slow-helper-check)는 개발 중 선택 사항이며 제출할 때는 `--slow-pc-trace <TXT>`로 지정한다. 그사이 운영 버전이 바뀌었으면 도구가 전환을 중단한다. 운영 전환은 한 번에 하나씩 실행한다.
 - 전환 명령은 같은 Windows 사용자 프로필의 `.barorok-release/production-activation.lock`을 사용해 다른 터미널과 작업 트리의 전환을 막는다. 다른 PC·사용자·관리 도구를 통한 전환도 운영 승인자가 한 번에 하나씩 진행한다. 전환 요청 결과를 확인하지 못하면 잠금 파일에 실행 시각·PID·대상과 이전 버전이 남는다. 파일이 비어 있으면 전환 명령을 실행한 터미널에서 종료를 확인한다. 시간 초과 직후에는 요청이 남아 있을 수 있으므로 Cloudflare 배포 이력과 실제 운영 버전으로 전환 결과가 확정된 뒤에만 잠금 파일을 제거한다. 현재 운영 버전이 달라졌으면 새 기준에서 후보를 준비한다.
 - 연결용 엔진만 바꿀 때는 현재 운영 웹의 실행·시도와 새 엔진 전용 실행을 지정한다. `node deploy/cloudflare/handoff/promote.mjs production-candidate <웹-실행> <웹-시도> --engine-run <엔진-실행> <엔진-시도> <엔진-버전>`으로 준비한다. 도구는 트래픽 100%를 받는 Worker 버전에서 보관된 웹 ZIP을 찾고 해당 실행·시도, 실제 웹 HTML과 데스크톱 설치·업데이트 공개 정보를 대조한다. 이 경로는 기존 웹과 데스크톱 산출물을 재사용한다.
@@ -75,7 +78,7 @@
 
 Worker는 `Content-Disposition`으로 데스크톱 신규 설치 ZIP의 저장 이름을 `LMO_PC_<commit 앞 8자리>.zip`, 웹 연결 프로그램의 저장 이름을 `LMO-Audio-Connection-Setup-<engineVersion>.exe`로 지정한다. 위 다운로드 경로와 R2 키를 그대로 사용하며 기존 엔진 설치 주소의 리다이렉트도 유지한다. 데스크톱 업데이트 ZIP은 경로의 파일명으로 저장한다. 검증에는 해당 배포 정보의 버전 또는 전체 commit과 SHA-256을 사용한다.
 
-신규 설치 descriptor는 위 업데이트 예시에서 `type`을 `portable-install`, `downloadPath`를 `/downloads/lmo_audio_install_<전체 commit>.zip`으로 바꾼다. 나머지 필드·검증 규칙은 같다. 로컬 신규 설치 ZIP 이름은 `lmo_audio_no_ollama_no_whisper_<7자리 commit>.zip`이며, 업로드할 때만 전체 commit 기반 객체 키를 사용한다. 두 desktop descriptor의 `release:null`은 각각 404다. 엔진 설치 EXE·신규 설치 ZIP을 업데이트 feed로 제공하면 안 된다. 이 경로 추가는 다운로드 페이지의 버튼 추가나 실제 공개를 뜻하지 않는다.
+신규 설치 descriptor는 위 업데이트 예시에서 `type`을 `portable-install`, `downloadPath`를 `/downloads/lmo_audio_install_<전체 commit>.zip`으로 바꾼다. 확인한 제품 버전은 이 descriptor의 선택 필드인 `version`에 기록한다. 로컬 신규 설치 ZIP 이름은 `lmo_audio_no_ollama_no_whisper_<7자리 commit>.zip`이며, 업로드할 때만 전체 commit 기반 객체 키를 사용한다. 두 desktop descriptor의 `release:null`은 각각 404다. 엔진 설치 EXE·신규 설치 ZIP을 업데이트 feed로 제공하면 안 된다. 이 경로 추가는 다운로드 페이지의 버튼 추가나 실제 공개를 뜻하지 않는다.
 
 ## 2026-10-27 로컬 공개 준비
 

@@ -1059,6 +1059,7 @@ Windows의 push 전 자동 검사는 각 체크아웃에서 `git config core.hoo
 - [ ] **PC 버전 받기 변경의 공개 확인.**
   - 공개할 두 파일의 빌드 기록과 정식 버전·실제 빌드 시각을 대조한다. 회의록 PC앱 ZIP은 공개 설치 피드의 `version`·`generatedAt`을, 심사지원 PC앱 EXE는 [승인한 Review 파일 메타데이터](operations.md#lmo-review-시험용-다운로드)의 `version`·`generatedAt`을 확인한다.
   - 배포 후보와 공개 후 Worker·Pages 두 주소에서 `PC 버전 받기`를 열어 두 앱 모두 이름·용량 바로 아래 같은 위치에 실제 버전과 한국 기준 빌드 날짜가 보이는지 확인한다. Review의 받기 전 화면은 `이름·용량`, `버전·빌드 날짜`, `받은 후 실행하세요 / 비밀번호 필요` 세 줄이다. 별도 비밀번호 줄이나 문구 줄바꿈이 없어야 한다.
+  - 회의록 PC앱의 표시 값은 GitHub Windows의 신규 설치·업데이트 ZIP 매니페스트와 같은 릴리스의 해시로 확인한다. Review의 날짜는 운영 EXE와 SHA-256이 같은 빌드 기록에서 가져온다. 기존 파일에 기록이 없으면 확인된 값만 표시한다. 웹 빌드 번호는 설정에서 확인한다.
   - 팝업 캡처와 빌드 기록을 남긴다. 설치 정보 조회와 HEAD만 사용하며 이 PC에서 다운로드 버튼을 눌러 실제 설치 파일을 받지 않는다. 모의 검사는 배치 증거로 기록하고 실제 버전이나 빌드 시각이 없으면 이 표시 항목은 확인 대기로 둔다.
 - [ ] 이 PC에서 모델·요약 프로그램 받기를 확인할 때는 격리된 모의 응답으로 시작 요청과 초기 진행률을 확인한다. [모델과 요약 프로그램 받기 시작 검사](frontend-simulation-testing.md#모델과-요약-프로그램-받기-시작-검사).
 
@@ -1348,7 +1349,7 @@ psutil 2초 간격 89회 관측에서 상주/전용 최대값(GiB)은 엔진 2.8
 9. `releases\lmo_audio\release-manifest.json`의 `commit`이 `git rev-parse HEAD`와 같고 `dirty=false`인지 확인한다.
 10. 공유/전달 목적이면 `corepack pnpm package:handoff`를 실행하고 zip 경로, 크기, 포함/제외 모델 검수 결과를 기록한다.
 11. `git fetch origin` 후 behind가 없을 때 `git push origin main`을 실행한다. push 조건은 `AGENTS.md` 「브랜치·배포 공통 규칙」 2를 따른다. Windows에서 `core.hooksPath=.githooks`와 실제 pre-push 실행을 확인한다. 별도 확인 대상은 [승인 전 검사 절차](#approval-before-push)를 완료하고 사용자 확인을 받은 뒤 푸시한다. `--no-verify`·force-push는 쓰지 않는다.
-12. 포터블 데스크톱 전달물은 `release-manifest.json`의 commit과 handoff·update 파일 이름의 commit으로 식별하며 태그를 따로 만들지 않는다(`tauri.conf.json`의 `0.1.0`은 릴리스 버전이 아니다). 웹 연결용 설치 엔진을 새로 공개하면(`deploy/cloudflare/release.json`의 `engineVersion` 갱신) 그 설치 파일을 빌드한 커밋에 annotated 태그 `v<engineVersion>`(예: `v0.1.10-beta-20261021`)을 만들고 메시지에 설치 파일 SHA256·크기, 검증 결과를 적는다. 태그 push도 사용자 확인 뒤 한다. 웹 Worker 배포는 같은 블록의 규칙 4·5·7(`prod-YYYY-MM-DD.N`)을 따르고, 클라우드 세션에서는 실행하지 않는다.
+12. 포터블 데스크톱 전달물은 `release-manifest.json`의 commit과 handoff·update 파일 이름의 commit으로 식별한다. 다운로드에 표시하는 제품 버전의 기준은 [포터블 공개 절차](../deploy/cloudflare/DESKTOP-UPDATES.md)에서 관리한다. 웹 연결용 설치 엔진을 새로 공개하면(`deploy/cloudflare/release.json`의 `engineVersion` 갱신) 그 설치 파일을 빌드한 커밋에 annotated 태그 `v<engineVersion>`(예: `v0.1.10-beta-20261021`)을 만들고 메시지에 설치 파일 SHA256·크기, 검증 결과를 적는다. 태그 push도 사용자 확인 뒤 한다. 웹 Worker 배포는 같은 블록의 규칙 4·5·7(`prod-YYYY-MM-DD.N`)을 따르고, 클라우드 세션에서는 실행하지 않는다.
 
 단순 문구/아이콘 변경처럼 배포가 필요 없는 경우에는 5~10번과 12번을 생략할 수 있다. 사용자가 "빌드" 또는 "전달"을 요청한 경우에는 5~10번을 생략하지 않는다.
 

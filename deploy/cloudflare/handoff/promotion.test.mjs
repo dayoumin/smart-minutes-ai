@@ -454,6 +454,8 @@ test('desktop promotion derives the exact publication and verifies the copied ZI
         commit, generatedAt: record.generatedAt, downloadPath: `/downloads/${file}`, bytes: record.size, sha256: record.sha256,
     });
     assert.throws(() => desktopDescriptor({ ...record, name: desktopInstallFile('b'.repeat(40)) }), /Invalid desktop ZIP/);
+    assert.equal(desktopDescriptor({ ...record, version: '0.1.0' }).release.version, '0.1.0');
+    assert.throws(() => desktopDescriptor({ ...record, version: commit }), /Invalid desktop ZIP/);
 
     const environment = env({ desktop: record });
     environment.TRIAL = 'false';
@@ -491,7 +493,10 @@ test('a fresh web-only build can publish an existing independently verified desk
     const desktop = { key: `${prefix.replace(webCommit, oldCommit)}/${desktopInstallKind}`,
         name: desktopInstallFile(oldCommit), generatedAt: '2026-12-09T12:00:00Z', size: 17, sha256: '5'.repeat(64) };
     const webOnly = { source: webCommit, web: webRecord };
-    assert.deepEqual(combineDesktopPublication(webOnly, { source: oldCommit, desktop }), { ...webOnly, desktop });
+    const combined = combineDesktopPublication(webOnly, { source: oldCommit, desktop });
+    assert.deepEqual(combined, { ...webOnly, desktopSource: oldCommit, desktop });
+    assert.equal(candidateWorkerSource(combined, false, null), webCommit);
+    assert.equal(candidateWorkerSource(combined, true, null), null);
     assert.throws(() => combineDesktopPublication(webOnly, { source: webCommit, desktop }), /verified desktop/);
     assert.throws(() => combineDesktopPublication({ ...webOnly, engine: engineRecord }, { source: oldCommit, desktop }), /web-only/);
 });
@@ -507,6 +512,8 @@ test('desktop update promotion preserves the existing ZIP and checks the matchin
     const desktop = { key: `${prefix}/${desktopInstallKind}`, size: 12, sha256: '4'.repeat(64), name: desktopInstallFile(commit), generatedAt };
     const desktopUpdate = { key: `${prefix}/${desktopUpdateKind}`, size: bytes.length, sha256: digest(bytes), name: file, generatedAt };
     verifyDesktopPair(desktop, desktopUpdate);
+    verifyDesktopPair({ ...desktop, version: '0.1.0' }, { ...desktopUpdate, version: '0.1.0' });
+    assert.throws(() => verifyDesktopPair({ ...desktop, version: '0.1.0' }, desktopUpdate), /product version/);
     assert.throws(() => verifyDesktopPair(desktop, { ...desktopUpdate, key: desktopUpdate.key.replace('/100/1/', '/100/2/') }), /run attempt/);
     assert.throws(() => desktopDescriptor({ ...desktopUpdate, name: desktop.name }, desktopUpdateKind), /Invalid desktop ZIP/);
     const read = async manifest => manifest === 'desktop-release.json'

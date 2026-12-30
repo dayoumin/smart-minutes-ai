@@ -70,6 +70,15 @@ function runGitWorkflow(sha) {
     return run('git', ['show', `${sha}:.github/workflows/cloud-build-jobs.yml`]);
 }
 
+function readDesktopProductVersion(sha) {
+    const path = 'desktop-app/portable-release.json';
+    if (!run('git', ['ls-tree', '--name-only', sha, '--', path]).trim()) return undefined;
+    // The successful Windows workflow checks the archive manifest against this reviewed source.
+    const { version } = JSON.parse(run('git', ['show', `${sha}:${path}`]));
+    if (typeof version !== 'string') throw new Error('Missing desktop product version in the selected source');
+    return version;
+}
+
 export function requireStandaloneWeb(title, receipt) {
     if (title?.trim() !== 'Handoff web' || !receipt.web || receipt.engine || receipt.desktop || receipt.desktopUpdate) {
         throw new Error('Select a web-only handoff');
@@ -114,6 +123,8 @@ async function candidates(cf, id, attempt, requiredTarget) {
             }
             if (isDesktopArchive(kind)) {
                 record.generatedAt = custom_metadata?.generatedAt;
+                const version = readDesktopProductVersion(run.head_sha);
+                if (version !== undefined) record.version = version;
                 desktopDescriptor(record, kind);
             }
             receipt[name] = record;
@@ -342,7 +353,7 @@ export function combineFreshWebEnginePublication(web, engine, command = run) {
 
 export function candidateWorkerSource(receipt, isTrial, workerHandoff) {
     const webOnly = !receipt.engine && !receipt.desktop && !receipt.desktopUpdate;
-    return workerHandoff?.source ?? (!isTrial && (webOnly || receipt.publishNewWeb) ? receipt.source : null);
+    return workerHandoff?.source ?? (!isTrial && (webOnly || receipt.publishNewWeb || receipt.desktopSource) ? receipt.source : null);
 }
 
 export function requireEngineDescriptorUpgrade(previous, release) {
@@ -554,7 +565,7 @@ async function main() {
     }
     const cf = cloudflare();
     const webReceipt = pairEngine ? await engineWebBaseline(cf, id, attempt) : await candidates(cf, id, attempt,
-        mode === 'web-candidate' || freshWebEngine ? 'web' : undefined);
+        mode === 'web-candidate' || freshWebEngine || (mode === 'production-candidate' && pairDesktop) ? 'web' : undefined);
     let receipt = webReceipt;
     if (paired) {
         const other = await candidates(cf, pairedRun, pairedAttempt, freshWebEngine ? 'engine' : undefined);

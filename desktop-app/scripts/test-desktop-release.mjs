@@ -12,7 +12,7 @@ const metadata = {
     downloadPath: `/downloads/lmo_audio_update_${'b'.repeat(40)}.zip`, bytes: 12345, sha256: 'c'.repeat(64),
 };
 
-test('desktop identities use portable build timestamps and commits, never the Tauri placeholder version', () => {
+test('desktop identities use portable build timestamps and commits independently of the product version', () => {
     assert.deepEqual(parseDesktopReleaseIdentity(current), current);
     assert.equal(isNewerDesktopRelease(metadata, current), true);
     for (const installed of [null, {}, { commit: '0.1.0', generatedAt: current.generatedAt }, { ...current, generatedAt: 'unknown' }]) {

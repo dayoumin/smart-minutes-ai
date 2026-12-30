@@ -1,4 +1,4 @@
-/** Portable desktop releases have build identities; tauri.conf.json's version is not a release version. */
+/** Build identities determine update order independently of the product version. */
 export interface DesktopReleaseIdentity {
     commit: string;
     generatedAt: string;

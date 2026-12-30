@@ -51,8 +51,11 @@ export function desktopDescriptor(record, kind = desktopInstallKind) {
         schemaVersion: 1, type: update ? 'portable-update' : 'portable-install', origin: DESKTOP_RELEASE_ORIGIN,
         commit, generatedAt: record.generatedAt, downloadPath: `/downloads/${record.name}`,
         bytes: record.size, sha256: record.sha256,
+        ...(!update && record.version !== undefined ? { version: record.version } : {}),
     };
-    if (record.name !== desktopArchiveFile(kind, commit) || !(update ? parseDesktopRelease(release) : parseDesktopInstallRelease(release))) {
+    const parsed = update ? parseDesktopRelease(release) : parseDesktopInstallRelease(release);
+    if (record.name !== desktopArchiveFile(kind, commit) || !parsed ||
+        (!update && record.version !== undefined && parsed.version !== record.version)) {
         throw new Error('Invalid desktop ZIP release metadata');
     }
     return { release };
@@ -66,6 +69,9 @@ export function verifyDesktopPair(desktop, desktopUpdate) {
     if (install.commit !== update.commit || install.generatedAt !== update.generatedAt || runPrefix(desktop) !== runPrefix(desktopUpdate)) {
         throw new Error('Desktop installation and update ZIPs must share a source, build timestamp and run attempt');
     }
+    if (desktop.version !== desktopUpdate.version) {
+        throw new Error('Desktop installation and update ZIPs must share a product version');
+    }
 }
 
 export function combineDesktopPublication(web, desktop) {
@@ -76,7 +82,8 @@ export function combineDesktopPublication(web, desktop) {
     }
     desktopDescriptor(desktop.desktop);
     verifyDesktopPair(desktop.desktop, desktop.desktopUpdate);
-    return { ...web, desktop: desktop.desktop, ...(desktop.desktopUpdate ? { desktopUpdate: desktop.desktopUpdate } : {}) };
+    return { ...web, desktopSource: desktop.source, desktop: desktop.desktop,
+        ...(desktop.desktopUpdate ? { desktopUpdate: desktop.desktopUpdate } : {}) };
 }
 
 export function combineEnginePublication(web, engine) {

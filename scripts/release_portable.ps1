@@ -24,6 +24,12 @@ $PortableAppExeName = "lmo_audio.exe"
 $TargetPortableDir = Join-Path $ReleaseDir "portable\$PortableFolderName"
 $ModelLayoutFile = Join-Path $PSScriptRoot "portable_model_layout.json"
 $ModelLayout = Get-Content -LiteralPath $ModelLayoutFile -Raw | ConvertFrom-Json
+$PortableVersion = (Get-Content -LiteralPath (Join-Path $RepoRoot "desktop-app\portable-release.json") -Raw | ConvertFrom-Json).version
+$TauriVersion = (Get-Content -LiteralPath (Join-Path $TauriDir "tauri.conf.json") -Raw | ConvertFrom-Json).version
+if ($PortableVersion -isnot [string] -or $PortableVersion -cnotmatch '\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\z' -or
+    $PortableVersion -cne $TauriVersion) {
+    throw "The portable product version must be X.Y.Z and match the Tauri version."
+}
 
 function Resolve-InRepoPath([string]$Path) {
     if ([System.IO.Path]::IsPathRooted($Path)) {
@@ -381,6 +387,9 @@ function Write-ReleaseManifest([string]$PortableDir, [datetimeoffset]$BuildTime 
         })
     }
 
+    if (-not $SkipTauriBuild) {
+        $manifest.version = $PortableVersion
+    }
     $manifestPath = Join-Path $PortableDir "release-manifest.json"
     $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
     return $manifestPath
@@ -489,6 +498,9 @@ if (-not $SkipSidecarBuild) {
 
 if (-not $SkipTauriBuild) {
     & corepack pnpm --dir (Join-Path $RepoRoot "desktop-app") run desktop:build:exe
+    if ($LASTEXITCODE -ne 0) {
+        throw "Portable desktop executable build failed (exit $LASTEXITCODE)."
+    }
 }
 
 $buildTime = [datetimeoffset]::UtcNow

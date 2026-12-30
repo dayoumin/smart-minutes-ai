@@ -24,7 +24,7 @@ const buildDateFormat = new Intl.DateTimeFormat('ko-KR', {
 // Keep completed transfers during this page visit, including closing/reopening
 // the modal or switching the sidebar layout. A reload starts a fresh visit.
 let completedZipIdentity: string | null = null;
-let completedReview: { bytes: number | undefined } | null = null;
+let completedReview: { bytes?: number; version?: string; generatedAt?: string } | null = null;
 
 type TrialRequest = typeof requestTrial;
 type ZipRequest = typeof requestDesktopInstallArchive;
@@ -79,6 +79,15 @@ function DownloadHeading({ name, format, bytes }: { name: string; format: 'ZIP' 
     return <div className="pc-download-heading">
         <h4 className="text-lg font-semibold">{name}</h4>
         <span className="text-xs text-muted-foreground tabular-nums">{format}{bytes !== undefined && ` · ${downloadSizeLabel(bytes)}`}</span>
+    </div>;
+}
+
+function DownloadBuildDetails({ version, generatedAt }: { version?: string; generatedAt?: string }) {
+    return <div className="pc-download-build-details flex min-h-4 flex-wrap items-baseline gap-x-2 text-xs tabular-nums leading-4 text-muted-foreground">
+        {version && <span className="whitespace-nowrap">버전 {version}</span>}
+        {generatedAt && <span className={version ? 'whitespace-nowrap border-l border-border pl-2' : 'whitespace-nowrap'}>
+            빌드 날짜 <time dateTime={generatedAt}>{buildDateFormat.format(Date.parse(generatedAt))}</time>
+        </span>}
     </div>;
 }
 
@@ -164,14 +173,7 @@ function DesktopZipDownload({ incompatible, lookup, request, retry }: {
             <div className="pc-download-content">
                 <div>
                     <DownloadHeading name="회의록 PC앱" format="ZIP" bytes={release?.bytes} />
-                    <div className="flex min-h-4 flex-wrap items-baseline gap-x-2 text-xs tabular-nums leading-4 text-muted-foreground">
-                        {release && <>
-                            {release.version && <span className="whitespace-nowrap">버전 {release.version}</span>}
-                            <span className={release.version ? 'whitespace-nowrap border-l border-border pl-2' : 'whitespace-nowrap'}>빌드 날짜{' '}
-                                <time dateTime={release.generatedAt}>{buildDateFormat.format(Date.parse(release.generatedAt))}</time>
-                            </span>
-                        </>}
-                    </div>
+                    <DownloadBuildDetails version={release?.version} generatedAt={release?.generatedAt} />
                 </div>
                 <div className="pc-download-controls" data-downloading={Boolean(progress)}>
                     {progress ? <DownloadProgressDisplay progress={progress} label="회의록 PC앱 ZIP 다운로드 진행률" />
@@ -195,7 +197,10 @@ function DesktopZipDownload({ incompatible, lookup, request, retry }: {
     </section>;
 }
 
-function ReviewTrialDownload({ incompatible, availability, bytes, request }: { incompatible: boolean; availability: TrialAvailability; bytes?: number; request: TrialRequest }) {
+function ReviewTrialDownload({ incompatible, availability, bytes, version, generatedAt, request, refreshRelease }: {
+    incompatible: boolean; availability: TrialAvailability; bytes?: number; version?: string; generatedAt?: string;
+    request: TrialRequest; refreshRelease: () => void;
+}) {
     const disabled = incompatible || availability !== 'available';
     const pending = useRef<AbortController | null>(null);
     const row = useRef<HTMLElement>(null);
@@ -207,12 +212,18 @@ function ReviewTrialDownload({ incompatible, availability, bytes, request }: { i
     const input = useRef<HTMLInputElement>(null);
     const trigger = useRef<HTMLButtonElement>(null);
     const stopButton = useRef<HTMLButtonElement>(null);
+    const focusAfterLookup = useRef(false);
     useEffect(() => () => { pending.current?.abort(); pending.current = null; }, []);
     useEffect(() => {
         if (!ownsDownloadFocus(row.current)) return;
         if (phase === 'password') input.current?.focus({ preventScroll: true });
         if (phase === 'downloading') stopButton.current?.focus({ preventScroll: true });
     }, [phase]);
+    useEffect(() => {
+        if (!focusAfterLookup.current || availability === 'checking' || phase !== 'idle') return;
+        focusAfterLookup.current = false;
+        if (!disabled) restoreDownloadFocus(row, trigger);
+    }, [availability, disabled, phase]);
 
     const cancel = () => {
         pending.current?.abort();
@@ -254,6 +265,16 @@ function ReviewTrialDownload({ incompatible, availability, bytes, request }: { i
                 fail('지금은 다운로드할 수 없습니다.');
                 return;
             }
+            if ((version !== undefined && response.headers.get('X-Review-Trial-Version') !== version)
+                || (generatedAt !== undefined && response.headers.get('X-Review-Trial-Built-At') !== generatedAt)) {
+                await response.body?.cancel();
+                if (pending.current !== controller || controller.signal.aborted) return;
+                focusAfterLookup.current = ownsDownloadFocus(row.current);
+                setPhase('idle');
+                setError('새 설치 파일이 공개됐습니다. 정보를 확인한 뒤 다시 받아 주세요.');
+                refreshRelease();
+                return;
+            }
             const length = response.headers.get('content-length');
             const total = length === null ? null : Number(length);
             if (total !== null && (!Number.isSafeInteger(total) || total <= 0)) {
@@ -269,7 +290,7 @@ function ReviewTrialDownload({ incompatible, availability, bytes, request }: { i
             if (controller.signal.aborted) return;
             if (!file) { fail('파일을 다시 받아 주세요.'); return; }
             saveDownloadedFile(file, reviewTrialFilename(response.headers.get('content-disposition')));
-            completedReview = { bytes };
+            completedReview = { bytes, version, generatedAt };
             setCompletion(completedReview);
             setPhase('idle');
             setNotice('');
@@ -282,12 +303,16 @@ function ReviewTrialDownload({ incompatible, availability, bytes, request }: { i
     }
     const enteringPassword = !disabled && (phase === 'password' || phase === 'verifying');
     const downloading = !disabled && phase === 'downloading';
-    const completed = !disabled && phase === 'idle' && completion !== null && completion.bytes === bytes;
+    const completed = !disabled && phase === 'idle' && completion !== null && completion.bytes === bytes
+        && completion.version === version && completion.generatedAt === generatedAt;
     return <section ref={row} className="border-t border-border pt-4">
         <div className="pc-download-row">
             <FileSearch size={40} className={iconStyle} aria-hidden="true" />
             <div className="pc-download-content">
-                <DownloadHeading name="LMO 심사지원 PC앱" format="EXE" bytes={availability === 'available' ? bytes : undefined} />
+                <div>
+                    <DownloadHeading name="LMO 심사지원 PC앱" format="EXE" bytes={availability === 'available' ? bytes : undefined} />
+                    <DownloadBuildDetails version={version} generatedAt={generatedAt} />
+                </div>
                 {enteringPassword ? <form autoComplete="off" className="pc-download-controls" onSubmit={submit}>
                     <Input ref={input} readOnly={phase === 'verifying'} aria-describedby={error ? 'review-error' : undefined}
                         onChange={() => setError('')} type="password" name="password" aria-label="다운로드 비밀번호" required maxLength={64}
@@ -301,7 +326,9 @@ function ReviewTrialDownload({ incompatible, availability, bytes, request }: { i
                     {downloading ? <DownloadProgressDisplay progress={progress} label="LMO 심사지원 PC앱 다운로드 진행률" />
                         : <div role="status" className="min-w-0 text-xs leading-4 text-muted-foreground">
                             {incompatible ? <p className="text-[13px] leading-5">심사 자료를 검토합니다.</p>
-                                : availability === 'available' ? <p className="text-[13px] leading-5">받은 설치 파일을 실행하세요.</p>
+                                : availability === 'available' ? <p className="text-[13px] leading-5">
+                                    <span>받은 후 실행하세요</span>{!completed && <span> / 비밀번호 필요</span>}
+                                </p>
                                     : <p>{availability === 'checking' ? '다운로드 정보 확인 중'
                                         : availability === 'unknown' ? '다운로드 정보 미확인' : '현재 다운로드 불가'}</p>}
                         </div>}
@@ -314,7 +341,7 @@ function ReviewTrialDownload({ incompatible, availability, bytes, request }: { i
                     </div>
                 </div>}
                 <DownloadNotice appName="LMO 심사지원 PC앱" completed={completed}
-                    notice={notice || (!disabled && phase === 'idle' && !completed ? '다운로드 비밀번호 필요' : '')}
+                    notice={notice}
                     error={error} errorId="review-error" />
             </div>
         </div>
@@ -327,8 +354,9 @@ function DesktopInstallGuide({ loadRelease, onClose, platform = browserPlatform(
     const [lookup, setLookup] = useState<DesktopInstallLookup | null>(null);
     const [attempt, setAttempt] = useState(0);
     const incompatible = !canRunWindowsPrograms(platform);
+    const trialRelease = lookup?.status === 'available' && lookup.reviewTrial ? lookup : null;
     const trialAvailability: TrialAvailability = !lookup ? 'checking' : lookup.status === 'available'
-        ? lookup.reviewTrial ? 'available' : 'unavailable' : 'unknown';
+        ? trialRelease ? 'available' : 'unavailable' : 'unknown';
 
     const retryLookup = () => {
         setLookup(null);
@@ -369,8 +397,8 @@ function DesktopInstallGuide({ loadRelease, onClose, platform = browserPlatform(
             </div>
             <div className="text-sm leading-6">
                 <DesktopZipDownload incompatible={incompatible} lookup={lookup} request={zipRequest} retry={retryLookup} />
-                <ReviewTrialDownload request={trialRequest} incompatible={incompatible} availability={trialAvailability}
-                    bytes={lookup?.status === 'available' ? lookup.reviewTrialBytes : undefined} />
+                <ReviewTrialDownload request={trialRequest} refreshRelease={retryLookup} incompatible={incompatible} availability={trialAvailability}
+                    bytes={trialRelease?.reviewTrialBytes} version={trialRelease?.reviewTrialVersion} generatedAt={trialRelease?.reviewTrialGeneratedAt} />
             </div>
         </dialog>, document.body,
     );

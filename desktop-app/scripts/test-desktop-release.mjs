@@ -136,6 +136,18 @@ test('install lookup requests only anonymous metadata and separates unpublished 
     assert.deepEqual(await fetchDesktopInstallRelease(), { status: 'available', release: parseDesktopInstallRelease(installMetadata) });
     mock.mock.mockImplementation(async () => Response.json(installMetadata, { headers: { 'X-Review-Trial': 'available', 'X-Review-Trial-Bytes': '234567890' } }));
     assert.deepEqual(await fetchDesktopInstallRelease(), { status: 'available', release: parseDesktopInstallRelease(installMetadata), reviewTrial: true, reviewTrialBytes: 234567890 });
+    mock.mock.mockImplementation(async () => Response.json({ ...installMetadata, version: '0.4.0' }, { headers: {
+        'X-Review-Trial': 'available', 'X-Review-Trial-Bytes': '234567890',
+        'X-Review-Trial-Version': '0.3.7', 'X-Review-Trial-Built-At': '2026-12-28T22:15:00Z',
+    } }));
+    assert.deepEqual(await fetchDesktopInstallRelease(), {
+        status: 'available', release: parseDesktopInstallRelease({ ...installMetadata, version: '0.4.0' }),
+        reviewTrial: true, reviewTrialBytes: 234567890, reviewTrialVersion: '0.3.7', reviewTrialGeneratedAt: '2026-12-28T22:15:00Z',
+    });
+    mock.mock.mockImplementation(async () => Response.json(installMetadata, { headers: {
+        'X-Review-Trial': 'available', 'X-Review-Trial-Version': 'abcdef12', 'X-Review-Trial-Built-At': '2026-02-30T00:00:00Z',
+    } }));
+    assert.deepEqual(await fetchDesktopInstallRelease(), { status: 'available', release: parseDesktopInstallRelease(installMetadata), reviewTrial: true });
     for (const bytes of ['0', 'invalid', '3.5', '99999999999999999']) {
         mock.mock.mockImplementation(async () => Response.json(installMetadata, { headers: { 'X-Review-Trial': 'available', 'X-Review-Trial-Bytes': bytes } }));
         assert.deepEqual(await fetchDesktopInstallRelease(), { status: 'available', release: parseDesktopInstallRelease(installMetadata), reviewTrial: true });

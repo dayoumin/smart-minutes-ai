@@ -68,6 +68,7 @@ try {
   let requests = 0;
   let pagesLookups = 0;
   let pagesVersion;
+  let pagesReviewBuiltAt = '2026-12-28T22:15:00Z';
   let windows = 0;
   context.on('page', () => windows++);
   await context.route('**/*', async route => {
@@ -79,7 +80,18 @@ try {
       const commit = 'a'.repeat(40);
       return route.fulfill({ json: { schemaVersion:1, type:'portable-install', commit, generatedAt:'2026-12-15T13:11:42Z', version:pagesVersion,
         origin:'https://barorok.ecomarin.workers.dev', downloadPath:`/downloads/lmo_audio_install_${commit}.zip`, bytes:518000000, sha256:'b'.repeat(64) },
-        headers: { 'X-Review-Trial':'available', 'X-Review-Trial-Bytes':'231000000' } });
+        headers: { 'X-Review-Trial':'available', 'X-Review-Trial-Bytes':'231000000',
+          ...(pagesVersion ? { 'X-Review-Trial-Version':'0.3.7', 'X-Review-Trial-Built-At':pagesReviewBuiltAt } : {}) } });
+    }
+    if (req.url() === pagesOrigin + '/downloads/review-test') {
+      assert.equal(req.method(), 'POST');
+      assert.equal(req.postData(), 'password=fixture');
+      pagesReviewBuiltAt = '2026-12-29T22:15:00Z';
+      return route.fulfill({ body: 'mock', headers: {
+        'content-type': 'application/octet-stream', 'content-length': '4',
+        'content-disposition': 'attachment; filename="LMO_Review_0.3.7_x64-setup.exe"',
+        'X-Review-Trial-Version': '0.3.7', 'X-Review-Trial-Built-At': pagesReviewBuiltAt,
+      } });
     }
     if ([origin, pagesOrigin + '/'].some(site => req.url() === site + 'fonts/pretendard/PretendardVariable.woff2')) return route.fulfill({
       path: resolve('public/fonts/pretendard/PretendardVariable.woff2'), contentType: 'font/woff2',
@@ -184,7 +196,9 @@ try {
   assert.equal(await zipBuildDate.innerText(), '2026. 12. 9.', 'the build date is shown in Korean time');
   assert.equal(await zipBuildDate.getAttribute('datetime'), '2026-12-08T16:00:00Z');
   await reviewSection.getByText('EXE · 1 MB', { exact: true }).waitFor();
-  await reviewSection.getByText('다운로드 비밀번호 필요', { exact: true }).waitFor();
+  const reviewHelp = reviewSection.locator('.pc-download-controls p');
+  assert.equal(await reviewHelp.innerText(), '받은 후 실행하세요 / 비밀번호 필요');
+  assert.equal(await reviewSection.locator('.pc-download-notice').innerText(), '');
   assert.equal(await dialog.getByText(/64비트/).count(), 0);
   assert.equal(await dialog.getByText('시험용', { exact: true }).count(), 0);
   assert.equal(await dialog.getByText(/웹 회의록은 자동으로/).count(), 0);
@@ -523,6 +537,8 @@ try {
   await zipBuildDate.waitFor();
   assert.equal(await zipBuildDate.innerText(), '2026. 12. 15.');
   assert.equal(await zipSection.getByText(/^버전 /).count(), 0, 'old releases show the date alone');
+  const buildRows = dialog.locator('.pc-download-build-details');
+  assert.equal(await buildRows.nth(1).innerText(), '', 'an older Review grant does not invent a version or a date');
   await page.evaluate(() => document.fonts.ready);
   const unversionedDialogSize = await dialog.boundingBox();
   await screenshot('desktop-app-build-date-only');
@@ -533,11 +549,50 @@ try {
   await mountFixture();
   await button('PC 버전 받기').click();
   await zipVersion.waitFor();
+  await buildRows.nth(1).getByText('버전 0.3.7', { exact: true }).waitFor();
+  const reviewDate = buildRows.nth(1).locator('time');
+  assert.equal(await reviewDate.innerText(), '2026. 12. 29.');
+  assert.equal(await reviewDate.getAttribute('datetime'), '2026-12-28T22:15:00Z');
   await page.evaluate(() => document.fonts.ready);
-  assert.deepEqual(await dialog.boundingBox(), unversionedDialogSize, 'the version does not move or resize the dialog');
-  await screenshot('desktop-app-with-example-version');
-  assert.equal(pagesLookups, 2);
-  console.log('PC app download passed: stable 1280/1100/860px PC layout, both completion states, reopening/refresh, inline errors, streamed and indeterminate progress, retry, stop, cancel, close, no popup, same-origin Pages lookup with and without an explicit version');
+  assert.deepEqual(await dialog.boundingBox(), unversionedDialogSize, 'version and date metadata do not resize the dialog');
+  const headingOffsets = await buildRows.evaluateAll(rows => rows.map(row => {
+    const details = row.getBoundingClientRect();
+    const heading = row.previousElementSibling.getBoundingClientRect();
+    return [details.x, details.y - heading.bottom];
+  }));
+  assert.deepEqual(headingOffsets[0], headingOffsets[1], 'both build rows sit at the same offset under the title');
+  const readyViewport = page.viewportSize();
+  for (const width of [1280, 1100, 860]) {
+    await page.setViewportSize({ ...readyViewport, width });
+    const reviewLines = await reviewSection.evaluate(section => {
+      const selectors = ['.pc-download-heading', '.pc-download-build-details', '.pc-download-controls p'];
+      return selectors.map(selector => {
+        const walker = document.createTreeWalker(section.querySelector(selector), NodeFilter.SHOW_TEXT);
+        const fragments = [];
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.textContent.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          fragments.push(...Array.from(range.getClientRects()).filter(rect => rect.width > 0));
+        }
+        return fragments.length > 0
+          && Math.max(...fragments.map(rect => rect.top)) < Math.min(...fragments.map(rect => rect.bottom));
+      });
+    });
+    assert.deepEqual(reviewLines, [true, true, true], `each of the three Review lines fits at ${width}px`);
+  }
+  await page.setViewportSize(readyViewport);
+  assert.equal(await reviewSection.locator('.pc-download-notice').innerText(), '');
+  await screenshot('both-pc-apps-with-example-build-details');
+  await open.click();
+  await input.fill('fixture');
+  await submit.click();
+  await reviewSection.getByText('새 설치 파일이 공개됐습니다. 정보를 확인한 뒤 다시 받아 주세요.', { exact: true }).waitFor();
+  await buildRows.nth(1).getByText('2026. 12. 30.', { exact: true }).waitFor();
+  await open.and(page.locator(':focus')).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.saves), [], 'same-version rebuild refreshes details without saving the replacement');
+  assert.equal(pagesLookups, 3);
+  console.log('PC app download passed: stable 1280/1100/860px PC layout, both completion states, reopening/refresh, inline errors, streamed and indeterminate progress, retry, stop, cancel, close, no popup, both build details and legacy metadata on the same-origin Pages feed');
 } finally {
   await browser.close();
 }

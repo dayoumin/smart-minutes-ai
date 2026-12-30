@@ -275,6 +275,10 @@ assert.equal((await handler.fetch(new Request(trialUrl), trialEnv)).status, 404)
 const trialHead = await handler.fetch(new Request(trialUrl, {method:'HEAD'}), trialEnv);
 assert.equal(trialHead.status, 204);
 assert.equal(trialHead.headers.get('X-Review-Trial-Bytes'), '4');
+assert.equal(trialHead.headers.get('X-Review-Trial-Version'), null);
+assert.equal(trialHead.headers.get('X-Review-Trial-Built-At'), null);
+trialGrant.version = '0.3.7';
+trialGrant.generatedAt = '2026-12-28T22:15:00Z';
 if (desktopInstallPublication.release) {
     const install = parseDesktopInstallRelease(desktopInstallPublication.release);
     const installKey = new URL(install.downloadUrl).pathname.slice('/downloads/'.length);
@@ -291,8 +295,18 @@ if (desktopInstallPublication.release) {
     assert.equal(feed.status, 200);
     assert.equal(feed.headers.get('X-Review-Trial'), 'available');
     assert.equal(feed.headers.get('X-Review-Trial-Bytes'), '4');
-    assert.match(feed.headers.get('Access-Control-Expose-Headers'), /X-Review-Trial-Bytes/);
+    for (const [name, value] of [['X-Review-Trial-Bytes', '4'], ['X-Review-Trial-Version', '0.3.7'], ['X-Review-Trial-Built-At', trialGrant.generatedAt]]) {
+        assert.equal(feed.headers.get(name), value);
+        assert.ok(feed.headers.get('Access-Control-Expose-Headers').split(', ').includes(name));
+    }
 }
+trialGrant.generatedAt = '2026-02-30T00:00:00Z';
+const invalidDateHead = await handler.fetch(new Request(trialUrl, { method: 'HEAD' }), trialEnv);
+assert.equal(invalidDateHead.status, 204);
+assert.equal(invalidDateHead.headers.get('X-Review-Trial-Version'), '0.3.7');
+assert.equal(invalidDateHead.headers.get('X-Review-Trial-Built-At'), null);
+delete trialGrant.version;
+delete trialGrant.generatedAt;
 assert.equal((await handler.fetch(trialPost(pass, 'https://example.org'), trialEnv)).status, 404);
 assert.equal((await handler.fetch(trialPost('wrong'), trialEnv)).status, 403);
 assert.equal((await handler.fetch(trialPost(pass), {RELEASES:{get:async()=>null}})).status, 404);

@@ -1,4 +1,4 @@
-import { serveTrial } from './reviewTrial.ts';
+import { reviewTrialMetadataHeaders, serveTrial } from './reviewTrial.ts';
 import release from '../release.json' with { type: 'json' };
 import desktopPublication from '../desktop-release.json' with { type: 'json' };
 import desktopInstallPublication from '../desktop-install-release.json' with { type: 'json' };
@@ -21,7 +21,7 @@ export async function serveDesktopDownload(request: Request, env: DownloadEnv, p
         // This public, credential-free feed is also read by the packaged Tauri WebView.
         response.headers.set('Access-Control-Allow-Origin', '*');
         if (pathname === '/downloads/desktop-install-beta.json') {
-            response.headers.set('Access-Control-Expose-Headers', 'X-Review-Trial, X-Review-Trial-Bytes');
+            response.headers.set('Access-Control-Expose-Headers', ['X-Review-Trial', ...reviewTrialMetadataHeaders].join(', '));
         }
     }
     const zip = /^\/downloads\/lmo_audio_(install|update)_([a-f0-9]{40})\.zip$/.exec(pathname);
@@ -154,8 +154,10 @@ export default {
             ]);
             if (response.ok && trial.status === 204) {
                 response.headers.set('X-Review-Trial', 'available');
-                const bytes = trial.headers.get('X-Review-Trial-Bytes');
-                if (bytes) response.headers.set('X-Review-Trial-Bytes', bytes);
+                for (const name of reviewTrialMetadataHeaders) {
+                    const value = trial.headers.get(name);
+                    if (value) response.headers.set(name, value);
+                }
             }
             return response;
         }

@@ -19,8 +19,8 @@ const commitPattern = /^[a-f0-9]{40}$/;
 const productVersionPattern = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const timestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})$/;
 
-const isBuildTimestamp = (value: string): boolean => {
-    if (!timestampPattern.test(value) || !Number.isFinite(Date.parse(value))) return false;
+export const isBuildTimestamp = (value: unknown): value is string => {
+    if (typeof value !== 'string' || !timestampPattern.test(value) || !Number.isFinite(Date.parse(value))) return false;
     // Date.parse normalizes impossible dates such as February 30 instead of rejecting them.
     const year = Number(value.slice(0, 4));
     const month = Number(value.slice(5, 7));
@@ -31,11 +31,15 @@ const isBuildTimestamp = (value: string): boolean => {
         && Number(value.slice(11, 13)) < 24;
 };
 
+// Review versions are also used in the installer's download name.
+export const isReviewReleaseVersion = (value: unknown): value is string => typeof value === 'string'
+    && value.length <= 32 && /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/.test(value);
+
 export const parseDesktopReleaseIdentity = (value: unknown): DesktopReleaseIdentity | null => {
     if (!value || typeof value !== 'object') return null;
     const identity = value as Record<string, unknown>;
     if (typeof identity.commit !== 'string' || !commitPattern.test(identity.commit)
-        || typeof identity.generatedAt !== 'string' || !isBuildTimestamp(identity.generatedAt)) return null;
+        || !isBuildTimestamp(identity.generatedAt)) return null;
     return { commit: identity.commit, generatedAt: identity.generatedAt };
 };
 
@@ -83,7 +87,8 @@ export const parseDesktopInstallRelease = (value: unknown): DesktopInstallReleas
 };
 
 export type DesktopInstallLookup =
-    | { status: 'available'; release: DesktopInstallRelease; reviewTrial?: boolean; reviewTrialBytes?: number }
+    | { status: 'available'; release: DesktopInstallRelease; reviewTrial?: boolean; reviewTrialBytes?: number;
+        reviewTrialVersion?: string; reviewTrialGeneratedAt?: string }
     | { status: 'unpublished' | 'error' };
 
 /** Read public metadata only; the archive is requested by the user's separate download click. */
@@ -107,8 +112,13 @@ export const fetchDesktopInstallRelease = async (signal?: AbortSignal): Promise<
             if (release && response.headers?.get('X-Review-Trial') === 'available') {
                 const rawBytes = response.headers.get('X-Review-Trial-Bytes');
                 const bytes = rawBytes && /^[1-9]\d*$/.test(rawBytes) ? Number(rawBytes) : null;
+                const version = response.headers.get('X-Review-Trial-Version');
+                const generatedAt = response.headers.get('X-Review-Trial-Built-At');
                 return { status: 'available', release, reviewTrial: true,
-                    ...(bytes !== null && Number.isSafeInteger(bytes) ? { reviewTrialBytes: bytes } : {}) };
+                    ...(bytes !== null && Number.isSafeInteger(bytes) ? { reviewTrialBytes: bytes } : {}),
+                    ...(isReviewReleaseVersion(version) ? { reviewTrialVersion: version } : {}),
+                    ...(isBuildTimestamp(generatedAt) ? { reviewTrialGeneratedAt: generatedAt } : {}),
+                };
             }
             return release ? { status: 'available', release } : { status: 'error' };
         } catch (error) {

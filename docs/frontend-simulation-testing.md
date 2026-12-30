@@ -154,7 +154,7 @@ Windows에서 현재 소스를 Vite로 임시 빌드하고 Playwright Chromium�
 | 이어서 분석 시 기존 모델 유지·미지원·누락 | `simulate-resume-draft-flow.mjs selected-resume-fresh-start unsupported-nano-resume missing-nano-resume` |
 | 용어집 편집 → 삭제 → 돌아가기 또는 삭제 | `simulate-meeting-detail-flow.mjs` |
 
-비지원 운영체제는 [PC 버전 받기 Storybook 예제](../desktop-app/stories/DesktopInstallDownload.stories.tsx)의 `Incompatible`에서 별도로 확인한다. Windows 화면과 비교해 전용 안내와 버튼 비활성화, 팝업 크기를 확인한다. `test:review-trial`은 회의록 PC앱의 ZIP 피드에 제품 버전이 있을 때 버전과 한국 기준 날짜를, 없을 때 날짜만 표시하는지 확인한다. 조회 실패와 좁은 창에서도 줄과 버튼 위치를 검사한다.
+비지원 운영체제는 [PC 버전 받기 Storybook 예제](../desktop-app/stories/DesktopInstallDownload.stories.tsx)의 `Incompatible`에서 별도로 확인한다. Windows 화면과 비교해 전용 안내와 버튼 비활성화, 팝업 크기를 확인한다. `test:review-trial`은 같은 Pages 설치 정보 응답에서 두 앱의 제품 버전과 한국 기준 빌드 날짜가 제목 아래 같은 위치에 표시되는지 확인한다. 기존 공개 정보에 값이 없으면 표시를 생략하고 줄 높이를 유지한다. 조회 실패와 좁은 창에서도 줄과 버튼 위치를 검사한다.
 
 다운로드 UI 검사는 PC 창을 사용한다. `test:review-trial`은 1280·1100·860px에서 진행·중지·다시 받기 흐름을, 1100·860px에서 두 앱의 진행 막대와 중지 버튼이 같은 줄인지, 모션 줄이기가 반영되는지 확인한다. 설정의 `downloads` 시나리오는 음성 인식 모델·요약 모델·요약 프로그램의 모의 중지와 이어받기를 확인한다. 860px에서는 요약 프로그램을 받는 동안 진행 막대와 중지 버튼이 모델 선택란을 대체하고, 중지·완료 뒤 선택란과 키보드 포커스가 복원되는지 검사한다. 전환 전후 선택란, 설정 팝업, 저장 제목의 좌표와 크기도 비교한다.
 

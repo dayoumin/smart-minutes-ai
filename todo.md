@@ -412,6 +412,7 @@
   - 인증 위치: `wrangler.mjs`는 `XDG_CONFIG_HOME=<저장소>/.cache/cloudflare-auth`(gitignore, keyring 사용)를 쓴다. 규칙 5에 맞게 저장소 밖 경로나 keyring 전용으로 바꿀지 `pnpm release` 전환 때 정한다.
   - (결정 2026-10-24) 버전 태그 기준: `vX.Y.Z`는 설치 엔진의 `engineVersion` 그대로 쓴다(다음 공개부터, 예: `v0.1.10-beta-20261021`). 포터블 데스크톱은 지금처럼 commit으로 식별하고 태그를 만들지 않는다. 포터블을 버전 붙여 정식 배포하게 되면 그때 `tauri.conf.json`·`Cargo.toml`을 엔진 버전과 맞추는 방법을 정한다. 이미 공개된 `0.1.10-beta-20261021`은 빌드 커밋을 기록에서 확인할 수 있을 때만 소급 태그한다.
   - [ ] 회의록 PC앱에 제품 버전을 부여할 때 그 버전이 검증된 포터블 ZIP의 공개 메타데이터 `release.version`에도 전달되도록 연결한다. 두 웹 주소의 `PC 버전 받기` 팝업에서 배포 기록과 같은 `X.Y.Z`와 빌드 날짜가 보이면 완료한다. 현재 공개 ZIP에는 버전 필드가 없다.
+  - [ ] 심사지원 PC앱은 동일 EXE의 빌드 기록으로 `grant.json`의 `version`·`generatedAt`을 확인해 등록한다. 웹 배포 후 두 주소에서 실제 버전·빌드 날짜를 확인한다. [등록 기준](docs/operations.md#lmo-review-시험용-다운로드)
   - [ ] 공통 정책 후속(2026-10-27 확인): playbook 정본은 규칙 블록을 프로젝트 AGENTS.md에 복사하고 프로젝트별 실행 명령·문서를 두도록 명시한다. 전역 `C:\Users\MS\.codex\AGENTS.md`에는 배포 규칙 참조가 아직 없다. 영향별 push·대상별 전체 release라는 구체적 범위의 정본 반영·버전 갱신·전역 참조와 다른 저장소 적용은 playbook의 별도 작업으로 남긴다.
   - playbook 반영 상태: 이 저장소의 블록 v2 반영은 2026-10-24 완료(정본과 글자 일치 확인). playbook `stack/release-flow.md` 8절 표의 smart-minutes-ai 행(지금 "대기")은 playbook 쪽에서 "블록 완료, Windows hook 있음, 태그는 설치 엔진 `engineVersion`"으로 갱신한다. 이 저장소에서는 playbook을 고치지 않는다.
 

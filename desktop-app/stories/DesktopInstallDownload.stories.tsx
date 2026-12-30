@@ -45,6 +45,7 @@ export const WithTrial: Story = {
     name: '심사지원 PC앱 함께 표시',
     args: { trialRequest: async () => new Response(null, { status: 403 }), loadRelease: async () => ({
         status: 'available', reviewTrial: true, reviewTrialBytes: 234567890,
+        reviewTrialVersion: '0.3.7', reviewTrialGeneratedAt: '2026-12-28T22:15:00Z',
         release: {
             commit: 'a'.repeat(40), generatedAt: '2026-12-09T00:00:00Z', version: '0.4.0',
             downloadUrl: 'data:application/zip;base64,UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==',
@@ -56,6 +57,8 @@ export const WithTrial: Story = {
         const dialog = within(document.body).getByRole('dialog', { name: 'PC 버전 받기' });
         await expect(within(dialog).findByText('버전 0.4.0', { exact: true })).resolves.toBeVisible();
         await expect(within(dialog).getByText('2026. 12. 9.', { exact: true })).toHaveAttribute('datetime', '2026-12-09T00:00:00Z');
+        await expect(within(dialog).getByText('버전 0.3.7', { exact: true })).toBeVisible();
+        await expect(within(dialog).getByText('2026. 12. 29.', { exact: true })).toHaveAttribute('datetime', '2026-12-28T22:15:00Z');
     },
 };
 
@@ -95,7 +98,8 @@ export const TrialDownloading: Story = {
         start(controller) { controller.enqueue(new Uint8Array([1, 2])); },
     }), { headers: {
         'content-type': 'application/octet-stream', 'content-length': '4',
-        'content-disposition': 'attachment; filename="LMO_Review_0.3.3_x64-setup.exe"',
+        'content-disposition': 'attachment; filename="LMO_Review_0.3.7_x64-setup.exe"',
+        'X-Review-Trial-Version': '0.3.7', 'X-Review-Trial-Built-At': '2026-12-28T22:15:00Z',
     } }) },
     play: async ({ canvasElement }) => {
         await userEvent.click(within(canvasElement).getByRole('button', { name: 'PC 버전 받기' }));

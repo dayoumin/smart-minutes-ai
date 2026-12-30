@@ -1,5 +1,5 @@
 import { isAnalysisJobClaimed, queueAnalysisJobMutation } from './analysisJobRuntime';
-import { getAnalysisResumeDraft, removeAnalysisResumeDraft } from './analysisResumeDrafts';
+import { readDraftForCleanup, removeAnalysisResumeDraft } from './analysisResumeDrafts';
 import { localEngineClient } from './localEngineClient';
 import {
     clearMeetingDeletionIntent,
@@ -84,7 +84,8 @@ const continueMeetingDeletion = async (
     if (!records) return 'record-cleanup-pending';
     const original = records.find(record => record.id === recordId);
     const anotherRecord = hasAnalysisReference(records, jobId, recordId);
-    const draft = getAnalysisResumeDraft(jobId);
+    const draft = readDraftForCleanup(jobId);
+    if (draft === null) return 'record-cleanup-pending';
     if (anotherRecord && original?.jobId === jobId && phase !== 'output-only') {
         const owner = getAnalysisMeetingOwner(records, { id: jobId, jobId });
         // Retire the owner's recovery draft so it cannot recreate the record. Other records still use the files.
@@ -252,7 +253,7 @@ export const deleteStoredAnalyses = async (jobIds: string[]): Promise<StoredAnal
     const outcome: StoredAnalysesDeletion = { deletedCount: 0, activeCount: 0, protectedCount: 0, failedCount: 0, interrupted: false };
     for (const jobId of jobIds) {
         const response = await queueMeetingDeletion<Response | 'protected' | null>(jobId, () => 'protected', async () => {
-            if (isAnalysisJobClaimed(jobId) || readMeetingDeletionIntent(jobId) || getAnalysisResumeDraft(jobId)) return 'protected';
+            if (isAnalysisJobClaimed(jobId) || readMeetingDeletionIntent(jobId) || readDraftForCleanup(jobId) !== undefined) return 'protected';
             const records = await getAllMeetings().catch(() => null);
             if (!records || hasAnalysisReference(records, jobId)) return 'protected';
             return localEngineClient.request(`/api/outputs/${encodeURIComponent(jobId)}`, {
@@ -314,7 +315,8 @@ export const flushPendingMeetingOutputCleanups = async (): Promise<void> => {
             // Another recovery or deletion can finish while a preceding cleanup is waiting for the engine.
             const records = await getAllMeetings().catch(() => null);
             if (!records) return 'records-unavailable';
-            const draft = getAnalysisResumeDraft(jobId);
+            const draft = readDraftForCleanup(jobId);
+            if (draft === null) return 'skipped';
             if (hasAnalysisReference(records, jobId)
                 || (draft && draft.status !== 'completed' && draft.status !== 'unavailable')) {
                 removePendingMeetingOutputCleanup(jobId);

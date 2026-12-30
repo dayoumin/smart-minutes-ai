@@ -58,44 +58,68 @@ const canUseStorage = (): boolean => {
     }
 };
 
-let volatileDrafts: AnalysisResumeDraft[] | null = null;
+// Keep only this tab's changes. A delayed retry must never replay a stale list.
+type Draft = AnalysisResumeDraft | undefined;
+const pending = new Map<string, { base: Draft; next: Draft }>();
+const sameDraft = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
 
-const readDrafts = (): AnalysisResumeDraft[] => {
-    if (volatileDrafts) return volatileDrafts;
-    if (!canUseStorage()) return [];
+const readStored = (): AnalysisResumeDraft[] | null => {
+    if (!canUseStorage()) return null;
     try {
-        const raw = window.localStorage.getItem(STORAGE_KEY);
-        if (!raw) return [];
-        const parsed = JSON.parse(raw);
-        return Array.isArray(parsed) ? parsed as AnalysisResumeDraft[] : [];
+        const parsed = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? '[]');
+        return Array.isArray(parsed) && parsed.every(item => typeof item?.jobId === 'string') ? parsed : null;
     } catch {
-        return [];
+        return null;
     }
 };
 
-const writeDrafts = (drafts: AnalysisResumeDraft[]): boolean => {
-    if (!canUseStorage()) {
-        volatileDrafts = drafts;
-        return false;
+const overlay = (stored: AnalysisResumeDraft[] | null) => {
+    const latest = new Map(stored?.map(item => [item.jobId, item]));
+    for (const [id, { base, next }] of pending) {
+        // A newer edit or removal of the same job in another tab takes precedence.
+        if (stored && !sameDraft(latest.get(id), base)) continue;
+        if (next) latest.set(id, next);
+        else latest.delete(id);
     }
-    try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(drafts));
-        volatileDrafts = null;
-        window.dispatchEvent(new CustomEvent(UPDATED_EVENT));
-        return true;
-    } catch (error) {
-        volatileDrafts = drafts;
-        window.dispatchEvent(new CustomEvent(VOLATILE_UPDATED_EVENT));
-        console.warn('Unable to persist analysis resume drafts:', error);
-        return false;
-    }
+    return [...latest.values()];
 };
 
-export const hasPendingAnalysisResumeDraftPersistence = (): boolean => volatileDrafts !== null;
+const readDrafts = () => overlay(readStored());
+export const hasPendingAnalysisResumeDraftPersistence = () => pending.size > 0;
 
-export const flushPendingAnalysisResumeDraftPersistence = (): boolean => (
-    volatileDrafts ? writeDrafts(volatileDrafts) : true
-);
+export const flushPendingAnalysisResumeDraftPersistence = (): boolean => {
+    if (!pending.size) return true;
+    const stored = readStored();
+    if (stored) {
+        const merged = overlay(stored);
+        try {
+            if (JSON.stringify(merged) !== JSON.stringify(stored)) {
+                window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+            }
+            pending.clear();
+        } catch (error) {
+            console.warn('Unable to persist analysis resume drafts:', error);
+        }
+    }
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(pending.size ? VOLATILE_UPDATED_EVENT : UPDATED_EVENT));
+    }
+    return !pending.size;
+};
+
+const writeDrafts = (before: AnalysisResumeDraft[], after: AnalysisResumeDraft[]) => {
+    const previous = new Map(before.map(item => [item.jobId, item]));
+    const changes = new Map(after.map(item => [item.jobId, item]));
+    for (const id of new Set([...previous.keys(), ...changes.keys()])) {
+        const current = previous.get(id);
+        const next = changes.get(id);
+        if (sameDraft(current, next)) continue;
+        const prior = pending.get(id);
+        const base = prior && sameDraft(prior.next, current) ? prior.base : current;
+        pending.set(id, { base, next });
+    }
+    return flushPendingAnalysisResumeDraftPersistence();
+};
 
 export const ANALYSIS_RESUME_DRAFTS_UPDATED_EVENT = UPDATED_EVENT;
 export const ANALYSIS_RESUME_DRAFTS_VOLATILE_UPDATED_EVENT = VOLATILE_UPDATED_EVENT;
@@ -126,6 +150,13 @@ export const listAnalysisResumeDrafts = (): AnalysisResumeDraft[] => (
 export const getAnalysisResumeDraft = (jobId: string): AnalysisResumeDraft | undefined => (
     readDrafts().find(draft => draft.jobId === jobId)
 );
+
+// null means unknown. Cleanup must not treat an unavailable store as an absent draft.
+export const readDraftForCleanup = (jobId: string): AnalysisResumeDraft | undefined | null => {
+    const stored = readStored();
+    if (!stored || pending.has(jobId)) return null;
+    return stored.find(item => item.jobId === jobId);
+};
 
 export const listSuppressedResumeCandidateKeys = (): string[] => {
     if (!canUseStorage()) return [];
@@ -239,18 +270,20 @@ export const upsertAnalysisResumeDraft = (draft: AnalysisResumeDraft): boolean =
     const drafts = readDrafts();
     const existing = drafts.find(item => item.jobId === draft.jobId);
     if (existing && JSON.stringify(existing) === JSON.stringify(draft)) {
-        return volatileDrafts ? writeDrafts(drafts) : true;
+        return flushPendingAnalysisResumeDraftPersistence();
     }
     const next = drafts.filter(item => item.jobId !== draft.jobId);
     next.push(draft);
-    return writeDrafts(next);
+    return writeDrafts(drafts, next);
 };
 
 export const removeAnalysisResumeDraft = (jobId: string): boolean => {
-    const drafts = readDrafts();
+    const stored = readStored();
+    if (!stored) return false;
+    const drafts = overlay(stored);
     const next = drafts.filter(item => item.jobId !== jobId);
     if (next.length === drafts.length) return flushPendingAnalysisResumeDraftPersistence();
-    return writeDrafts(next);
+    return writeDrafts(drafts, next);
 };
 
 export const dismissAnalysisResumeDraft = (draft: AnalysisResumeDraft): void => {
@@ -270,7 +303,7 @@ export const removeAnalysisResumeDraftsForKey = (
     const suppressionChanged = options.clearSuppression !== false && currentSuppressed.includes(draftKey);
 
     if (draftsChanged) {
-        writeDrafts(next);
+        writeDrafts(drafts, next);
     }
 
     if (suppressionChanged) {
@@ -302,7 +335,7 @@ export const markAnalysisResumeDraftUnavailable = (
         };
     });
     if (!changed) return true;
-    return writeDrafts(next);
+    return writeDrafts(drafts, next);
 };
 
 export const markAnalysisResumeDraftsForKeyUnavailable = (
@@ -338,7 +371,7 @@ export const markAnalysisResumeDraftsForKeyUnavailable = (
     const suppressionChanged = options.clearSuppression !== false && currentSuppressed.includes(draftKey);
 
     if (draftsChanged) {
-        writeDrafts(next);
+        writeDrafts(drafts, next);
     }
 
     if (suppressionChanged) {

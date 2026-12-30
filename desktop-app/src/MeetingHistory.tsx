@@ -785,6 +785,16 @@ const buildTranscriptFingerprint = (segments: MeetingSegment[]): string => JSON.
 
 // Older records kept the meeting purpose in participants; only a record with its own purpose has names there.
 // The edit form shows that legacy text as the purpose, so saving moves it to meetingPurpose instead of losing it.
+class EditConflict extends Error {
+    constructor(readonly latest: MeetingRecord) {
+        super('다른 탭에서 같은 내용을 수정했습니다.');
+    }
+}
+
+const requireSameSource = (same: boolean) => {
+    if (!same) throw new Error('회의 기록이 변경되었습니다. 편집 내용을 복사한 뒤 회의록을 다시 열어 주세요.');
+};
+
 const editableParticipants = (meeting: MeetingRecord): string => (meeting.meetingPurpose ? (meeting.participants || '').trim() : '');
 const editableMeetingPurpose = (meeting: MeetingRecord): string => (meeting.meetingPurpose || meeting.participants || '').trim();
 
@@ -1921,6 +1931,46 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         return true;
     };
 
+    const infoBase = useRef<MeetingRecord | null>(null);
+    const labelsBase = useRef<MeetingRecord | null>(null);
+    const scriptBase = useRef<MeetingRecord | null>(null);
+
+    // Ask outside the transaction. Recheck the exact conflict on every retry.
+    const saveEditor = async (
+        base: MeetingRecord | null,
+        merge: (original: MeetingRecord, latest: MeetingRecord, choose: (
+            before: string, draft: string, current: string, approved?: string,
+        ) => string, approved?: MeetingRecord) => Partial<MeetingRecord>,
+    ) => {
+        if (!base || base.id !== selectedMeeting?.id) return false;
+        let approved: MeetingRecord | undefined;
+        while (currentSelectedMeetingIdRef.current === base.id) {
+            try {
+                const saved = await updateSelectedMeeting(latest => {
+                    requireSameSource(base.jobId === latest.jobId && base.createdAt === latest.createdAt
+                        && base.restoredFromBackup === latest.restoredFromBackup);
+                    return merge(base, latest, (before, draft, current, accepted) => {
+                        if (draft === before) return current;
+                        if (current !== before && current !== draft && current !== accepted) throw new EditConflict(latest);
+                        return draft;
+                    }, approved);
+                }, base.id);
+                return currentSelectedMeetingIdRef.current === base.id && saved;
+            } catch (error) {
+                if (!(error instanceof EditConflict)) throw error;
+                if (currentSelectedMeetingIdRef.current !== base.id || !await appDialog.confirm({
+                    title: error.message,
+                    description: '내 수정을 저장하면 겹치는 부분은 내 내용으로 바뀝니다. 편집을 계속하면 입력한 내용이 유지됩니다.',
+                    confirmLabel: '내 수정 저장',
+                    cancelLabel: '편집 계속',
+                    tone: 'danger',
+                })) return false;
+                approved = error.latest;
+            }
+        }
+        return false;
+    };
+
     const handleSaveEdit = async () => {
         if (!selectedMeeting) return;
         const targetMeetingId = selectedMeeting.id;
@@ -1929,9 +1979,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         const date = editDate.trim();
         const meetingPurpose = editMeetingPurpose.trim();
         const participants = editParticipants.trim();
-        const inputMetadataChanged = date !== (selectedMeeting.date || '').trim()
-            || meetingPurpose !== editableMeetingPurpose(selectedMeeting)
-            || participants !== editableParticipants(selectedMeeting);
         if (!title || !date) {
             showDetailError('meeting', '회의 제목과 일시는 비워둘 수 없습니다.');
             return;
@@ -1940,16 +1987,24 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         try {
             clearDetailError();
             setNoticeMessage('');
-            await updateSelectedMeeting(currentMeeting => ({
-                title,
-                date,
-                meetingPurpose,
-                // The form showed a legacy purpose in the purpose field, so participants are exactly what was typed.
-                participants,
-                transcriptEditMeta: inputMetadataChanged
-                    ? buildTranscriptOutdatedMeta(currentMeeting, Boolean(currentMeeting.transcriptEditMeta?.edited || currentMeeting.editedDisplaySegments?.length))
-                    : currentMeeting.transcriptEditMeta,
-            }));
+            if (!await saveEditor(infoBase.current, (base, current, choose, approved) => {
+                const next = {
+                    title: choose(base.title.trim(), title, current.title.trim(), approved?.title.trim()),
+                    date: choose(base.date.trim(), date, current.date.trim(), approved?.date.trim()),
+                    meetingPurpose: choose(editableMeetingPurpose(base), meetingPurpose, editableMeetingPurpose(current),
+                        approved && editableMeetingPurpose(approved)),
+                    participants: choose(editableParticipants(base), participants, editableParticipants(current),
+                        approved && editableParticipants(approved)),
+                };
+                const changed = next.date !== current.date || next.meetingPurpose !== editableMeetingPurpose(current)
+                    || next.participants !== editableParticipants(current);
+                return {
+                    ...next,
+                    transcriptEditMeta: changed
+                        ? buildTranscriptOutdatedMeta(current, Boolean(current.transcriptEditMeta?.edited || current.editedDisplaySegments?.length))
+                        : current.transcriptEditMeta,
+                };
+            })) return;
             setIsEditing(false);
             // Show the success toast only after the sync: a sync warning already says the edit was saved (N3-DT-5).
             const syncMessage = await syncMeetingOutputRecordSafely(targetMeetingId, targetJobId);
@@ -1984,8 +2039,21 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         try {
             clearDetailError();
             setNoticeMessage('');
-            await updateSelectedMeeting({ speakerLabels: cleanedLabels }, targetMeetingId);
-            if (currentSelectedMeetingIdRef.current === targetMeetingId) closeSpeakerLabelEditor();
+            const saved = await saveEditor(labelsBase.current, (base, current, choose, approved) => {
+                const labels = new Map(Object.entries(current.speakerLabels ?? {}));
+                const label = (record: MeetingRecord, key: string) => record.speakerLabels?.[key]?.trim() ?? '';
+                for (const key of new Set([...Object.keys(base.speakerLabels ?? {}), ...Object.keys(cleanedLabels)])) {
+                    const value = choose(label(base, key), cleanedLabels[key] ?? '', label(current, key),
+                        approved && label(approved, key));
+                    if (value) labels.set(key, value);
+                    else labels.delete(key);
+                }
+                return { speakerLabels: Object.fromEntries(labels) };
+            });
+            if (!saved) return;
+            labelsBase.current = saved;
+            setSpeakerLabelDrafts(saved.speakerLabels ?? {});
+            closeSpeakerLabelEditor();
             const syncMessage = await syncMeetingOutputRecordSafely(targetMeetingId, targetJobId);
             if (syncMessage && currentSelectedMeetingIdRef.current === targetMeetingId) {
                 showDetailError('script', syncMessage, 'warning');
@@ -2324,10 +2392,6 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         }
     };
 
-    const originalDisplaySegments = useMemo(
-        () => resolveBaseDisplaySegments(selectedMeeting),
-        [selectedMeeting],
-    );
     const effectiveStoredDisplaySegments = useMemo(
         () => resolveEffectiveTranscriptSegments(selectedMeeting),
         [selectedMeeting],
@@ -3046,16 +3110,18 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         if (!selectedMeeting) return;
         const meetingChanged = hydratedMeetingIdRef.current !== selectedMeeting.id;
         if (meetingChanged || !isEditing) {
+            infoBase.current = selectedMeeting;
             setEditTitle(selectedMeeting.title);
             setEditDate(selectedMeeting.date);
             setEditMeetingPurpose(editableMeetingPurpose(selectedMeeting));
             setEditParticipants(editableParticipants(selectedMeeting));
         }
-        if (meetingChanged || !hasSpeakerLabelChanges) {
+        if (meetingChanged || (!isSpeakerLabelPanelOpen && !hasSpeakerLabelChanges)) {
+            labelsBase.current = selectedMeeting;
             setSpeakerLabelDrafts(selectedMeeting.speakerLabels ?? {});
         }
         hydratedMeetingIdRef.current = selectedMeeting.id;
-    }, [hasSpeakerLabelChanges, isEditing, selectedMeeting]);
+    }, [hasSpeakerLabelChanges, isEditing, isSpeakerLabelPanelOpen, selectedMeeting]);
 
     const confirmDiscardUnsavedChanges = React.useCallback(async (nextMeetingId: string | null) => {
         const currentMeetingId = currentSelectedMeetingIdRef.current;
@@ -3129,6 +3195,7 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         setNoticeMessage('');
         setSearchQuery('');
         setSearchOpen(false);
+        scriptBase.current = selectedMeeting;
         setTranscriptSegmentDrafts(displaySegments.map(segment => ({ ...segment })));
         setIsTranscriptEditing(true);
         window.requestAnimationFrame(() => {
@@ -3182,10 +3249,11 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
         try {
             clearDetailError();
             setNoticeMessage('');
-            await updateSelectedMeeting(currentMeeting => ({
-                editedDisplaySegments: [],
-                transcriptEditMeta: buildTranscriptOutdatedMeta(currentMeeting, false),
-            }));
+            if (!await saveEditor(selectedMeeting, (base, current) => {
+                requireSameSource(transcriptSegmentsEqual(resolveEffectiveTranscriptSegments(base), resolveEffectiveTranscriptSegments(current))
+                    && transcriptSegmentsEqual(resolveBaseDisplaySegments(base), resolveBaseDisplaySegments(current)));
+                return { editedDisplaySegments: [], transcriptEditMeta: buildTranscriptOutdatedMeta(current, false) };
+            })) return;
             setTranscriptSegmentDrafts([]);
             setIsTranscriptEditing(false);
             // Show the success toast only after the sync: a sync warning already says the edit was saved (N3-DT-5).
@@ -3211,22 +3279,33 @@ export const MeetingHistory: React.FC<MeetingHistoryProps> = ({
             return;
         }
 
-        const normalizedOriginal = normalizeTranscriptDrafts(originalDisplaySegments);
-        const hasChanges = !transcriptSegmentsEqual(normalizedDrafts, normalizedOriginal);
+        let hasChanges = false;
         try {
             clearDetailError();
             setNoticeMessage('');
-            await updateSelectedMeeting(currentMeeting => (
-                hasChanges
-                    ? {
-                        editedDisplaySegments: normalizedDrafts,
-                        transcriptEditMeta: buildTranscriptEditMeta(currentMeeting),
-                    }
-                    : {
-                        editedDisplaySegments: [],
-                        transcriptEditMeta: buildTranscriptOutdatedMeta(currentMeeting, false),
-                    }
-            ));
+            if (!await saveEditor(scriptBase.current, (base, current, choose, approved) => {
+                const before = resolveEffectiveTranscriptSegments(base);
+                const latest = resolveEffectiveTranscriptSegments(current);
+                const accepted = approved && resolveEffectiveTranscriptSegments(approved);
+                const structure = (lines: MeetingSegment[]) => lines.map(line => ({ ...line, text: '' }));
+                requireSameSource(transcriptSegmentsEqual(resolveBaseDisplaySegments(base), resolveBaseDisplaySegments(current))
+                    && transcriptSegmentsEqual(structure(before), structure(latest))
+                    && transcriptSegmentsEqual(structure(before), structure(transcriptSegmentDrafts)));
+                const merged = normalizeTranscriptDrafts(latest.map((line, index) => ({
+                    ...line,
+                    text: choose(before[index].text.trim(), transcriptSegmentDrafts[index].text.trim(),
+                        line.text.trim(), accepted?.[index].text.trim()),
+                })));
+                if (!merged.length) throw new Error('대화록 수정본은 비워둘 수 없습니다.');
+                if (transcriptSegmentsEqual(merged, normalizeTranscriptDrafts(latest))) {
+                    hasChanges = Boolean(current.editedDisplaySegments?.length);
+                    return {};
+                }
+                hasChanges = !transcriptSegmentsEqual(merged, normalizeTranscriptDrafts(resolveBaseDisplaySegments(current)));
+                return hasChanges
+                    ? { editedDisplaySegments: merged, transcriptEditMeta: buildTranscriptEditMeta(current) }
+                    : { editedDisplaySegments: [], transcriptEditMeta: buildTranscriptOutdatedMeta(current, false) };
+            })) return;
             setTranscriptSegmentDrafts([]);
             setIsTranscriptEditing(false);
             window.requestAnimationFrame(() => {

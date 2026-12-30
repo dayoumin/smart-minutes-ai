@@ -10,6 +10,7 @@ export interface MeetingArchiveItem {
     meetingId: string;
     meetingTitle: string;
     meetingDate: string;
+    meetingTimestamp: number | null;
     text: string;
     topics: string[];
     searchableText: string;
@@ -28,18 +29,21 @@ const normalizeSearchText = (value: string): string => (
     value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim()
 );
 
-/** When the meeting took place; the sidebar and the search results sort by it. 0 when unknown. */
-export const meetingTimestamp = (meeting: MeetingRecord): number => {
+const resolveMeetingDate = (meeting: MeetingRecord) => {
     for (const raw of [meeting.date, meeting.createdAt]) {
-        const timestamp = Date.parse(raw?.includes('T') ? raw : (raw ?? '').replace(' ', 'T'));
-        if (!Number.isNaN(timestamp)) return timestamp;
+        if (!raw) continue;
+        const dateTime = Date.parse(raw.includes('T') ? raw : raw.replace(' ', 'T'));
+        const timestamp = Number.isNaN(dateTime) ? Date.parse(raw) : dateTime;
+        if (!Number.isNaN(timestamp)) return { value: raw, timestamp };
     }
-    return 0;
+    return { value: meeting.date || meeting.createdAt || '', timestamp: null };
 };
 
-const meetingDateSearchText = (meeting: MeetingRecord): string => {
-    const timestamp = meetingTimestamp(meeting);
-    if (!timestamp) return '';
+/** When the meeting took place; the sidebar and the search results sort by it. 0 when unknown. */
+export const meetingTimestamp = (meeting: MeetingRecord): number => resolveMeetingDate(meeting).timestamp ?? 0;
+
+const meetingDateSearchText = (timestamp: number | null): string => {
+    if (timestamp === null) return '';
     const date = new Date(timestamp);
     const [year, month, day] = [date.getFullYear(), date.getMonth() + 1, date.getDate()];
     const pad = (part: number) => String(part).padStart(2, '0');
@@ -82,8 +86,8 @@ const commonMeetingSearchText = (meeting: MeetingRecord): string => normalizeSea
 ].filter(Boolean).join(' '));
 
 export const buildMeetingArchiveItems = (meetings: MeetingRecord[]): MeetingArchiveItem[] => {
-    const timestampByMeetingId = new Map(meetings.map(meeting => [meeting.id, meetingTimestamp(meeting)]));
     return meetings.flatMap(meeting => {
+        const date = resolveMeetingDate(meeting);
         const commonSearchText = commonMeetingSearchText(meeting);
         const itemContextSearchText = normalizeSearchText([
             meeting.title,
@@ -94,8 +98,9 @@ export const buildMeetingArchiveItems = (meetings: MeetingRecord[]): MeetingArch
         const base = {
             meetingId: meeting.id,
             meetingTitle: meeting.title || '제목 없는 회의',
-            meetingDate: meeting.date || meeting.createdAt || '',
-            dateText: meetingDateSearchText(meeting),
+            meetingDate: date.value,
+            meetingTimestamp: date.timestamp,
+            dateText: meetingDateSearchText(date.timestamp),
             topics,
         };
         const meetingItem: MeetingArchiveItem = {
@@ -121,7 +126,7 @@ export const buildMeetingArchiveItems = (meetings: MeetingRecord[]): MeetingArch
         }));
         return [meetingItem, ...decisionItems, ...actionItems];
     }).sort((a, b) => {
-        return (timestampByMeetingId.get(b.meetingId) ?? 0) - (timestampByMeetingId.get(a.meetingId) ?? 0);
+        return (b.meetingTimestamp ?? 0) - (a.meetingTimestamp ?? 0);
     })
 };
 
@@ -136,12 +141,7 @@ export const filterMeetingArchiveItems = (
         if (filter === 'actions' && item.kind !== 'action') return false;
         if (filter === 'meetings' && item.kind !== 'meeting') return false;
         if (!matchesArchiveQuery(item, normalizedQuery)) return false;
-        if (cutoff !== null) {
-            const timestamp = Date.parse(item.meetingDate.includes('T')
-                ? item.meetingDate
-                : item.meetingDate.replace(' ', 'T'));
-            if (Number.isNaN(timestamp) || timestamp < cutoff) return false;
-        }
+        if (cutoff !== null && (item.meetingTimestamp === null || item.meetingTimestamp < cutoff)) return false;
         return true;
     });
 };

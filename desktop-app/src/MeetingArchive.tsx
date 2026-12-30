@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, CheckSquare, FileText, RotateCw, Search, X } from 'lucide-react';
-import { getAllMeetingFolders, getAllMeetings, type MeetingFolder, type MeetingRecord } from './meetingRepository';
+import { CalendarDays, CheckSquare, ChevronDown, FileText, RotateCcw, RotateCw, Search, X } from 'lucide-react';
+import { getAllMeetingFolders, getAllMeetings, MEETING_LIBRARY_READ_RECOVERED, type MeetingFolder, type MeetingRecord } from './meetingRepository';
 import { sortMeetingFolders } from './meetingFolderOrder';
 import { SidebarRecordMoveMenu } from './SidebarRecordMoveMenu';
 import { Button, SelectionActions, TooltipIconButton } from './components/common';
@@ -22,11 +22,9 @@ interface MeetingArchiveProps {
 
 const PAGE_SIZE = 50;
 
-const formatArchiveDate = (value: string): string => {
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return value || '날짜 미정';
-    return new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
-};
+const archiveDateFormatter = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit' });
+const formatArchiveDate = (item: MeetingArchiveItem): string => item.meetingTimestamp === null
+    ? item.meetingDate || '날짜 미정' : archiveDateFormatter.format(item.meetingTimestamp);
 
 const highlightText = (text: string, query: string): React.ReactNode => {
     const normalizedQuery = query.trim();
@@ -74,7 +72,7 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ onClose, onOpenM
     const loadId = useRef(0);
     const cancelLoad = useCallback(() => { ++loadId.current; }, []);
 
-    const loadMeetings = useCallback(async () => {
+    const loadMeetings = useCallback(async (recovering = false) => {
         const id = ++loadId.current;
         setLoaded(false);
         setLoadError(null);
@@ -84,6 +82,7 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ onClose, onOpenM
             if (loadId.current === id) {
                 setFolders(sortMeetingFolders(savedFolders));
                 setMeetings(records);
+                if (recovering) window.dispatchEvent(new Event(MEETING_LIBRARY_READ_RECOVERED));
                 setSelectedIds(current => new Set(records.filter(record => current.has(record.id)).map(record => record.id)));
                 if (!records.length) {
                     setSelecting(false);
@@ -100,7 +99,7 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ onClose, onOpenM
     }, [readFolders, readMeetings]);
 
     useEffect(() => {
-        void loadMeetings();
+        void loadMeetings(true);
         const handleMeetingsUpdated = () => void loadMeetings();
         window.addEventListener('meetings:updated', handleMeetingsUpdated);
         return () => {
@@ -247,7 +246,7 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ onClose, onOpenM
             ) : loadError ? (
                 <div className="empty-state meeting-archive-error" role="alert">
                     <p>{loadError}</p>
-                    <Button variant="outline" onClick={() => void loadMeetings()}>
+                    <Button variant="outline" onClick={() => void loadMeetings(true)}>
                         <RotateCw size={15} aria-hidden="true" /> 다시 확인
                     </Button>
                 </div>
@@ -267,7 +266,7 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ onClose, onOpenM
                                 setPeriodDays(null);
                                 setVisibleCount(PAGE_SIZE);
                                 searchRef.current?.focus();
-                            }}>검색 초기화</Button>
+                            }}><RotateCcw size={15} aria-hidden="true" />검색 초기화</Button>
                         </>
                     ) : <strong>검색 결과가 없습니다.</strong>}
                 </div>
@@ -287,7 +286,7 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ onClose, onOpenM
                                             <span className="meeting-archive-preview">{highlightText(preview, query)}</span>
                                         )}
                                     </span>
-                                    <time dateTime={item.meetingDate}>{formatArchiveDate(item.meetingDate)}</time>
+                                    <time dateTime={item.meetingTimestamp === null ? undefined : new Date(item.meetingTimestamp).toISOString()}>{formatArchiveDate(item)}</time>
                                     {selecting ? <input type="checkbox" className="meeting-cleanup-checkbox" disabled={busy}
                                         checked={selectedIds.has(item.meetingId)} onChange={event => {
                                             clearMessage();
@@ -310,7 +309,7 @@ export const MeetingArchive: React.FC<MeetingArchiveProps> = ({ onClose, onOpenM
                         }
                         setVisibleCount(visibleCount + PAGE_SIZE);
                     }}>
-                        검색 결과 더 보기
+                        <ChevronDown size={15} aria-hidden="true" />검색 결과 더 보기
                     </Button>
                 )}
                 </>

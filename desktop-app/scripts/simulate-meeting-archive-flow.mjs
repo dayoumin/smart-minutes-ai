@@ -36,7 +36,7 @@ const installBaseRoutes = async page => {
   }));
 };
 
-const putMeetings = async (page, meetings) => page.evaluate(values => new Promise((resolve, reject) => {
+const putMeetings = async (page, meetings, folders = []) => page.evaluate(({ meetings, folders }) => new Promise((resolve, reject) => {
   const request = indexedDB.open('MeetingHistoryDB', 2);
   request.onerror = () => reject(request.error);
   request.onupgradeneeded = () => {
@@ -46,9 +46,9 @@ const putMeetings = async (page, meetings) => page.evaluate(values => new Promis
   };
   request.onsuccess = () => {
     const db = request.result;
-    const transaction = db.transaction('meetings', 'readwrite');
-    const store = transaction.objectStore('meetings');
-    values.forEach(value => store.put(value));
+    const transaction = db.transaction(folders.length ? ['meetings', 'folders'] : 'meetings', 'readwrite');
+    meetings.forEach(meeting => transaction.objectStore('meetings').put(meeting));
+    folders.forEach(folder => transaction.objectStore('folders').put(folder));
     transaction.oncomplete = () => {
       db.close();
       window.dispatchEvent(new Event('meetings:updated'));
@@ -56,7 +56,7 @@ const putMeetings = async (page, meetings) => page.evaluate(values => new Promis
     };
     transaction.onerror = () => reject(transaction.error);
   };
-}), meetings);
+}), { meetings, folders });
 
 const assertNoHorizontalOverflow = async page => {
   const overflow = await page.evaluate(() => ({
@@ -175,6 +175,17 @@ const runArchiveFlow = async browser => {
         now, query: '', filter: 'meetings', periodDays,
       }).map(item => item.meetingId));
     }), [['30'], ['30', '31', '180'], ['30', '31', '180', '181']], 'date limits include the exact cutoff');
+    assert.deepEqual(await page.evaluate(async () => {
+      const { buildMeetingArchiveItems, filterMeetingArchiveItems } = await import('/src/meetingArchiveModel.ts');
+      const items = buildMeetingArchiveItems([
+        { id: 'legacy', date: '날짜 미정', createdAt: '2026-12-20T12:00:00', title: '이전 기록' },
+        { id: 'valid-date', date: '2026. 12. 20.', createdAt: '2026-11-10T12:00:00', title: '기존 날짜 형식' },
+      ]);
+      const found = filterMeetingArchiveItems(items, {
+        now: new Date('2026-12-28T12:00:00').getTime(), query: '2026-12-20', filter: 'meetings', periodDays: 30,
+      });
+      return found.map(item => [item.meetingId, item.meetingDate]);
+    }), [['legacy', '2026-12-20T12:00:00'], ['valid-date', '2026. 12. 20.']], 'search and period use the displayed date, including valid legacy formats');
     await archive.getByRole('button', { name: '선택', exact: true }).click();
     await archive.getByRole('listitem').first().getByRole('checkbox').check();
     if (process.env.ARCHIVE_SCREENSHOT_PATH) await page.screenshot({ path: process.env.ARCHIVE_SCREENSHOT_PATH + '.selection.png', animations: 'disabled' });
@@ -544,9 +555,14 @@ const runFolderFlow = async browser => {
       await row.locator('[data-sidebar-record-menu-trigger]').click();
       const trigger = sidebar.getByRole('button', { name: '폴더 이동', exact: true });
       if (keyboard) await trigger.press('ArrowRight');
+      else if (destination === '폴더에서 빼기') await trigger.click();
       else await trigger.hover();
       const menu = sidebar.getByRole('menu', { name: '이동할 폴더', exact: true });
       await menu.waitFor();
+      if (!keyboard && destination === '폴더에서 빼기') {
+        const firstItem = menu.locator('[role="menuitem"], [role="menuitemradio"]').first();
+        assert.equal(await firstItem.evaluate(item => item === document.activeElement), true, 'click moves focus into the submenu, unlike hover');
+      }
       assert.equal(await menu.getByText('폴더 없음', { exact: true }).count(), 0);
       const current = (await readStored()).meetings.find(record => record.id === original.id);
       assert.equal(await menu.getByRole('menuitem', { name: '폴더에서 빼기', exact: true }).count(), current.folderId ? 1 : 0);
@@ -984,7 +1000,70 @@ const runFindAndMoveFlow = async browser => {
   }
 };
 
-assert.ok(['folders', 'archive', 'find', 'scale'].includes(process.env.ARCHIVE_FLOW_SCENARIO || 'folders'), 'Unknown archive flow scenario');
+const runFailedRecordRead = async browser => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  try {
+    await installBaseRoutes(page);
+    await page.addInitScript(() => {
+      const getAll = IDBObjectStore.prototype.getAll;
+      IDBObjectStore.prototype.getAll = function (...args) {
+        const request = getAll.apply(this, args);
+        const failure = sessionStorage.getItem('failArchiveRead');
+        if (failure === 'all' ? this.name === this.transaction.objectStoreNames[0] : this.name === failure) {
+          queueMicrotask(() => this.transaction.abort());
+        }
+        return request;
+      };
+    });
+    await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    const folderId = 'read-recovery-folder';
+    const createdAt = new Date().toISOString();
+    const localDate = new Date(createdAt);
+    const dateQuery = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
+    await putMeetings(page, [{ id: 'read-recovery', folderId, title: '조회 복구 회의록', date: '날짜 미정', createdAt }],
+      [{ id: folderId, name: '복구 폴더', sortOrder: 0, createdAt, updatedAt: createdAt }]);
+    const unblock = () => page.evaluate(() => sessionStorage.removeItem('failArchiveRead'));
+    for (const [failure, needsRetry] of [['all', false], ['all', true], ['meetings', true]]) {
+      await page.evaluate(value => sessionStorage.setItem('failArchiveRead', value), failure);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      const sidebar = page.locator('.barorok-navigation');
+      const folder = sidebar.locator('.sidebar-folder-button').filter({ hasText: '복구 폴더' });
+      const contents = sidebar.getByRole('group', { name: '복구 폴더 회의록', exact: true });
+      await sidebar.locator('[data-sidebar-records]').getByText('회의록을 불러오지 못했습니다.', { exact: true }).waitFor();
+      if (failure === 'meetings') {
+        if (await folder.getAttribute('aria-expanded') !== 'true') await folder.click();
+        await contents.getByText('회의록을 불러오지 못했습니다.', { exact: true }).waitFor();
+        assert.equal(await contents.getByText('회의록이 없습니다.', { exact: true }).count(), 0);
+      } else {
+        await sidebar.getByRole('button', { name: '폴더 다시 불러오기' }).waitFor();
+      }
+      assert.equal(await sidebar.getByText('저장된 회의록이 없습니다.', { exact: true }).count(), 0);
+      if (!needsRetry) await unblock();
+      await openArchive(page);
+      const archive = page.getByRole('dialog', { name: '회의록 검색', exact: true });
+      if (needsRetry) {
+        const retry = archive.getByRole('button', { name: '다시 확인', exact: true });
+        await retry.waitFor();
+        await unblock();
+        await retry.click();
+      }
+      await archive.getByRole('button', { name: /조회 복구 회의록/ }).waitFor();
+      await archive.getByRole('searchbox').fill(dateQuery);
+      await archive.getByLabel('기간').selectOption('30');
+      const rowDate = archive.getByRole('listitem').locator('time');
+      assert.equal(await rowDate.getAttribute('datetime'), createdAt);
+      await archive.getByRole('button', { name: '회의록 검색 닫기' }).click();
+      if (await folder.getAttribute('aria-expanded') !== 'true') await folder.click();
+      await contents.getByText('조회 복구 회의록', { exact: true }).waitFor();
+      assert.equal(await sidebar.getByText('회의록을 불러오지 못했습니다.', { exact: true }).count(), 0);
+    }
+    console.log('ok - sidebar record read failure and archive recovery');
+  } finally {
+    await page.close();
+  }
+};
+
+assert.ok(['folders', 'archive', 'find', 'scale', 'read-recovery'].includes(process.env.ARCHIVE_FLOW_SCENARIO || 'folders'), 'Unknown archive flow scenario');
 const app = await openTestApp();
 APP_URL = app.url;
 let browser;
@@ -999,6 +1078,7 @@ try {
     await runEmptyArchive(browser);
   }
   if (!process.env.ARCHIVE_FLOW_SCENARIO || process.env.ARCHIVE_FLOW_SCENARIO === 'find') await runFindAndMoveFlow(browser);
+  if (!process.env.ARCHIVE_FLOW_SCENARIO || process.env.ARCHIVE_FLOW_SCENARIO === 'read-recovery') await runFailedRecordRead(browser);
   if (process.env.ARCHIVE_FLOW_SCENARIO === 'scale') await runScaledArchiveFlow(browser);
 } finally {
   await browser?.close();

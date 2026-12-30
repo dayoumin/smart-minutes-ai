@@ -330,6 +330,8 @@ export const readMeetingLibrary = async (): Promise<MeetingLibrarySnapshot> => {
 
 export const getAllMeetings = async (): Promise<MeetingRecord[]> => (await readMeetingLibrary()).meetings;
 
+export const MEETING_LIBRARY_READ_RECOVERED = 'meeting-library:read-recovered';
+
 export interface MeetingLibraryImportResult {
     meetingsAdded: number;
     meetingsSkipped: number;
